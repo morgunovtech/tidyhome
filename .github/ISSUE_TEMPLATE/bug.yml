@@ -1,0 +1,22 @@
+name: Something is wrong
+description: The screen, a figure or the installer does not do what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happens, and what you expected }
+    validations: { required: true }
+  - type: textarea
+    id: check
+    attributes:
+      label: The answer of the check
+      description: "sudo /etc/tidyhome/tidyhome check"
+      render: text
+    validations: { required: true }
+  - type: input
+    id: machine
+    attributes: { label: Machine and browser, placeholder: "ZimaBoard 2, Firefox 140" }
+    validations: { required: true }
+  - type: textarea
+    id: more
+    attributes: { label: A picture or the log, description: "journalctl -u tidyhome -n 50. Look for names and addresses of your own first: this page is public." }

@@ -1,0 +1,2374 @@
+/* tidyhome: the home screen of ZimaOS as one grid of widgets and apps. https://github.com/morgunovtech/tidyhome */
+/* This file and home.css are laid into ZimaOS's page by the "tidyhome" script. Unofficial: not made by IceWhale. */
+/* To see ZimaOS's own page, open it with "?native" at the end of the address. */
+
+/* 1. The settings of the screen. They live in the ZimaOS profile of whoever is signed in (a key of our own, written through ZimaOS's own API), so they are the same on every device. */
+/* A copy in this browser only spares a flash on opening. Whatever comes from the profile is checked and never becomes HTML. */
+var GS = (function () {
+  var NATIVE = /[?&]native\b/.test(location.search),
+    URL = "/v1/users/current/custom/tidyhome",
+    KEEP = "gs-screen",
+    IDS = ["clock", "cpu", "ram", "own", "disks", "ups", "backup", "now", "net"],
+    JOIN = ["ram", "own", "disks", "backup", "net"];
+  var root = document.documentElement,
+    sheet = null,
+    told = [],
+    sent = 0,
+    last = 0,
+    line = Promise.resolve(),
+    held = null;
+  function place(p) {
+    var lat = p && Number(p.lat),
+      lon = p && Number(p.lon);
+    return p &&
+      p.lat !== null &&
+      p.lon !== null &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lon) <= 180
+      ? {
+          lat: Math.round(lat * 100) / 100,
+          lon: Math.round(lon * 100) / 100,
+          name: String(p.name || "").slice(0, 60),
+        }
+      : null;
+  }
+  function list(a) {
+    return (Array.isArray(a) ? a : [])
+      .filter(function (x, i, all) {
+        return typeof x === "string" && x && x.length < 200 && all.indexOf(x) === i;
+      })
+      .slice(0, 200);
+  }
+  /* Before which app a block stands: after how many of them, by its first widget. */
+  function slots(a) {
+    var out = {};
+    IDS.forEach(function (x) {
+      var n = a && typeof a === "object" ? Number(a[x]) : 0;
+      if (n > 0 && n < 1000) {
+        out[x] = Math.floor(n);
+      }
+    });
+    return out;
+  }
+  function clean(s) {
+    var order = list(s.order).filter(function (x) {
+      return IDS.indexOf(x) >= 0;
+    });
+    IDS.forEach(function (x) {
+      if (order.indexOf(x) < 0) {
+        order.push(x);
+      }
+    });
+    return {
+      v: 1,
+      names: s.names !== false,
+      size: ["s", "m", "l"].indexOf(s.size) >= 0 ? s.size : "m",
+      hide: list(s.hide),
+      order: order,
+      join: (Array.isArray(s.join) ? list(s.join) : JOIN).filter(function (x) {
+        return x !== "clock" && IDS.indexOf(x) >= 0;
+      }),
+      off: list(s.off).filter(function (x) {
+        return IDS.indexOf(x) >= 0;
+      }),
+      at: slots(s.at),
+      place: place(s.place),
+    };
+  }
+  function first() {
+    return clean({});
+  }
+  function kept() {
+    try {
+      var s = JSON.parse(localStorage.getItem(KEEP));
+      return s && s.v === 1 ? clean(s) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function keep() {
+    try {
+      localStorage.setItem(KEEP, JSON.stringify(Z.now));
+    } catch (e) {}
+  }
+  /* The widgets by blocks: a joined one stands in the block of the one before it. The clock is ZimaOS's own card and always stands alone. */
+  function blocks() {
+    var all = [],
+      cur = null,
+      s = Z.now;
+    s.order.forEach(function (id) {
+      if (cur && cur.ids[0] !== "clock" && id !== "clock" && s.join.indexOf(id) >= 0) {
+        cur.ids.push(id);
+      } else {
+        all.push((cur = { ids: [id], at: s.at[id] || 0 }));
+      }
+    });
+    all.sort(function (a, b) {
+      return a.at - b.at;
+    });
+    /* The apps have 1000, 2000, 3000 and so on in the grid (home.css knows them by their place). */
+    all.forEach(function (b, i) {
+      b.order = b.at * 1000 + i + (b.at ? 1 : -100);
+    });
+    return all;
+  }
+  /* Saves the blocks as they are given; "more" is saved in the same go. */
+  function arrange(all, more) {
+    var at = {};
+    all.forEach(function (b) {
+      at[b.ids[0]] = b.at;
+    });
+    return Z.save(
+      Object.assign(
+        {
+          order: [].concat.apply(
+            [],
+            all.map(function (b) {
+              return b.ids;
+            }),
+          ),
+          join: [].concat.apply(
+            [],
+            all.map(function (b) {
+              return b.ids.slice(1);
+            }),
+          ),
+          at: at,
+        },
+        more,
+      ),
+    );
+  }
+  function rule(key) {
+    return key.indexOf("link:") === 0
+      ? '[data-app-key]:has(img[alt="' + CSS.escape(key.slice(5)) + '"])'
+      : '[data-app-key="' + CSS.escape("zimaapp://" + key) + '"]';
+  }
+  function apply() {
+    var s = Z.now;
+    if (!sheet) {
+      sheet = document.createElement("style");
+      document.head.append(sheet);
+      sheet.disabled = !Z.on;
+    }
+    var apps = "";
+    for (var n = 1; n < 100; n++) {
+      apps += ".gs-grid .grid>.apps-panel-app-card-item:nth-child(" + n + "){order:" + n * 1000 + "}";
+    }
+    sheet.textContent =
+      apps +
+      s.hide
+        .map(function (k) {
+          return rule(k) + "{display:none!important}";
+        })
+        .join("\n");
+    root.classList.toggle("gs-noname", !s.names);
+    root.classList.toggle("gs-noclock", s.off.indexOf("clock") >= 0);
+    root.dataset.gsSize = s.size;
+    blocks().forEach(function (b) {
+      if (b.ids[0] === "clock") {
+        root.style.setProperty("--gs-clock", String(b.order));
+      }
+    });
+    told.forEach(function (f) {
+      f();
+    });
+  }
+  function call(body) {
+    var t = localStorage.getItem("access_token");
+    if (!t) {
+      return Promise.reject(new Error("signed out"));
+    }
+    return fetch(URL, {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      headers: { Authorization: t, "Content-Type": "application/json" },
+      body: body,
+      signal: AbortSignal.timeout(10000),
+    })
+      .then(function (r) {
+        return r.ok ? r.json() : Promise.reject(new Error(String(r.status)));
+      })
+      .then(function (r) {
+        return r.success === 200 ? r.data : Promise.reject(new Error(String(r.message)));
+      });
+  }
+  function read() {
+    return call().then(function (s) {
+      return s && s.v === 1 ? clean(s) : first();
+    });
+  }
+  /* What the profile holds; the page shows it unless a newer change is on its way. An answer older than the last one is dropped. */
+  function take(n, s) {
+    if (n < last) {
+      return;
+    }
+    last = n;
+    held = s;
+    if (n === sent) {
+      Z.now = s;
+      keep();
+      apply();
+    }
+  }
+  var Z = {
+    now: kept() || first(),
+    native: NATIVE,
+    /* False: the page is ZimaOS's own, because the figures do not come. */
+    on: true,
+    show: function (on) {
+      if (Z.on === on) {
+        return;
+      }
+      Z.on = on;
+      [document.getElementById("tidyhome"), sheet].forEach(function (s) {
+        if (s) {
+          s.disabled = !on;
+        }
+      });
+    },
+    /* What this server has no figures for: such a widget is not offered anywhere. */
+    absent: ["ups", "backup"],
+    names: {
+      clock: "Clock and weather",
+      cpu: "CPU",
+      ram: "RAM",
+      own: "Built-in storage",
+      disks: "Disks",
+      ups: "UPS",
+      now: "Now: what the server does",
+      net: "Network",
+      backup: "Backup",
+    },
+    known: false,
+    rule: rule,
+    blocks: blocks,
+    arrange: arrange,
+    listen: function (f) {
+      told.push(f);
+    },
+    /* It is read after the changes on their way have been saved; an answer that a new change has overtaken is dropped. */
+    load: function () {
+      return line
+        .catch(function () {})
+        .then(function () {
+          var n = sent;
+          return read().then(function (s) {
+            Z.known = true;
+            take(n, s);
+          });
+        });
+    },
+    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back. */
+    save: function (change) {
+      var n = ++sent;
+      Z.now = clean(Object.assign({}, Z.now, change));
+      keep();
+      apply();
+      line = line
+        .catch(function () {})
+        .then(read)
+        .then(function (s) {
+          s = clean(Object.assign({}, s, change));
+          return call(JSON.stringify(s)).then(function () {
+            take(n, s);
+          });
+        })
+        .catch(function (e) {
+          take(n, held);
+          throw e;
+        });
+      return line;
+    },
+  };
+  held = Z.now;
+  if (NATIVE) {
+    Z.show(false);
+  } else {
+    apply();
+    /* The key of the session may be an old one while the page opens: ZimaOS gets a new one, and we ask again. */
+    (function again(left) {
+      Z.load().catch(function () {
+        if (left) {
+          setTimeout(again, 5000, left - 1);
+        }
+      });
+    })(5);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && !document.querySelector(".gs-window[open]")) {
+        Z.load().catch(function () {});
+      }
+    });
+  }
+  return Z;
+})();
+/* 2. The App Store tile asks what to install: from the store, or by ZimaOS's own "+" menu. */
+/* The heading "Apps" with the "+" and the bar at the top are hidden by home.css only while the tile that replaces each is seen. */
+(function () {
+  if (GS.native) {
+    return;
+  }
+  var KEY = '[data-app-key="zimaapp://system/app/com.zimaos.appstore"]',
+    menu = null,
+    back = null,
+    pass = false,
+    down = [0, 0];
+  var root = document.documentElement.classList,
+    TILE = ".apps-panel-app-card-item";
+  root.add("gs-menu", "gs-nobar");
+  function seen(key) {
+    return [].some.call(document.querySelectorAll(key), function (t) {
+      return t.offsetWidth > 0;
+    });
+  }
+  setInterval(function () {
+    if (document.hidden || !document.querySelector(TILE)) {
+      return;
+    }
+    root.toggle("gs-menu", seen(KEY));
+    root.toggle("gs-nobar", seen('[data-app-key="zimaapp://system/app/com.zimaos.settings"]'));
+  }, 500);
+  function plus() {
+    var g = document.querySelector(".grid:has(>.apps-panel-app-card-item)"),
+      h = g && g.previousElementSibling;
+    return h && h.querySelector("button");
+  }
+  function shut() {
+    if (menu) {
+      menu.remove();
+      menu = null;
+      if (back && back.isConnected) {
+        back.focus();
+      }
+      back = null;
+    }
+  }
+  function own(n) {
+    var b = plus(),
+      left = 20;
+    if (!b) {
+      return;
+    }
+    if (b.getAttribute("aria-expanded") !== "true") {
+      b.click();
+    }
+    (function look() {
+      var box = document.getElementById(b.getAttribute("aria-controls") || ""),
+        i = box && box.querySelectorAll("button")[n];
+      if (i) {
+        i.click();
+      } else if (left-- > 0) {
+        setTimeout(look, 50);
+      }
+    })();
+  }
+  function item(text, go) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    b.addEventListener("click", function () {
+      shut();
+      go();
+    });
+    menu.append(b);
+  }
+  function open(tile, target) {
+    shut();
+    back = document.activeElement;
+    menu = document.createElement("div");
+    menu.className = "gs-install";
+    item("App Store", function () {
+      pass = true;
+      target.click();
+      pass = false;
+    });
+    item("Install Custom App", function () {
+      own(0);
+    });
+    item("Add external link", function () {
+      own(1);
+    });
+    document.body.append(menu);
+    var r = tile.getBoundingClientRect(),
+      w = menu.offsetWidth,
+      h = menu.offsetHeight,
+      y = r.bottom + 8;
+    menu.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+    menu.style.top = (y + h > innerHeight ? Math.max(8, r.top - h - 8) : y) + "px";
+    menu.tabIndex = -1;
+    menu.focus();
+  }
+  document.addEventListener(
+    "pointerdown",
+    function (e) {
+      down = [e.clientX, e.clientY];
+      if (menu && !menu.contains(e.target) && !e.target.closest(KEY)) {
+        shut();
+      }
+    },
+    true,
+  );
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      shut();
+    }
+  });
+  addEventListener("resize", shut);
+  addEventListener("scroll", shut, true);
+  document.addEventListener(
+    "click",
+    function (e) {
+      var tile = !pass && e.target.closest && e.target.closest(KEY);
+      if (!tile || !GS.on || !plus() || e.target.closest("button")) {
+        return;
+      }
+      if (Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]) > 8) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (menu) {
+        shut();
+      } else {
+        open(tile, e.target);
+      }
+    },
+    true,
+  );
+})();
+/* 3. One shape for every icon. A picture that fills its square is only cut to it; one whose corners are a little rounder gets them filled with its own colour; */
+/* a circle, a shield, a house lie on a white plate. Told by the pixels, once for each picture. */
+(function () {
+  if (GS.native) {
+    return;
+  }
+  var known = {},
+    N = 48;
+  function look(img) {
+    var c = document.createElement("canvas"),
+      x,
+      d,
+      full = 0,
+      all = 0,
+      r = N * 0.22,
+      i,
+      j,
+      dx,
+      dy,
+      a,
+      sum = [0, 0, 0, 0],
+      b = [N, N, 0, 0];
+    c.width = c.height = N;
+    x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0, N, N);
+    d = x.getImageData(0, 0, N, N).data;
+    for (j = 0; j < N; j++) {
+      for (i = 0; i < N; i++) {
+        dx = Math.max(r - i - 0.5, i + 0.5 - N + r, 0);
+        dy = Math.max(r - j - 0.5, j + 0.5 - N + r, 0);
+        a = d[(j * N + i) * 4 + 3];
+        if (a > 60) {
+          b = [Math.min(b[0], i), Math.min(b[1], j), Math.max(b[2], i + 1), Math.max(b[3], j + 1)];
+        }
+        if (dx * dx + dy * dy <= r * r) {
+          all++;
+          if (a > 200) {
+            full++;
+          }
+        }
+      }
+    }
+    if (full / all > 0.985) {
+      return "";
+    }
+    /* A plate: as much edge as makes the picture itself four fifths of the square, whatever empty edge it has of its own. */
+    if (full / all < 0.9) {
+      return "plate " + Math.max(0, Math.round(50 - (39 * N) / Math.max(b[2] - b[0], b[3] - b[1], 1)));
+    }
+    [
+      [N / 2, 2],
+      [N / 2, N - 3],
+      [2, N / 2],
+      [N - 3, N / 2],
+    ].forEach(function (p) {
+      var k = (Math.floor(p[1]) * N + Math.floor(p[0])) * 4;
+      if (d[k + 3] > 200) {
+        sum[0] += d[k];
+        sum[1] += d[k + 1];
+        sum[2] += d[k + 2];
+        sum[3]++;
+      }
+    });
+    return sum[3]
+      ? "rgb(" +
+          [0, 1, 2]
+            .map(function (k) {
+              return Math.round(sum[k] / sum[3]);
+            })
+            .join(",") +
+          ")"
+      : "plate 8";
+  }
+  function shape(img) {
+    var src = img.currentSrc || img.src,
+      v;
+    if (!src || !img.complete || !img.naturalWidth || img.dataset.gsShape === src) {
+      return;
+    }
+    if (!(src in known)) {
+      try {
+        known[src] = look(img);
+      } catch (e) {
+        known[src] = "";
+      }
+    }
+    v = known[src];
+    img.dataset.gsShape = src;
+    var plate = v.indexOf("plate ") === 0;
+    if (plate) {
+      img.dataset.gsPlate = "1";
+    } else {
+      delete img.dataset.gsPlate;
+    }
+    /* Used by home.css, so ZimaOS's own page (home.css switched off) has its own icons. */
+    img.style.setProperty("--gs-fill", plate ? "#fff" : v || "transparent");
+    img.style.setProperty("--gs-pad", plate ? v.slice(6) + "%" : "0");
+  }
+  document.addEventListener(
+    "load",
+    function (e) {
+      var t = e.target;
+      if (t.tagName === "IMG" && t.closest(".apps-panel-app-card-item")) {
+        shape(t);
+      }
+    },
+    true,
+  );
+  setInterval(function () {
+    if (!document.hidden) {
+      document.querySelectorAll(".apps-panel-app-card-item img").forEach(shape);
+    }
+  }, 2000);
+})();
+/* 4. The weather in the clock's card. From open-meteo.com, asked by the browser every half an hour and only after a city is chosen: no key, it gets only the place. No answer for an hour and a half: no weather. */
+(function () {
+  if (GS.native) {
+    return;
+  }
+  var last = null,
+    asked = 0,
+    got = 0,
+    at = "";
+  function icon(c, day) {
+    return c < 1
+      ? day
+        ? "☀️"
+        : "🌙"
+      : c < 3
+        ? day
+          ? "🌤️"
+          : "☁️"
+        : c < 4
+          ? "☁️"
+          : c < 50
+            ? "🌫️"
+            : c < 70 || (c > 79 && c < 83)
+              ? "🌧️"
+              : c < 90
+                ? "🌨️"
+                : "⛈️";
+  }
+  function deg(x) {
+    return String(Math.round(x) || 0).replace("-", "−");
+  }
+  function ask(p) {
+    asked = Date.now();
+    var mine = at;
+    fetch(
+      "https://api.open-meteo.com/v1/forecast?latitude=" +
+        p.lat +
+        "&longitude=" +
+        p.lon +
+        "&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+      { referrerPolicy: "no-referrer" },
+    )
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (d) {
+        if (d && d.current && d.daily && mine === at) {
+          last = d;
+          got = Date.now();
+          draw();
+        }
+      })
+      .catch(function () {});
+  }
+  function draw() {
+    if (document.hidden) {
+      return;
+    }
+    var p = GS.on && GS.now.place,
+      card = document.querySelector(".min-w-68.flex-col>.desktop-card-surface:first-child"),
+      box;
+    if (!card || !card.offsetWidth) {
+      return;
+    }
+    if (p && at !== p.lat + "," + p.lon) {
+      at = p.lat + "," + p.lon;
+      last = null;
+      asked = 0;
+    }
+    if (p && Date.now() - asked > 1800000) {
+      ask(p);
+    }
+    box = card.querySelector(".gs-weather");
+    if (!p || !last || Date.now() - got > 5400000) {
+      if (box) {
+        box.remove();
+        card.classList.remove("gs-dated");
+      }
+      return;
+    }
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "gs-weather";
+      card.append(box);
+    }
+    /* Two lines of two: the time and the weather, the date and the range. The date is ZimaOS's own, made short to stand beside the range. */
+    var own = card.querySelector(".clock-state>.text-sm>span"),
+      m = /^(\w+), (\w{3})\w* (\d+), \d{4}$/.exec(own ? own.textContent.trim() : ""),
+      date = m ? m[1] + ", " + m[2] + " " + m[3] : "";
+    var words = [
+      icon(last.current.weather_code, last.current.is_day) + " " + deg(last.current.temperature_2m) + " °C",
+      date,
+      deg(last.daily.temperature_2m_min[0]) + " … " + deg(last.daily.temperature_2m_max[0]) + " °C",
+    ];
+    card.classList.toggle("gs-dated", !!date);
+    if (box.dataset.now === words.join("|")) {
+      return;
+    }
+    box.dataset.now = words.join("|");
+    box.replaceChildren.apply(
+      box,
+      words.filter(Boolean).map(function (t) {
+        return Object.assign(document.createElement("span"), { textContent: t });
+      }),
+    );
+  }
+  setInterval(draw, 1000);
+  GS.listen(draw);
+})();
+/* 5. One grid for the widgets and the apps. Every widget is a tile of one cell or two; the figures come from "tidyhome live". */
+/* Colour says whether something must be done: green fine, orange in the next days, red now, grey could not be checked. Ordinary work is plain text. */
+/* The figures stop for half a minute, or do not come in 5 seconds: ZimaOS's own page is back. */
+(function () {
+  if (GS.native) {
+    return;
+  }
+  var BUILD = "@BUILD@",
+    root = document.documentElement.classList,
+    box = null,
+    data = null,
+    came = 0,
+    busy = false,
+    first = 0,
+    quick = 0,
+    asked = 0,
+    tries = 0,
+    seen = {},
+    hot = 0,
+    drawn = "",
+    wide = false,
+    packs = {},
+    part = "";
+  root.add("gs-grid");
+  function el(cls, text, kids) {
+    var e = document.createElement("div");
+    e.className = cls;
+    if (text) {
+      e.textContent = text;
+    }
+    (kids || []).forEach(function (k) {
+      if (k) {
+        e.append(k);
+      }
+    });
+    return e;
+  }
+  /* "text": what stands in it instead of the percentage. */
+  function ring(value, level, text) {
+    var n = "http://www.w3.org/2000/svg",
+      svg = document.createElementNS(n, "svg");
+    svg.setAttribute("viewBox", "-3 -3 38 38");
+    svg.setAttribute("aria-hidden", "true");
+    [
+      ["#ffffff33", 75],
+      [
+        { warn: "#ffb02e", bad: "#ff5a4f", grey: "#b9b4aa" }[level] || "#33f5a4",
+        Math.max(0, Math.min(100, value || 0)) * 0.75,
+      ],
+    ].forEach(function (p) {
+      if (!p[1]) {
+        return;
+      }
+      var c = document.createElementNS(n, "circle");
+      c.setAttribute("cx", 16);
+      c.setAttribute("cy", 16);
+      c.setAttribute("r", 16);
+      c.setAttribute("pathLength", 100);
+      c.setAttribute("stroke", p[0]);
+      c.setAttribute("stroke-dasharray", p[1] + " 100");
+      svg.append(c);
+    });
+    var num = el("gs-num", text || (value === null ? "—" : String(value)));
+    if (!text && value !== null) {
+      num.append(Object.assign(document.createElement("small"), { textContent: "%" }));
+    }
+    return el("gs-ring", "", [svg, num]);
+  }
+  function size(b) {
+    return b >= 1e12
+      ? (b / 1e12).toFixed(1) + " TB"
+      : b >= 1e10
+        ? Math.round(b / 1e9) + " GB"
+        : (b / 1e9).toFixed(1) + " GB";
+  }
+  function rate(b) {
+    return b >= 1e6 ? (b / 1e6).toFixed(1) + " MB/s" : Math.round(b / 1e3) + " kB/s";
+  }
+  function mbit(b) {
+    var m = (b * 8) / 1e6;
+    return m >= 10 ? String(Math.round(m)) : m >= 0.05 ? m.toFixed(1) : "0";
+  }
+  function hour(d) {
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+  function day(d) {
+    return d.toDateString() === new Date().toDateString()
+      ? ""
+      : d.getDate() + " " + d.toLocaleString("en", { month: "short" });
+  }
+  function clock(t) {
+    var d = new Date(t * 1000),
+      w = day(d);
+    return hour(d) + (w ? " on " + w : "");
+  }
+  /* A verdict: its words, its level ("ok", "warn", "bad", "grey"). "OK" is a dot, all the rest is said in words. */
+  function dot(v) {
+    var e = v && el("gs-badge gs-dot gs-" + v[1]);
+    if (e) {
+      e.title = v[0];
+      e.setAttribute("role", "img");
+      e.setAttribute("aria-label", v[0]);
+    }
+    return e;
+  }
+  function badge(v) {
+    return v && (v[1] === "ok" ? dot(v) : el("gs-badge gs-" + v[1], v[0]));
+  }
+  /* Under a ring there are two lines. The dot stands in its gap; a fault takes the place of the note, or colours it when the note itself says it (a third element of the verdict). */
+  function under(name, note, v) {
+    var bad = v && v[1] !== "ok";
+    return [
+      el("gs-name", name),
+      el("gs-note" + (bad ? " gs-badge gs-" + v[1] : ""), bad && !(v[2] && note) ? v[0] : note),
+    ];
+  }
+  function line(a, b) {
+    return el("gs-line", "", [el("", a), typeof b === "string" ? el("", b) : b]);
+  }
+  var FULL = "@FULL@".split(",").map(Number),
+    OK = ["OK", "ok"],
+    GREY = ["Not checked", "grey"],
+    RANK = { ok: 0, grey: 1, warn: 2, bad: 3 };
+  function worst() {
+    return [].reduce.call(
+      arguments,
+      function (a, b) {
+        return !a || (b && RANK[b[1]] > RANK[a[1]]) ? b : a;
+      },
+      null,
+    );
+  }
+  /* A tile: made once, filled again only when what it shows has changed. "go": what a click does. */
+  function tile(id, place, what, fill, go, cells) {
+    var t = seen[id],
+      now = JSON.stringify(what);
+    if (t && t.go !== !!go) {
+      t.e.remove();
+      t = null;
+    }
+    if (!t) {
+      t = seen[id] = { e: el("gs-tile desktop-card-surface text-surface-0"), now: null, go: !!go };
+      t.e.dataset.gsTile = id;
+      box.append(t.e);
+      if (go) {
+        t.e.tabIndex = 0;
+        t.e.setAttribute("role", "button");
+        t.e.classList.add("gs-go");
+        t.e.addEventListener("click", go);
+        t.e.addEventListener("keydown", function (k) {
+          if (k.target === t.e && (k.key === "Enter" || k.key === " ")) {
+            k.preventDefault();
+            go(k);
+          }
+        });
+      }
+    }
+    t.live = true;
+    t.part = part;
+    t.place = place;
+    t.cells = cells || 1;
+    t.e.classList.toggle("gs-wide", cells > 1);
+    t.e.classList.toggle("gs-tall", cells > 2);
+    if (t.now === now) {
+      return;
+    }
+    t.now = now;
+    t.e.replaceChildren.apply(t.e, fill().filter(Boolean));
+  }
+  function round(id, place, o, go) {
+    tile(
+      id,
+      place,
+      [o, go ? 1 : 0],
+      function () {
+        seen[id].e.title = o.title || "";
+        var r = ring(o.value, o.level),
+          v = o.badge;
+        if (v) {
+          r.append(dot(v));
+        }
+        if (v && v[1] !== "ok") {
+          seen[id].e.title = [v[0], o.note, o.title].filter(Boolean).join(". ");
+        }
+        return [r].concat(under(o.name, o.note, v));
+      },
+      go,
+    );
+  }
+  function native(n) {
+    var c = document.querySelector(".min-w-68.flex-col");
+    return c && c.children[n];
+  }
+  /* On a phone ZimaOS has no column of widgets: there these tiles are not buttons. */
+  /* ZimaOS's own System card (which app takes how much) and its Storage window open by a click on our tiles. */
+  function storage() {
+    var s = native(3),
+      b = s && s.querySelector("button");
+    if (b) {
+      b.click();
+    }
+  }
+  function system(e) {
+    var s = native(1),
+      b,
+      r,
+      w = 272,
+      what = e.currentTarget.dataset.gsTile.toUpperCase();
+    if (!s) {
+      return;
+    }
+    if (root.contains("gs-system") && s.dataset.gsBy === what) {
+      root.remove("gs-system");
+      return;
+    }
+    s.dataset.gsBy = what;
+    b = s.querySelector("button");
+    if (b && s.querySelector(".max-h-0")) {
+      b.click();
+    }
+    r = e.currentTarget.getBoundingClientRect();
+    s.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+    s.style.top = Math.max(8, Math.min(r.bottom + 8, innerHeight - 520)) + "px";
+    root.add("gs-system");
+    /* The list by processor or by memory: the last such word in the card is its tab. */
+    setTimeout(function () {
+      var t = [].filter
+        .call(s.querySelectorAll("*"), function (x) {
+          return !x.children.length && x.textContent.trim() === what;
+        })
+        .pop();
+      if (t) {
+        t.click();
+      }
+    }, 60);
+  }
+  document.addEventListener(
+    "pointerdown",
+    function (e) {
+      if (
+        root.contains("gs-system") &&
+        !(native(1) || document.body).contains(e.target) &&
+        !e.target.closest('[data-gs-tile="cpu"],[data-gs-tile="ram"]')
+      ) {
+        root.remove("gs-system");
+      }
+    },
+    true,
+  );
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      root.remove("gs-system");
+    }
+  });
+  function added(k) {
+    return k.kind !== "sys";
+  }
+  function disks(list, n) {
+    var count = {};
+    list.forEach(function (k) {
+      var id = k.kind + (count[k.kind] || ""),
+        v = k.used,
+        raid = k.kind === "raid";
+      count[k.kind] = (count[k.kind] || 0) + 1;
+      /* What the disk says of itself (SMART), for an array the worst of its disks. Many USB boxes do not pass it on: then nothing is claimed. */
+      var health = {
+        ok: OK,
+        hot: ["Hot, " + k.temp + " °C", "warn"],
+        sectors: ["Bad sectors", "warn"],
+        worn: ["Worn out", "warn"],
+        failing: [raid ? "Replace a disk" : "Disk is failing", "bad"],
+      }[k.health];
+      var room =
+        v === null
+          ? [k.silent ? "No answer" : "Not mounted", raid ? "bad" : "warn"]
+          : v >= FULL[1]
+            ? ["Almost full", "bad", 1]
+            : v >= FULL[0]
+              ? ["Filling up", "warn", 1]
+              : null;
+      var mirror = { degraded: ["Disk missing", "bad"], rebuild: ["Rebuilding", "warn"], ok: OK }[k.state];
+      round(
+        id,
+        n,
+        {
+          name: k.name,
+          value: v,
+          level: room && room[1],
+          note: v === null ? "" : size(k.free) + " free",
+          badge: worst(health, mirror, room),
+          title: (k.temp ? k.temp + " °C. " : "") + "Open the storage",
+        },
+        native(3) && storage,
+      );
+    });
+  }
+  var draw = {
+    cpu: function (d, n) {
+      var c = d.cpu || {},
+        v = typeof c.busy === "number" ? c.busy : null;
+      if (v === null || v < 90) {
+        hot = 0;
+      } else if (!hot) {
+        hot = Date.now();
+      }
+      var long = hot && Date.now() - hot > 60000;
+      round(
+        "cpu",
+        n,
+        {
+          name: "CPU",
+          value: v,
+          level: c.temp >= 90 ? "bad" : long || c.temp >= 80 ? "warn" : "",
+          note: c.temp
+            ? (c.watt !== null && c.watt !== undefined ? c.watt + " W · " : "") + c.temp + " °C"
+            : "",
+          badge:
+            c.temp >= 90
+              ? ["Too hot", "bad", 1]
+              : c.temp >= 80
+                ? ["Hot", "warn", 1]
+                : long
+                  ? ["Busy", "warn"]
+                  : v === null
+                    ? null
+                    : OK,
+          title: "Which apps use the processor",
+        },
+        native(1) && system,
+      );
+    },
+    ram: function (d, n) {
+      var r = d.ram || {},
+        v = typeof r.used === "number" ? r.used : null;
+      round(
+        "ram",
+        n,
+        {
+          name: "RAM",
+          value: v,
+          level: v >= 90 ? "warn" : "",
+          note: v === null ? "" : size(r.free) + " free",
+          badge: v === null ? null : v >= 90 ? ["Almost full", "warn", 1] : OK,
+          title: "Which apps use the memory",
+        },
+        native(1) && system,
+      );
+    },
+    /* The storage the server is born with, where ZimaOS keeps the apps: it fills up unseen, so it has a place of its own. */
+    own: function (d, n) {
+      disks(
+        d.disks.filter(function (k) {
+          return !added(k);
+        }),
+        n,
+      );
+    },
+    disks: function (d, n) {
+      disks(d.disks.filter(added), n);
+    },
+    ups: function (d, n) {
+      var u = d.ups;
+      if (!u) {
+        return;
+      }
+      var s = " " + u.status + " ",
+        is = function (w) {
+          return s.indexOf(" " + w + " ") >= 0;
+        },
+        out = is("OB"),
+        low = is("LB") || is("FSD") || (out && u.charge <= 30);
+      var v = !u.status
+        ? ["No answer", "grey"]
+        : low
+          ? ["Almost empty", "bad"]
+          : out
+            ? ["On battery" + (u.since ? " " + hour(new Date(u.since * 1000)) : ""), "warn"]
+            : is("RB")
+              ? ["Replace battery", "warn"]
+              : is("OVER")
+                ? ["Overloaded", "warn"]
+                : is("OL") && !is("BYPASS") && !is("OFF") && !is("ALARM")
+                  ? OK
+                  : [u.status.slice(0, 16), "warn"];
+      round("ups", n, {
+        name: "UPS",
+        value: u.status ? u.charge : null,
+        level: low ? "bad" : out ? "warn" : "",
+        note: !u.status
+          ? ""
+          : out
+            ? u.since
+              ? "since " + clock(u.since)
+              : "no mains"
+            : u.charge < 100
+              ? "charging"
+              : "load " + u.load + " %",
+        badge: v,
+        title: u.status
+          ? "Battery " + u.charge + " %, load " + u.load + " %" + (u.volt ? ", mains " + u.volt + " V" : "")
+          : "",
+      });
+    },
+    /* What the server does now, and what follows from it: may it be restarted, may the USB disk be taken out. */
+    now: function (d, n) {
+      var w = d.now,
+        p = [],
+        power = d.ups && (" " + d.ups.status + " ").indexOf(" OB ") >= 0;
+      if (!w) {
+        tile(
+          "now",
+          n,
+          ["none"],
+          function () {
+            return [el("gs-head", "", [el("", "Now"), badge(GREY)])];
+          },
+          null,
+          2,
+        );
+        return;
+      }
+      w.jobs.forEach(function (j) {
+        p.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : j.at ? "since " + clock(j.at) : "running"]);
+      });
+      if (w.macs) {
+        p.push(["Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs")]);
+      }
+      if (d.watching) {
+        p.push(["Jellyfin", d.watching + " watching"]);
+      }
+      if (w.moving >= 5e6) {
+        p.push(["Files moving", rate(w.moving)]);
+      }
+      /* A look at the server older than 15 seconds (it looks every 10) gives no verdict; a check without an answer is never a go-ahead. */
+      var on = p.length,
+        wait = w.moving === null || !((d.t - w.at) / 1000 + Date.now() - came < 15000),
+        unsure = d.watching === null || w.ota === "unknown" || (d.ups && !d.ups.status);
+      var may = on || power ? "not now" : unsure ? GREY : wait ? "checking" : OK;
+      var usb = !w.usb
+        ? null
+        : w.usb === "busy" || d.watching > 0
+          ? "in use"
+          : wait
+            ? "checking"
+            : w.usb === "free"
+              ? d.watching === null
+                ? GREY
+                : OK
+              : w.usb === "unknown"
+                ? GREY
+                : "checking";
+      var tall = wide && on > 2;
+      tile(
+        "now",
+        n,
+        [p, may, usb, tall],
+        function () {
+          var rows = tall ? p : p.slice(0, on > 2 ? 1 : 2),
+            val = function (x) {
+              return Array.isArray(x) ? badge(x) : x;
+            };
+          seen.now.e.title = p
+            .map(function (x) {
+              return x.join(": ");
+            })
+            .join("\n");
+          return [
+            el("gs-head", "", [
+              el("", "Now"),
+              el("gs-side", on ? (on > 1 ? on + " jobs" : "") : wait ? "looking" : "nothing is running"),
+            ]),
+          ].concat(
+            rows.map(function (x) {
+              return line(x[0], x[1]);
+            }),
+            [
+              on > 2 && more(tall, on - 1),
+              line("Safe to restart", val(may)),
+              usb && line("Safe to unplug USB", val(usb)),
+            ],
+          );
+        },
+        null,
+        tall ? 4 : 2,
+      );
+    },
+    net: function (d, n) {
+      var x = d.net;
+      tile(
+        "net",
+        n,
+        [d.rx, d.tx, x],
+        function () {
+          return [
+            el("gs-head", "", [el("", "Network"), badge(x.up ? OK : ["No connection", "warn"])]),
+            line("Now", "↓ " + mbit(d.rx) + "   ↑ " + mbit(d.tx) + " Mbit/s"),
+            line("Since start", "↓ " + size(x.rx) + "   ↑ " + size(x.tx)),
+            x.link ? line("Link", x.link >= 1000 ? x.link / 1000 + " Gbit/s" : x.link + " Mbit/s") : null,
+          ];
+        },
+        null,
+        2,
+      );
+    },
+    /* A file that your own backup touches when it has ended well (BACKUP_STAMP), and one where it writes how far it is (BACKUP_PROGRESS). */
+    backup: function (d, n) {
+      if (!d.backup) {
+        return;
+      }
+      var at = d.backup.at,
+        t = new Date(at * 1000),
+        old = at && Date.now() / 1000 - at > d.backup.hours * 3600,
+        v = !at ? ["No backup yet", "warn"] : old ? ["No fresh copy", "bad"] : OK;
+      /* A ring only while it copies: then it has something to measure. */
+      if (d.backup.pct !== null) {
+        round("backup", n, {
+          name: "Backup",
+          value: d.backup.pct,
+          note: "copying now",
+          title: at ? "The last copy: " + clock(at) : "",
+        });
+        return;
+      }
+      tile("backup", n, [at, v, day(t)], function () {
+        var when = el("gs-when", at ? hour(t) : "never");
+        when.append(dot(v));
+        seen.backup.e.title = at ? "The last copy: " + clock(at) : "";
+        return [when].concat(under("Backup", at ? day(t) || "today" : "", v));
+      });
+    },
+  };
+  var JOBS = { check: "RAID check", rebuild: "RAID rebuild", system: "ZimaOS update" };
+  function more(open, n) {
+    return button("gs-more", open ? "Show less" : "Show " + n + " more", function () {
+      wide = !wide;
+      show();
+      var b = box.querySelector(".gs-more");
+      if (b) {
+        b.focus();
+      }
+    });
+  }
+  /* The tiles: an app that does not answer; null: Docker was asked and kept silent. An attribute, drawn by home.css. */
+  function marks(d) {
+    document.querySelectorAll("[data-app-key]").forEach(function (t) {
+      var id = t.dataset.appKey.split("/").pop(),
+        app = t.dataset.appKey.indexOf("v2app/") >= 0,
+        m = "";
+      if (d && app) {
+        m = !d.down ? "Not checked" : d.down.indexOf(id) >= 0 ? "No answer" : "";
+      }
+      if ((t.dataset.gsMark || "") === m) {
+        return;
+      }
+      if (m) {
+        t.dataset.gsMark = m;
+      } else {
+        delete t.dataset.gsMark;
+      }
+    });
+  }
+  /* How many cells stand in a row now. */
+  function columns() {
+    var c = getComputedStyle(box.parentElement),
+      gap = Number.parseFloat(c.columnGap) || 0,
+      cell = Number.parseFloat(c.gridTemplateColumns) || 118;
+    if (matchMedia("(max-width:640px)").matches) {
+      return GS.now.size === "l" ? 2 : 3;
+    }
+    return Math.max(
+      2,
+      Math.floor(
+        (Number.parseFloat(c.width) -
+          Number.parseFloat(c.paddingLeft) -
+          Number.parseFloat(c.paddingRight) +
+          gap) /
+          (cell + gap),
+      ),
+    );
+  }
+  /* The rows that tiles of one, two and four cells take in a block of w columns: laid as the grid itself lays them. */
+  function rows(list, w) {
+    var used = {},
+      h = 0;
+    list.forEach(function (t) {
+      var a = t.cells > 1 ? 2 : 1,
+        b = t.cells > 2 ? 2 : 1;
+      for (var i = 0; ; i++) {
+        var x = i % w,
+          y = (i - x) / w,
+          ok = x + a <= w;
+        for (var k = 0; ok && k < a * b; k++) {
+          ok = !used[x + (k % a) + "," + (y + (k - (k % a)) / a)];
+        }
+        if (!ok) {
+          continue;
+        }
+        for (k = 0; k < a * b; k++) {
+          used[x + (k % a) + "," + (y + (k - (k % a)) / a)] = true;
+        }
+        h = Math.max(h, y + b);
+        return;
+      }
+    });
+    return h;
+  }
+  /* Joined widgets stand on one card with no borders inside. Its shape: as few empty cells as can be, rather wide than high. */
+  function shape(list, most) {
+    /* Lists side by side in one line where there is room; round ones in a square. */
+    var flat = list.every(function (t) {
+        return t.cells > 1;
+      }),
+      best = null,
+      sum = list.reduce(function (n, t) {
+        return n + t.cells;
+      }, 0);
+    for (
+      var w = list.some(function (t) {
+        return t.cells > 1;
+      })
+        ? 2
+        : 1;
+      w <= Math.min(most, 4);
+      w++
+    ) {
+      var h = rows(list, w),
+        cost = w * h - sum + (flat ? h / 10 : h > w ? 2 * (h - w) : (w - h) / 10);
+      if (!best || cost < best.cost) {
+        best = { w: w, h: h, cost: cost };
+      }
+    }
+    return best;
+  }
+  function pack() {
+    var g = el("gs-grip", "⠿");
+    g.title = "Move the whole block";
+    return el("gs-pack desktop-card-surface text-surface-0", "", [g]);
+  }
+  function arrange() {
+    var most = columns(),
+      left = {},
+      all = [];
+    GS.blocks().forEach(function (b) {
+      var ids = b.ids,
+        list = [];
+      ids.forEach(function (id) {
+        Object.keys(seen).forEach(function (k) {
+          if (seen[k].part === id) {
+            list.push(seen[k]);
+          }
+        });
+      });
+      if (!list.length) {
+        return;
+      }
+      var alone = list.length < 2,
+        s = shape(list, most),
+        card = box;
+      if (!alone) {
+        card = packs[ids[0]] || (packs[ids[0]] = pack());
+        left[ids[0]] = true;
+        if (card.parentElement !== box) {
+          box.append(card);
+        }
+        card.classList.toggle(
+          "gs-stack",
+          s.w < 4 &&
+            list.every(function (t) {
+              return t.cells > 1;
+            }),
+        );
+        card.style.order = b.order;
+        card.style.gridArea = "span " + s.h + "/span " + s.w;
+        card.style.gridTemplate = "repeat(" + s.h + ",minmax(0,1fr))/repeat(" + s.w + ",minmax(0,1fr))";
+      }
+      list.forEach(function (t) {
+        t.e.style.order = alone ? b.order : t.place;
+        t.e.classList.toggle("desktop-card-surface", alone);
+        if (t.e.parentElement !== card) {
+          card.append(t.e);
+        }
+      });
+      all.push([b.order, s.w, s.h]);
+    });
+    Object.keys(packs).forEach(function (k) {
+      if (!left[k]) {
+        packs[k].remove();
+        delete packs[k];
+      }
+    });
+    return all;
+  }
+  /* Before the figures come, the same cards as the last time stand empty: nothing jumps when they do. */
+  function empty() {
+    var all = [],
+      most = columns();
+    try {
+      all = JSON.parse(localStorage.getItem("gs-cards")) || [];
+    } catch (e) {}
+    (Array.isArray(all) ? all : []).slice(0, 20).forEach(function (x) {
+      if (!Array.isArray(x)) {
+        return;
+      }
+      var c = el("gs-blank gs-tile desktop-card-surface");
+      c.style.order = Number(x[0]) || 0;
+      c.style.gridArea =
+        "span " + Math.min(4, Number(x[2]) || 1) + "/span " + Math.min(most, Number(x[1]) || 1);
+      box.append(c);
+    });
+  }
+  function show() {
+    if (!box) {
+      return;
+    }
+    if (!data) {
+      return;
+    }
+    var s = GS.now;
+    if (box.classList.contains("gs-empty")) {
+      box.classList.remove("gs-empty");
+      box.querySelectorAll(".gs-blank").forEach(function (e) {
+        e.remove();
+      });
+    }
+    Object.keys(seen).forEach(function (k) {
+      seen[k].live = false;
+    });
+    s.order.forEach(function (id, i) {
+      if (draw[id] && s.off.indexOf(id) < 0) {
+        part = id;
+        draw[id](data, i - 100);
+      }
+    });
+    Object.keys(seen).forEach(function (k) {
+      if (!seen[k].live) {
+        seen[k].e.remove();
+        delete seen[k];
+      }
+    });
+    var set = JSON.stringify(arrange());
+    if (set !== drawn) {
+      drawn = set;
+      try {
+        localStorage.setItem("gs-cards", set);
+      } catch (e) {}
+    }
+    marks(data);
+  }
+  /* The service was started with another page: this one is old. Loaded again once, not under an open window. */
+  function renew() {
+    if (
+      !data.page ||
+      data.page === BUILD ||
+      document.querySelector('[role="dialog"],dialog[open],.gs-install') ||
+      root.contains("gs-system") ||
+      root.contains("gs-drag")
+    ) {
+      return;
+    }
+    try {
+      if (sessionStorage.getItem("gs-page") === data.page) {
+        return;
+      }
+      sessionStorage.setItem("gs-page", data.page);
+    } catch (e) {
+      return;
+    }
+    location.reload();
+  }
+  /* "late": nobody has read for a while, so the figures may have lain there for up to 10 seconds. The server makes them only while they are read: the first answer after a pause is empty, the next one comes in a second. */
+  function ask() {
+    var t = Date.now(),
+      late = t - asked > 5000 ? 10000 : 0;
+    if (busy || t - asked < (data || tries > 20 ? 1900 : 250)) {
+      return;
+    }
+    busy = true;
+    asked = t;
+    tries++;
+    fetch("/images/bg-ota-default.jpg", { cache: "no-store" })
+      .then(function (r) {
+        return r.json();
+      })
+      .then(function (d) {
+        if (d.disks && d.net && (!data || d.t !== data.t)) {
+          data = d;
+          came = Date.now() - late;
+          GS.absent = ["ups", "backup"].filter(function (x) {
+            return !d[x];
+          });
+          if (!d.disks.some(added)) {
+            GS.absent.push("disks");
+          }
+        }
+      })
+      .catch(function () {})
+      .finally(function () {
+        busy = false;
+      });
+  }
+  function off() {
+    drop(false);
+    close();
+    var s = native(1);
+    if (s) {
+      s.style.left = s.style.top = "";
+    }
+    marks(null);
+    root.remove("gs-grid", "gs-system");
+    if (box) {
+      box.remove();
+      box = null;
+    }
+    seen = {};
+    packs = {};
+    drawn = "";
+    GS.show(false);
+  }
+  function gear() {
+    var n = "http://www.w3.org/2000/svg",
+      b = el("gs-tile gs-gear desktop-card-surface text-surface-0"),
+      s = document.createElementNS(n, "svg"),
+      p = document.createElementNS(n, "path"),
+      i = el("gs-icon");
+    s.setAttribute("viewBox", "0 0 24 24");
+    p.setAttribute(
+      "d",
+      "M4 7h9m5 0h2M4 17h2m5 0h9M13 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
+    );
+    s.append(p);
+    i.append(s);
+    b.append(i, Object.assign(document.createElement("span"), { textContent: "Screen" }));
+    b.tabIndex = 0;
+    b.setAttribute("role", "button");
+    b.setAttribute("aria-label", "Screen settings");
+    b.addEventListener("click", function () {
+      GS.open();
+    });
+    b.addEventListener("keydown", function (k) {
+      if (k.key === "Enter" || k.key === " ") {
+        k.preventDefault();
+        GS.open();
+      }
+    });
+    return b;
+  }
+  function tick() {
+    if (document.hidden) {
+      return;
+    }
+    ask();
+    var grid = document.querySelector(".min-h-100vh>.relative>.py-4>.grid"),
+      home = grid && grid.closest(".min-h-100vh");
+    if (!home) {
+      return;
+    }
+    if (!first) {
+      first = Date.now();
+      tries = 0;
+    }
+    if (quick && (data || Date.now() - first > 5000)) {
+      clearInterval(quick);
+      quick = 0;
+    }
+    if (data ? Date.now() - came > 30000 : Date.now() - first > 5000) {
+      off();
+      return;
+    }
+    if (!box || box.parentElement !== home) {
+      if (box) {
+        box.remove();
+      }
+      seen = {};
+      packs = {};
+      drawn = "";
+      box = el("gs-box gs-empty");
+      box.append(gear());
+      home.append(box);
+      root.add("gs-grid");
+      empty();
+    }
+    GS.show(true);
+    root.add("gs-grid");
+    /* Not under a finger: a tile filled again loses the touch that holds it. */
+    if (data && !grab) {
+      show();
+      renew();
+    }
+  }
+  /* Back to this tab: the old figures stay for 5 seconds, until the new ones come. */
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) {
+      came = Math.max(came, Date.now() - 25000);
+      tick();
+    }
+  });
+  /* Widgets are dragged like the apps: onto another widget they join its block, beside a tile they stand there on their own. A block goes whole by the grip at its top. */
+  /* ZimaOS's own dragging (SortableJS) sorts one list, the apps; blocks and places among the apps are not in it. With a finger: press, wait, move. */
+  var grab = null,
+    spot = null,
+    tray = null;
+  /* The tray at the bottom: a widget dropped into it leaves the screen and lies there until it is wanted. It opens when a widget is held or dragged. */
+  function button(cls, text, go) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = text;
+    b.addEventListener("click", go);
+    return b;
+  }
+  /* The widgets taken off the screen; one this server has no figures for is not offered. */
+  function unused() {
+    return GS.now.off.filter(function (x) {
+      return GS.absent.indexOf(x) < 0;
+    });
+  }
+  function putback(id) {
+    return GS.now.off.filter(function (x) {
+      return x !== id;
+    });
+  }
+  /* The parts of a block that are on the screen now. */
+  function live(b) {
+    return b.ids.filter(function (id) {
+      return (
+        id === "clock" ||
+        Object.keys(seen).some(function (k) {
+          return seen[k].part === id;
+        })
+      );
+    });
+  }
+  /* A word at the top when a change was not kept. */
+  function tell(text) {
+    var t = el("gs-told", text);
+    t.setAttribute("role", "status");
+    document.body.append(t);
+    setTimeout(function () {
+      t.remove();
+    }, 5000);
+  }
+  function lost() {
+    tell("Not saved: the server did not take it, so it is as it was.");
+  }
+  function close() {
+    if (tray) {
+      tray.remove();
+      tray = null;
+      root.remove("gs-traying");
+    }
+  }
+  function stock() {
+    if (!tray) {
+      tray = el("gs-tray");
+      tray.setAttribute("role", "region");
+      tray.setAttribute("aria-label", "Unused widgets");
+      document.body.append(tray);
+      root.add("gs-traying");
+    }
+    tray.classList.remove("gs-over");
+    var off = unused(),
+      taking = grab && grab.fresh,
+      x;
+    var text = taking
+      ? "Drag it onto the screen"
+      : grab
+        ? "Drop here to remove"
+        : off.length
+          ? "Unused widgets: drag one onto the screen or click it"
+          : "No unused widgets. Drag one here to remove it.";
+    /* A chip under a finger must stay the same element, or the touch is lost. */
+    if (taking) {
+      tray.firstChild.textContent = text;
+      return;
+    }
+    var focus = tray.contains(document.activeElement);
+    x = button("gs-shut", "×", close);
+    x.setAttribute("aria-label", "Close");
+    tray.replaceChildren(
+      el("gs-say", text),
+      el(
+        "gs-chips",
+        "",
+        off.map(function (id) {
+          var b = button("gs-chip", GS.names[id], function () {
+            GS.save({ off: putback(id) }).catch(lost);
+          });
+          b.dataset.gsPut = id;
+          return b;
+        }),
+      ),
+      x,
+    );
+    if (focus) {
+      (tray.querySelector("button") || x).focus();
+    }
+  }
+  function over(x, y) {
+    return !!tray && far(tray.getBoundingClientRect(), x, y) === 0;
+  }
+  var mark = el("gs-mark");
+  function far(r, x, y) {
+    return Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+  }
+  function near(list, x, y, of) {
+    var best = null,
+      d = Infinity;
+    list.forEach(function (i) {
+      var r = of(i).getBoundingClientRect(),
+        n = r.width ? far(r, x, y) : Infinity;
+      if (n < d) {
+        d = n;
+        best = i;
+      }
+    });
+    return best;
+  }
+  function cards(all) {
+    var out = [];
+    all.forEach(function (b) {
+      var t = b.ids[0] === "clock" ? native(0) : null,
+        k = Object.keys(seen).filter(function (k) {
+          return b.ids.indexOf(seen[k].part) >= 0;
+        })[0];
+      if (!t && k) {
+        t = seen[k].e.closest(".gs-pack") || seen[k].e;
+      }
+      if (t) {
+        out.push({ e: t, b: b });
+      }
+    });
+    document.querySelectorAll(".grid>.apps-panel-app-card-item").forEach(function (t) {
+      out.push({ e: t, app: [].indexOf.call(t.parentElement.children, t) });
+    });
+    out.push({ e: box.querySelector(".gs-gear"), app: 999 });
+    return out;
+  }
+  /* Where it would land: {away} for the tray, {join: a widget, after} or {beside: a card, after}; null: where it is now. */
+  function aim(x, y) {
+    if (over(x, y)) {
+      return grab.clear ? { away: true } : null;
+    }
+    var all = GS.blocks(),
+      c = near(cards(all), x, y, function (i) {
+        return i.e;
+      }),
+      own,
+      r,
+      t,
+      k;
+    if (!c) {
+      return null;
+    }
+    r = c.e.getBoundingClientRect();
+    own = c.b && c.b.ids.indexOf(grab.ids[0]) >= 0;
+    if (own && !grab.fresh && live(c.b).length <= grab.ids.length) {
+      return null;
+    }
+    var fx = (x - r.left) / r.width,
+      edge = Math.min(0.25, 24 / r.width);
+    if (
+      c.b &&
+      c.b.ids[0] !== "clock" &&
+      grab.ids[0] !== "clock" &&
+      fx > edge &&
+      fx < 1 - edge &&
+      far(r, x, y) === 0
+    ) {
+      k = near(
+        Object.keys(seen).filter(function (k) {
+          return c.b.ids.indexOf(seen[k].part) >= 0;
+        }),
+        x,
+        y,
+        function (k) {
+          return seen[k].e;
+        },
+      );
+      t = seen[k];
+      if (grab.ids.indexOf(t.part) >= 0) {
+        return null;
+      }
+      r = t.e.getBoundingClientRect();
+      /* The disks are one widget of several tiles: the line stands before the first or after the last. */
+      var kin = Object.keys(seen).filter(function (i) {
+          return seen[i].part === t.part;
+        }),
+        after =
+          (kin.indexOf(k) + (t.cells > 1 ? (y - r.top) / r.height : (x - r.left) / r.width)) / kin.length >
+          0.5;
+      return {
+        all: all,
+        b: c.b,
+        join: t.part,
+        e: seen[after ? kin[kin.length - 1] : kin[0]].e,
+        after: after,
+        down: t.cells > 1,
+      };
+    }
+    return { all: all, b: c.b, app: c.app, e: c.e, after: c.app === 999 ? false : fx > 0.5 };
+  }
+  function point(s) {
+    tray.classList.toggle("gs-over", !!(s && s.away));
+    if (!s || s.away) {
+      mark.remove();
+      return;
+    }
+    var r = s.e.getBoundingClientRect(),
+      m = mark.style;
+    mark.classList.toggle("gs-into", !!s.join);
+    if (s.down) {
+      m.left = r.left + 8 + "px";
+      m.width = r.width - 16 + "px";
+      m.height = "4px";
+      m.top = (s.after ? r.bottom - 2 : r.top - 2) + "px";
+    } else {
+      m.width = "4px";
+      m.height = r.height - (s.join ? 24 : 0) + "px";
+      m.top = r.top + (s.join ? 12 : 0) + "px";
+      m.left = (s.after ? r.right + (s.join ? -2 : 4) : r.left - (s.join ? 2 : 8)) + "px";
+    }
+    document.body.append(mark);
+  }
+  function land(s) {
+    if (s.away) {
+      GS.save({ off: GS.now.off.concat(grab.ids) }).catch(lost);
+      return;
+    }
+    var all = s.all,
+      mine = grab.ids,
+      made,
+      i;
+    all.forEach(function (b) {
+      b.ids = b.ids.filter(function (x) {
+        return mine.indexOf(x) < 0;
+      });
+    });
+    if (s.join) {
+      i = s.b.ids.indexOf(s.join) + (s.after ? 1 : 0);
+      s.b.ids.splice.apply(s.b.ids, [i, 0].concat(mine));
+    } else {
+      made = { ids: mine, at: s.b ? s.b.at : s.app === 999 ? 999 : s.app + (s.after ? 1 : 0) };
+      if (s.b) {
+        i = all.indexOf(s.b) + (s.after ? 1 : 0);
+      } else {
+        for (i = 0; i < all.length && (s.after ? all[i].at < made.at : all[i].at <= made.at); i++) {}
+      }
+      all.splice(i, 0, made);
+    }
+    GS.arrange(
+      all.filter(function (b) {
+        return b.ids.length;
+      }),
+      grab.fresh ? { off: putback(mine[0]) } : null,
+    ).catch(lost);
+  }
+  function lift() {
+    var r = grab.e.getBoundingClientRect(),
+      c = grab.e.cloneNode(true);
+    clearTimeout(grab.wait);
+    grab.on = true;
+    root.remove("gs-system");
+    root.add("gs-drag");
+    c.classList.add("gs-ghost", "desktop-card-surface", "text-surface-0");
+    c.style.cssText +=
+      ";width:" + r.width + "px;height:" + r.height + "px;left:" + r.left + "px;top:" + r.top + "px";
+    c.style.gridArea = "auto";
+    grab.tip = el("gs-tip");
+    c.append(grab.tip);
+    document.body.append(c);
+    grab.ghost = c;
+    /* Taken out of a block: what is left there stays one card. */
+    grab.out =
+      !grab.whole &&
+      GS.blocks().some(function (b) {
+        return b.ids.indexOf(grab.ids[0]) >= 0 && live(b).length > 1;
+      });
+    grab.from = grab.whole
+      ? [grab.e]
+      : Object.keys(seen)
+          .filter(function (k) {
+            return grab.ids.indexOf(seen[k].part) >= 0;
+          })
+          .map(function (k) {
+            return seen[k].e;
+          });
+    if (grab.fresh || grab.ids[0] === "clock") {
+      grab.from = [grab.e];
+    }
+    grab.from.forEach(function (e) {
+      e.classList.add("gs-lifted");
+    });
+    stock();
+    grab.roll = setInterval(function () {
+      var low = tray ? tray.getBoundingClientRect().top : innerHeight,
+        d = grab.y < 70 ? -14 : grab.y > low - 50 && grab.y < low ? 14 : 0;
+      if (d) {
+        scrollBy(0, d);
+        follow();
+      }
+    }, 30);
+  }
+  function follow() {
+    grab.ghost.style.transform = "translate(" + (grab.x - grab.x0) + "px," + (grab.y - grab.y0) + "px)";
+    /* Held in place it lands nowhere; and the tray may open right under it: it counts once the pointer has been outside. */
+    if (!grab.fresh && !over(grab.x, grab.y)) {
+      grab.clear = true;
+    }
+    spot = grab.moved ? aim(grab.x, grab.y) : null;
+    point(spot);
+    var same = spot && spot.join && spot.b.ids.indexOf(grab.ids[0]) >= 0;
+    grab.tip.textContent =
+      spot && spot.away
+        ? "Remove"
+        : grab.fresh
+          ? spot
+            ? spot.join
+              ? "Join"
+              : "Put here"
+            : ""
+          : spot
+            ? same
+              ? "Move here"
+              : spot.join
+                ? "Join"
+                : grab.out
+                  ? "Separate"
+                  : "Move here"
+            : grab.out
+              ? "Pull out to separate"
+              : "";
+  }
+  function drop(done, key) {
+    if (!grab) {
+      return;
+    }
+    var g = grab,
+      s = spot;
+    clearTimeout(g.wait);
+    clearInterval(g.roll);
+    if (g.on) {
+      g.ghost.remove();
+      mark.remove();
+      g.from.forEach(function (e) {
+        e.classList.remove("gs-lifted");
+      });
+      root.remove("gs-drag");
+      if (done && s) {
+        land(s);
+      }
+      /* The click that ends the drag is not a click on the tile. */
+      var hush = function (e) {
+        e.stopPropagation();
+        e.preventDefault();
+      };
+      var end = function () {
+        setTimeout(function () {
+          document.removeEventListener("click", hush, true);
+        }, 50);
+      };
+      document.addEventListener("click", hush, true);
+      /* Cancelled by Escape, the button is still down: the click comes when it is let go. */
+      if (key) {
+        document.addEventListener("pointerup", end, { once: true });
+      } else {
+        end();
+      }
+    }
+    grab = null;
+    spot = null;
+    /* It stays open after a hold without a move, after a removal, and while there is more to take. */
+    if (g.on) {
+      if (g.fresh ? unused().length : done && (!g.moved || (s && s.away))) {
+        stock();
+      } else {
+        close();
+      }
+    }
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (grab || !box || !data || e.button || e.ctrlKey || !e.isPrimary || !root.contains("gs-grid")) {
+      return;
+    }
+    /* A drag saves the whole layout: before the profile is read it would lay the usual one over yours. It is asked again, so the next try works. */
+    if (!GS.known) {
+      GS.load().catch(function () {
+        tell("Your settings did not load, so widgets cannot be moved now.");
+      });
+      return;
+    }
+    var card = e.target.closest(".gs-pack"),
+      t = e.target.closest("[data-gs-tile]"),
+      n = native(0),
+      whole = card && !t,
+      chip = e.target.closest(".gs-chip"),
+      ids;
+    if (chip) {
+      ids = [chip.dataset.gsPut];
+      t = chip;
+    } else if (n && n.contains(e.target)) {
+      ids = ["clock"];
+      t = n;
+    } else if (whole) {
+      ids = GS.blocks()
+        .filter(function (b) {
+          return packs[b.ids[0]] === card;
+        })
+        .map(function (b) {
+          return b.ids;
+        })[0];
+      t = card;
+    } else if (t && seen[t.dataset.gsTile]) {
+      ids = [seen[t.dataset.gsTile].part];
+    }
+    if (!ids) {
+      return;
+    }
+    grab = {
+      ids: ids,
+      e: t,
+      whole: whole,
+      fresh: !!chip,
+      moved: false,
+      x0: e.clientX,
+      y0: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      id: e.pointerId,
+      touch: e.pointerType === "touch",
+      on: false,
+    };
+    if (!chip) {
+      grab.wait = setTimeout(
+        function () {
+          lift();
+          follow();
+        },
+        grab.touch ? 350 : 500,
+      );
+    }
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (!grab || e.pointerId !== grab.id) {
+      return;
+    }
+    if (e.pointerType === "mouse" && !e.buttons) {
+      drop(false);
+      return;
+    }
+    grab.x = e.clientX;
+    grab.y = e.clientY;
+    grab.moved = grab.moved || Math.hypot(grab.x - grab.x0, grab.y - grab.y0) >= 10;
+    if (!grab.on) {
+      if (!grab.moved) {
+        return;
+      }
+      if (grab.touch && !grab.fresh) {
+        drop(false);
+        return;
+      }
+      lift();
+    }
+    follow();
+  });
+  document.addEventListener("pointerup", function (e) {
+    if (grab && e.pointerId === grab.id) {
+      drop(true);
+    }
+  });
+  document.addEventListener("pointercancel", function () {
+    drop(false);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      if (grab) {
+        drop(false, true);
+      } else {
+        close();
+      }
+    }
+  });
+  document.addEventListener("click", function (e) {
+    if (tray && !tray.contains(e.target) && e.target.isConnected) {
+      close();
+    }
+  });
+  document.addEventListener(
+    "touchmove",
+    function (e) {
+      if (grab && grab.on) {
+        e.preventDefault();
+      }
+    },
+    { passive: false },
+  );
+  document.addEventListener("contextmenu", function (e) {
+    if (grab && grab.touch) {
+      e.preventDefault();
+    }
+  });
+  GS.listen(show);
+  GS.listen(function () {
+    if (tray && !grab) {
+      stock();
+    }
+  });
+  window.addEventListener("resize", show);
+  ask();
+  quick = setInterval(tick, 50);
+  setInterval(tick, 1000);
+})();
+/* 6. The window with the settings of the screen. */
+(function () {
+  if (GS.native) {
+    return;
+  }
+  var win = null,
+    note = null,
+    saving = 0;
+  var NAMES = GS.names;
+  function el(tag, cls, text, kids) {
+    var e = document.createElement(tag);
+    if (cls) {
+      e.className = cls;
+    }
+    if (text) {
+      e.textContent = text;
+    }
+    (kids || []).forEach(function (k) {
+      if (k) {
+        e.append(k);
+      }
+    });
+    return e;
+  }
+  function tell(text, bad) {
+    note.textContent = text;
+    note.classList.toggle("gs-notsaved", !!bad);
+  }
+  function save(change) {
+    var n = ++saving;
+    tell("Saving…");
+    GS.save(change).then(
+      function () {
+        if (n === saving) {
+          tell("Saved for every device");
+        }
+      },
+      function () {
+        if (n === saving && win) {
+          fill();
+          tell("Not saved: the server did not take it, so it is as it was.", true);
+        }
+      },
+    );
+  }
+  function check(on, label, go) {
+    var i = el("input"),
+      l = el("label", "gs-check");
+    i.type = "checkbox";
+    i.checked = on;
+    i.addEventListener("change", function () {
+      go(i.checked);
+    });
+    l.append(i, el("span", "", label));
+    return l;
+  }
+  function part(name, kids, hint) {
+    return el("section", "", "", [el("h3", "", name)].concat(kids, hint ? [el("p", "", hint)] : []));
+  }
+  function offered(id) {
+    return GS.absent.indexOf(id) < 0;
+  }
+  function widgets() {
+    var ul = el("ul", "gs-two"),
+      back = el("button", "", "Usual layout");
+    back.type = "button";
+    back.addEventListener("click", function () {
+      save({ order: null, join: null, at: null });
+    });
+    ul.append.apply(
+      ul,
+      Object.keys(NAMES)
+        .filter(offered)
+        .map(function (id) {
+          return el("li", "", "", [
+            check(GS.now.off.indexOf(id) < 0, NAMES[id], function (on) {
+              save({
+                off: on
+                  ? GS.now.off.filter(function (x) {
+                      return x !== id;
+                    })
+                  : GS.now.off.concat(id),
+              });
+            }),
+          ]);
+        }),
+    );
+    return [ul, back];
+  }
+  function apps() {
+    /* A tile is known by its key, a link by its name: it gets another number each time ZimaOS makes it again. */
+    return el(
+      "ul",
+      "gs-two",
+      "",
+      [].map.call(document.querySelectorAll("[data-app-key]"), function (t) {
+        var img = t.querySelector("img"),
+          name = (img && img.alt) || t.textContent.trim(),
+          raw = t.dataset.appKey,
+          key = raw.indexOf("zimaapp://") === 0 && !/\/link\//.test(raw) ? raw.slice(10) : "link:" + name;
+        if (t.matches(GS.rule("link:" + name)) && GS.now.hide.indexOf("link:" + name) >= 0) {
+          key = "link:" + name;
+        }
+        return el("li", "", "", [
+          check(GS.now.hide.indexOf(key) < 0, name, function (on) {
+            save({
+              hide: on
+                ? GS.now.hide.filter(function (x) {
+                    return x !== key;
+                  })
+                : GS.now.hide.concat(key),
+            });
+          }),
+        ]);
+      }),
+    );
+  }
+  function size() {
+    return el(
+      "div",
+      "gs-pick",
+      "",
+      [
+        ["s", "Small"],
+        ["m", "Medium"],
+        ["l", "Large"],
+      ].map(function (x) {
+        var i = el("input"),
+          l = el("label");
+        i.type = "radio";
+        i.name = "gs-size";
+        i.checked = GS.now.size === x[0];
+        i.addEventListener("change", function () {
+          save({ size: x[0] });
+        });
+        l.append(i, el("span", "", x[1]));
+        return l;
+      }),
+    );
+  }
+  function city() {
+    var now = el("p", "gs-place"),
+      find = el("form"),
+      field = el("input"),
+      go = el("button", "", "Find"),
+      none = el("button", "", "No weather"),
+      found = el("ul"),
+      asked = 0;
+    function say() {
+      var p = GS.now.place;
+      now.textContent = p ? p.name || p.lat + ", " + p.lon : "No weather";
+      none.hidden = !p;
+    }
+    field.type = "search";
+    field.placeholder = "City";
+    field.setAttribute("aria-label", "City");
+    go.type = "submit";
+    none.type = "button";
+    none.addEventListener("click", function () {
+      save({ place: null });
+      say();
+    });
+    find.append(field, go, none);
+    find.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var q = field.value.trim(),
+        n;
+      if (q.length < 2) {
+        return;
+      }
+      n = ++asked;
+      found.replaceChildren(el("li", "", "Looking…"));
+      fetch(
+        "https://geocoding-api.open-meteo.com/v1/search?count=5&language=" +
+          (/[а-яё]/i.test(q) ? "ru" : "en") +
+          "&name=" +
+          encodeURIComponent(q),
+        { referrerPolicy: "no-referrer" },
+      )
+        .then(function (r) {
+          return r.ok ? r.json() : Promise.reject(new Error(String(r.status)));
+        })
+        .then(function (d) {
+          /* A newer search has begun meanwhile. */
+          if (n !== asked) {
+            return;
+          }
+          var r = (d.results || []).map(function (c) {
+            var name = [c.name, c.admin1 !== c.name && c.admin1, c.country].filter(Boolean).join(", "),
+              b = el("button", "", name);
+            b.type = "button";
+            b.addEventListener("click", function () {
+              save({ place: { lat: c.latitude, lon: c.longitude, name: name } });
+              found.replaceChildren();
+              field.value = "";
+              say();
+            });
+            return el("li", "", "", [b]);
+          });
+          found.replaceChildren.apply(found, r.length ? r : [el("li", "", "Nothing found")]);
+        })
+        .catch(function () {
+          if (n === asked) {
+            found.replaceChildren(el("li", "", "The search did not answer. Try again later."));
+          }
+        });
+    });
+    say();
+    return [now, find, found];
+  }
+  function shut() {
+    if (win) {
+      win.remove();
+      win = null;
+    }
+  }
+  function fill() {
+    var x = el("button", "gs-close", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", "Close");
+    x.addEventListener("click", function () {
+      win.close();
+    });
+    note = el("p", "gs-status");
+    note.setAttribute("role", "status");
+    win.replaceChildren(el("header", "", "", [el("h2", "", "Screen"), x]));
+    if (!GS.known) {
+      win.append(
+        el(
+          "p",
+          "",
+          "Your settings did not load, so they cannot be changed now. Reload the page and try again.",
+        ),
+      );
+      return;
+    }
+    win.append(
+      part(
+        "App names",
+        [
+          check(GS.now.names, "Show names under the icons", function (on) {
+            save({ names: on });
+          }),
+        ],
+        "Hidden names appear under the pointer. On a touch screen they always stay.",
+      ),
+      part("Tile size", [size()]),
+      part(
+        "Widgets",
+        widgets(),
+        "Drag widgets on the screen: onto another one to join them in a block, out of the block to separate them. The dots at the top of a block move all of it. While you hold a widget, a tray is open at the bottom: drop it there to remove it, or take an unused one from it. With a finger, press and wait a moment first.",
+      ),
+      part("Weather", city()),
+      part(
+        "Apps on the screen",
+        [apps()],
+        "A hidden app keeps working. To change the order of apps, drag them on the screen.",
+      ),
+      about(),
+      note,
+    );
+  }
+  /* The version, where the project lives, and the way to ZimaOS's own page. */
+  function about() {
+    var a = el("a", "", "tidyhome @VERSION@"),
+      own = el("a", "", "Open ZimaOS's own page"),
+      p = el("p", "gs-about");
+    a.href = "https://github.com/morgunovtech/tidyhome";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    own.href = "/?native";
+    p.append(a, " · unofficial, not made by IceWhale · ", own);
+    return p;
+  }
+  GS.open = function () {
+    if (win) {
+      return;
+    }
+    win = el("dialog", "gs-window");
+    win.setAttribute("aria-label", "Screen settings");
+    win.addEventListener("close", shut);
+    win.addEventListener("click", function (e) {
+      if (e.target === win) {
+        win.close();
+      }
+    });
+    win.append(el("p", "", "Loading…"));
+    document.body.append(win);
+    win.showModal();
+    GS.load()
+      .catch(function () {
+        GS.known = false;
+      })
+      .finally(function () {
+        if (win) {
+          fill();
+        }
+      });
+  };
+})();

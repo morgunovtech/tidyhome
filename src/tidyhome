@@ -1,0 +1,503 @@
+#!/bin/bash
+# tidyhome: the home screen of ZimaOS as one grid of widgets and apps.
+# https://github.com/morgunovtech/tidyhome · MIT · unofficial, not made by IceWhale.
+#
+# How it works. ZimaOS keeps its page (index.html) in a read-only system. This script makes a copy of that page in memory
+# (/run), adds home.css and home.js before </head>, and lays the copy over the original with "mount --bind". Nothing of
+# ZimaOS is changed on the disk: take the mount away, or restart without the service, and the page is ZimaOS's own.
+# The copy is made anew from the page of the running system at every start, so an update of ZimaOS never meets an old page.
+#
+#   tidyhome check       what is on the screen now, and whether this version of ZimaOS is known (0 fine, 1 not on, 2 cannot be on)
+#   tidyhome off | on    ZimaOS's own page | tidyhome again
+#   tidyhome figures     the figures the page would get now, as JSON
+#   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
+# For the service only: lay, live, bare.
+set -u
+VERSION=1.0.0
+# The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
+TESTED="1.8.1"
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+UNIT=tidyhome.service
+WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these four: another place only for a test
+RUN="${TIDYHOME_RUN:-/run/tidyhome}"
+SYS="${TIDYHOME_SYS:-/sys}"
+PROC="${TIDYHOME_PROC:-/proc}"
+PAGE=$WWW/index.html
+# The figures lie over a picture that no page of ZimaOS uses: the system is read-only, so a new file cannot be added.
+# Whoever can open the address of the server can read them without signing in. See "Privacy" in the README.
+FIGURES=$WWW/images/bg-ota-default.jpg
+MARK='<style id="tidyhome">'
+
+# --- settings: only these names, only these values; the file is read, never run
+BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 JELLYFIN=1 ONLY_TESTED=0
+settings() {
+  local k v
+  [ -f "$HERE/settings.conf" ] || return 0
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    v="${v%$'\r'}"
+    case "$k" in
+      BACKUP_STAMP) [[ "$v" != /* ]] || BACKUP_STAMP=$v ;;
+      BACKUP_PROGRESS) [[ "$v" != /* ]] || BACKUP_PROGRESS=$v ;;
+      BACKUP_HOURS) [[ ! "$v" =~ ^[1-9][0-9]{0,3}$ ]] || BACKUP_HOURS=$v ;;
+      FULL_WARN) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_WARN=$v ;;
+      FULL_CRIT) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_CRIT=$v ;;
+      JELLYFIN) [[ ! "$v" =~ ^[01]$ ]] || JELLYFIN=$v ;;
+      ONLY_TESTED) [[ ! "$v" =~ ^[01]$ ]] || ONLY_TESTED=$v ;;
+    esac
+  done <"$HERE/settings.conf"
+}
+
+# --- the page
+# shellcheck disable=SC1090  # a file of the system
+zimaos() { ( . "${TIDYHOME_OS:-/etc/os-release}" 2>/dev/null; [ "${ID:-}" != zimaos ] || echo "${VERSION_ID:-?}" ); }
+tested() { [[ " $TESTED " = *" $1 "* ]]; }
+mounted() { awk -v p="$1" '$5 == p { f = 1 } END { exit !f }' "$PROC/self/mountinfo"; }
+ours() { awk -v p="$1" -v r="/${RUN##*/}/" '$5 == p { f = index($4, r) > 0 } END { exit !f }' "$PROC/self/mountinfo"; }
+known_page() { # every name of ZimaOS's page that home.css and home.js rely on; prints the first one that is missing
+  local home word
+  for home in "$WWW"/assets/Home-*.js; do [ -f "$home" ] || { echo "no assets/Home-*.js"; return 1; }; done
+  for word in data-app-key apps-panel-app-card-item desktop-card-surface min-h-100vh min-w-68 clock-state zimaos-app page-header; do
+    cat "$WWW"/assets/Home-*.js | grep -qF -- "$word" || { echo "\"$word\" is not in its page"; return 1; }
+  done
+  grep -q '^[[:space:]]*</head>' "$PAGE" || { echo "index.html has another form"; return 1; }
+  [ -f "$FIGURES" ] || { echo "no images/bg-ota-default.jpg"; return 1; }
+  ! grep -rqF bg-ota-default "$WWW/assets" || { echo "images/bg-ota-default.jpg is in use"; return 1; }
+}
+refusal() { # why the page stays as it is; nothing if there is no reason
+  local v; v="$(zimaos)"
+  [ -n "$v" ] || { echo "this is not ZimaOS"; return; }
+  [ "$ONLY_TESTED" = 0 ] || tested "$v" || { echo "ZimaOS $v is not tested yet, and ONLY_TESTED=1"; return; }
+  if mounted "$PAGE" && ! ours "$PAGE"; then echo "another add-on is already laid over index.html"; return; fi
+  if mounted "$FIGURES" && ! ours "$FIGURES"; then echo "another add-on is already laid over images/bg-ota-default.jpg"; return; fi
+  known_page
+}
+fonts() { # IBM Plex Sans goes inside the page: there is no folder of ZimaOS to put files in
+  local s w u
+  for s in latin cyr; do
+    u=U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+2074,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD
+    [ "$s" = latin ] || u=U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116
+    for w in 400 500; do
+      printf '@font-face{font-family:"IBM Plex Sans";font-weight:%s;src:url(data:font/woff2;base64,%s) format("woff2");unicode-range:%s}\n' \
+        "$w" "$(base64 "$HERE/fonts/plex-sans-$s-$w.woff2" | tr -d '\n')" "$u"
+    done
+  done
+}
+addition() { # what is added to the page
+  local js n
+  js="$(cat "$HERE/home.js")" && [ -n "$js" ] && [ -s "$HERE/home.css" ] || return 1
+  js="${js//@FULL@/"$FULL_WARN,$FULL_CRIT"}" js="${js//@VERSION@/"$VERSION"}"
+  # The number by which an open page learns that the server has another one.
+  read -r n _ < <({ printf '%s' "$js"; cat "$HERE/home.css"; } | cksum)
+  printf '%s\n' "$MARK"; fonts; cat "$HERE/home.css"
+  printf '</style>\n<script>\n%s\n</script>\n' "${js//@BUILD@/"$n"}"
+}
+render() { # $1: the file to make. The page with the addition before </head>; every other byte must be as it was.
+  local n size
+  n="$(grep -n -m1 '^[[:space:]]*</head>' "$PAGE" | cut -d: -f1)" && [ -n "$n" ] || return 1
+  addition >"$RUN/addition" && [ -s "$RUN/addition" ] || return 1
+  # head and tail, not sed: the one of ZimaOS is BusyBox's.
+  { head -n $((n - 1)) "$PAGE"; cat "$RUN/addition"; tail -n +"$n" "$PAGE"; } >"$1" || return 1
+  size="$(wc -l <"$RUN/addition")"
+  { head -n $((n - 1)) "$1"; tail -n +$((n + size)) "$1"; } | cmp -s - "$PAGE" || return 1
+  rm -f "$RUN/addition"
+}
+bare() { # our two mounts away, nobody else's
+  local p left=0
+  for p in "$PAGE" "$FIGURES"; do
+    # A browser may be taking the page at this very moment: then it goes as soon as it is let go.
+    while ours "$p"; do umount "$p" 2>/dev/null || umount -l "$p" || { left=1; break; }; done
+  done
+  [ $left = 0 ] && rm -rf "${RUN:?}"
+}
+lay() { # lays the page, or says why not and leaves ZimaOS's own
+  local why
+  bare || return 1
+  mkdir -p "$RUN" || return 1
+  # The way back, if somebody deletes the folder of the program by hand: see ExecStopPost.
+  cp "${BASH_SOURCE[0]}" "$RUN/tidyhome"
+  why="$(refusal)"
+  if [ -n "$why" ]; then
+    echo "$why" >"$RUN/native"
+    echo "ZimaOS's own page is left as it is: $why"
+    return 0
+  fi
+  render "$RUN/index.html" || { echo "could not make a right copy of the page, ZimaOS's own is left as it is" >"$RUN/native"; cat "$RUN/native"; return 0; }
+  chmod 644 "$RUN/index.html" && mount --bind "$RUN/index.html" "$PAGE"
+}
+page_is_ours() { grep -qsF "$MARK" "$PAGE"; }
+
+# --- the figures, as JSON. While somebody looks: files of the kernel every 2 seconds, programs only every 10 seconds and more seldom.
+quote() { local s; s="$(printf %b "$1" | tr -cd '[:alnum:] ._-' | cut -c1-14)"; printf '%s' "${s:-$2}"; }
+members() { # the physical disks under a block device: of an array all of them, of a partition its disk
+  local d=$1 s real
+  if [ -n "$(ls "$SYS/class/block/$d/slaves" 2>/dev/null)" ]; then
+    for s in "$SYS/class/block/$d/slaves"/*; do members "${s##*/}"; done
+  elif [ -e "$SYS/class/block/$d/partition" ]; then
+    real="$(readlink -f "$SYS/class/block/$d")"; real="${real%/*}"; echo "${real##*/}"
+  else echo "$d"; fi
+}
+examine() { # what each disk says of itself, into $RUN/health: "sda ok 38". A sleeping disk is not woken: its last answer stays.
+  local path d out line old new="" hot
+  for path in "$SYS"/block/{sd,nvme,mmcblk}*; do
+    [ -e "$path" ] || continue
+    d="${path##*/}"; old="$(grep "^$d " "$RUN/health" 2>/dev/null)"
+    case "$d" in
+      *boot[0-9]|*rpmb) continue ;;
+      mmcblk*) # eMMC has no SMART: a step of 10 % of its life at a time, 0x0b is past the end
+        line=unknown
+        { read -r out _ <"$path/device/life_time"; } 2>/dev/null && [[ "$out" =~ ^0x[0-9a-f]+$ ]] && { [ $((out)) -ge 11 ] && line=worn || line=ok; }
+        new+="$d $line 0"$'\n'; continue ;;
+    esac
+    hot=70; [ "$(cat "$path/queue/rotational" 2>/dev/null)" != 1 ] || hot=55
+    out="$(timeout 20 smartctl -n standby -H -A -j "/dev/$d" 2>/dev/null)"
+    line="$(jq -r --argjson hot "$hot" '
+      (.temperature.current // 0) as $t |
+      (if .smart_status.passed == false then "failing"
+       elif .smart_status.passed == null then "unknown"
+       elif any(.ata_smart_attributes.table[]?; (.id == 197 or .id == 198) and .raw.value > 0) then "sectors"
+       elif (.nvme_smart_health_information_log.percentage_used // 0) >= 100 then "worn"
+       elif $t >= $hot then "hot" else "ok" end) + " \($t)"' <<<"$out" 2>/dev/null)"
+    if [[ "$out" = *STANDBY* || "$out" = *SLEEP* ]] && [ -n "$old" ]; then line="${old#* }"; fi
+    [[ "$line" =~ ^[a-z]+\ [0-9]+$ ]] || line="unknown 0"
+    new+="$d $line"$'\n'
+  done
+  printf '%s' "$new" >"$RUN/health.new" && mv "$RUN/health.new" "$RUN/health"
+}
+health() { # the worst of the disks given: "ok 38", or nothing
+  local d list=" "
+  for d in "$@"; do list+="$d "; done
+  awk -v list="$list" 'BEGIN { split("unknown ok hot worn sectors failing", o); for (i in o) r[o[i]] = i }
+    index(list, " " $1 " ") && ($2 in r) { if (!w || r[$2] + 0 > r[w] + 0) w = $2; if ($3 + 0 > t) t = $3 + 0 }
+    END { if (w) print w, t + 0 }' "$RUN/health" 2>/dev/null
+}
+array() { # ok, degraded or rebuild; nothing if it is not an array with a spare copy
+  local md="$SYS/block/$1/md" sync="" lost=""
+  { read -r lost <"$md/degraded"; read -r sync <"$md/sync_action"; } 2>/dev/null
+  [ -n "$lost" ] || return
+  case "$sync" in recover|resync|reshape) echo rebuild ;; *) [ "$lost" = 0 ] && echo ok || echo degraded ;; esac
+}
+disk() { # device, folder, kind, name
+  local all free bs used=null room=0 silent=true word="" temp=0 list
+  # A disk that does not answer (a cable, a sleeping box) must not hold the rest.
+  if read -r all free bs < <(timeout 3 stat -f -c '%b %a %S' "$2" 2>/dev/null) && [ "${all:-0}" -gt 0 ]; then
+    used=$(((all - free) * 100 / all)) room=$((free * bs)) silent=false
+  fi
+  mapfile -t list < <(members "$1")
+  read -r word temp < <(health "${list[@]}")
+  printf '{"kind":"%s","name":"%s","used":%s,"free":%d,"silent":%s,"state":"%s","health":"%s","temp":%d}' \
+    "$3" "$(quote "$4" Disk)" "$used" "$room" "$silent" "$(array "$1")" "$word" "${temp:-0}"
+}
+disks() { # the system's own disk and everything mounted under /media, once each; an array that is not mounted is named too
+  local dev at type _ d out="" seen=" " kind name label n=0 md
+  while read -r dev at type _; do
+    [[ "$dev" = /dev/* ]] || continue
+    case "$at" in /DATA|/media/*) ;; *) continue ;; esac
+    d="$(readlink -f "$dev")"; d="${d##*/}"
+    [[ "$seen" != *" $d "* ]] || continue
+    seen+="$d "
+    [ $((++n)) -le 12 ] || break
+    if [ "$at" = /DATA ]; then kind=sys name=Built-in
+    else
+      kind=disk name="${at##*/}"
+      if [ -d "$SYS/block/$d/md" ]; then kind=raid
+      elif [[ " $usbs_dev " = *" $(members "$d" | head -1) "* ]]; then kind=usb; fi
+      # ZimaOS calls a disk without a name by its device: then its label, else what it is.
+      if [ "$name" = "$d" ]; then label="$(lsblk -dnro LABEL "/dev/$d" 2>/dev/null)"; name="${label:-$([ $kind = usb ] && echo USB || echo Disk)}"; fi
+    fi
+    out+="${out:+,}$(disk "$d" "$(printf %b "$at")" "$kind" "$name")"
+  # The system first, then the arrays, then the rest.
+  done < <(awk '{ print ($2 == "/DATA" ? 0 : $1 ~ /\/md/ ? 1 : 2), $0 }' "$PROC/mounts" | sort -s -n -k1,1 | cut -d' ' -f2-)
+  for md in "$SYS"/block/md*; do
+    [ -d "$md/md" ] && [[ "$seen" != *" ${md##*/} "* ]] && [ -n "$(array "${md##*/}")" ] || continue
+    out+="${out:+,}{\"kind\":\"raid\",\"name\":\"RAID\",\"used\":null,\"free\":0,\"silent\":false,\"state\":\"$(array "${md##*/}")\",\"health\":\"\",\"temp\":0}"
+  done
+  echo "$out"
+}
+backup() { # null without BACKUP_STAMP; else when that file was last changed (0: it is not there yet)
+  local at pct=null
+  [ -n "$BACKUP_STAMP" ] || { echo null; return; }
+  at="$(stat -c %Y "$BACKUP_STAMP" 2>/dev/null)" || at=0
+  # How far a copy is, 0 to 100, as the backup itself writes it. A file not touched for 10 minutes, or a full one: nothing is being copied.
+  if [ -f "$BACKUP_PROGRESS" ] && [ -n "$(find "$BACKUP_PROGRESS" -mmin -10 2>/dev/null)" ]; then
+    read -r pct _ < <(timeout 1 head -c 16 "$BACKUP_PROGRESS" 2>/dev/null)
+    pct="${pct%%[.%]*}"
+    [[ "$pct" =~ ^[0-9]{1,2}$ ]] && pct=$((10#$pct)) || pct=null
+  fi
+  printf '{"at":%d,"hours":%d,"pct":%s}' "$at" "$BACKUP_HOURS" "$pct"
+}
+tiles() { # the apps that do not answer, by the name of their tile, and how many videos Jellyfin plays now.
+  # null: could not be asked, which is not the same as "all is well".
+  local now project name state status image policy jf="" down="" lost="" n=0
+  now="$(timeout 5 docker ps -a --format '{{.Label "com.docker.compose.project"}}|{{.Names}}|{{.State}}|{{.Status}}|{{.Image}}' 2>/dev/null)" || { echo '"down":null,"watching":null'; return; }
+  while IFS='|' read -r project name state status image; do
+    [[ "$project" =~ ^[A-Za-z0-9_.-]+$ ]] || continue
+    [[ "$image" != jellyfin/jellyfin* && "$image" != */jellyfin:* || "$state" != running ]] || jf=$name
+    # A stopped app is shown as stopped by ZimaOS; a part of it that is stopped alone is not (one meant to run once is no fault).
+    if [[ "$state" = restarting || "$state" = dead || "$status" = *"(unhealthy)"* ]] ||
+      { [ "$state" = exited ] && awk -F'|' -v p="$project" '$1 == p && $3 == "running" { f = 1 } END { exit !f }' <<<"$now" &&
+        { policy="$(timeout 5 docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$name" 2>/dev/null)" || { lost=1; false; }; } && [ "$policy" != no ]; }; then
+      [[ "$down" = *"\"$project\""* ]] || down="$down${down:+,}\"$project\""
+    fi
+  done <<<"$now"
+  [ -z "$jf" ] || [ "$JELLYFIN" = 0 ] || n="$(watching "$jf")"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=null
+  [ -z "$lost" ] || { printf '"down":null,"watching":%s' "$n"; return; }
+  printf '"down":[%s],"watching":%s' "$down" "$n"
+}
+watching() { # container. From Jellyfin's own log of activity, only read: the videos begun and not ended, by user and video.
+  # Not older than 12 hours, nor than the start of Jellyfin: a crash leaves a beginning without an end. Only the number leaves here.
+  local dir since day
+  IFS='|' read -r since dir < <(timeout 5 docker inspect -f '{{.State.StartedAt}}|{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' "$1" 2>/dev/null)
+  # The folder belongs to the container: no way out of it by a link, and nothing in the database is trusted.
+  [ -n "$since" ] && [ -f "$dir/data/jellyfin.db" ] && [ ! -L "$dir/data" ] && [ ! -L "$dir/data/jellyfin.db" ] || return 1
+  since="$(date -u -d "$since" '+%F %T')" day="$(date -u -d '12 hours ago' '+%F %T')"
+  [[ "$since" > "$day" ]] || since=$day
+  timeout 5 sqlite3 -readonly "$dir/data/jellyfin.db" "PRAGMA trusted_schema=OFF;
+    WITH a AS (SELECT Id, Type, UserId || '/' || COALESCE(ItemId, '') AS k FROM ActivityLogs
+        WHERE Type IN ('VideoPlayback', 'VideoPlaybackStopped') AND DateCreated > '$since'),
+      e AS (SELECT Id, k, SUM(CASE Type WHEN 'VideoPlayback' THEN 1 ELSE -1 END) OVER (PARTITION BY k ORDER BY Id) AS n FROM a)
+    SELECT COALESCE(SUM(l.n - (SELECT MIN(0, MIN(n)) FROM e WHERE k = l.k)), 0)
+      FROM e AS l WHERE l.Id IN (SELECT MAX(Id) FROM e GROUP BY k)" 2>/dev/null
+}
+ups() { # null: no UPS is set up here; an empty status: it does not answer
+  local name
+  name="$(timeout 3 upsc -l 127.0.0.1 2>/dev/null | head -1)"
+  [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo null; return; }
+  timeout 3 upsc "$name@127.0.0.1" 2>/dev/null | awk -F': ' -v since="$1" '
+    $1 == "ups.status" { gsub(/[^A-Z ]/, "", $2); s = $2 }
+    $1 == "battery.charge" { c = $2 } $1 == "ups.load" { l = $2 } $1 == "input.voltage" { v = $2 }
+    END { printf "{\"status\":\"%s\",\"charge\":%d,\"load\":%d,\"volt\":%d,\"since\":%d}", s, c, l, v, since }'
+}
+chip() { # the processor's own sensor of heat, by its name: the number of the zone is not the same on every start
+  local z type
+  for z in "$SYS"/class/thermal/thermal_zone*; do
+    { read -r type <"$z/type"; } 2>/dev/null && [ "$type" = x86_pkg_temp ] && { echo "$z/temp"; return; }
+  done
+  # AMD: the sensor of the k10temp driver.
+  for z in "$SYS"/class/hwmon/hwmon*; do
+    { read -r type <"$z/name"; } 2>/dev/null && [ "$type" = k10temp ] && { echo "$z/temp1_input"; return; }
+  done
+}
+engine() { # sets "engine": how busy since the last look, heat, watts, memory; null: not known (yet)
+  local a b c d e f g h _ k v all0=$cpu_all idle0=$cpu_idle e0=$energy t0=$energy_at busy=null deg=null watt=null total=0 free=0
+  read -r _ a b c d e f g h _ <"$PROC/stat"
+  cpu_all=$((a + b + c + d + e + f + g + h)) cpu_idle=$((d + e))
+  [ "$all0" = 0 ] || [ "$cpu_all" -le "$all0" ] || busy=$((100 - (cpu_idle - idle0) * 100 / (cpu_all - all0)))
+  [ -n "$heat" ] && { read -r v <"$heat"; } 2>/dev/null && deg=$(((v + 500) / 1000))
+  energy=0 energy_at="${EPOCHREALTIME/[.,]/}"
+  { read -r energy <"$SYS/class/powercap/intel-rapl:0/energy_uj"; } 2>/dev/null
+  # The counter goes round every few hours: that one time there are no watts.
+  [ "$e0" = 0 ] || [ "$energy" -le "$e0" ] || watt=$(((energy - e0 + (energy_at - t0) / 2) / (energy_at - t0)))
+  while read -r k v _; do
+    case "$k" in MemTotal:) total=$v ;; MemAvailable:) free=$v; break ;; esac
+  done <"$PROC/meminfo"
+  engine="\"cpu\":{\"busy\":$busy,\"temp\":$deg,\"watt\":$watt},\"ram\":{\"used\":$((total ? (total - free) * 100 / total : 0)),\"free\":$((free * 1024))}"
+}
+nap() { read -rt "$1" -u "$NAP" _; }   # a wait without a process of its own
+usb_disks() { # the USB disks that are mounted: "sdc /media/sdc1"
+  lsblk -nPo NAME,PKNAME,TRAN,MOUNTPOINT 2>/dev/null |
+    awk -F'"' '$6 == "usb" { usb[$2] = 1 } $8 != "" { d = $2 in usb ? $2 : $4; if (d in usb) print d, $8 }'
+}
+held() { # whether a file or folder of a USB disk is open, by apps in containers too: yes, no, or nothing if there was no answer
+  local id open
+  open="$(timeout 5 stat -L -c %d "$PROC"/[0-9]*/fd/* "$PROC"/[0-9]*/cwd 2>/dev/null)"
+  [ $? != 124 ] && [ -n "$open" ] && [ -n "$usbs_id" ] && [[ "$usbs_id" != *unknown* ]] || return
+  for id in $usbs_id; do [[ $'\n'"$open"$'\n' != *$'\n'"$id"$'\n'* ]] || { echo yes; return; }; done
+  echo no
+}
+written() { # nothing in memory waits to be written to a USB disk (a file just copied does so for half a minute); no answer: not known, so no
+  local dev id k v
+  for dev in $usbs_dev; do
+    { read -r id <"$SYS/block/$dev/dev" && read -r _ <"$SYS/kernel/debug/bdi/$id/stats"; } 2>/dev/null || return 1
+    while read -r k v _; do
+      case "$k" in BdiWriteback:|BdiReclaimable:|b_dirty:|b_io:|b_more_io:) [ "$v" = 0 ] || return 1 ;; esac
+    done <"$SYS/kernel/debug/bdi/$id/stats"
+  done
+}
+macs() { # how many Macs are copying with Time Machine: Samba keeps the pieces of the image open only while one copies
+  local p list=()
+  while read -r p; do list+=("$PROC/$p/fd/"*); done 2>/dev/null <"$SYS/fs/cgroup/system.slice/smb.service/cgroup.procs"
+  [ "${#list[@]}" -gt 0 ] || { echo 0; return; }
+  readlink "${list[@]}" 2>/dev/null | awk 'match($0, /\/[^\/]+\.sparsebundle\/bands\//) { m[substr($0, 1, RSTART + RLENGTH)] = 1 } END { for (i in m) n++; print n + 0 }'
+}
+ota() { # an update of ZimaOS: idle, busy (being installed) or unknown (no answer)
+  case "$(timeout 3 busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null)" in *'"idle"'*) echo idle ;; *'"'*) echo busy ;; *) echo unknown ;; esac
+}
+jobs_now() { # a check or a rebuild of an array, an update of ZimaOS ($1), in fixed words
+  local out="" k v md did total _
+  for md in "$SYS"/block/md*/md; do
+    { read -r k <"$md/sync_action"; } 2>/dev/null || continue
+    case "$k" in check|repair) k=check ;; recover|resync|reshape) k=rebuild ;; *) continue ;; esac
+    did=0 total=0
+    { read -r did _ total <"$md/sync_completed"; } 2>/dev/null
+    { [ "$((total + 0))" -gt 0 ] && v=$((did * 100 / total)); } 2>/dev/null || v=null
+    out+="${out:+,}{\"k\":\"$k\",\"at\":0,\"pct\":$v}"
+  done
+  [ "$1" != busy ] || out+="${out:+,}{\"k\":\"system\",\"at\":0,\"pct\":null}"
+  echo "$out"
+}
+gateway() { # the network card of the default route, without a process
+  local i to metric best="" _
+  dev=""
+  while read -r i to _ _ _ _ metric _; do
+    [ "$to" = 00000000 ] && { [ -z "$best" ] || [ "$metric" -lt "$best" ]; } && best=$metric dev=$i
+  done <"$PROC/net/route"
+}
+internet() { # the default route, the speed of the cable in Mbit/s, the bytes since the start
+  local link=0 up=false
+  [ -z "$dev" ] || up=true
+  { read -r link <"$SYS/class/net/$dev/speed"; } 2>/dev/null
+  [[ "$link" =~ ^[0-9]+$ ]] || link=0
+  printf '{"up":%s,"link":%d,"rx":%d,"tx":%d}' "$up" "$link" "$rx" "$tx"
+}
+moved() { # bytes read and written so far: by the arrays and the USB disks together, then by the USB disks alone
+  local name r w _
+  all=0 usb=0
+  while read -r _ _ name _ _ r _ _ _ w _; do
+    case " $usbs_dev " in *" $name "*) usb=$((usb + (r + w) * 512)) all=$((all + (r + w) * 512)) ;; esac
+    case "$name" in md[0-9]*) [[ "$name" = *p* ]] || all=$((all + (r + w) * 512)) ;; esac
+  done <"$PROC/diskstats"
+}
+begin() { # as after a pause: nothing to compare with yet
+  n=0 t0=0 all0=0 usb0=0 at0=0 cpu_all=0 cpu_idle=0 energy=0 energy_at=0
+}
+turn() { # one look at the server; prints the line of figures. The caller's variables keep what the next one compares with.
+  local t rx0 tx0 word mount jobs
+  # Each question as seldom as its answer allows: a start of a program is what costs here.
+  [ $((n % 30)) != 0 ] || apps="$(tiles)"
+  [ $((n % 60)) != 0 ] || {
+    usbs="$(usb_disks)" usbs_dev="" usbs_id=""
+    while read -r word mount; do
+      [ -n "$mount" ] || continue
+      usbs_dev+=" $word" usbs_id+=" $(stat -c %d "$(printf %b "$mount")" 2>/dev/null || echo unknown)"
+    done <<<"$usbs"
+    # Another disk: its counter began long ago, so there is nothing to compare with yet.
+    [ "$usbs_dev" = "$usbs_dev0" ] || at0=0 usbs_dev0="$usbs_dev"
+    # The disks are asked how they are every half an hour, and nobody waits for it.
+    [ -n "$(find "$RUN/health" -mmin -30 2>/dev/null)" ] || { : >>"$RUN/health"; touch "$RUN/health"; examine & }
+  }
+  [ $((n % 60)) != 0 ] && [ "$n" != 5 ] || slow="\"disks\":[$(disks)]"
+  [ $((n % 10)) != 0 ] || gateway
+  [ $((n % 5)) != 0 ] || copy="\"backup\":$(backup)"
+  # The second turn too: two looks at the disks tell whether they are busy. Every 10 seconds, because
+  # "safe to restart" and "safe to unplug" stand on it: the page gives no such word from an older look.
+  [ $((n % 5)) != 0 ] && [ "$n" != 1 ] || {
+    # Without a UPS: asked again every 2 minutes. On battery since: seen by us, so not known if it began before anybody looked.
+    [ "$power" = null ] && [ $((n % 60)) != 0 ] || {
+      word="$(ups "$since")"
+      if [[ "$word" = *'"status":"'*OB* ]]; then
+        if [[ "$power" = *'"status":"'*OL* ]]; then since="$EPOCHSECONDS" word="${word/\"since\":0/\"since\":$since}"; fi
+      else since=0; fi
+      power="$word"
+    }
+    mac="$(macs)" ota="$(ota)"
+    moved; t="${EPOCHREALTIME/[.,]/}"
+    jobs="$(jobs_now "$ota")" word=null
+    [ "$at0" = 0 ] || word=$((all >= all0 ? (all - all0) * 1000000 / (t - at0) : 0))
+    now="{\"at\":$t,\"jobs\":[$jobs],\"macs\":${mac:-0},\"ota\":\"$ota\",\"moving\":$word"
+    # A USB disk is free: neither read nor written since the last look, nothing waits to be written, no file is open
+    # (asked last, just before the word is given). One look says nothing yet.
+    if [ -z "$usbs" ]; then word=null
+    elif [ "$at0" = 0 ]; then word='"look"'
+    elif [ "$usb" != "$usb0" ] || ! written; then word='"busy"'
+    else case "$(held)" in no) word='"free"' ;; yes) word='"busy"' ;; *) word='"unknown"' ;; esac; fi
+    now+=",\"usb\":$word}"
+    all0=$all usb0=$usb at0=$t
+  }
+  # Every 4 seconds, and on the second turn: the first one has nothing to compare with.
+  [ $((n % 2)) != 0 ] && [ "$n" != 1 ] || engine
+  n=$((n + 1))
+  rx0=$rx tx0=$tx t="${EPOCHREALTIME/[.,]/}"
+  { read -r rx <"$SYS/class/net/$dev/statistics/rx_bytes" && read -r tx <"$SYS/class/net/$dev/statistics/tx_bytes"; } 2>/dev/null || rx=0 tx=0
+  # The first turn, a changed line or a counter begun anew: no speed yet.
+  if [ "$dev" != "$dev0" ] || [ "$t0" = 0 ] || [ "$rx0" = 0 ] || [ "$rx" -lt "$rx0" ] || [ "$tx" -lt "$tx0" ] || [ "$t" -le "$t0" ]; then rx0=$rx tx0=$tx t0=$((t - 1)) dev0=$dev; fi
+  figures="$(printf '{"t":%s,"rx":%d,"tx":%d,%s,%s,%s,"net":%s,"now":%s,"ups":%s,"page":"%s"}' "$t" $(((rx - rx0) * 1000000 / (t - t0))) $(((tx - tx0) * 1000000 / (t - t0))) \
+    "$apps" "$slow,$copy" "$engine" "$(internet)" "$now" "$power" "$page")"
+  t0=$t
+}
+# The figures are made only while somebody looks. The kernel notes when a file was read (relatime: the first read after
+# a change always counts), so "[ -N ]" says "written and not read since" without starting a process. Nobody has read
+# for 10 seconds: "{}" is laid there and the service does nothing but look, twice a second, whether a page came.
+live() { # $1 "once": print the figures instead (after a few seconds, for what is a speed)
+  local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" slow="" copy="" now=null figures=""
+  local usbs="" usbs_dev="" usbs_dev0="" usbs_id="" mac=0 ota="" all=0 usb=0 all0 usb0 at0 cpu_all cpu_idle energy energy_at engine="" heat page=""
+  begin; heat="$(chip)"
+  exec {NAP}<> <(:)
+  if [ "${1:-}" = once ]; then
+    mkdir -p "$RUN" && examine
+    turn; nap 1; turn; echo "$figures"; return
+  fi
+  # ZimaOS's own page is shown (see "lay"): nothing to do until the next start.
+  [ ! -f "$RUN/native" ] || exec sleep infinity
+  page="$(grep -m1 -o 'BUILD = "[0-9]*"' "$RUN/index.html" | tr -cd 0-9)"
+  : >"$file" && mount --bind "$file" "$FIGURES" || return 1
+  echo '{}' >"$file"; nap 0.1; echo '{}' >"$file"
+  while :; do
+    if [ -N "$file" ]; then
+      [ -n "$asleep" ] || [ $((++quiet)) -lt 20 ] || { echo '{}' >"$file" || return 1; asleep=1; }
+      # Once a minute: a module of ZimaOS that was installed lays its system anew, and our page may be gone from it.
+      [ $((++idle % 120)) != 0 ] || page_is_ours || { echo "the page is ZimaOS's own again: starting anew"; return 1; }
+      nap 0.5; continue
+    fi
+    [ -z "$asleep" ] || begin
+    quiet=0 asleep=""
+    turn
+    # Written in place: the mount holds this very file. A page that reads it half-written asks again.
+    printf '%s\n' "$figures" >"$file" || return 1
+    [ $((n % 15)) != 0 ] || page_is_ours || { echo "the page is ZimaOS's own again: starting anew"; return 1; }
+    nap 2
+  done
+}
+
+# --- for people
+check() {
+  local v why; v="$(zimaos)"
+  echo "TidyHome $VERSION on ZimaOS ${v:-(not found)}$([ -z "$v" ] || { tested "$v" && echo " (known)" || echo " (not tested yet)"; })"
+  if page_is_ours && ours "$PAGE"; then
+    if [ "$(systemctl is-active "$UNIT" 2>/dev/null)" != active ] || ! ours "$FIGURES"; then
+      echo "The page is laid, but the service that makes the figures does not run: systemctl status $UNIT"; return 1
+    fi
+    echo "The home screen is TidyHome's."
+    return 0
+  fi
+  if [ -f "$RUN/native" ]; then why="$(cat "$RUN/native")"; else why="$(refusal)"; fi
+  [ -z "$why" ] || { echo "The home screen is ZimaOS's own: $why."; return 2; }
+  echo "The home screen is ZimaOS's own. To lay TidyHome over it: sudo $HERE/tidyhome on"
+  return 1
+}
+root() { [ "$(id -u)" = 0 ] || { echo "This needs root: sudo $0 $1" >&2; exit 1; }; }
+on() {
+  systemctl enable "$UNIT" 2>/dev/null; systemctl reset-failed "$UNIT" 2>/dev/null   # asked by hand: earlier failures do not count
+  systemctl restart "$UNIT" || { echo "The service did not start: systemctl status $UNIT"; return 1; }
+  for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; if check >/dev/null || [ -f "$RUN/native" ]; then break; fi; done
+  check
+}
+off() {
+  systemctl disable --now "$UNIT" 2>/dev/null
+  bare || { echo "Could not take the page away; a restart of the server does." >&2; return 1; }
+  echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
+}
+uninstall() {
+  systemctl disable --now "$UNIT" 2>/dev/null
+  bare || { echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
+  rm -f "/etc/systemd/system/$UNIT"
+  systemctl daemon-reload
+  # The saved layouts: one small file in the ZimaOS profile of each user.
+  rm -f /var/lib/casaos/*/tidyhome.json
+  rm -rf /etc/tidyhome /etc/tidyhome.new /etc/tidyhome.old
+  echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
+}
+
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
+settings
+case "${1:-}" in
+  check) check ;;
+  on|off|uninstall) root "$1"; "$1" ;;
+  figures) root figures; RUN="$(mktemp -d)"; trap 'rm -rf "$RUN"' EXIT; live once ;;
+  lay|live|bare) "$1" ;;
+  system) v="$(zimaos)"; echo "ZimaOS ${v:-(version not found)}$(tested "$v" && echo ", the version TidyHome is made for" || echo ", not tested yet with this version")" ;;
+  why) refusal ;;   # for install.sh: why the page would not be laid
+  version) echo "$VERSION" ;;
+  *) echo "usage: $0 check|on|off|figures|uninstall"; exit 2 ;;
+esac

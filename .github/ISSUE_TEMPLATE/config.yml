@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A weakness in security
+    url: https://github.com/morgunovtech/tidyhome/security/advisories/new
+    about: Privately, please.
+  - name: A question about ZimaOS itself
+    url: https://community.zimaspace.com
+    about: The IceWhale forum. TidyHome is not made by IceWhale.

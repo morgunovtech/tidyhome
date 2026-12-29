@@ -1,0 +1,20 @@
+[Unit]
+Description=tidyhome: the home screen of ZimaOS as one grid (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+# ZimaOS lays its page over the system at start: ours goes on top of it.
+After=systemd-sysext.service local-fs.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+ExecStartPre=/bin/bash /etc/tidyhome/tidyhome lay
+ExecStart=/bin/bash /etc/tidyhome/tidyhome live
+# However it ends, ZimaOS's own page is back; even if the folder of the program is gone.
+ExecStopPost=/bin/bash -c 'f=/etc/tidyhome/tidyhome; [ -f "$$f" ] || f=/run/tidyhome/tidyhome; exec /bin/bash "$$f" bare'
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=10
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

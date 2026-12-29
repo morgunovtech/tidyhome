@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>tidyhome: the stand-in page</title>
+    <!-- Not the page of ZimaOS: a sketch of our own with the few class names tidyhome looks for. -->
+    <style>
+      * { box-sizing: border-box; margin: 0; }
+      body { background: linear-gradient(135deg, #16324a, #2b2440 60%, #5a2f33) fixed; font: 14px sans-serif; color: #fff; }
+      .relative { position: relative; } .grid { display: grid; } .min-h-100vh { min-height: 100vh; display: flex; padding: 40px 0; gap: 16px; }
+      .min-w-68 { width: 272px; } .desktop-card-surface { position: relative; border-radius: 12px; padding: 12px; }
+      .desktop-card-surface::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: #35363a66; }
+      .py-4 > .grid { grid-template-columns: repeat(6, 118px); gap: 12px; } .apps-panel-app-card-item img { width: 52px; height: 52px; }
+      .text-3xl { font-size: 30px; } .page-header { height: 40px; }
+    </style>
+  </head>
+  <body>
+    <div class="zimaos-app relative">
+      <div class="page-header"></div>
+      <div class="min-h-100vh">
+        <div class="sticky">
+          <div class="min-w-68 flex-col">
+            <div class="desktop-card-surface"><div class="grid"><div class="clock-state"><div class="text-3xl">12:00</div><div>Monday</div></div></div></div>
+            <div class="desktop-card-surface">System</div>
+            <div class="desktop-card-surface">Network</div>
+            <div class="desktop-card-surface"><button>Storage</button></div>
+          </div>
+        </div>
+        <div class="relative">
+          <div class="py-4"><div class="mb-2"><h2>Apps</h2><button>+</button></div><div class="grid" id="apps"></div></div>
+        </div>
+      </div>
+    </div>
+    <script>
+      fetch("/v2/dashboard/list").then((r) => r.json()).then((d) => {
+        for (const a of d.data.items) {
+          const t = document.createElement("div"), c = document.createElement("div"), i = new Image(), s = document.createElement("span");
+          t.className = "apps-panel-app-card-item"; t.dataset.appKey = a.id;
+          c.className = "desktop-card-surface"; i.src = a.icon; i.alt = a.name; s.className = "truncate"; s.textContent = a.name;
+          c.append(i); t.append(c, s); document.getElementById("apps").append(t);
+        }
+      });
+    </script>
+  </body>
+</html>

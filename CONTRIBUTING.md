@@ -1,0 +1,54 @@
+# Taking part
+
+Thank you for looking. TidyHome has one maintainer with little time, so these rules exist to make a yes quick and a no polite.
+
+## What TidyHome is
+
+The home screen of ZimaOS, familiar, but more informative, easier to arrange and less cluttered. It is not a dashboard builder.
+
+| Fits | Does not fit |
+|---|---|
+| A figure or a warning that an owner of a NAS acts on | Decoration, animations, clocks and calendars of a new kind |
+| Something ZimaOS users have asked for (link it) | Widgets for other services, embedded pages, RSS |
+| Support for another disk, UPS, array or version of ZimaOS | Themes and icon packs |
+| Fewer words, fewer clicks, less work for the server | A new dependency, a container, a build step, tracking |
+| A fault made visible, or shown more honestly | Anything that weakens "the stock screen always comes back" |
+
+## The way in
+
+1. **A fault, a typo, a small fix**: send the pull request straight away.
+2. **Anything new**: open an issue first and wait for the label `accepted`. A pull request with a new feature and no accepted issue is closed, however good the code is: it is unfair to let you build something that will not be taken.
+3. One pull request, one thing. Under about 300 changed lines if you can.
+4. A person reads every pull request; an assistant may read it first. There is no promised date. Silence for three weeks is a good reason to write once more.
+
+Not taken into this repository, but you like it? Fork it: the license allows it, and the README will gladly link to a good fork.
+
+## What a change must keep
+
+1. **The stock screen comes back** when the service stops, breaks or is removed, to the byte.
+2. **No file of ZimaOS is written**, no port is opened, nothing is sent anywhere.
+3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking. No sleeping disk is woken.
+4. **What a server does not have is not offered.** What could not be checked is grey, never green.
+5. **Colour only when something must be done.**
+6. **No dependencies**: Bash and the tools ZimaOS ships, plain JavaScript and CSS.
+7. **Nothing hidden**: no minified code, no downloads at run time, no text from the server put into the page as HTML.
+
+`src/tidyhome` and `install.sh` run as root on other people's servers. Changes there are read line by line and tried on a real ZimaOS before a release.
+
+## Trying it
+
+```bash
+node demo/serve.mjs          # the screen with invented figures: http://127.0.0.1:8377
+node tests/ui.mjs            # the screen in a real Chrome
+bash tests/figures.test.sh   # the words about disks, UPS, backup
+```
+
+The whole life of an install needs a throw-away Linux: [tests/README.md](tests/README.md). GitHub runs all of it on every pull request, and red checks are not merged.
+
+Pictures in issues and pull requests: take them from the demo, or look twice for names, addresses and disks of your own.
+
+## Code written with an assistant
+
+Fine, this project was. You answer for it: you have read it, run it and can explain it. A pull request whose author cannot is closed.
+
+By sending a change you agree that it is published under the [MIT license](LICENSE).

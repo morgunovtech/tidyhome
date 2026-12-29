@@ -1,0 +1,162 @@
+// A made-up server for looking at the screen without ZimaOS: invented figures, invented apps, nothing real.
+//   node demo/serve.mjs              the small stand-in page of this repository (demo/page.html)
+//   node demo/serve.mjs /path/to/www the real page of ZimaOS, if you have a copy of its folder /usr/share/casaos/www
+// Then open http://127.0.0.1:8377/?demo . Pages of ZimaOS belong to IceWhale and are not in this repository.
+import http from "node:http";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const src = path.join(here, "../src");
+const www = process.argv[2];
+const port = Number(process.env.PORT ?? 8377);
+const read = (f) => fs.readFileSync(f, "utf8");
+const TYPES = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".html": "text/html", ".woff2": "font/woff2" };
+
+// [name, colour, drawing]: icons drawn for this demo
+const APPS = [
+  ["App Store", "#3d7bff", "M20 24h24l3 26H17zM25 24a7 7 0 0 1 14 0h-3a4 4 0 0 0-8 0z", "#fff", "appstore"],
+  ["Settings", "#5a6472", "M16 20h20v4H16zM44 20h4v4h-4zM38 16h4v12h-4zM16 31h4v4h-4zM28 31h20v4H28zM22 27h4v12h-4zM16 42h20v4H16zM44 42h4v4h-4zM38 38h4v12h-4z", "#fff", "settings"],
+  ["Files", "#2f6fed", "M14 22h13l5 5h18v23H14z"],
+  ["Photos", "#ffffff", "M12 48l13-18 9 12 6-8 12 14zM42 18a5 5 0 1 0 .1 0", "#e2574c"],
+  ["Movies", "#6d3bd1", "M24 18l24 14-24 14z"],
+  ["Music", "#e0457b", "M26 16l20-4v28a6 6 0 1 1-4-6V20l-12 3v21a6 6 0 1 1-4-6z"],
+  ["Books", "#b5651d", "M14 16h16v32H14zM34 16h16v32H34z"],
+  ["Recipes", "#f2a33a", "M32 14a14 14 0 0 1 14 14v4H18v-4a14 14 0 0 1 14-14zM18 36h28v12H18z"],
+  ["Notes", "#f6d13d", "M18 14h28v36H18zM24 22h16v3H24zM24 29h16v3H24zM24 36h10v3H24z", "#3a3320"],
+  ["Cameras", "#16a085", "M14 22h24v20H14zM40 28l10-6v20l-10-6z"],
+  ["Passwords", "#263238", "M22 28v-4a10 10 0 0 1 20 0v4h4v20H18V28zM27 28h10v-4a5 5 0 0 0-10 0z", "#8fd3f4"],
+  ["Downloads", "#2ca55d", "M29 14h6v16h8L32 42 21 30h8zM18 46h28v4H18z"],
+  ["Git", "#ffffff", "M32 12l20 20-20 20-20-20zM30 24h4v16h-4z", "#24292f"],
+  ["Smart home", "#18b4e8", "M32 13l20 17h-5v20H37V38H27v12H17V30h-5z"],
+];
+const icon = ([, bg, d, fg = "#fff"]) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256"><rect width="64" height="64" fill="${bg}"/><path fill="${fg}" fill-rule="evenodd" d="${d}"/></svg>`;
+
+// Not a key to anything: an unsigned token with an invented name, in the form the page of ZimaOS reads.
+const part = (x) => Buffer.from(JSON.stringify(x)).toString("base64url");
+const TOKEN = `${part({ alg: "none" })}.${part({ username: "demo", role: "admin", id: 1, exp: 4102444800 })}.demo`;
+
+let turn = 0;
+let saved = null;
+const WALL = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 10"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#16324a"/><stop offset=".6" stop-color="#2b2440"/><stop offset="1" stop-color="#5a2f33"/></linearGradient></defs><rect width="16" height="10" fill="url(#g)"/></svg>`;
+const wave = (a, b, k) => Math.round(a + (b - a) * (0.5 + 0.5 * Math.sin(turn / k)));
+function figures() {
+  turn++;
+  const t = Date.now() * 1000;
+  return {
+    t,
+    rx: wave(2e6, 9e6, 3),
+    tx: wave(3e5, 2e6, 4),
+    down: [],
+    watching: 0,
+    backup: { at: Math.floor(Date.now() / 1000) - 5 * 3600, hours: 36, pct: null },
+    disks: [
+      { kind: "sys", name: "Built-in", used: 31, free: 41e9, silent: false, state: "", health: "ok", temp: 0 },
+      { kind: "raid", name: "Family", used: 58, free: 3.4e12, silent: false, state: "ok", health: "ok", temp: 38 },
+      { kind: "disk", name: "Work", used: 23, free: 1.5e12, silent: false, state: "", health: "ok", temp: 41 },
+      { kind: "usb", name: "Films", used: 82, free: 0.7e12, silent: false, state: "", health: "ok", temp: 36 },
+    ],
+    cpu: { busy: wave(6, 24, 5), temp: wave(44, 49, 9), watt: wave(5, 9, 6) },
+    ram: { used: 47, free: 8.6e9 },
+    net: { up: true, link: 2500, rx: 812e9, tx: 96e9 },
+    now: { at: t, jobs: [], macs: 0, ota: "idle", moving: 0, usb: "free" },
+    ups: { status: "OL", charge: 100, load: 12, volt: 230, since: 0 },
+    page: "",
+    ...JSON.parse(process.env.DEMO || "{}"),
+  };
+}
+/* The same figures for ZimaOS's own cards, so that "before" and "after" show one server. */
+function usage() {
+  const f = figures();
+  const now = Date.now() / 1000;
+  return {
+    cpu: { model: "demo", num: 4, percent: f.cpu.busy, temperature: f.cpu.temp, power: { timestamp: Math.round(now), value: Math.round(now) * 7e6 } },
+    mem: { total: 16e9, used: 7.4e9, free: 8.6e9, available: 8.6e9, usedPercent: 47 },
+    gpu: [],
+    net: [{ name: "eth0", state: "up", bytesRecv: f.net.rx, bytesSent: f.net.tx, time: Math.round(now) }],
+    sys_disk: { size: 60e9, used: 19e9, avail: 41e9, health: "true" },
+    sys_usb: [],
+  };
+}
+const list = {
+  revision: "1",
+  items: APPS.map((a, i) => ({
+    id: a[4] ? `zimaapp://system/app/com.zimaos.${a[4]}` : `zimaapp://module/demo${i}`,
+    name: a[0],
+    type: a[4] ? "system" : "module",
+    icon: `/demo/${i}.svg`,
+    rank: `a${String(i).padStart(2, "0")}`,
+    url: "/",
+    module: {},
+  })),
+};
+function page() {
+  const js = read(`${src}/home.js`)
+    .replaceAll("@FULL@", "75,90")
+    .replaceAll("@BUILD@", "0")
+    .replaceAll("@VERSION@", read(`${src}/tidyhome`).match(/^VERSION=(.*)$/m)[1]);
+  const fonts = [400, 500].flatMap((w) =>
+    ["latin", "cyr"].map((s) => `@font-face{font-family:"IBM Plex Sans";font-weight:${w};src:url(/demo/plex-sans-${s}-${w}.woff2);unicode-range:${s === "latin" ? "U+0000-00FF,U+2000-22FF" : "U+0400-045F"}}`),
+  );
+  const sign = `<script>for (const k of ["access_token", "refresh_token"]) localStorage.setItem(k, "${TOKEN}")</script>`;
+  const add = () => `${sign}<style id="tidyhome">${fonts.join("\n")}\n${read(`${src}/home.css`)}</style>\n<script>\n${js}\n</script>\n</head>`;
+  return read(www ? `${www}/index.html` : `${here}/page.html`).replace("</head>", add);
+}
+http
+  .createServer((q, r) => {
+    const p = new URL(q.url, "http://x").pathname;
+    const send = (type, body) => (r.setHeader("content-type", type), r.end(body));
+    const json = (data) => send("application/json", JSON.stringify({ success: 200, message: "ok", data }));
+    const drawing = p.match(/^\/demo\/(\d+)\.svg$/);
+    if (drawing && APPS[drawing[1]]) return send("image/svg+xml", icon(APPS[drawing[1]]));
+    if (/^\/demo\/plex-sans-[a-z]+-\d+\.woff2$/.test(p)) return send("font/woff2", fs.readFileSync(`${src}/fonts/${path.basename(p)}`));
+    if (p === "/") return send("text/html", page());
+    if (p === "/images/bg-ota-default.jpg") return send("application/json", JSON.stringify(process.env.DEMO_DEAD ? {} : figures()));
+    if (p === "/v1/users/current/custom/tidyhome") {
+      if (q.method !== "POST") return json(saved);
+      let body = "";
+      q.on("data", (c) => (body += c)).on("end", () => ((saved = JSON.parse(body)), json(saved)));
+      return;
+    }
+    // What the page of ZimaOS asks before it shows the home screen.
+    if (p === "/v2/zimaos/device/info") return send("application/json", JSON.stringify({ arch: "amd64", device_model: "demo", device_image_path: "", device_code: "" }));
+    if (p === "/v1/users/refresh") return json({ access_token: TOKEN, refresh_token: TOKEN, expires_at: 9999999999 });
+    if (p === "/v1/sys/utilization") return json(usage());
+    if (p === "/v2/dashboard/list") return json(list);
+    if (p === "/v1/users/current") return json({ id: 1, username: "demo", role: "admin", nickname: "demo" });
+    if (www && /^\/(assets|images)\/[\w./-]+$/.test(p) && !p.includes("..") && fs.existsSync(www + p)) return send(TYPES[path.extname(p)] || "application/octet-stream", fs.readFileSync(www + p));
+    if (p.startsWith("/images/wallpaper/")) return send("image/svg+xml", WALL);
+    if (p.startsWith("/images/")) return (r.statusCode = 404), r.end();
+    json(p === "/v1/users/status" ? { initialized: true } : []);
+  })
+  // The clock of ZimaOS waits for word from its server: the least of socket.io that says it.
+  .on("upgrade", (q, s) => {
+    const key = crypto.createHash("sha1").update(`${q.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
+    const say = (text) => {
+      const b = Buffer.from(text);
+      const head = b.length < 126 ? Buffer.from([0x81, b.length]) : Buffer.from([0x81, 126, b.length >> 8, b.length & 255]);
+      if (s.writable) s.write(Buffer.concat([head, b]));
+    };
+    const tell = () => {
+      const u = usage();
+      const facts = { sys_cpu: u.cpu, sys_mem: u.mem, sys_net: u.net, sys_disk: u.sys_disk, sys_usb: [], sys_time: {} };
+      const Properties = Object.fromEntries(Object.entries(facts).map(([k, v]) => [k, JSON.stringify(v)]));
+      say(`42${JSON.stringify(["casaos:system:utilization", { Name: "casaos:system:utilization", Properties }])}`);
+    };
+    let timer = 0;
+    say(`0${JSON.stringify({ sid: "demo", upgrades: [], pingInterval: 25000, pingTimeout: 20000 })}`);
+    s.on("data", () => {
+      if (timer) return;
+      say('40{"sid":"demo"}');
+      tell();
+      timer = setInterval(tell, 2000);
+    });
+    s.on("close", () => clearInterval(timer)).on("error", () => clearInterval(timer));
+  })
+  .listen(port, "127.0.0.1", function () {
+    console.log(`http://127.0.0.1:${this.address().port}/`);
+  });

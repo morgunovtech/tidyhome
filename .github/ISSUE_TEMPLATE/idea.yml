@@ -1,0 +1,19 @@
+name: Something is missing
+description: A figure or a warning that an owner of a NAS needs
+labels: [idea]
+body:
+  - type: markdown
+    attributes: { value: "What fits and what does not: [CONTRIBUTING.md](https://github.com/morgunovtech/tidyhome/blob/main/CONTRIBUTING.md). Please wait for the label `accepted` before writing code." }
+  - type: textarea
+    id: moment
+    attributes: { label: The moment you missed it, description: "What happened, and what did you want to know or do?" }
+    validations: { required: true }
+  - type: textarea
+    id: action
+    attributes: { label: "What would you do when you see it?" }
+    validations: { required: true }
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options: [{ label: I would like to write it myself }]

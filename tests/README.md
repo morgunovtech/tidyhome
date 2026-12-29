@@ -1,0 +1,18 @@
+# Tests
+
+| Test | What it proves | Needs |
+|---|---|---|
+| `bash tests/figures.test.sh` | the words about disks, arrays, UPS, backup, on made-up answers | Bash; `jq` for the part about SMART |
+| `node tests/ui.mjs` | the screen in a real browser: widgets, dragging, settings, phone, the way back to the stock page | Node 22+, Chrome |
+| `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
+
+The last one mounts things and writes to `/etc`. In a virtual machine, never on a server you need:
+
+```bash
+sudo bash tests/bench.sh
+sudo TIDYHOME_TEST=1 bash tests/install.test.sh
+```
+
+`bench.sh` makes a folder that looks like the web page of ZimaOS, out of `demo/page.html`. The pages of ZimaOS belong to IceWhale and are not in this repository. If you have a server, copy its `/usr/share/casaos/www` and give the folder to `bench.sh` and `ui.mjs` as the argument: then the tests run on the real page.
+
+**What no test here covers:** a real ZimaOS machine with real disks, an array, a UPS and Jellyfin. That is tried by hand before a release.

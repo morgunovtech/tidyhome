@@ -1,0 +1,843 @@
+/* tidyhome: the look of the home screen. Laid into ZimaOS's page together with home.js; switched off as a whole when the figures do not come. */
+/* IBM Plex Sans is put into the page by the "tidyhome" script: ZimaOS's own font has no Cyrillic. */
+html,
+body {
+  font-family: "IBM Plex Sans", BrittiSans, system-ui, sans-serif;
+  font-synthesis-weight: none;
+}
+/* Two weights only: 500 for a name, a heading and the figure itself, 400 for all the rest. */
+/* Three colours: a warm black #14130f, a warm white #ece7dd and orange #ff6a2e for what is touched. */
+.desktop-card-surface::before {
+  background-color: #14130fa6 !important;
+  border: 1px solid #ece7dd1f;
+}
+.apps-panel-app-card-item .desktop-card-surface:hover::before,
+.gs-go:hover::before,
+.gs-gear:hover::before {
+  background-color: #14130fd9 !important;
+  border-color: #ff6a2e;
+}
+/* No bar at the top: both its buttons open Settings, which has a tile (a hidden tile: the bar stays). On a phone (to 640px) it holds the menu and stays. */
+@media (min-width: 641px) {
+  .gs-nobar #page-header {
+    display: none !important;
+  }
+  .gs-nobar .zimaos-app > .min-h-100vh {
+    padding-top: 2.5rem !important;
+  }
+}
+/* One grid for the widgets and the apps: the boxes ZimaOS lays them in keep their place in the page and lose their own shape. The size of a cell is chosen in the window of settings. */
+html {
+  --gs-cell: 7.375rem;
+  --gs-gap: 0.75rem;
+}
+html[data-gs-size="s"] {
+  --gs-cell: 6.5rem;
+}
+html[data-gs-size="l"] {
+  --gs-cell: 9rem;
+}
+@media (max-width: 640px) {
+  html,
+  html[data-gs-size="s"] {
+    --gs-cell: calc((100vw - 2rem - 2 * var(--gs-gap)) / 3);
+  }
+  html[data-gs-size="l"] {
+    --gs-cell: calc((100vw - 2rem - var(--gs-gap)) / 2);
+  }
+}
+.gs-grid .min-h-100vh:has(> .relative > .py-4 > .grid) {
+  display: grid !important;
+  gap: var(--gs-gap) !important;
+  grid-template-columns: repeat(auto-fill, var(--gs-cell));
+  grid-auto-rows: var(--gs-cell);
+  grid-auto-flow: row dense;
+  justify-content: center;
+  align-content: start;
+  overflow: visible !important;
+}
+@media (min-width: 641px) {
+  .gs-grid .min-h-100vh:has(> .relative > .py-4 > .grid) {
+    width: min(100vw - 2rem, 85rem) !important;
+    max-width: none !important;
+    margin-inline: auto !important;
+  }
+}
+.gs-grid .min-h-100vh > :is(.sticky, .relative):not(.gs-box),
+.gs-grid .sticky > .min-w-68.flex-col,
+.gs-grid .min-h-100vh > .relative > .py-4,
+.gs-grid .grid:has(> .apps-panel-app-card-item),
+.gs-box {
+  display: contents !important;
+}
+.gs-grid .min-h-100vh > .relative > .relative:has(#ysk-swiper-container) {
+  grid-column: 1/-1;
+}
+.gs-grid .min-h-100vh > .relative > .relative:has(#ysk-swiper-container.h-0) {
+  position: absolute;
+  visibility: hidden;
+}
+/* ZimaOS's search field, if it is on: a tile of two cells. */
+.gs-grid .min-h-100vh > .relative > .mb-4:has(> .desktop-card-surface > input) {
+  grid-column: span 2;
+  margin: 0;
+}
+.gs-grid .min-h-100vh > .relative > .mb-4 > .desktop-card-surface:has(> input) {
+  height: 100%;
+}
+.gs-grid .mb-2:has(+ .grid > .apps-panel-app-card-item) {
+  grid-column: 1/-1;
+  align-self: end;
+}
+/* On a phone always three in a row (two large ones), whatever a scroll bar takes. */
+@media (max-width: 640px) {
+  .gs-grid .min-h-100vh:has(> .relative > .py-4 > .grid) {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .gs-grid[data-gs-size="l"] .min-h-100vh:has(> .relative > .py-4 > .grid) {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+/* Of ZimaOS's own widgets only the clock is left; System opens over the page by a click on CPU or RAM. */
+.gs-grid .sticky > .min-w-68.flex-col > * {
+  display: none !important;
+}
+.gs-grid .sticky > .min-w-68.flex-col > :first-child {
+  display: block !important;
+  grid-column: span 2;
+  align-content: center;
+  order: var(--gs-clock, -100);
+  margin: 0 !important;
+  border-radius: 1rem !important;
+  min-width: 0;
+}
+/* The clock's card: the same margin as a widget, and the weather in two lines level with the time and the date. */
+.gs-grid .sticky > .min-w-68.flex-col > :first-child > .grid {
+  padding: 0 1em !important;
+  font-size: calc(var(--gs-cell) / 9.1);
+}
+.gs-grid .clock-state > .text-3xl {
+  font-weight: 500;
+}
+.gs-grid .clock-state > .text-sm {
+  white-space: nowrap;
+}
+.gs-dated .clock-state > .text-sm {
+  visibility: hidden;
+}
+.gs-weather {
+  position: absolute;
+  inset: 50% calc(var(--gs-cell) / 9.1) auto;
+  height: 4.25rem;
+  margin-top: -2.125rem;
+  display: grid;
+  grid-template: 2.25rem 1.25rem / auto auto;
+  row-gap: 0.75rem;
+  justify-content: space-between;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.gs-weather > :first-child {
+  grid-column: 1/-1;
+  justify-self: end;
+  font-size: 1.35rem;
+  font-weight: 500;
+  line-height: 2.25rem;
+  padding-top: 0.2rem;
+}
+.gs-weather > :not(:first-child) {
+  opacity: 0.75;
+}
+.gs-weather > :last-child {
+  grid-column: 2;
+}
+.gs-grid.gs-noclock .sticky > .min-w-68.flex-col > :first-child {
+  display: none !important;
+}
+.gs-grid.gs-system .sticky > .min-w-68.flex-col > :nth-child(2) {
+  display: block !important;
+  position: fixed !important;
+  z-index: 40;
+  width: 17rem;
+  max-height: calc(100vh - 1rem);
+  overflow: auto;
+  border-radius: 1rem !important;
+  box-shadow: 0 8px 24px #0006;
+}
+.gs-grid.gs-system .sticky > .min-w-68.flex-col > :nth-child(2)::before {
+  background-color: #14130f !important;
+}
+/* Its own rings repeat the tile under it, in another scale and format: only the list of apps is left. */
+.gs-grid.gs-system .sticky > .min-w-68.flex-col > :nth-child(2) .my-3:has(> .w-1\/2) {
+  display: none !important;
+}
+/* The apps: one shape for every icon, 52 pixels of a cell of 118. The name is a line under it. */
+.gs-grid .apps-panel-app-card-item {
+  width: 100%;
+  height: var(--gs-cell);
+  min-width: 0;
+}
+.apps-panel-app-card-item img {
+  width: calc(var(--gs-cell) * 0.44) !important;
+  height: calc(var(--gs-cell) * 0.44) !important;
+  border-radius: 22.5% !important;
+  object-fit: cover !important;
+  background-color: var(--gs-fill, transparent);
+  padding: var(--gs-pad, 0);
+}
+.apps-panel-app-card-item img[data-gs-plate] {
+  object-fit: contain !important;
+}
+.apps-panel-app-card-item .desktop-card-surface {
+  gap: 0.6rem !important;
+}
+.apps-panel-app-card-item span.truncate {
+  max-width: calc(var(--gs-cell) - 0.75rem) !important;
+}
+/* Without names: the name comes under the pointer or the keyboard's focus and stays for a screen reader. A touch screen has no pointer: there it always stands. */
+@media (hover: hover) {
+  .gs-noname .apps-panel-app-card-item span.truncate,
+  .gs-noname .gs-gear > span {
+    position: absolute;
+    bottom: 0.4rem;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .gs-noname .apps-panel-app-card-item:is(:hover, :focus-within) span.truncate,
+  .gs-noname .gs-gear:is(:hover, :focus-visible) > span {
+    opacity: 1;
+  }
+}
+/* The App Store tile has the menu of the "+" (home.js). The "+" stays in the page, out of sight: the menu presses it. */
+.gs-menu .mb-2:has(+ .grid > .apps-panel-app-card-item) {
+  position: absolute;
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.gs-install {
+  outline: none;
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  padding: 0.35rem;
+  border-radius: 0.75rem;
+  background: #14130ff2;
+  border: 1px solid #ece7dd1f;
+  box-shadow: 0 8px 24px #0006;
+}
+.gs-install button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0.55rem 0.9rem;
+  border-radius: 0.5rem;
+  text-align: left;
+  font-size: 0.875rem;
+  color: #ece7dd;
+}
+.gs-install button:hover,
+.gs-install button:focus-visible {
+  background: #ff6a2e;
+  color: #14130f;
+  outline: none;
+}
+/* The widgets of home.js: tiles of one cell or two. Their letters grow with the cell. */
+.gs-tile {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  border-radius: 1rem;
+  font-size: calc(var(--gs-cell) / 9.1);
+  line-height: 1.3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 1.1em 0.45em 0;
+  text-align: center;
+  overflow: hidden;
+}
+.gs-tile.gs-wide {
+  grid-column: span 2;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 0.75em 1em;
+  text-align: left;
+}
+.gs-tile.gs-tall {
+  grid-row: span 2;
+}
+/* A block of joined widgets: one card, and in it the cells of the same grid without borders of their own. */
+.gs-pack {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--gs-gap);
+  grid-auto-flow: row dense;
+  border-radius: 1rem;
+  min-width: 0;
+}
+/* Lists one under another (a phone): by their own height, the room between them shared out. */
+.gs-stack {
+  grid-template-rows: none !important;
+  grid-auto-rows: auto;
+  align-content: space-evenly;
+  row-gap: 0;
+}
+.gs-stack > .gs-tile {
+  height: auto;
+  grid-row: auto;
+}
+.gs-pack > .gs-go:hover {
+  background: #ece7dd14;
+}
+.gs-grip {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%) rotate(90deg);
+  padding: 0 0.4rem;
+  font-size: 0.8rem;
+  line-height: 1.5rem;
+  opacity: 0;
+  cursor: grab;
+  transition: opacity 0.12s;
+}
+.gs-pack:hover > .gs-grip {
+  opacity: 0.7;
+}
+@media (hover: none) {
+  .gs-grip {
+    opacity: 0.45;
+  }
+}
+/* Dragging: the card under the pointer, what it leaves, and the line where it will land. */
+.gs-tile,
+.gs-pack,
+.gs-grid .sticky > .min-w-68.flex-col > :first-child {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.gs-ghost {
+  overflow: visible !important;
+  position: fixed !important;
+  z-index: 60;
+  margin: 0 !important;
+  pointer-events: none;
+  border-radius: 1rem;
+  background: #2b2927 !important;
+  box-shadow: 0 12px 32px #0008;
+}
+.gs-lifted {
+  opacity: 0.3;
+}
+.gs-drag,
+.gs-drag * {
+  cursor: grabbing !important;
+}
+/* The tray for widgets that are not on the screen. */
+.gs-tray {
+  position: fixed;
+  z-index: 55;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(40rem, 100vw - 2rem);
+  min-height: 5.5rem;
+  padding: 0.9rem 2.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  border: 2px dashed #ece7dd4d;
+  border-radius: 1rem;
+  background: #14130ff2;
+  color: #ece7dd;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: 0 8px 24px #0006;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.gs-tray.gs-over {
+  border-color: #ff7a70;
+  background: #33201df2;
+}
+.gs-told {
+  position: fixed;
+  z-index: 62;
+  left: 50%;
+  top: 1rem;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  max-width: calc(100vw - 2rem);
+  padding: 0.7rem 1.1rem;
+  border-radius: 0.75rem;
+  background: #14130f;
+  color: #ff7a70;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  box-shadow: 0 8px 24px #0006;
+}
+.gs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.gs-chips:empty {
+  display: none;
+}
+.gs-chip {
+  border: 0;
+  padding: 0.55rem 0.9rem;
+  border-radius: 0.75rem;
+  background: #2b2927;
+  color: #ece7dd;
+  font:
+    500 0.875rem/1.3 "IBM Plex Sans",
+    BrittiSans,
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.gs-chip:hover {
+  background: #3a3734;
+}
+.gs-tray .gs-shut {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.gs-tray button:focus-visible {
+  outline: 2px solid #ff6a2e;
+  outline-offset: 2px;
+}
+.gs-traying .min-h-100vh:has(> .relative > .py-4 > .grid) {
+  padding-bottom: 9rem !important;
+}
+/* What letting go will do, in words. */
+.gs-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translateX(-50%);
+  margin-bottom: 0.5rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 0.5rem;
+  background: #ece7dd;
+  color: #14130f;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.gs-tip:empty {
+  display: none;
+}
+.gs-mark {
+  position: fixed;
+  z-index: 61;
+  border-radius: 2px;
+  background: #ff6a2e;
+  pointer-events: none;
+}
+.gs-mark.gs-into {
+  background: #33f5a4;
+}
+.gs-go,
+.gs-gear {
+  cursor: pointer;
+}
+:is(.gs-go, .gs-gear):focus-visible {
+  outline: 2px solid #ff6a2e;
+  outline-offset: 2px;
+}
+.gs-go::after {
+  content: "›";
+  position: absolute;
+  top: 0.15em;
+  right: 0.5em;
+  font-size: 1.2em;
+  opacity: 0.6;
+}
+.gs-ring {
+  position: relative;
+  width: 4.9em;
+  height: 4.4em;
+  flex: none;
+}
+.gs-ring svg {
+  width: 4.9em;
+  height: 4.9em;
+  transform: rotate(135deg);
+  fill: none;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+/* The figure stands in the centre of the ring, a time too: names and notes of neighbours are on one line. */
+.gs-num {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(4.9em / 1.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1em;
+  font-weight: 500;
+  line-height: 1;
+}
+.gs-num small {
+  font-size: inherit;
+}
+.gs-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  font-weight: 500;
+}
+.gs-note,
+.gs-side,
+.gs-line > :first-child {
+  opacity: 0.75;
+}
+.gs-note {
+  font-size: 0.88em;
+  white-space: nowrap;
+}
+.gs-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5em;
+  font-size: 1.1em;
+  font-weight: 500;
+  margin-bottom: 0.35em;
+}
+.gs-side {
+  font-size: 0.8em;
+  font-weight: 400;
+}
+.gs-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5em;
+  white-space: pre;
+  font-size: 0.95em;
+  line-height: 1.55;
+}
+/* A verdict is a word without a frame; the colour says whether something must be done. */
+.gs-badge {
+  font-size: 0.9em;
+  font-weight: 400;
+  line-height: 1.35;
+  color: #33f5a4;
+  white-space: nowrap;
+}
+.gs-badge.gs-warn {
+  color: #ffb02e;
+}
+.gs-badge.gs-bad {
+  color: #ff7a70;
+  font-weight: 500;
+}
+.gs-badge.gs-grey {
+  color: #b9b4aa;
+}
+.gs-note.gs-badge {
+  font-size: 0.88em;
+  line-height: 1.3;
+  opacity: 1;
+}
+/* Fine is a dot; in a ring it stands in the gap at the bottom. */
+.gs-dot {
+  flex: none;
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* A time where others have a ring: in the same place, so names stand on one line. */
+.gs-when {
+  position: relative;
+  height: 4em;
+  display: flex;
+  align-items: center;
+  font-size: 1.1em;
+  font-weight: 500;
+}
+.gs-when > .gs-dot {
+  position: absolute;
+  left: 50%;
+  top: 3.91em;
+  margin: -0.25em 0 0 -0.25em;
+}
+.gs-ring > .gs-dot {
+  position: absolute;
+  left: 50%;
+  top: 4.3em;
+  margin: -0.275em 0 0 -0.275em;
+}
+.gs-more {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font-size: 0.95em;
+  line-height: 1.55;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.gs-gear {
+  order: 1000000;
+  justify-content: center;
+  padding: 0;
+  gap: 0.6rem;
+  border-radius: 1rem;
+}
+.gs-gear > span {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+/* On a phone and in small tiles a long name fits by its size, not by dots. */
+html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > span) {
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .apps-panel-app-card-item span.truncate,
+  .gs-gear > span {
+    font-size: min(13px, 3.15vw);
+  }
+}
+.gs-icon {
+  width: calc(var(--gs-cell) * 0.44);
+  height: calc(var(--gs-cell) * 0.44);
+  border-radius: 22.5%;
+  background: #ece7dd;
+  display: grid;
+  place-items: center;
+}
+.gs-icon svg {
+  width: 62%;
+  fill: none;
+  stroke: #14130f;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+/* The marks of home.js on a tile. */
+[data-gs-mark] {
+  position: relative;
+}
+[data-gs-mark]::after {
+  content: attr(data-gs-mark);
+  position: absolute;
+  top: 0.25rem;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 400;
+  line-height: 1.1rem;
+  color: #b9b4aa;
+  pointer-events: none;
+}
+[data-gs-mark="No answer"]::after {
+  color: #ffb02e;
+}
+/* The window of settings. */
+.gs-window {
+  box-sizing: border-box;
+  width: min(34rem, 100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 1.25rem 1.5rem;
+  overflow: auto;
+  border: 1px solid #ece7dd1f;
+  border-radius: 1rem;
+  background: #14130f;
+  color: #ece7dd;
+  color-scheme: dark;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px #0006;
+}
+.gs-window:focus {
+  outline: none;
+}
+.gs-window::backdrop {
+  background: #0008;
+}
+.gs-window header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.gs-window h2 {
+  font-size: 1.25rem;
+  font-weight: 500;
+  margin: 0;
+}
+.gs-window h3 {
+  font-size: 1rem;
+  font-weight: 500;
+  margin: 0 0 0.4rem;
+}
+.gs-window section {
+  padding: 0.9rem 0;
+  border-top: 1px solid #ece7dd1f;
+}
+.gs-window header + section {
+  border-top: 0;
+}
+.gs-window p {
+  margin: 0.35rem 0 0;
+  color: #b9b4aa;
+  font-size: 0.8rem;
+}
+.gs-window .gs-place {
+  margin: 0 0 0.5rem;
+  color: inherit;
+  font-size: 0.9rem;
+}
+.gs-window ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.gs-window li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.gs-window .gs-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  column-gap: 1rem;
+}
+.gs-window .gs-two + button {
+  margin-top: 0.6rem;
+}
+.gs-check {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1;
+  min-width: 0;
+  min-height: 2.25rem;
+  cursor: pointer;
+}
+.gs-window input:is([type="checkbox"], [type="radio"]) {
+  appearance: auto;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  flex: none;
+  accent-color: #ff6a2e;
+}
+.gs-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+}
+.gs-pick label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  cursor: pointer;
+}
+.gs-window button,
+.gs-window input[type="search"] {
+  box-sizing: border-box;
+  min-height: 2.25rem;
+  border: 1px solid #ece7dd40;
+  border-radius: 0.5rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0.3rem 0.8rem;
+}
+.gs-window button {
+  cursor: pointer;
+}
+.gs-window button:hover {
+  border-color: #ff6a2e;
+}
+.gs-window :focus-visible {
+  outline: 2px solid #ff6a2e;
+  outline-offset: 2px;
+}
+.gs-window .gs-close {
+  border: 0;
+  font-size: 1.5rem;
+  line-height: 1;
+  width: 2.25rem;
+  padding: 0;
+}
+.gs-window form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.gs-window input[type="search"] {
+  flex: 1;
+  min-width: 9rem;
+  cursor: text;
+}
+.gs-window form + ul button {
+  width: 100%;
+  text-align: left;
+  margin-top: 0.35rem;
+}
+.gs-window [hidden] {
+  display: none;
+}
+.gs-window .gs-status {
+  position: sticky;
+  bottom: -1.25rem;
+  margin: 0 -1.5rem -1.25rem;
+  padding: 0.6rem 1.5rem;
+  background: #14130f;
+}
+.gs-window .gs-status:empty {
+  display: none;
+}
+.gs-window .gs-about a {
+  color: inherit;
+}
+.gs-window .gs-notsaved {
+  color: #ff5a4f;
+}

@@ -1,0 +1,18 @@
+# A tag v1.2.3 makes a release: all the checks, then the two files and the notes from CHANGELOG.md.
+name: release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: read }
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash scripts/pack.sh "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" dist/tidyhome.tar.gz dist/install.sh --verify-tag --title "TidyHome ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md
+        env: { GH_TOKEN: "${{ github.token }}" }

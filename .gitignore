@@ -1,0 +1,15 @@
+# Secrets
+.env
+.env.*
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Made here
+dist/
+pictures/
+
+# Local Claude settings
+.claude/settings.local.json
