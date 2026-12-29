@@ -75,7 +75,7 @@ You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-ba
 sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
 ```
 
-Its checksum is beside it in [the release](https://github.com/morgunovtech/tidyhome/releases/latest), as `tidyhome.raw.sha256`.
+Its checksum is beside it in [the release](https://github.com/morgunovtech/tidyhome/releases/latest), as `tidyhome.raw.sha256`. If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
 
 **With the script**, which first tells you everything:
 
@@ -104,7 +104,7 @@ To update, do the same again, for the module with `zpkg install --force`. Your l
 sudo /etc/tidyhome/tidyhome uninstall
 ```
 
-If it came as a module, then also `sudo zpkg remove tidyhome`. That command alone gives the stock screen back too, but leaves a few files in `/etc/tidyhome`.
+If it came as a module, then also `sudo zpkg remove tidyhome`. That command alone gives the stock screen back too, within about a minute, but leaves the service, waiting, and its files. It does not if you ran `install.sh` over the module: then `uninstall` first.
 
 The service, the files and the layouts saved on the server go. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it.
 

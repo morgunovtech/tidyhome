@@ -444,8 +444,8 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
   fi
   # ZimaOS's own page is shown (see "lay"): nothing to do until the next start.
   if [ -f "$RUN/native" ]; then
-    orphan || exec sleep infinity
-    # At the start of the server the modules may come after this service.
+    # At the start of the server the modules may come after this service. By what "lay" wrote: it may be there by now.
+    grep -q '^its module was removed' "$RUN/native" || exec sleep infinity
     while orphan; do sleep 20; done
     echo "the module is there: starting anew"; return 1
   fi
