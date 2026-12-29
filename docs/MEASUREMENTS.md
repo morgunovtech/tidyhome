@@ -10,4 +10,6 @@
 
 Not measured: the work of the graphics chip, other browsers, a phone. The page itself still runs under TidyHome, so the server answers it as before.
 
-**The work of the server.** Processor time of the service on a ZimaBoard 2 with ZimaOS 1.8.1, on the private version this project was made from: 0.81 % of one core with the screen open (over 120 seconds) and about 0.06 % with nobody looking (measured on a slightly earlier build; the idle part has not changed since). TidyHome itself has not been measured on a ZimaBoard yet. This version in a virtual Linux machine: 0.06 % and 0.35 %, 1.6 MB of memory. This is work on top of what ZimaOS does itself.
+**The work of the server** (29 December 2026). Processor time of the service on a ZimaBoard 2 with ZimaOS 1.8.1 and nine containers, from the counter of its systemd unit: 1.17 % of one core with the screen open (45 seconds, the server otherwise quiet), up to 1.7 % during a Time Machine copy, 0.07 % with nobody looking (30 seconds). The process itself takes 5 MB of memory. This is work on top of what ZimaOS does itself.
+
+**The trial on a real server** (the same day). Installed on a ZimaBoard 2 with a RAID 1, a USB disk and a UPS; the figures of the disks, the RAID and the UPS compared with the system's own tools; a widget moved; the server restarted once: the screen, the layout and all the containers came back. After `uninstall` the page of ZimaOS was the same to the byte. Not tried on a ZimaCube, a ZimaBlade or another machine with ZimaOS.

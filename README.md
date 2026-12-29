@@ -53,7 +53,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 **Light**
 
 - No container, no database, no open port, nothing to log in to. One small service.
-- It sleeps when nobody is looking at the screen: about 0.06 % of one core, 0.8 % while the screen is open (a ZimaBoard 2, the private version it comes from).
+- It sleeps when nobody is looking at the screen: about 0.07 % of one core, 1.2 % while the screen is open (measured on a ZimaBoard 2).
 - A sleeping hard disk is not woken to read its health.
 
 **Fast**

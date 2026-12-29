@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 — unreleased
+## 1.0.0 — 2026-12-29
 
 The first public version, for ZimaOS 1.8.1.
 

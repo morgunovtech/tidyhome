@@ -2336,7 +2336,7 @@ var GS = (function () {
   }
   /* The version, where the project lives, and the way to ZimaOS's own page. */
   function about() {
-    var a = el("a", "", "tidyhome @VERSION@"),
+    var a = el("a", "", "TidyHome @VERSION@"),
       own = el("a", "", "Open ZimaOS's own page"),
       p = el("p", "gs-about");
     a.href = "https://github.com/morgunovtech/tidyhome";

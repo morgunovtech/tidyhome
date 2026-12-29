@@ -58,7 +58,7 @@ known_page() { # every name of ZimaOS's page that home.css and home.js rely on; 
   local home word
   for home in "$WWW"/assets/Home-*.js; do [ -f "$home" ] || { echo "no assets/Home-*.js"; return 1; }; done
   for word in data-app-key apps-panel-app-card-item desktop-card-surface min-h-100vh min-w-68 clock-state zimaos-app page-header; do
-    cat "$WWW"/assets/Home-*.js | grep -qF -- "$word" || { echo "\"$word\" is not in its page"; return 1; }
+    grep -qF -- "$word" "$WWW"/assets/Home-*.js || { echo "\"$word\" is not in its page"; return 1; }
   done
   grep -q '^[[:space:]]*</head>' "$PAGE" || { echo "index.html has another form"; return 1; }
   [ -f "$FIGURES" ] || { echo "no images/bg-ota-default.jpg"; return 1; }
@@ -319,7 +319,7 @@ macs() { # how many Macs are copying with Time Machine: Samba keeps the pieces o
   local p list=()
   while read -r p; do list+=("$PROC/$p/fd/"*); done 2>/dev/null <"$SYS/fs/cgroup/system.slice/smb.service/cgroup.procs"
   [ "${#list[@]}" -gt 0 ] || { echo 0; return; }
-  readlink "${list[@]}" 2>/dev/null | awk 'match($0, /\/[^\/]+\.sparsebundle\/bands\//) { m[substr($0, 1, RSTART + RLENGTH)] = 1 } END { for (i in m) n++; print n + 0 }'
+  readlink "${list[@]}" 2>/dev/null | awk 'match($0, /\/[^\/]+\.sparsebundle\/bands\//) { m[substr($0, 1, RSTART + RLENGTH - 1)] = 1 } END { for (i in m) n++; print n + 0 }'
 }
 ota() { # an update of ZimaOS: idle, busy (being installed) or unknown (no answer)
   case "$(timeout 3 busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null)" in *'"idle"'*) echo idle ;; *'"'*) echo busy ;; *) echo unknown ;; esac

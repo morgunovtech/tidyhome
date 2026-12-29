@@ -63,5 +63,12 @@ if stat -c %Y . >/dev/null 2>&1; then
   echo '$(id)' >"$T/pct"; is "anything else is not a number" "$(backup)" '{"at":1000000,"hours":36,"pct":null}'
   echo 64 >"$T/pct"; touch -d '1 hour ago' "$T/pct"; is "a progress nobody moves on" "$(backup)" '{"at":1000000,"hours":36,"pct":null}'
 else echo "skip  the backup: this stat is not GNU's"; fi
+# Time Machine: one image has many pieces open, and two Macs have two images.
+mkdir -p "$T/proc/7/fd" "$T/sys/fs/cgroup/system.slice/smb.service"; echo 7 >"$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
+is "no Mac copies" "$(PROC="$T/proc" macs)" 0
+for i in 1 2 3; do ln -s "/media/disk/TM/anna.sparsebundle/bands/c$i" "$T/proc/7/fd/$i"; done
+is "a Mac with three pieces open is one Mac" "$(PROC="$T/proc" macs)" 1
+ln -s "/media/disk/TM/ben.sparsebundle/bands/c1" "$T/proc/7/fd/4"
+is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
 is "a name cannot break the JSON" "$(quote 'Fi"l\\ms}' Disk)" Films
 exit $bad
