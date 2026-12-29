@@ -13,13 +13,14 @@
 #   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.0.0
+VERSION=1.1.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNIT=tidyhome.service
-WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these four: another place only for a test
+WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these five: another place only for a test
+MODULE="${TIDYHOME_MODULE:-/usr/share/tidyhome}"  # where the module of ZimaOS (tidyhome.raw, installed with zpkg) lies
 RUN="${TIDYHOME_RUN:-/run/tidyhome}"
 SYS="${TIDYHOME_SYS:-/sys}"
 PROC="${TIDYHOME_PROC:-/proc}"
@@ -64,8 +65,13 @@ known_page() { # every name of ZimaOS's page that home.css and home.js rely on; 
   [ -f "$FIGURES" ] || { echo "no images/bg-ota-default.jpg"; return 1; }
   ! grep -rqF bg-ota-default "$WWW/assets" || { echo "images/bg-ota-default.jpg is in use"; return 1; }
 }
+# Installed as a module: the files here are a copy of the module's, because a service in a module is not started with the
+# server. So "zpkg remove tidyhome" alone must take the screen away too, and a new module must bring its new files.
+orphan() { [ -f "$HERE/from-module" ] && [ ! -f "$MODULE/VERSION" ]; }
+other_module() { [ -f "$HERE/from-module" ] && [ -f "$MODULE/VERSION" ] && [ "$(cat "$MODULE/VERSION")" != "$VERSION" ]; }
 refusal() { # why the page stays as it is; nothing if there is no reason
   local v; v="$(zimaos)"
+  ! orphan || { echo "its module was removed with zpkg. What is left goes with: sudo $HERE/tidyhome uninstall"; return; }
   [ -n "$v" ] || { echo "this is not ZimaOS"; return; }
   [ "$ONLY_TESTED" = 0 ] || tested "$v" || { echo "ZimaOS $v is not tested yet, and ONLY_TESTED=1"; return; }
   if mounted "$PAGE" && ! ours "$PAGE"; then echo "another add-on is already laid over index.html"; return; fi
@@ -116,6 +122,7 @@ lay() { # lays the page, or says why not and leaves ZimaOS's own
   mkdir -p "$RUN" || return 1
   # The way back, if somebody deletes the folder of the program by hand: see ExecStopPost.
   cp "${BASH_SOURCE[0]}" "$RUN/tidyhome"
+  ! other_module || systemctl start --no-block tidyhome-module.service
   why="$(refusal)"
   if [ -n "$why" ]; then
     echo "$why" >"$RUN/native"
@@ -126,6 +133,7 @@ lay() { # lays the page, or says why not and leaves ZimaOS's own
   chmod 644 "$RUN/index.html" && mount --bind "$RUN/index.html" "$PAGE"
 }
 page_is_ours() { grep -qsF "$MARK" "$PAGE"; }
+stays() { page_is_ours && ! orphan; }
 
 # --- the figures, as JSON. While somebody looks: files of the kernel every 2 seconds, programs only every 10 seconds and more seldom.
 quote() { local s; s="$(printf %b "$1" | tr -cd '[:alnum:] ._-' | cut -c1-14)"; printf '%s' "${s:-$2}"; }
@@ -269,22 +277,28 @@ ups() { # null: no UPS is set up here; an empty status: it does not answer
     $1 == "battery.charge" { c = $2 } $1 == "ups.load" { l = $2 } $1 == "input.voltage" { v = $2 }
     END { printf "{\"status\":\"%s\",\"charge\":%d,\"load\":%d,\"volt\":%d,\"since\":%d}", s, c, l, v, since }'
 }
-chip() { # the processor's own sensor of heat, by its name: the number of the zone is not the same on every start
-  local z type
+chip() { # the processor's own sensors of heat, by name: the number of the zone is not the same on every start
+  local z f type
   for z in "$SYS"/class/thermal/thermal_zone*; do
     { read -r type <"$z/type"; } 2>/dev/null && [ "$type" = x86_pkg_temp ] && { echo "$z/temp"; return; }
   done
-  # AMD: the sensor of the k10temp driver.
+  # AMD: the sensor of the k10temp driver. Older Intel (Pentium N, Celeron J) has no sensor of the whole chip: one for each core.
   for z in "$SYS"/class/hwmon/hwmon*; do
-    { read -r type <"$z/name"; } 2>/dev/null && [ "$type" = k10temp ] && { echo "$z/temp1_input"; return; }
+    { read -r type <"$z/name"; } 2>/dev/null || continue
+    case "$type" in
+      k10temp) echo "$z/temp1_input"; return ;;
+      coretemp) for f in "$z"/temp*_input; do [ ! -e "$f" ] || echo "$f"; done; return ;;
+    esac
   done
 }
 engine() { # sets "engine": how busy since the last look, heat, watts, memory; null: not known (yet)
-  local a b c d e f g h _ k v all0=$cpu_all idle0=$cpu_idle e0=$energy t0=$energy_at busy=null deg=null watt=null total=0 free=0
+  local a b c d e f g h _ k v hot=0 all0=$cpu_all idle0=$cpu_idle e0=$energy t0=$energy_at busy=null deg=null watt=null total=0 free=0
   read -r _ a b c d e f g h _ <"$PROC/stat"
   cpu_all=$((a + b + c + d + e + f + g + h)) cpu_idle=$((d + e))
   [ "$all0" = 0 ] || [ "$cpu_all" -le "$all0" ] || busy=$((100 - (cpu_idle - idle0) * 100 / (cpu_all - all0)))
-  [ -n "$heat" ] && { read -r v <"$heat"; } 2>/dev/null && deg=$(((v + 500) / 1000))
+  # Of several cores the hottest one.
+  for f in "${heat[@]}"; do { read -r v <"$f"; } 2>/dev/null && [ "$v" -gt "$hot" ] && hot=$v; done
+  [ "$hot" = 0 ] || deg=$(((hot + 500) / 1000))
   energy=0 energy_at="${EPOCHREALTIME/[.,]/}"
   { read -r energy <"$SYS/class/powercap/intel-rapl:0/energy_uj"; } 2>/dev/null
   # The counter goes round every few hours: that one time there are no watts.
@@ -421,15 +435,20 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
 # for 10 seconds: "{}" is laid there and the service does nothing but look, twice a second, whether a page came.
 live() { # $1 "once": print the figures instead (after a few seconds, for what is a speed)
   local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" slow="" copy="" now=null figures=""
-  local usbs="" usbs_dev="" usbs_dev0="" usbs_id="" mac=0 ota="" all=0 usb=0 all0 usb0 at0 cpu_all cpu_idle energy energy_at engine="" heat page=""
-  begin; heat="$(chip)"
+  local usbs="" usbs_dev="" usbs_dev0="" usbs_id="" mac=0 ota="" all=0 usb=0 all0 usb0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
+  begin; mapfile -t heat < <(chip)
   exec {NAP}<> <(:)
   if [ "${1:-}" = once ]; then
     mkdir -p "$RUN" && examine
     turn; nap 1; turn; echo "$figures"; return
   fi
   # ZimaOS's own page is shown (see "lay"): nothing to do until the next start.
-  [ ! -f "$RUN/native" ] || exec sleep infinity
+  if [ -f "$RUN/native" ]; then
+    # At the start of the server the modules may come after this service. By what "lay" wrote: it may be there by now.
+    grep -q '^its module was removed' "$RUN/native" || exec sleep infinity
+    while orphan; do sleep 20; done
+    echo "the module is there: starting anew"; return 1
+  fi
   page="$(grep -m1 -o 'BUILD = "[0-9]*"' "$RUN/index.html" | tr -cd 0-9)"
   : >"$file" && mount --bind "$file" "$FIGURES" || return 1
   echo '{}' >"$file"; nap 0.1; echo '{}' >"$file"
@@ -437,7 +456,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
     if [ -N "$file" ]; then
       [ -n "$asleep" ] || [ $((++quiet)) -lt 20 ] || { echo '{}' >"$file" || return 1; asleep=1; }
       # Once a minute: a module of ZimaOS that was installed lays its system anew, and our page may be gone from it.
-      [ $((++idle % 120)) != 0 ] || page_is_ours || { echo "the page is ZimaOS's own again: starting anew"; return 1; }
+      [ $((++idle % 120)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
       nap 0.5; continue
     fi
     [ -z "$asleep" ] || begin
@@ -445,7 +464,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
     turn
     # Written in place: the mount holds this very file. A page that reads it half-written asks again.
     printf '%s\n' "$figures" >"$file" || return 1
-    [ $((n % 15)) != 0 ] || page_is_ours || { echo "the page is ZimaOS's own again: starting anew"; return 1; }
+    [ $((n % 15)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
     nap 2
   done
 }
@@ -487,6 +506,7 @@ uninstall() {
   rm -f /var/lib/casaos/*/tidyhome.json
   rm -rf /etc/tidyhome /etc/tidyhome.new /etc/tidyhome.old
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
+  [ ! -d "$MODULE" ] || echo "The module it came in is still there. To remove it too: sudo zpkg remove tidyhome"
 }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests

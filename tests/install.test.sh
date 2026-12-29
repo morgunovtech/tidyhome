@@ -91,5 +91,27 @@ $G on >/dev/null
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts" test -z "$(ls -d $DIR /etc/systemd/system/tidyhome.service /etc/systemd/system/*/tidyhome.service /var/lib/casaos/*/tidyhome.json /run/tidyhome $DIR.new $DIR.old 2>/dev/null; grep tidyhome /proc/self/mountinfo)"
+# As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
+M=/usr/share/tidyhome
+mkdir $M; cp -R src install.sh $M/; bash src/tidyhome version >$M/VERSION; cp module/tidyhome-module.service /run/systemd/system/; systemctl daemon-reload
+a="$(find $WWW/assets -name 'Home-*.js' | head -1)"; mount --bind /tmp/home.js "$a"
+systemctl start tidyhome-module 2>/dev/null
+$G check >/tmp/gs-on; t "module, an unknown page: check is there and says why" grep -q 'apps-panel-app-card-item' /tmp/gs-on
+t "module, an unknown page: ZimaOS's own page to the byte" test "$(sum)" = "$before"
+umount "$a"; $G uninstall >/dev/null
+t "module: its service installs" systemctl start tidyhome-module
+t "module: check says it is on" $G check
+rm $M/VERSION; systemctl restart tidyhome; sleep 1
+t "module removed: ZimaOS's own page to the byte" test "$(sum)" = "$before"
+$G check >/tmp/gs-on; t "module removed: check says so" grep -q 'module was removed' /tmp/gs-on
+sed -i 's/^VERSION=.*/VERSION=9.9.9/' $M/src/tidyhome; echo 9.9.9 >$M/VERSION   # it comes by itself: the service looks every 20 s
+for _ in $(seq 90); do sleep 1; [ "$($G version)" = 9.9.9 ] && $G check >/dev/null && break; done
+t "another version of the module: its files come by themselves" test "$($G version)" = 9.9.9
+t "another version of the module: on" $G check
+t "installed by hand over the module" bash install.sh --yes
+t "then the module does not decide" test ! -e $DIR/from-module -a "$($G version)" != 9.9.9
+t "uninstall names the module that stays" bash -c "$G uninstall | grep -q 'zpkg remove tidyhome'"
+t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
+rm -r $M /run/systemd/system/tidyhome-module.service; systemctl daemon-reload
 umount /etc/os-release; rm -f /tmp/gs-out /tmp/gs-on /tmp/other.html /tmp/home.js /tmp/os-real
 exit $bad

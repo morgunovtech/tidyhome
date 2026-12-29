@@ -1,0 +1,5 @@
+{
+  "name": "tidyhome",
+  "version": "v@VERSION@",
+  "services": [{ "name": "tidyhome-module" }]
+}

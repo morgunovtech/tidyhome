@@ -1,0 +1,9 @@
+# Part of the ZimaOS module tidyhome.raw: "zpkg install" starts it. It runs the installer that lies in the module.
+# ZimaOS does not start the services of a module with the server; the one the installer puts into /etc does start.
+[Unit]
+Description=tidyhome: put the files of the module in place (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/share/tidyhome/install.sh --yes

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 — 2026-12-29
+
+- TidyHome is also a ZimaOS module: `tidyhome.raw` for `zpkg install`, attached to every release with its checksum. `zpkg remove` gives the stock screen back.
+- The heat of older Intel processors (Pentium N, Celeron J), which have a sensor for each core and none for the whole chip: the hottest core is shown.
+
 ## 1.0.0 — 2026-12-29
 
 The first public version, for ZimaOS 1.8.1.

@@ -45,6 +45,21 @@ is "an array that is being rebuilt" "$(md 1 recover)" rebuild
 is "a planned check is not a fault" "$(md 0 check)" ok
 is "a plain disk is no array" "$(array sda)" ""
 
+is "no sensor of heat" "$(chip)" ""
+H="$T/sys/class/hwmon"; mkdir -p "$H/hwmon0" "$H/hwmon1" "$T/proc"
+echo acpitz >"$H/hwmon0/name"; echo 44000 >"$H/hwmon0/temp1_input"; echo coretemp >"$H/hwmon1/name"
+i=2; for v in 35000 43000 41000 39000; do echo $v >"$H/hwmon1/temp${i}_input"; i=$((i + 1)); done
+is "older Intel: a sensor for each core" "$(chip | grep -c hwmon1)" 4
+if [ -n "${EPOCHREALTIME:-}" ]; then
+  echo "cpu 1 1 1 1 1 1 1 1" >"$T/proc/stat"; printf 'MemTotal: 8 kB\nMemAvailable: 4 kB\n' >"$T/proc/meminfo"
+  degrees() { local cpu_all=0 cpu_idle=0 energy=0 energy_at=0 heat=() engine=""; mapfile -t heat < <(chip); PROC="$T/proc" engine; [[ "$engine" =~ \"temp\":([a-z0-9]+) ]]; echo "${BASH_REMATCH[1]}"; }
+  is "older Intel: the hottest core is told" "$(degrees)" 43
+  echo k10temp >"$H/hwmon1/name"; echo 51600 >"$H/hwmon1/temp1_input"; is "AMD: its own sensor" "$(degrees)" 52
+  mkdir -p "$T/sys/class/thermal/thermal_zone0"; echo x86_pkg_temp >"$T/sys/class/thermal/thermal_zone0/type"; echo 38000 >"$T/sys/class/thermal/thermal_zone0/temp"
+  is "newer Intel: the sensor of the whole chip" "$(degrees)" 38
+  rm -r "$H" "$T/sys/class/thermal"; is "no sensor: not known, and no zero" "$(degrees)" null
+else echo "skip  the degrees: this Bash is older than 5"; fi
+
 is "no UPS" "$(ups 0)" null
 echo home >"$T/ups.names"; printf 'battery.charge: 87\ninput.voltage: 228.0\nups.load: 12\nups.status: OB DISCHRG\n' >"$T/ups"
 is "a UPS on battery" "$(ups 5)" '{"status":"OB DISCHRG","charge":87,"load":12,"volt":228,"since":5}'

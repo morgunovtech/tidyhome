@@ -12,6 +12,7 @@ VERSION=""
 SHA256=""
 REPO=https://github.com/morgunovtech/tidyhome
 DIR=/etc/tidyhome
+MODULE=/usr/share/tidyhome   # where "zpkg install" lays the same files
 UNIT=/etc/systemd/system/tidyhome.service
 
 say() { printf '%s\n' "$*"; }
@@ -43,7 +44,11 @@ for f in tidyhome tidyhome.service home.js home.css fonts; do [ -e "$SRC/$f" ] |
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
-[ -z "$why" ] || stop "$why. ZimaOS is left as it is."
+# As a module, for the first time: installed all the same, and TidyHome itself stays off, says why in "check" and looks
+# again at every start. The module's own service would not: ZimaOS does not start it with the server.
+if [ -n "$why" ]; then
+  [ "$SRC" = "$MODULE/src" ] && [ ! -e "$DIR" ] && [ "$why" != "this is not ZimaOS" ] || stop "$why. ZimaOS is left as it is."
+fi
 
 had=""; [ ! -d "$DIR" ] || had="$(bash "$DIR/tidyhome" version)"
 new="$(bash "$SRC/tidyhome" version)"
@@ -51,7 +56,7 @@ say "TidyHome $new for ZimaOS (unofficial, not made by IceWhale)"
 say ""
 say "1. This server"
 say "   $(bash "$SRC/tidyhome" system)"
-say "   The home screen is one that TidyHome knows."
+say "   ${why:-The home screen is one that TidyHome knows}."
 say ""
 say "2. What will be done"
 say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
@@ -77,6 +82,8 @@ NEW="$DIR.new"
 rm -rf "$NEW" "$DIR.old"; mkdir -m 755 "$NEW"
 cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$NEW/"
 [ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/"
+# Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
+[ "$SRC" != "$MODULE/src" ] || : >"$NEW/from-module"
 chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/tidyhome"
 systemctl stop tidyhome.service 2>/dev/null || true
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"
@@ -91,3 +98,4 @@ say "   Drag what you want to move. The tile Screen holds the settings."
 say "   ZimaOS's own screen for a moment: add ?native to the address."
 say "   Is all well: sudo $DIR/tidyhome check"
 say "   Remove:      sudo $DIR/tidyhome uninstall"
+[ "$SRC" = "$MODULE/src" ] || [ ! -d "$MODULE" ] || say "   The module of ZimaOS is there too, and no longer decides: \"zpkg remove\" alone does not take TidyHome away now."

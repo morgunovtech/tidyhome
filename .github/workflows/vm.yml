@@ -1,0 +1,18 @@
+# The module on a real ZimaOS in a virtual machine, when something changes that decides about it; by hand for any version.
+name: vm
+on:
+  pull_request:
+    paths: [src/tidyhome, src/tidyhome.service, install.sh, "module/**", scripts/pack.sh, "tests/vm*", .github/workflows/vm.yml]
+  workflow_dispatch:
+    inputs: { zimaos: { description: "The version of ZimaOS, as its release is called", default: "1.8.1" } }
+permissions: { contents: read }
+jobs:
+  zimaos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf p7zip-full squashfs-tools >/dev/null
+      - run: gh release download "$ZIMAOS" -R IceWhaleTech/ZimaOS -p 'zimaos-x86_64-*_installer.iso' -O /tmp/zimaos.iso
+        env: { GH_TOKEN: "${{ github.token }}", ZIMAOS: "${{ inputs.zimaos || '1.8.1' }}" }
+      - run: sudo bash tests/vm.sh /tmp/zimaos.iso

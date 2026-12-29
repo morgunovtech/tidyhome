@@ -5,8 +5,9 @@
 | `bash tests/figures.test.sh` | the words about disks, arrays, UPS, backup, on made-up answers | Bash; `jq` for the part about SMART |
 | `node tests/ui.mjs` | the screen in a real browser: widgets, dragging, settings, phone, the way back to the stock page | Node 22+, Chrome |
 | `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
+| `tests/vm.sh` | the module on a real ZimaOS: `zpkg install`, a newer version, a restart, `zpkg remove` | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |
 
-The last one mounts things and writes to `/etc`. In a virtual machine, never on a server you need:
+`install.test.sh` mounts things and writes to `/etc`. In a virtual machine, never on a server you need:
 
 ```bash
 sudo bash tests/bench.sh

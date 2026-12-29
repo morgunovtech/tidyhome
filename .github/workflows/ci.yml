@@ -32,6 +32,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo bash tests/bench.sh
       - run: sudo TIDYHOME_TEST=1 bash tests/install.test.sh
+  module:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq squashfs-tools
+      - run: bash scripts/pack.sh
+      - name: What is in the module of ZimaOS
+        run: |
+          unsquashfs -lln dist/tidyhome.raw
+          v="$(bash src/tidyhome version)"
+          unsquashfs -cat dist/tidyhome.raw usr/lib/extension-release.d/extension-release.tidyhome | grep -qx "SYSEXT_VERSION_ID=$v"
+          test "$(unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/VERSION)" = "$v"
+          unsquashfs -cat dist/tidyhome.raw usr/share/casaos/modules/tidyhome.json | jq -e --arg v "v$v" '.name == "tidyhome" and .version == $v'
+          unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
   secrets:
     # The scanner asks GitHub for the commits of the pull request.
     permissions: { contents: read, pull-requests: read }
