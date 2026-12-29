@@ -58,5 +58,5 @@ vm=$!
 tail -f -n +1 --pid=$vm "$W/serial" | tr -d '\r' &
 for _ in $(seq 420); do kill -0 $vm 2>/dev/null || break; sleep 1; done
 ! kill $vm 2>/dev/null || echo "FAIL  the machine did not end by itself in 7 minutes"
-wait || true
+wait $vm || true; sleep 1
 ! grep -aq '^FAIL' "$W/serial" && grep -aq '^THE END: 0' "$W/serial"

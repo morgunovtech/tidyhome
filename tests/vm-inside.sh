@@ -16,7 +16,11 @@ within() { # $1 seconds, $2 what, the rest: what must become true
   while [ $((SECONDS - t0)) -lt "$s" ]; do if "$@"; then ok 0 "$what (after $((SECONDS - t0)) s)"; return; fi; sleep 1; done
   ok 1 "$what (not in $s s)"; $G check; systemctl --no-pager status tidyhome tidyhome-module | head -30; journalctl --no-pager -n 25 -u tidyhome -u tidyhome-module
 }
-z() { echo "      # zpkg $*"; zpkg "$@" 2>&1 | tr '\r' '\n' | grep -v '^$' | tail -6 | sed 's/^/      /'; return "${PIPESTATUS[0]}"; }
+z() { # zpkg; just after a start the part of ZimaOS that keeps modules is not up yet, and zpkg says 404
+  local t0=$SECONDS said rc
+  while said="$(zpkg "$@" 2>&1)"; rc=$?; [ $rc != 0 ] && [[ $said == *'status code:'*404* ]] && [ $((SECONDS - t0)) -lt 90 ]; do sleep 2; done
+  echo "      # zpkg $* (after $((SECONDS - t0)) s)"; tr '\r' '\n' <<<"$said" | grep -v '^ *$' | tail -6 | sed 's/^/      /'; return $rc
+}
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 
 echo; echo "== $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release), start $(cat $S/start 2>/dev/null || echo 1), $(cut -d' ' -f1 /proc/uptime) s after the kernel"
