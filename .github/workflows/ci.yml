@@ -33,9 +33,9 @@ jobs:
       - run: sudo bash tests/bench.sh
       - run: sudo TIDYHOME_TEST=1 bash tests/install.test.sh
   secrets:
+    # The scanner asks GitHub for the commits of the pull request.
+    permissions: { contents: read, pull-requests: read }
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
       - uses: morgunovtech/ci/secrets@e15f22a8588b366f3458bcd79165a8dc7839ef50 # v0.3.1
