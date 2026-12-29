@@ -1,4 +1,4 @@
-# A tag v1.2.3 makes a release: all the checks, then the two files and the notes from CHANGELOG.md.
+# A tag v1.2.3 makes a release: all the checks, then the files of scripts/pack.sh and the notes from CHANGELOG.md.
 name: release
 on:
   push: { tags: ["v*"] }
@@ -14,6 +14,8 @@ jobs:
     permissions: { contents: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq squashfs-tools
       - run: bash scripts/pack.sh "$GITHUB_REF_NAME"
-      - run: gh release create "$GITHUB_REF_NAME" dist/tidyhome.tar.gz dist/install.sh --verify-tag --title "TidyHome ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md
+      # The names stay as they are: "zpkg install" asks releases/latest/download for tidyhome.raw.
+      - run: gh release create "$GITHUB_REF_NAME" dist/tidyhome.raw dist/tidyhome.raw.sha256 dist/tidyhome.tar.gz dist/install.sh --verify-tag --title "TidyHome ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md
         env: { GH_TOKEN: "${{ github.token }}" }

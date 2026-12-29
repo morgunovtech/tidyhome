@@ -67,7 +67,17 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 ## Install
 
-You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). Take the script, read it, run it:
+You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). There are two ways; take one.
+
+**As a ZimaOS module.** One line, nothing to answer:
+
+```bash
+sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
+```
+
+Its checksum is beside it in [the release](https://github.com/morgunovtech/tidyhome/releases/latest), as `tidyhome.raw.sha256`.
+
+**With the script**, which first tells you everything:
 
 ```bash
 curl -fLO https://github.com/morgunovtech/tidyhome/releases/latest/download/install.sh
@@ -77,7 +87,7 @@ sudo bash install.sh
 
 It says what it found, what it will do and what it will not touch, then asks. To see all that and change nothing: `sudo bash install.sh --dry-run`.
 
-Then reload the page of your server, the first time with Ctrl+Shift+R. The tile **Screen** holds the settings.
+Either way, reload the page of your server, the first time with Ctrl+Shift+R. The tile **Screen** holds the settings.
 
 | Command | What it does |
 |---|---|
@@ -86,13 +96,15 @@ Then reload the page of your server, the first time with Ctrl+Shift+R. The tile 
 | `… tidyhome figures` | the figures the page gets, as JSON |
 | `… tidyhome uninstall` | takes everything away |
 
-To update, run the new `install.sh` the same way. Your layout and settings stay.
+To update, do the same again, for the module with `zpkg install --force`. Your layout and settings stay.
 
 ### Remove
 
 ```bash
 sudo /etc/tidyhome/tidyhome uninstall
 ```
+
+If it came as a module, then also `sudo zpkg remove tidyhome`. That command alone gives the stock screen back too, but leaves a few files in `/etc/tidyhome`.
 
 The service, the files and the layouts saved on the server go. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it.
 
@@ -133,7 +145,7 @@ Fork it, change it, send it back. Bugs and figures a NAS owner misses are the mo
 
 | Where | What |
 |---|---|
-| Your server | `/etc/tidyhome`, `/etc/systemd/system/tidyhome.service`, `tidyhome.json` in the ZimaOS profile of each user; `uninstall` removes them all |
+| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome`, `/etc/systemd/system/tidyhome.service`, `tidyhome.json` in the ZimaOS profile of each user; `uninstall` removes these |
 | Each browser | the last layout and city (`gs-screen`, `gs-cards`, `gs-page`), so the page opens without a jump; it goes when you clear the site data of your server |
 | Accounts, keys, servers | none |
 

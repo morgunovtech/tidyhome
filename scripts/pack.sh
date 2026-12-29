@@ -1,5 +1,8 @@
 #!/bin/bash
-# Makes the two files of a release in dist/: tidyhome.tar.gz (the folder src) and install.sh with its version and SHA-256 filled in.
+# Makes the files of a release in dist/. On Linux, with squashfs-tools.
+#   install.sh, tidyhome.tar.gz   the installer with its version and SHA-256 filled in, and the folder src it downloads
+#   tidyhome.raw, .raw.sha256     the module of ZimaOS for "zpkg install": the same files as a systemd-sysext image
+#   notes.md                      this version's part of CHANGELOG.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version="$(bash src/tidyhome version)"
@@ -10,5 +13,20 @@ tar -czf dist/tidyhome.tar.gz -C src .
 sum="$(sha256sum dist/tidyhome.tar.gz | cut -d' ' -f1)"
 sed -e "s/^VERSION=\"\"$/VERSION=\"$version\"/" -e "s/^SHA256=\"\"$/SHA256=\"$sum\"/" install.sh >dist/install.sh
 grep -q "^VERSION=\"$version\"$" dist/install.sh && grep -q "^SHA256=\"$sum\"$" dist/install.sh && bash -n dist/install.sh
+
+# zpkg takes the image only as <name>.raw, with extension-release.<name> and modules/<name>.json of the same name inside.
+stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage"/usr/share/{tidyhome,casaos/modules} "$stage"/usr/lib/{systemd/system,extension-release.d}
+cp -R src install.sh "$stage/usr/share/tidyhome/"
+echo "$version" >"$stage/usr/share/tidyhome/VERSION"
+cp module/tidyhome-module.service "$stage/usr/lib/systemd/system/"
+sed "s/@VERSION@/$version/" module/tidyhome.json >"$stage/usr/share/casaos/modules/tidyhome.json"
+# ID=_any: the image stays in place across updates of ZimaOS. No architecture: there are only scripts in it.
+printf 'ID=_any\nSYSEXT_VERSION_ID=%s\n' "$version" >"$stage/usr/lib/extension-release.d/extension-release.tidyhome"
+chmod -R u=rwX,go=rX "$stage"
+# gzip: the kernel of ZimaOS reads no xz or zstd here.
+mksquashfs "$stage" dist/tidyhome.raw -all-root -comp gzip -noappend -no-progress -no-xattrs >/dev/null
+(cd dist && sha256sum tidyhome.raw >tidyhome.raw.sha256)
+
 awk -v v="## $version " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md >dist/notes.md
 echo "dist/ is ready: $version"

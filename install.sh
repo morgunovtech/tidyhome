@@ -77,6 +77,8 @@ NEW="$DIR.new"
 rm -rf "$NEW" "$DIR.old"; mkdir -m 755 "$NEW"
 cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$NEW/"
 [ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/"
+# Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
+[ "$SRC" != /usr/share/tidyhome/src ] || : >"$NEW/from-module"
 chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/tidyhome"
 systemctl stop tidyhome.service 2>/dev/null || true
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"
