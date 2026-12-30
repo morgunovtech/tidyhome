@@ -10,6 +10,9 @@ set -u
 # The settings, the module, the root check: one copy of each, in the screen's file. Sourced, it only defines them, and HERE.
 # shellcheck source=src/tidyhome
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tidyhome"
+# What a night deletes. Without this file the steps are not found, and the night ends at the first of them.
+# shellcheck source=src/tidy-clean.sh
+. "$HERE/tidy-clean.sh"
 
 TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer
 UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these four: another place only for a test
@@ -22,7 +25,7 @@ AGAIN="sudo /etc/tidyhome/tidyhome tidy"
 # What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it
 # deleted, with DRY=1 for everything it would delete, and then changes nothing. One that could not check something
 # deletes nothing more and returns 1: the night ends there.
-STEPS=()
+STEPS=(clean_images clean_builds clean_logs clean_trash)
 DRY=0
 
 # --- settings: the same file and the same way as in tidyhome, read and never run
@@ -71,13 +74,35 @@ told() { # at|state -> what the last night wrote
   esac
 }
 
-# Why nothing may be deleted now; nothing when all is well. Whole sentences without names: "check" repeats them.
-problem() {
-  local t last
-  t="$(now)" last="$(number last)"
-  if [ "$t" -lt "$RELEASED" ]; then echo "the clock of the server is wrong"
-  elif [ "$t" -lt "${last:-0}" ]; then echo "the clock of the server went back"
-  elif ! timeout 30 docker ps -q >/dev/null 2>&1; then echo "Docker does not answer"; fi
+# The clock. What is deleted is deleted by its age, and a server knows an age only by its clock. So between two nights the
+# clock may not go back, and not far ahead either: either it is wrong, or the server was off for long. That night deletes
+# nothing; the next one goes on if the clock went on sanely from there, and the days in between never count as an age.
+JUMP=$((3 * 86400))   # nights are a day apart: a weekend without power still passes, and seven days cannot shrink below four
+SETTLE=$((3 * 3600))  # a second try right after the jump proves nothing about the clock
+NOW=0 CLOCK=0 SKIPPED=0 JUMPED=0 COUNTED=0 WHY="" NOTE=""
+read_clock() { # NOW; CLOCK: the same without the days jumped over; WHY; NOTE: the line for the file "clock", none if it is not to be trusted
+  local line="" seen last ahead=0
+  NOW="$(now)" SKIPPED=0 JUMPED=0 COUNTED=0 WHY="" NOTE=""
+  last="$(number last)"; last="${last:-0}"
+  # One line for all of it, "last-seen skipped jumped ahead": a power loss leaves the old one or the new one, never half.
+  read -r line 2>/dev/null < <(cat "$(state clock)" 2>/dev/null)
+  if [[ "$line" =~ ^([1-9][0-9]{0,15})\ (0|[1-9][0-9]{0,15})\ (0|[1-9][0-9]{0,15})\ (0|[1-9][0-9]{0,15})$ ]]; then
+    seen="${BASH_REMATCH[1]}" SKIPPED="${BASH_REMATCH[2]}" JUMPED="${BASH_REMATCH[3]}" ahead="${BASH_REMATCH[4]}" COUNTED=1
+  elif [ "$last" != 0 ]; then seen="$last"; else seen="$NOW"; fi
+  if [ "$NOW" -lt "$RELEASED" ]; then WHY="the clock of the server is wrong"
+  elif [ "$NOW" -lt "$last" ] || [ "$NOW" -lt "$seen" ]; then WHY="the clock of the server went back"
+  elif [ $((NOW - seen)) -le "$JUMP" ]; then NOTE="$NOW $SKIPPED $JUMPED 0"
+  elif [ "$ahead" != 0 ] && [ $((NOW - ahead)) -ge "$SETTLE" ] && [ $((NOW - ahead)) -le "$JUMP" ]; then
+    SKIPPED=$((SKIPPED + NOW - seen)) JUMPED="$NOW" NOTE="$NOW $SKIPPED $NOW 0"
+  else
+    [ "$ahead" != 0 ] && [ "$NOW" -ge "$ahead" ] && [ $((NOW - ahead)) -le "$JUMP" ] || ahead="$NOW"
+    WHY="the clock of the server went far ahead" NOTE="$seen $SKIPPED $JUMPED $ahead"
+  fi
+  CLOCK=$((NOW - SKIPPED))
+}
+problem() { # WHY nothing may be deleted now; empty when all is well. Whole sentences without names: "check" repeats them
+  read_clock
+  [ -n "$WHY" ] || timeout 30 docker ps -q >/dev/null 2>&1 || WHY="Docker does not answer"
 }
 size() { awk -v n="$1" 'BEGIN { split("B kB MB GB TB PB", u, " "); i = 1; while (n >= 1000 && i < 6) { n /= 1000; i++ } printf (i == 1 ? "%d %s\n" : "%.1f %s\n"), n, u[i] }'; }
 
@@ -102,19 +127,23 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
 }
 
 tidy_run() {
-  local why
   { exec 9>"$LOCK"; } 2>/dev/null || { echo "Cannot write $LOCK: nothing was done." >&2; return 1; }
   # An update holds the lock for seconds: the night waits for it and is not lost. TIDYHOME_WAIT: another time only for a test.
-  flock -w "${TIDYHOME_WAIT:-300}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
+  flock -n 9 || {
+    echo "Another night or an installation is at work: waiting for it, up to five minutes."
+    flock -w "${TIDYHOME_WAIT:-300}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
+  }
   if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY): nothing was done."; write_status off; return; fi
   if orphan; then echo "The module of TidyHome was removed: nothing was done."; write_status off; return; fi
-  why="$(problem)"
+  problem
   # The state first: a night that cannot remember what it did does nothing. And it is "unknown" until the end is reached:
   # a night cut off by a power loss must not leave the good word of the one before it.
-  { [ -n "$why" ] || [ -n "$(number since)" ] || now | keep since; } &&
-    echo "${why:-it is still at work or was cut off}" | keep why && write_status unknown ||
+  # Marks of an age without the clock they were made by could be from before a jump: they begin anew.
+  { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
+    { [ -n "$WHY" ] || [ -n "$(number since)" ] || now | keep since; } &&
+    echo "${WHY:-it is still at work or was cut off}" | keep why && write_status unknown ||
     { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
-  if [ -n "$why" ]; then echo "Nothing was deleted: $why."; return; fi
+  if [ -n "$WHY" ]; then echo "Nothing was deleted: $WHY."; return; fi
   DRY=0
   if steps; then
     echo "Done: $(size "$TOTAL") freed."
@@ -126,9 +155,8 @@ tidy_run() {
 }
 
 tidy_dry() { # writes nothing, not even its own state
-  local why
-  why="$(problem)"
-  [ -z "$why" ] || { echo "Nothing would be deleted: $why."; return 0; }
+  problem
+  [ -z "$WHY" ] || { echo "Nothing would be deleted: $WHY."; return 0; }
   DRY=1
   echo "Would be deleted:"
   steps || echo "Then it would stop: something could not be checked."

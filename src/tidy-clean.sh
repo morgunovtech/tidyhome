@@ -1,0 +1,313 @@
+#!/bin/bash
+# What a night of TidyHome deletes: old images and build cache of Docker, large logs of containers, the network trash.
+# Read by src/tidy, which calls the four clean_… functions one after another and gives them its settings, clock and state.
+# Each prints "bytes<TAB>kind<TAB>name" for what it deleted (with DRY=1: would delete, and then nothing is changed) and
+# returns 1 when something could not be checked. Never touched: volumes, folders of apps, anything outside .trash/smb.
+# On ZimaOS find is the one of BusyBox: no -printf, no -newermt. Its jq may be built without regular expressions.
+# shellcheck disable=SC2154  # NOW, CLOCK, SKIPPED, JUMPED, COUNTED: the clock of src/tidy
+ROOT="${TIDYHOME_ROOT:-}"   # another place only for a test
+APPS="$ROOT/var/lib/casaos/apps"
+WEEK=$((7 * 86400))         # how long nobody must need an image; the build cache has the same week
+
+note() { echo "$1" >&2; }
+dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGUMENTS…: Docker that hangs must not hold the night
+
+# --- since when something is so. Files seen-NAME, a line "second<TAB>key" for each thing.
+# The seconds are those of CLOCK, which leaves out the days the clock of the server jumped over: a jump makes nothing old.
+declare -gA OLD=() NEW=()
+SEEN=0
+recall() { # NAME -> OLD. A mark that cannot be right is no mark: the thing is new again, and that only delays
+  local at key
+  OLD=() NEW=()
+  [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1")" ] || return 0
+  while IFS=$'\t' read -r at key; do
+    [[ "$at" =~ ^[1-9][0-9]{0,15}$ ]] && [ -n "$key" ] && [ "$at" -ge "$RELEASED" ] && [ "$at" -le "$CLOCK" ] || continue
+    [ "${OLD[$key]:-0}" -ge "$at" ] || OLD[$key]=$at
+  done <"$(state "seen-$1")"
+}
+seen() { SEEN="${OLD[$1]:-$CLOCK}"; NEW[$1]=$SEEN; }   # KEY -> SEEN, the second it was first seen. A variable: a subshell could not remember
+remember() { # NAME: what was seen this time takes the place of the marks before; always before anything is deleted
+  local key
+  [ "$DRY" = 0 ] || return 0
+  for key in "${!NEW[@]}"; do printf '%s\t%s\n' "${NEW[$key]}" "$key"; done | keep "seen-$1"
+}
+raised() { # DAYS -> how many more to ask for where an age is told by dates and not by marks: after a jump dates look older than they are
+  if [ "$JUMPED" -gt 0 ] && [ $((NOW - JUMPED)) -lt $(($1 * 86400)) ]; then echo $(((SKIPPED + 86399) / 86400)); else echo 0; fi
+}
+
+# --- Docker
+described() { # container|image -> all of them in JSON. One may go away between the two questions: then both are asked once more
+  local ids out list _
+  for _ in 1 2; do
+    if [ "$1" = image ]; then ids="$(dock 60 image ls -aq --no-trunc)"; else ids="$(dock 60 ps -aq --no-trunc)"; fi || return 1
+    [ -n "$ids" ] || { echo '[]'; return 0; }
+    mapfile -t list < <(sort -u <<<"$ids")
+    out="$(dock 120 "$1" inspect "${list[@]}")" && jq -e --argjson n "${#list[@]}" 'length == $n' <<<"$out" >/dev/null 2>&1 &&
+      { printf '%s\n' "$out"; return 0; }
+  done
+  return 1
+}
+# A date of Docker in seconds: "2026-05-02T00:00:00.5+05:00", "2026-12-30 10:42:33.4 +0000 UTC". No zone: an error, not a guess.
+# shellcheck disable=SC2016  # $t is a variable of jq
+MOMENT='def moment: (.[0:10] + "T" + .[11:19] + "Z" | fromdateiso8601) as $t | .[19:]
+  | (index("+") // index("-")) as $i
+  | if $i then .[$i:] | split(":") | join("") | (.[1:3] | tonumber) * 3600 + (.[3:5] | tonumber) * 60
+      | if . == 0 then $t else . as $o | $t - $o end
+    elif endswith("Z") or endswith("UTC") then $t else error("no zone") end;'
+
+words() { # everything in the files of the apps that may be the name of an image, a word a line; 1: they cannot be read
+  local f
+  shopt -s nullglob dotglob
+  for f in "$APPS" "$APPS"/*/; do ls -A "$f" >/dev/null 2>&1 || return 1; done
+  # The copies beside docker-compose.yml count too: they are what an app goes back to.
+  for f in "$APPS"/*/docker-compose.yml*; do cat "$f" 2>/dev/null || return 1; echo; done | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n'
+}
+
+# Reads words, then images as "id size made tags digests pulled" with tabs; "-" for nothing. Prints "id size tags name" for the
+# images that nobody needs, or the one word "untold". A word too many only keeps an image, so all words of a file count.
+# shellcheck disable=SC2016
+NEEDLESS='
+function plain(n) { sub(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io|registry\.hub\.docker\.com)\//, "", n); sub(/^library\//, "", n); return n }
+function full(n) { n = plain(n); return n ~ /:[^\/]*$/ ? n : n ":latest" }
+# Without the tag, and without the port of the registry: a newer Docker leaves it out where it says what was pulled.
+function repo(n) { n = plain(n); sub(/@.*/, "", n); sub(/:[^\/]*$/, "", n); sub(/:[0-9]+\//, "/", n); return n }
+function begun(n,  h) { for (h in HEAD) if (index(n, h) == 1) return 1; return 0 }
+BEGIN { FS = "\t" }
+NF < 2 {
+  w = $1
+  if (w == "" || w == "-") next
+  after = (last == "image:" || (last == ":" && before == "image")); before = last; last = w
+  if (w ~ /^sha256:/) { ID[w]; next }
+  if (i = index(w, "$")) {   # a variable: whatever begins like this may be meant
+    h = plain(substr(w, 1, i - 1))
+    if (h == "") { if (after) untold = 1; next }
+    if (h ~ /:[^\/]*$/) REPO[repo(h)]
+    HEAD[h]; next
+  }
+  if (i = index(w, "@")) { ID[substr(w, i + 1)]; w = substr(w, 1, i - 1) }
+  if (w != "") { NAME[full(w)]; REPO[repo(w)] }
+  next
+}
+{
+  n++; id[n] = $1; size[n] = $2; made[n] = $3; tags[n] = $4; name[n] = $4
+  need = ($1 in ID); bought = 0; repos = ""
+  if ($4 != "-") { k = split($4, a, " "); for (i = 1; i <= k; i++) { need = need || (full(a[i]) in NAME) || begun(full(a[i])); repos = repos " " repo(a[i]) } }
+  if ($5 != "-") { k = split($5, a, " "); for (i = 1; i <= k; i++) {
+    d = a[i]; sub(/^[^@]*@/, "", d); need = need || (d in ID); repos = repos " " repo(a[i])
+    if (d != $1) bought = 1 } }   # in a newer Docker an image built by hand has a digest too, its own id
+  if ($6 != "-") { bought = 1; k = split($6, a, " "); for (i = 1; i <= k; i++) repos = repos " " repo(a[i]) }
+  k = split(repos, a, " "); for (i = 1; i <= k; i++) need = need || begun(a[i])
+  if (name[n] == "-") name[n] = k ? a[1] : $1
+  free[n] = !need && bought && k; from[n] = repos
+}
+END {
+  if (untold) { print "untold"; exit }
+  # The way back for every app: of its images that are not needed now the newest stays, and so does one without a date.
+  for (i = 1; i <= n; i++) if (free[i]) { k = split(from[i], a, " "); for (j = 1; j <= k; j++) if (a[j] in REPO) {
+    if (made[i] == "-") free[i] = 0; else if (made[i] + 0 > best[a[j]] + 0) best[a[j]] = made[i] } }
+  for (i = 1; i <= n; i++) if (free[i]) { k = split(from[i], a, " "); for (j = 1; j <= k; j++) if (a[j] in REPO && made[i] + 0 == best[a[j]] + 0) free[i] = 0 }
+  for (i = 1; i <= n; i++) if (free[i]) print id[i] "\t" size[i] "\t" tags[i] "\t" name[i]
+}'
+
+# Images that no container (a stopped one counts) and no app has needed for seven days in a row.
+# Left alone: what was built by hand, for nobody could bring it back, and the last former image of every app.
+clean_images() {
+  local containers images words list id size tags name out rc go=()
+  containers="$(described container)" && images="$(described image)" && words="$(set -o pipefail; words)" || return 1
+  # Apps that run while none of their files is there: this is not the folder it should be.
+  [ -n "${words//[[:space:]]/}" ] || ! jq -e 'any(.[]; (.Config.Labels["com.docker.compose.project.working_dir"] // "") | startswith("/var/lib/casaos/apps/"))' \
+    <<<"$containers" >/dev/null || return 1
+  containers="$(jq -r '.[] | if (.Image | type) == "string" then .Image, (.Config.Image // "-") else error("no image") end' <<<"$containers" 2>/dev/null)" &&
+    images="$(jq -r "$MOMENT"' def some: if length == 0 then "-" else join(" ") end;
+      .[] | if (.Id | type) == "string" then . else error("no id") end
+      | [.Id, (.Size // 0 | floor), (try (.Created | moment | if . > 0 then . else "-" end) catch "-"),
+         (.RepoTags // [] | some), (.RepoDigests // [] | some), ([.Identity.Pull[]?.Repository // empty] | some)] | @tsv' <<<"$images" 2>/dev/null)" &&
+    list="$(printf '%s\n' "$words" "$containers" "$images" | LC_ALL=C awk "$NEEDLESS")" || return 1
+  recall images
+  if [ "$list" = untold ]; then note "Images are left alone: an app does not tell its image, only a variable."; remember images; return; fi
+  while IFS=$'\t' read -r id size tags name; do
+    [ -n "$id" ] || continue
+    seen "$id"
+    [ $((CLOCK - SEEN)) -lt "$WEEK" ] || go+=("$id"$'\t'"$size"$'\t'"$tags"$'\t'"$name")
+  done <<<"$list"
+  remember images || return 1
+  for list in ${go[@]+"${go[@]}"}; do
+    IFS=$'\t' read -r id size tags name <<<"$list"
+    if [ "$DRY" = 0 ]; then
+      # Without -f: Docker itself refuses what a container needs by now. That is no error, the image just stays.
+      if [[ "$tags" = *" "* ]]; then   # by its id Docker deletes no image with several names; by its names, if they are still its own
+        read -ra list <<<"$tags"
+        dock 60 image inspect "${list[@]}" | jq -e --arg i "$id" --argjson n "${#list[@]}" 'length == $n and all(.[]; .Id == $i)' >/dev/null 2>&1 || continue
+      else list=("$id"); fi
+      out="$(dock 300 rmi "${list[@]}")"; rc=$?
+      [ "$rc" != 124 ] || return 1
+      [[ $'\n'"$out" = *$'\n'"Deleted: "* ]] || continue
+    fi
+    # Layers that other images share are counted here and stay on the disk: Docker does not tell the difference.
+    printf '%s\timage\t%s\n' "$size" "$name"
+  done
+}
+
+bytes() { # words like 1.5MB, one a line -> their sum in bytes
+  LC_ALL=C awk '{ n = $1 + 0; sub(/^[0-9.]+/, "", $1); p = index("bkmgt", tolower(substr($1, 1, 1))); if (p) s += n * 1000 ^ (p - 1) } END { printf "%.0f\n", s }'
+}
+clean_builds() { # what Docker keeps to build faster, unused for seven days
+  local days out sum
+  days=$((7 + $(raised 7)))
+  if [ "$DRY" = 1 ]; then
+    out="$(dock 120 system df -v --format '{{json .BuildCache}}')" &&
+      out="$(jq -r --argjson t $((NOW - days * 86400)) "$MOMENT"' (. // [])[] | select((.InUse | tostring) == "false")
+        | select(((.LastUsedAt // "") | if . == "" then null else . end) // .CreatedAt | try (moment < $t) catch false) | .Size' <<<"$out" 2>/dev/null)" || return 1
+  else
+    out="$(dock 600 builder prune -af --filter "until=$((days * 24))h")" || return 1
+    out="$(awk '/^Total/ { t = $NF } END { print t }' <<<"$out")"
+  fi
+  sum="$(bytes <<<"$out")"
+  [ "$sum" = 0 ] || printf '%s\tbuild cache\tolder than 7 days\n' "$sum"
+}
+
+LOG_MAX=100000000 LOG_KEPT=10000000
+clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the state, in log-NAME
+  local list id name path size
+  list="$(described container)" &&
+    list="$(jq -r '.[] | select(.HostConfig.LogConfig.Type == "json-file") | [.Id, .Name, .LogPath] | @tsv' <<<"$list" 2>/dev/null)" || return 1
+  while IFS=$'\t' read -r id name path; do
+    # Only a file with the name Docker gives to a log: the path comes from an answer, and the file will be emptied.
+    [[ "$id" =~ ^[0-9a-f]{64}$ && "$path" = /*/"$id/$id-json.log" && -f "$path" && ! -L "$path" ]] || continue
+    size="$(stat -c %s "$path")" || return 1
+    [ "$size" -gt "$LOG_MAX" ] || continue
+    name="${name#/}"; [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || name="$id"
+    if [ "$DRY" = 0 ]; then
+      ( set -o pipefail; tail -c "$LOG_KEPT" "$path" | keep "log-$name" ) && [ "$(stat -c %s "$(state "log-$name")")" = "$LOG_KEPT" ] ||
+        { rm -f "${STATE:?}/log-${name:?}.new" 2>/dev/null; return 1; }
+      # Emptied and not deleted: Docker holds it open and writes on at its end.
+      truncate -s 0 "$path" || return 1
+    fi
+    printf '%s\tlog\t%s\n' $((size - LOG_KEPT)) "$name"
+  done <<<"$list"
+}
+
+# --- the network trash: .trash/smb on /DATA and on the disks in /media, where Samba puts what was deleted over the network
+asleep() { # DEVICE: it sleeps, and the night must not wake it. The question itself wakes no disk
+  local d out rc
+  command -v smartctl >/dev/null || return 1
+  while read -r d; do
+    out="$(timeout 20 smartctl -n standby -H -A -j "/dev/$d" </dev/null 2>/dev/null)"; rc=$?
+    [ "$rc" != 124 ] && [[ "$out" != *STANDBY* && "$out" != *SLEEP* ]] || return 0
+  done < <(members "${1#/dev/}")
+  return 1
+}
+uuid() { # DEVICE -> the number of what is on it: another disk in the same place is another disk
+  local l
+  for l in "$ROOT"/dev/disk/by-uuid/*; do
+    [ "$(readlink -f "$l")" != "$1" ] || { l="${l##*/}"; [[ ! "$l" =~ ^[A-Za-z0-9-]+$ ]] || echo "$l"; return; }
+  done
+}
+declare -gA DEVICE=() FORMAT=() READONLY=() SKIP=()
+PLACES=()
+mounts() { # what is mounted where -> PLACES and by place DEVICE, FORMAT, READONLY. Of two in one place the later one is seen
+  local dev at format options _
+  DEVICE=() FORMAT=() READONLY=() PLACES=()
+  [ -r "$PROC/mounts" ] || return 1
+  while read -r dev at format options _; do
+    at="$(plain "$at")"
+    [ -n "$at" ] || continue
+    [ -n "${DEVICE[$at]:-}" ] || if [ "$at" = /DATA ]; then PLACES=("$at" ${PLACES[@]+"${PLACES[@]}"}); else PLACES+=("$at"); fi
+    [[ "$dev" != /dev/* ]] || dev="$(readlink -f "$dev")"
+    DEVICE[$at]="${dev:-none}" FORMAT[$at]="$format" READONLY[$at]=0
+    [[ ",$options," != *,ro,* ]] || READONLY[$at]=1
+  done <"$PROC/mounts"
+}
+skips() { # TRASH_SKIP -> SKIP by device. A folder stands for its whole disk; 1: it cannot be understood
+  local s top at best list
+  SKIP=()
+  IFS=, read -ra list <<<"$TRASH_SKIP"
+  for s in ${list[@]+"${list[@]}"}; do
+    s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"
+    [ -n "$s" ] || continue
+    [[ "$s" = /* && "$s/" != */../* && "$s/" != */./* && "$s" != *//* ]] || return 1
+    s="${s%/}" best="" top=""
+    if [[ "$s" =~ ^/media/[^/]+ ]]; then   # /media/ZimaOS-HD is a link to /DATA. Not looked at any deeper: that could wake a disk
+      top="${BASH_REMATCH[0]}"
+      [ ! -L "$ROOT$top" ] || { at="$(readlink -f "$ROOT$top")"; s="${at#"$ROOT"}${s#"$top"}"; }
+    fi
+    for at in ${PLACES[@]+"${PLACES[@]}"}; do
+      [[ "${at%/}/" != "$s/"* ]] || SKIP[${DEVICE[$at]}]=1
+      [[ "$s/" != "${at%/}/"* ]] || [ "${#at}" -le "${#best}" ] || best="$at"
+    done
+    # ZimaOS shows /DATA as /media as well: the name of a disk that is not plugged in now does not mean /DATA.
+    [ -z "$best" ] || { [ "$best" = /media ] && [ ! -e "$ROOT$top" ]; } || SKIP[${DEVICE[$best]}]=1
+  done
+}
+counted() { LC_ALL=C awk '{ s += $1; n++ } END { printf "%.0f %d\n", s, n }'; }   # sizes, one a line -> sum and number
+
+# A file goes when it has been in the trash for TRASH_DAYS days, and never before the cleaning has known the disk for as long:
+# whoever installs this must have the time to look. The day of the move is the ctime of the file, which ext4, btrfs and xfs
+# keep. The others lose it when the disk is plugged in anew (docs/MEASUREMENTS.md): there the file must have been seen for as long too.
+clean_trash() {
+  local at dev trash id key days since out sum n file limit stat home rc=0 i known=() ids=() due=() old seconds=$((TRASH_DAYS * 86400))
+  local LC_ALL=C
+  local -A had=()
+  [ "$TRASH_DAYS" != 0 ] || return 0
+  stat="$(type -P stat)" || return 1   # with its path: by the bare name BusyBox may run a stat of its own, which has no --printf
+  mounts || return 1
+  skips || { note "The network trash is left alone: TRASH_SKIP must be whole paths, separated by commas."; return 0; }
+  since="$(number since)" days="$(raised "$TRASH_DAYS")"
+  limit="+$((TRASH_DAYS - 1 + days))"   # find counts whole days, and + is "more than"
+  recall disks
+  for key in "${!OLD[@]}"; do NEW[$key]="${OLD[$key]}"; done   # a disk that is not here today is not forgotten
+  for at in ${PLACES[@]+"${PLACES[@]}"}; do
+    dev="${DEVICE[$at]}" trash="$ROOT$at/.trash/smb"
+    # Only what is on a disk of this server: clouds are mounted beside them. One disk once, though it is in two places.
+    [[ "$dev" = /dev/* ]] && [[ "$at" = /DATA || "$at" = /media/* ]] || continue
+    [ -z "${had[$dev]:-}" ] && [ -z "${SKIP[$dev]:-}" ] && [ "${READONLY[$at]}" = 0 ] || continue
+    had[$dev]=1
+    ! asleep "$dev" || continue
+    # A link in its place, or something mounted there, is not the trash.
+    [ -d "$ROOT$at/.trash" ] && [ ! -L "$ROOT$at/.trash" ] && [ -d "$trash" ] && [ ! -L "$trash" ] || continue
+    [ "$(stat -c %d "$ROOT$at")" = "$(stat -c %d "$trash")" ] || continue
+    id="$(uuid "$dev")"
+    [ -n "$id" ] || { note "The trash on $at is left alone: the disk has no number to know it by."; rc=1; continue; }
+    seen "$id $at"
+    known+=("$at") ids+=("$id")
+    if [ -n "$since" ] && [ $((CLOCK - SEEN)) -ge "$seconds" ] && [ $((CLOCK - since)) -ge "$seconds" ]; then due+=(1); else due+=(0); fi
+  done
+  remember disks || return 1
+  for i in "${!known[@]}"; do
+    at="${known[i]}" trash="$ROOT${known[i]}/.trash/smb" out=""
+    case "${FORMAT[$at]}" in
+      ext4|btrfs|xfs)
+        [ "${due[i]}" = 1 ] || continue
+        # The names never leave find: whatever they are, exactly the file that was looked at is deleted.
+        out="$(set -o pipefail; if [ "$DRY" = 1 ]; then find "$trash" -xdev -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \;
+          else find "$trash" -xdev -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \; -delete; fi | counted)" || rc=1 ;;
+      *)
+        old=()
+        recall "files-${ids[i]}"
+        while IFS= read -r -d '' file; do
+          seen "${file@Q}"   # size, date and path: another file under the same name is a new one
+          [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#* }")
+        done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
+        wait $! || { rc=1; continue; }
+        remember "files-${ids[i]}" || return 1
+        [ "${due[i]}" = 1 ] || continue
+        # Between the list and now a folder may have become a link that leads elsewhere. So first into the folder, then a look at
+        # where that is, and only there the file is deleted by its bare name.
+        home="$(cd -P "$trash" && pwd)" || { rc=1; continue; }
+        out="$(set -o pipefail; for file in ${old[@]+"${old[@]}"}; do
+          key="${file%/*}" file="./${file##*/}"
+          cd -P "$key" 2>/dev/null && [ "$PWD" = "$home${key#"$trash"}" ] || continue
+          if [ "$DRY" = 1 ]; then find "$file" -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \;
+          else find "$file" -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \; -delete; fi || exit 1
+        done | counted)" || rc=1 ;;
+    esac
+    read -r sum n <<<"$out"
+    if [ "${n:-0}" != 0 ]; then
+      [ "$n" = 1 ] && file="file" || file="files"
+      printf '%s\ttrash\t%s (%s %s)\n' "$sum" "${at//[[:cntrl:]]/?}" "$n" "$file"
+    fi
+    # Empty folders. Not one made within the hour: a file may be on its way into it.
+    [ "$DRY" = 1 ] || find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -delete || rc=1
+  done
+  return "$rc"
+}
