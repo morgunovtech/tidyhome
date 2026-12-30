@@ -59,15 +59,20 @@ night_on() { [ "$(systemctl is-enabled $N.timer)" = enabled ] && [ "$(systemctl 
 settings() { cmp /etc/tidyhome/settings.conf $S/settings; }
 failed() { systemctl list-units --all --state=failed --no-legend --plain 'tidyhome*'; }
 image() { # TAG. Nothing can be fetched here: the bash of this system with its libraries is the image
-  # shellcheck disable=SC2046  # paths of libraries
-  tar -chf - -C / bin/bash $(LD_TRACE_LOADED_OBJECTS=1 /bin/bash | grep -oE '/[^ ]+' | sed 's|^/||' | sort -u) |
-    docker import -c "LABEL test=$1" - "$T:$1" >/dev/null
+  local libs dirs; mapfile -t libs < <(LD_TRACE_LOADED_OBJECTS=1 /bin/bash | grep -oE '/[^ ]+' | sort -u)
+  # On ZimaOS /lib64 is a link to /lib, and its loader looks in /lib64 only. In the image they are two folders: so it is told where.
+  dirs="$(printf '%s\n' "${libs[@]%/*}" | sort -u | paste -sd:)"
+  tar -chf - -C / bin/bash "${libs[@]#/}" | docker import -c "LABEL test=$1" -c "ENV LD_LIBRARY_PATH=$dirs" - "$T:$1" >/dev/null
+}
+runs() { # still, a moment later: a program that does not find its libraries is started, and ends at once
+  sleep 3; [ "$(docker inspect -f '{{.State.Running}}' $T 2>&1)" != true ] || return 0
+  echo "It ended, exit code $(docker inspect -f '{{.State.ExitCode}}' $T 2>&1). The end of its log:"; docker logs --tail 5 $T 2>&1; return 1
 }
 # shellcheck disable=SC2016  # for the bash in the container. It writes 115 MB, waits for the file "go" and writes one line more
 FLOOD='echo "a file in a volume" >/keep/file; printf -v l %01000d 0; for ((i = 0; i < 115000; i++)); do echo "$l"; done; echo "the last line"
   until [ -e /keep/go ]; do read -r -t 1; done; echo "after the cut"; read -r'
 plant() { # sets LOG, if there is a log to cut
-  local volume="" files=("/DATA/AppData/$T/file" "/DATA/$T/file" "/DATA/.trash/smb/$T/fresh" "/DATA/.trash/smb/$T/old")
+  local volume="" said="" files=("/DATA/AppData/$T/file" "/DATA/$T/file" "/DATA/.trash/smb/$T/fresh" "/DATA/.trash/smb/$T/old")
   mkdir -p /DATA/AppData/$T /DATA/$T /DATA/.trash/smb/$T
   echo "the data of an app" >"${files[0]}"; echo "a file of the user" >"${files[1]}"
   echo "deleted over the network today" >"${files[2]}"
@@ -77,7 +82,8 @@ plant() { # sets LOG, if there is a log to cut
   else
     # The size of a log is set here, in case this ZimaOS limits it by itself.
     image used && image unused && docker run -di --name $T --network none --log-driver json-file --log-opt max-size=1g \
-      -v $T:/keep $T:used /bin/bash -c "$FLOOD" >/dev/null; ok $? "a container of the test runs"
+      -v $T:/keep $T:used /bin/bash -c "$FLOOD" >/dev/null && said="$(runs)"; ok $? "a container of the test runs"
+    [ -z "$said" ] || says <<<"$said"
     LOG="$(docker inspect -f '{{.LogPath}}' $T)" volume="$(docker volume inspect -f '{{.Mountpoint}}' $T)"
     files+=("$volume/file")
     within 150 "it has written its log" flooded
