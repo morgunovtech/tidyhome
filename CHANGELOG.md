@@ -9,6 +9,7 @@ The word about a restart was green in cases where it should not have been.
 - An array without a disk and a failing disk give a warning: "Take care".
 - Time Machine and arrays: "could not be read" is no longer taken for "nothing is running".
 - "Safe to restart" is now "Restart", with every reason in words, also when it is the UPS. The tooltip says what was looked at. Nothing promises "safe" about apps it does not know.
+- A disk keeps its name in any script: one named in Cyrillic was shown as "Disk". One with a digit after a space, "Backup 1", was shown as "Backup" with "No answer".
 - README and installer say before the first command that the figures can be read without signing in, and that a module is removed with two commands.
 
 ## 1.1.0 — 2026-12-29
