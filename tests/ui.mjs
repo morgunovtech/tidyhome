@@ -14,7 +14,8 @@ const chrome = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/Ma
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tidyhome-"));
 let bad = 0;
 process.setMaxListeners(0);
-setTimeout(() => (console.log("FAIL  it hangs"), browser.kill(), process.exit(1)), 80000).unref();
+// The longest check waits for a sign-in to run out and then for a sign-out to be seen: up to 85 seconds.
+setTimeout(() => (console.log("FAIL  it hangs"), browser.kill(), process.exit(1)), 120000).unref();
 const ok = (good, what, more = "") => (console.log(`${good ? "ok   " : "FAIL "} ${what}${good ? "" : ` ${JSON.stringify(more)}`}`), good || (bad = 1));
 
 async function server(env) {
