@@ -5,7 +5,7 @@
 | `bash tests/figures.test.sh` | the words about disks, arrays, UPS, backup, on made-up answers | Bash; `jq` for the part about SMART |
 | `node tests/ui.mjs` | the screen in a real browser: widgets, dragging, settings, phone, the way back to the stock page | Node 22+, Chrome |
 | `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
-| `tests/vm.sh` | the module on a real ZimaOS: `zpkg install`, a newer version, a restart, `zpkg remove` | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |
+| `tests/vm.sh` | the module on a real ZimaOS: the last release, this version over it, a newer one, a restart, `zpkg remove`, the way back to the last release. In between `vm-page.mjs` opens its page in a browser: the widgets for who is signed in, no figures for who is not, and a sign-in that runs out | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |
 
 `install.test.sh` mounts things and writes to `/etc`. In a virtual machine, never on a server you need:
 

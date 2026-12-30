@@ -116,7 +116,9 @@ http
     if (drawing && APPS[drawing[1]]) return send("image/svg+xml", icon(APPS[drawing[1]]));
     if (/^\/demo\/plex-sans-[a-z]+-\d+\.woff2$/.test(p)) return send("font/woff2", fs.readFileSync(`${src}/fonts/${path.basename(p)}`));
     if (p === "/") return send("text/html", page());
-    if (p === "/images/bg-ota-default.jpg") return send("application/json", JSON.stringify(process.env.DEMO_DEAD ? {} : figures()));
+    // As ZimaOS does: what lies in a profile is only for who is signed in.
+    if (p.startsWith("/v1/users/current/") && q.headers.authorization !== TOKEN) return (r.statusCode = 401), send("application/json", '{"message":"Unauthorized"}');
+    if (p === "/v1/users/current/custom/tidyhome-now") return json(process.env.DEMO_DEAD ? {} : figures());
     if (p === "/v1/users/current/custom/tidyhome") {
       if (q.method !== "POST") return json(saved);
       let body = "";

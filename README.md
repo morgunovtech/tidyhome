@@ -67,7 +67,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 ## Install
 
-**Before you install:** it runs as root, and [its figures can be read without signing in](#privacy) by anyone who can open the address of your server. Guests on your Wi-Fi are such people. Not for a server that is open to the internet.
+**Before you install:** it runs as root, and every user of your ZimaOS sees [its figures](#privacy). Not for a server that is open to the internet.
 
 You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). There are two ways; take one.
 
@@ -134,12 +134,12 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue.
 ## Privacy
 
 - Nothing is collected and nothing is sent to the author.
-- **The figures can be read without signing in** by anyone who can open your server's address: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers. On a home network that is your family and your guests; do not install it if your ZimaOS address is open to the internet.
+- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
 - If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
 
 ## How it works
 
-The system partition of ZimaOS is read-only. At start the service makes a copy of the home page in memory, adds one style and one script to it, and lays the copy over the original with a bind mount. The figures reach the page the same way, over a picture that ZimaOS does not use. Stop the service and both are gone. The service runs as root because mounting and reading disk health need it, so read [`src/tidyhome`](src/tidyhome) before you trust it: it is one Bash file with comments.
+The system partition of ZimaOS is read-only. At start the service makes a copy of the home page in memory, adds one style and one script to it, and lays the copy over the original with a bind mount. The figures lie in one file in memory that only root can read; a link to it in the ZimaOS profile of each user lets ZimaOS itself give them to who is signed in. Stop the service and all of it is gone. The service runs as root because mounting and reading disk health need it, so read [`src/tidyhome`](src/tidyhome) before you trust it: it is one Bash file with comments.
 
 ## As is
 

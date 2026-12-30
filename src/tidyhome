@@ -13,21 +13,24 @@
 #   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.1.1
+VERSION=1.2.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNIT=tidyhome.service
-WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these five: another place only for a test
+WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these six: another place only for a test
 MODULE="${TIDYHOME_MODULE:-/usr/share/tidyhome}"  # where the module of ZimaOS (tidyhome.raw, installed with zpkg) lies
 RUN="${TIDYHOME_RUN:-/run/tidyhome}"
 SYS="${TIDYHOME_SYS:-/sys}"
 PROC="${TIDYHOME_PROC:-/proc}"
 PAGE=$WWW/index.html
-# The figures lie over a picture that no page of ZimaOS uses: the system is read-only, so a new file cannot be added.
-# Whoever can open the address of the server can read them without signing in. See "Privacy" in the README.
-FIGURES=$WWW/images/bg-ota-default.jpg
+# The figures reach the page through the ZimaOS profile of each user (/v1/users/current/custom/tidyhome-now), which ZimaOS
+# gives only to who is signed in. What lies there is a link to one file in memory that only root can read.
+PROFILES="${TIDYHOME_PROFILES:-/var/lib/casaos}"
+LINK=tidyhome-now.json
+# Up to 1.1 they lay over this picture, for everybody to read.
+OPEN=$WWW/images/bg-ota-default.jpg
 MARK='<style id="tidyhome">'
 
 # --- settings: only these names, only these values; the file is read, never run
@@ -62,8 +65,6 @@ known_page() { # every name of ZimaOS's page that home.css and home.js rely on; 
     grep -qF -- "$word" "$WWW"/assets/Home-*.js || { echo "\"$word\" is not in its page"; return 1; }
   done
   grep -q '^[[:space:]]*</head>' "$PAGE" || { echo "index.html has another form"; return 1; }
-  [ -f "$FIGURES" ] || { echo "no images/bg-ota-default.jpg"; return 1; }
-  ! grep -rqF bg-ota-default "$WWW/assets" || { echo "images/bg-ota-default.jpg is in use"; return 1; }
 }
 # Installed as a module: the files here are a copy of the module's, because a service in a module is not started with the
 # server. So "zpkg remove tidyhome" alone must take the screen away too, and a new module must bring its new files.
@@ -75,7 +76,6 @@ refusal() { # why the page stays as it is; nothing if there is no reason
   [ -n "$v" ] || { echo "this is not ZimaOS"; return; }
   [ "$ONLY_TESTED" = 0 ] || tested "$v" || { echo "ZimaOS $v is not tested yet, and ONLY_TESTED=1"; return; }
   if mounted "$PAGE" && ! ours "$PAGE"; then echo "another add-on is already laid over index.html"; return; fi
-  if mounted "$FIGURES" && ! ours "$FIGURES"; then echo "another add-on is already laid over images/bg-ota-default.jpg"; return; fi
   known_page
 }
 fonts() { # IBM Plex Sans goes inside the page: there is no folder of ZimaOS to put files in
@@ -108,9 +108,22 @@ render() { # $1: the file to make. The page with the addition before </head>; ev
   { head -n $((n - 1)) "$1"; tail -n +$((n + size)) "$1"; } | cmp -s - "$PAGE" || return 1
   rm -f "$RUN/addition"
 }
-bare() { # our two mounts away, nobody else's
+seats() { # the link to the figures in the profile of every user. /DATA, where the profiles lie, is open to apps: no way out of it by a link.
+  local d
+  for d in "$PROFILES"/[0-9]*; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    [ ! -d "$d/$LINK" ] || [ -L "$d/$LINK" ] || continue
+    [ "$d/$LINK" -ef "$RUN/figures" ] || ln -sfn "$RUN/figures" "$d/$LINK" 2>/dev/null
+  done
+}
+unseat() {
+  local l
+  for l in "$PROFILES"/[0-9]*/"$LINK"; do [ ! -L "$l" ] || rm -f "$l"; done
+}
+bare() { # the links and our mount away, nobody else's
   local p left=0
-  for p in "$PAGE" "$FIGURES"; do
+  unseat
+  for p in "$PAGE" "$OPEN"; do
     # A browser may be taking the page at this very moment: then it goes as soon as it is let go.
     while ours "$p"; do umount "$p" 2>/dev/null || umount -l "$p" || { left=1; break; }; done
   done
@@ -476,20 +489,24 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
     echo "the module is there: starting anew"; return 1
   fi
   page="$(grep -m1 -o 'BUILD = "[0-9]*"' "$RUN/index.html" | tr -cd 0-9)"
-  : >"$file" && mount --bind "$file" "$FIGURES" || return 1
+  : >"$file" && chmod 600 "$file" || return 1
+  seats
   echo '{}' >"$file"; nap 0.1; echo '{}' >"$file"
   while :; do
     if [ -N "$file" ]; then
       [ -n "$asleep" ] || [ $((++quiet)) -lt 20 ] || { echo '{}' >"$file" || return 1; asleep=1; }
+      # A new user is seen within 5 seconds.
+      [ $((++idle % 10)) != 0 ] || seats
       # Once a minute: a module of ZimaOS that was installed lays its system anew, and our page may be gone from it.
-      [ $((++idle % 120)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
+      [ $((idle % 120)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
       nap 0.5; continue
     fi
     [ -z "$asleep" ] || begin
     quiet=0 asleep=""
     turn
-    # Written in place: the mount holds this very file. A page that reads it half-written asks again.
+    # Written in place: "read since" is asked of this very file. A page that reads it half-written asks again.
     printf '%s\n' "$figures" >"$file" || return 1
+    [ $((n % 15)) != 0 ] || seats
     [ $((n % 15)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
     nap 2
   done
@@ -500,7 +517,7 @@ check() {
   local v why; v="$(zimaos)"
   echo "TidyHome $VERSION on ZimaOS ${v:-(not found)}$([ -z "$v" ] || { tested "$v" && echo " (known)" || echo " (not tested yet)"; })"
   if page_is_ours && ours "$PAGE"; then
-    if [ "$(systemctl is-active "$UNIT" 2>/dev/null)" != active ] || ! ours "$FIGURES"; then
+    if [ "$(systemctl is-active "$UNIT" 2>/dev/null)" != active ] || [ ! -f "$RUN/figures" ]; then
       echo "The page is laid, but the service that makes the figures does not run: systemctl status $UNIT"; return 1
     fi
     echo "The home screen is TidyHome's."
@@ -528,7 +545,7 @@ uninstall() {
   bare || { echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
   rm -f "/etc/systemd/system/$UNIT"
   systemctl daemon-reload
-  # The saved layouts: one small file in the ZimaOS profile of each user.
+  # The saved layouts (the link went with "bare"): one small file in the ZimaOS profile of each user.
   rm -f /var/lib/casaos/*/tidyhome.json
   rm -rf /etc/tidyhome /etc/tidyhome.new /etc/tidyhome.old
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."

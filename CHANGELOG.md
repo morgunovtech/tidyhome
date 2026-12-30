@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — 2026-12-30
+
+The figures are no longer open to everybody on the network.
+
+- They are given only to who is signed in to ZimaOS. ZimaOS itself checks that: they lie in the profile of each user, where the layout lies too. Before, anyone who could open the address of the server could read them.
+- A tab that was open during the update shows the stock screen until it is reloaded.
+- The files of a release are signed by GitHub: `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome` tells that they were made from this code.
+- The test on a virtual ZimaOS now also covers the update from the last release, the way back to it, and the screen after the sign-in has run out.
+
 ## 1.1.1 — 2026-12-30
 
 The word about a restart was green in cases where it should not have been.

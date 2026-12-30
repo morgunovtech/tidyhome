@@ -28,16 +28,22 @@ t "check says it is on" $G check
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "files belong to root" test -z "$(find $DIR ! -user root -o -perm -002 ! -type l)"
 sleep 1
-read_figures() { cat $WWW/images/bg-ota-default.jpg >/dev/null; sleep 3; cat $WWW/images/bg-ota-default.jpg; }
+F=/var/lib/casaos/1/tidyhome-now.json   # what ZimaOS gives to the user 1, signed in
+read_figures() { cat $F >/dev/null; sleep 3; cat $F; }
 f="$(read_figures)"; sleep 11; f="$(read_figures)"
 t "figures are JSON with disks, net and cpu" python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["disks"] and "up" in d["net"] and "cpu" in d; assert d["ups"] is None and d["backup"] is None' "$f"
 echo "      $f" | cut -c1-900
 sleep 14
-t "nobody reads: it sleeps" test "$(cat $WWW/images/bg-ota-default.jpg)" = '{}'
+t "nobody reads: it sleeps" test "$(cat $F)" = '{}'
+t "the figures lie nowhere in the open" not grep -rqs '"disks"' $WWW
+t "only root can read them" test "$(stat -L -c '%a %u' $F)" = "600 0"
+mkdir -p /var/lib/casaos/2; sleep 6
+t "a new user has them within seconds" test /var/lib/casaos/2/tidyhome-now.json -ef $F
 t "a second install updates" bash install.sh --yes
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "off" $G off
 t "off: ZimaOS's own page to the byte" test "$(sum)" = "$before"
+t "off: no link is left in a profile" test -z "$(find /var/lib/casaos/ -name tidyhome-now.json)"
 t "off: not started at boot" not systemctl is-enabled tidyhome
 $G check >/dev/null; t "off: check answers 1" test $? = 1
 t "on again" $G on
@@ -90,7 +96,7 @@ t "ZimaOS's own page to the byte" test "$(sum)" = "$before"
 $G on >/dev/null
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
-t "uninstall: no files, no service, no layouts, no mounts" test -z "$(ls -d $DIR /etc/systemd/system/tidyhome.service /etc/systemd/system/*/tidyhome.service /var/lib/casaos/*/tidyhome.json /run/tidyhome $DIR.new $DIR.old 2>/dev/null; grep tidyhome /proc/self/mountinfo)"
+t "uninstall: no files, no service, no layouts, no mounts" test -z "$(ls -d $DIR /etc/systemd/system/tidyhome.service /etc/systemd/system/*/tidyhome.service /var/lib/casaos/*/tidyhome*.json /run/tidyhome $DIR.new $DIR.old 2>/dev/null; grep tidyhome /proc/self/mountinfo)"
 # As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
 M=/usr/share/tidyhome
 mkdir $M; cp -R src install.sh $M/; bash src/tidyhome version >$M/VERSION; cp module/tidyhome-module.service /run/systemd/system/; systemctl daemon-reload

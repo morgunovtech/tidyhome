@@ -94,7 +94,7 @@ async function desktop() {
   await t.mouse("mouseReleased", a, b);
   for (let i = 0; i < 6; i++) await frame(), await wait(60);
   await wait(800);
-  const kept = await t.js(`fetch("/v1/users/current/custom/tidyhome").then(r=>r.json()).then(d=>JSON.stringify(d.data))`);
+  const kept = await t.js(`fetch("/v1/users/current/custom/tidyhome", { headers: { Authorization: localStorage.getItem("access_token") } }).then(r=>r.json()).then(d=>JSON.stringify(d.data))`);
   ok(kept && kept !== "null", "the new place is kept in the profile", kept);
   await t.js(`document.querySelector(".gs-gear").click()`);
   ok(await t.until(`!!document.querySelector(".gs-window .gs-about")`), "the settings open");
@@ -166,6 +166,17 @@ async function fallback() {
   ok(await n.until(NATIVE), "?native: the server's own page");
   t.close(), n.close(), s.stop();
 }
+async function stranger() {
+  const s = await server({});
+  const ask = (token) => fetch(`${s.url}v1/users/current/custom/tidyhome-now`, { headers: { Authorization: token } }).then((r) => r.status);
+  ok((await ask("")) === 401, "the demo asks for a sign-in, as ZimaOS does");
+  // Signed out in another tab, or the sign-in ran out: no figures, so the server's own page.
+  const t = await tab(s.url);
+  ok(await t.until(DRAWN), "signed in: widgets are drawn");
+  await t.js(`localStorage.removeItem("access_token")`);
+  ok(await t.until(NATIVE, 40000), "signed out: the figures go within half a minute");
+  t.close(), s.stop();
+}
 async function lacking() {
   // A server without a UPS and a backup, with a disk that fails: what is absent is offered nowhere.
   const bare = { ups: null, backup: null, disks: [{ kind: "sys", name: "Built-in", used: 93, free: 2e9, silent: false, state: "", health: "failing", temp: 51 }] };
@@ -181,7 +192,7 @@ async function lacking() {
   ok(!t.errors.length, "a plain server: no errors of ours", t.errors);
   t.close(), s.stop();
 }
-await Promise.all([desktop(), copying(), verdicts(), phone(), fallback(), lacking()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([desktop(), copying(), verdicts(), phone(), fallback(), stranger(), lacking()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

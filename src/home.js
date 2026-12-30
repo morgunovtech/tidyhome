@@ -176,12 +176,12 @@ var GS = (function () {
       f();
     });
   }
-  function call(body) {
+  function call(body, what) {
     var t = localStorage.getItem("access_token");
     if (!t) {
       return Promise.reject(new Error("signed out"));
     }
-    return fetch(URL, {
+    return fetch(URL + (what || ""), {
       method: body ? "POST" : "GET",
       cache: "no-store",
       headers: { Authorization: t, "Content-Type": "application/json" },
@@ -241,6 +241,10 @@ var GS = (function () {
       now: "Now: what the server does",
       net: "Network",
       backup: "Backup",
+    },
+    /* The figures of the server lie in the same profile, so ZimaOS gives them only to who is signed in. */
+    figures: function () {
+      return call(null, "-now");
     },
     known: false,
     rule: rule,
@@ -1493,12 +1497,9 @@ var GS = (function () {
     busy = true;
     asked = t;
     tries++;
-    fetch("/images/bg-ota-default.jpg", { cache: "no-store" })
-      .then(function (r) {
-        return r.json();
-      })
+    GS.figures()
       .then(function (d) {
-        if (d.disks && d.net && (!data || d.t !== data.t)) {
+        if (d && d.disks && d.net && (!data || d.t !== data.t)) {
           data = d;
           came = Date.now() - late;
           GS.absent = ["ups", "backup"].filter(function (x) {

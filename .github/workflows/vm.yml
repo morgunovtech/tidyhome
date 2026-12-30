@@ -9,11 +9,9 @@ permissions: { contents: read }
 jobs:
   zimaos:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: test "$(gh api repos/actions/attest/commits/v4.2.2 --jq .sha)" = 1e69f48acb82d1966a394da916b4c1698aa569d6
-        env: { GH_TOKEN: "${{ github.token }}" }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf p7zip-full squashfs-tools >/dev/null
       - run: gh release download "$ZIMAOS" -R IceWhaleTech/ZimaOS -p 'zimaos-x86_64-*_installer.iso' -O /tmp/zimaos.iso
         env: { GH_TOKEN: "${{ github.token }}", ZIMAOS: "${{ inputs.zimaos || '1.8.1' }}" }

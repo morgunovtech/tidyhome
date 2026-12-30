@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" PATH="$T/bin:$PATH"
+export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" TIDYHOME_PROFILES="$T/profiles" PATH="$T/bin:$PATH"
 mkdir -p "$T/bin" "$T/run" "$T/sys/block/sda/queue" "$T/sys/block/nvme0n1/queue" "$T/sys/block/mmcblk0/device" "$T/sys/block/md0/md"
 echo 1 >"$T/sys/block/sda/queue/rotational"; echo 0 >"$T/sys/block/nvme0n1/queue/rotational"
 printf '#!/bin/bash\nshift; exec "$@"\n' >"$T/bin/timeout"
@@ -116,5 +116,11 @@ bytes() { local all usb usbs_dev=" sdc" plain_dev; stats "$@"; PROC="$T/proc"; p
 is "written to a plain disk" "$(bytes 2 0 0)" "1024 0"
 is "written to an array: once, not for each of its disks" "$(bytes 0 2 0)" "1024 0"
 is "written to a USB disk: once" "$(bytes 0 0 2)" "1024 1024"
+# The figures reach the page through the ZimaOS profile of each user: a link there, to a file that only root can read.
+P="$T/profiles"; mkdir -p "$P/1" "$P/2/tidyhome-now.json" "$P/12" "$P/db" "$T/elsewhere"; ln -s "$T/elsewhere" "$P/3"; echo old >"$P/12/tidyhome-now.json"
+echo '{}' >"$RUN/figures"; seats
+is "every user has the link, also one who had a file there" "$(readlink "$P/1/tidyhome-now.json" "$P/12/tidyhome-now.json" | sort -u)" "$RUN/figures"
+is "nothing is laid beside the users, behind a link, or into a folder" "$(find "$P/db" "$P/2" "$T/elsewhere" -type l)" ""
+unseat; is "all the links go, and nothing else" "$(cd "$P" && echo */*)" "2/tidyhome-now.json"
 is "a name cannot break the JSON" "$(quote 'Fi"l\\ms}' Disk)" Films
 exit $bad
