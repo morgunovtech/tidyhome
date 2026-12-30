@@ -88,11 +88,15 @@ flooded() { tail -c 300 "$LOG" | grep -q 'the last line'; }
 goes_on() { grep -q 'after the cut' "$LOG"; }
 planted() { sha256sum -c $S/planted >$S/said 2>&1; local rc=$?; ok $rc "$1: $(wc -l <$S/planted) planted files are there to the byte"; [ $rc = 0 ] || says <$S/said; }
 night() {
-  local out rc t0=$EPOCHSECONDS at="" state="" size="" end=""
+  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room full="container logs are left alone: there is not enough free room"
   [ -z "$LOG" ] || { size="$(stat -c %s "$LOG")"; end="$(tail -c 10000000 "$LOG" | sha256sum)"; }
+  # The last 10 MB of a log are kept only where 50 MB stay free after that. How much there is depends on this ZimaOS.
+  room="$(df -P -k /etc/tidyhome | sed -nE '2s/.* ([0-9]+) +[0-9]+% .*/\1/p')"; echo "free in /etc/tidyhome: ${room:-not known} KB" | says
   out="$($G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
   [ ! -e $STATE/status.json ] && { [ -z "$LOG" ] || [ "$(stat -c %s "$LOG")" = "$size" ]; }; ok $? "it changes nothing"
-  [ -z "$LOG" ] || { grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"; }
+  if [ -z "$LOG" ]; then :
+  elif [ "${room:-0}" -ge 58594 ]; then grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"
+  else grep -q "$full" <<<"$out" && ! grep -q " log  $T\$" <<<"$out"; ok $? "too little room for the end of a log: it says so and names no log"; fi
   out="$($G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
   says <$STATE/status.json
   # "tidy run" ends with 0 also when it did nothing: only the state tells whether it came to its end.
@@ -101,10 +105,15 @@ night() {
   if [ -z "$LOG" ]; then [ "$state" = unknown ]; ok $? "without Docker the night does not say that all is well"
   else
     [ "$state" = ok ]; ok $? "the night came to its end"
-    [ "$(stat -c %s "$LOG")" = 0 ]; ok $? "the log over 100 MB is emptied"
-    [ "$(stat -c %s $STATE/log-$T)" = 10000000 ] && [ "$(sha256sum <$STATE/log-$T)" = "$end" ]; ok $? "its last 10 MB are kept to the byte"
+    if [ "${room:-0}" -ge 58594 ]; then
+      [ "$(stat -c %s "$LOG")" = 0 ]; ok $? "the log over 100 MB is emptied"
+      [ "$(stat -c %s $STATE/log-$T)" = 10000000 ] && [ "$(sha256sum <$STATE/log-$T)" = "$end" ]; ok $? "its last 10 MB are kept to the byte"
+    else
+      echo "NOT LOOKED AT: how a log is emptied. There is too little room in /etc/tidyhome" | says
+      grep -q "$full" <<<"$out" && [ "$(stat -c %s "$LOG")" = "$size" ] && [ ! -e $STATE/log-$T ]; ok $? "too little room for the end of a log: it stays, and the night says so"
+    fi
     : >"$(docker volume inspect -f '{{.Mountpoint}}' $T)/go"
-    within 20 "Docker writes on into the emptied log" goes_on
+    within 20 "Docker writes on into the log" goes_on
     [ "$(docker inspect -f '{{.State.Running}}' $T)" = true ]; ok $? "the container still runs"
     docker image inspect $T:used $T:unused >/dev/null; ok $? "the images are there, also the one nobody uses: they are of today"
     docker rm -f $T >/dev/null; ok $? "the container of the test is taken away, its volume stays"

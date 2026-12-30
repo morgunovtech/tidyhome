@@ -223,6 +223,7 @@ broken "a number that is none in JSON" $'{"at":007,"state":"off","moving":null,"
 rm "$T/state/status.json"; mkdir "$T/state/status.json"; is "a file that cannot be read" "$(asked 2>&1)" null; rmdir "$T/state/status.json"
 left() { printf %b "$1" >"$T/state/left-alone"; tells 60 ok | sed 's/.*"since":7,//'; }
 is "what was left alone, and why" "$(left 'images\tOld images are left alone: one & two\ntrash\tThe network trash is left alone\n')" '"left":["Old images are left alone: one & two","The network trash is left alone"],"why":""}'
+is "large logs too" "$(left 'logs\tLarge container logs are left alone: no room\n')" '"left":["Large container logs are left alone: no room"],"why":""}'
 is "a reason with a quote and a backslash" "$(left 'trash\tnot "C:\\new" here\n')" '"left":["not \"C:\\new\" here"],"why":""}'
 is "control characters and letters that are not ours" "$(left 'trash\ta\033[1mb\tc\r\xffd\n')" '"left":["a?[1mb?c??d"],"why":""}'
 is "lines that are no reason" "$(left 'trash\nother\tx\n\n\timages\nimages\t\ntrash\tthis one')" '"left":["this one"],"why":""}'

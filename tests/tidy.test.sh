@@ -368,6 +368,55 @@ logs; log 2 101000000; listed; f="$(ls "$T"/logs/*/*)"; mv "$f" "$T/elsewhere"; 
 is "logs: a link in its place is left alone" "$(stat -c %s "$T/elsewhere")" 101000000
 logs; log 2 101000000; listed; jq --arg f "$T/elsewhere" '.[0].LogPath = $f' "$D/container.json" >"$T/c"; mv "$T/c" "$D/container.json"; night tidy_run >/dev/null
 is "logs: a file that is not a log of Docker is left alone" "$(stat -c %s "$T/elsewhere")" 101000000
+
+# A copy of 10 MB must not fill the disk the settings lie on: there must be room for it, and 50 MB must stay free after it.
+# What df says to this: the file $T/df, run in its place. Without it df is the real one, or that of BusyBox.
+cat >"$T/bin/df" <<X
+#!/bin/bash
+echo "\$*" >>"$T/df.asked"
+if [ -e "$T/df" ]; then . "$T/df"; else exec \$(cat "$T/df.real") "\$@"; fi
+X
+chmod +x "$T/bin/df"; real="$(PATH=/usr/bin:/bin type -P df)"
+room() { printf 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/a disk 99999999 88888888 %s 90%% /etc/a place"\n' "$1" >"$T/df"; }
+pair() { logs; log 2 101000000; log 4 102000000; listed; sha="$(sha256sum "$T"/logs/*/*)"; }
+same() { [ "$sha" != "$(sha256sum "$T"/logs/*/*)" ] || echo same; }
+few="Large container logs are left alone: there is not enough free room in /etc/tidyhome/state to keep their last 10 MB"
+unread="Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"
+for i in "$real" "busybox df"; do
+  echo "$i" >"$T/df.real"; pair; night tidy_dry >/dev/null; night tidy_run >/dev/null
+  is "logs ($i): the real one tells of enough room: both are emptied" "$(of state) $(logged) $(stat -c %s "$S"/log-c[24] | xargs)" "ok 0 0 10000000 10000000"
+done
+is "logs: df is asked in the one form that both know, about the folder that is there" "$(sort -u "$T/df.asked")" "-P -k ${S%/*}
+-P -k $S"
+steps="clean_logs clean_builds"; : >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"
+pair; echo 5MB >"$D/cache"; room 58594; night tidy_run >/dev/null
+is "logs: just enough room: emptied" "$(of state) $(logged) $(line)" "ok 0 0 on, the last night (less than an hour ago) went well"
+refused() { # WHAT SENTENCE
+  local was dry
+  pair; echo 5MB >"$D/cache"; night tidy_dry >/dev/null; dry="$(says '  log  ') $(says "^$2\.\$") $(ls "$S" 2>/dev/null)"
+  is "logs, $1: a dry run shows none, says why and writes nothing" "$dry" "0 1 "
+  is "logs, $1: the night ends without an error" "$(night tidy_run)" 0
+  is "logs, $1: they stay to the byte, no copy is there" "$(same) $(find "$S" -name 'log-*' -o -name '*.new')" "same "
+  is "logs, $1: the rest of the night is done" "$(of state) $(says 'build cache') $(of freed)" "ok 1 5000000"
+  is "logs, $1: the reason is told once, without names" "$(cat "$S/left-alone")|$(line)" "logs	$2|on, the last night (less than an hour ago) went well.
+$2"
+  cp "$T"/logs/*4/* "$S/log-c4"; was="$(sha256sum "$S/log-c4")"; night tidy_run >/dev/null
+  is "logs, $1: the copy of an earlier night stays" "$(same) $([ "$was" = "$(sha256sum "$S/log-c4")" ] && echo same)" "same same"
+}
+room 58593; refused "1 KB too little" "$few"
+room 0; refused "a full disk" "$few"
+room -5; refused "less than nothing" "$unread"
+room -; refused "no number" "$unread"
+echo 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"' >"$T/df"; refused "no line" "$unread"
+: >"$T/df"; refused "no answer" "$unread"
+room 9999999; echo 'exit 1' >>"$T/df"; refused "df fails" "$unread"
+# Room for one copy and not for two: what the first one takes is gone for the second.
+printf 'n=$(ls "%s" 2>/dev/null | grep -c "^log-"); echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/a 9 9 $((60000 - n * 9766)) 9%% /"\n' "$S" >"$T/df"
+pair; night tidy_dry >/dev/null; is "logs, room for one: a dry run shows one and says why not the other" "$(says '  log  ') $(says '  log  c2$') $(says "^$few\.\$")" "1 1 1"
+night tidy_run >/dev/null; is "logs, room for one: and so it goes" "$(of state) $(logged) $(cut -f2 "$S/left-alone")" "ok 0 102000000 $few"
+pair; mkdir "$S"; cp "$T"/logs/*2/* "$S/log-c2"; room 58594
+night tidy_dry >/dev/null; is "logs: a copy that replaces the one of an earlier night takes no more room" "$(says '  log  ') $(says "^$few\.\$")" "2 0"
+rm "$T/df" "$T/bin/df" "$T/enabled" "$T/units"/*; steps=clean_logs
 fi
 
 # --- the network trash, with the find of ZimaOS (BusyBox) and with the usual one

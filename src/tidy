@@ -66,7 +66,7 @@ write_status() { # ok|busy|down|stale|off|unknown. "last_night" of src/tidyhome 
   printf '{"at":%s,"state":"%s","moving":null,"down":[],"stale":[],"skipped":[],"freed":%s,"since":%s}\n' \
     "$(now)" "$1" "${freed:-0}" "${since:-0}" | keep status.json
 }
-# What the last night left alone, the file "left-alone": a line "images|trash<TAB>sentence" for each reason, none if there was none.
+# What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
 left_alone() { cat "$(state left-alone)" 2>/dev/null; }
 told() { # at|state -> what the last night wrote
   local s=""

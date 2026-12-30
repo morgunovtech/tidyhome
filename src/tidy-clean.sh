@@ -11,7 +11,7 @@ APPS="$ROOT/var/lib/casaos/apps"
 WEEK=$((7 * 86400))         # how long nobody must need an image; the build cache has the same week
 
 note() { echo "$1" >&2; }
-leave() { # images|trash SENTENCE: what this night leaves alone, and why. It is repeated in public issues: no names, no full stop
+leave() { # images|logs|trash SENTENCE: what this night leaves alone, and why. It is repeated in public issues: no names, no full stop
   note "$2."
   [ "$DRY" = 0 ] || return 0
   grep -qxF "$1"$'\t'"$2" "$(state left-alone)" 2>/dev/null ||
@@ -180,8 +180,14 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
 }
 
 LOG_MAX=100000000 LOG_KEPT=10000000
+LOG_ROOM=50000000   # what must stay free there after that: the settings of the whole system are written to the same place
+free_room() { # bytes that are free where the state lies, or will lie; 1: not known. "df -P -k" is the form that BusyBox has too
+  local where="$STATE" said
+  [ -d "$where" ] || where="${where%/*}"
+  said="$(timeout 10 df -P -k "$where" 2>/dev/null)" && [[ "$said" =~ \ ([0-9]{1,15})\ +[0-9]+%\ +/[^$'\n']*$ ]] && echo $((10#${BASH_REMATCH[1]} * 1024))
+}
 clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the state, in log-NAME
-  local list id name path size
+  local list id name path size room taken=0
   list="$(described container)" &&
     list="$(jq -r '.[] | select(.HostConfig.LogConfig.Type == "json-file") | [.Id, .Name, .LogPath] | @tsv' <<<"$list" 2>/dev/null)" || return 1
   while IFS=$'\t' read -r id name path; do
@@ -190,6 +196,12 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     size="$(stat -c %s "$path")" || return 1
     [ "$size" -gt "$LOG_MAX" ] || continue
     name="${name#/}"; [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || name="$id"
+    # Asked anew before every log. Without room for this one there is none for the next: the copies are all of one size.
+    room="$(free_room)" || { leave logs "Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"; return; }
+    [ $((room - taken)) -ge $((LOG_KEPT + LOG_ROOM)) ] ||
+      { leave logs "Large container logs are left alone: there is not enough free room in /etc/tidyhome/state to keep their last 10 MB"; return; }
+    # A dry run copies nothing: it counts what its copies would take. One that replaces an older copy takes nothing more.
+    [ "$DRY" = 0 ] || [ -e "$(state "log-$name")" ] || taken=$((taken + LOG_KEPT))
     if [ "$DRY" = 0 ]; then
       ( set -o pipefail; tail -c "$LOG_KEPT" "$path" | keep "log-$name" ) && [ "$(stat -c %s "$(state "log-$name")")" = "$LOG_KEPT" ] ||
         { rm -f "${STATE:?}/log-${name:?}.new" 2>/dev/null; return 1; }

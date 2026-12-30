@@ -383,7 +383,7 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now.
   [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || return 0
   while [ $k -lt 8 ] && { IFS=$'\t' read -r kind text || [ -n "$kind" ]; }; do
-    case "$kind" in images|trash) [ -n "$text" ] || continue ;; *) continue ;; esac
+    case "$kind" in images|logs|trash) [ -n "$text" ] || continue ;; *) continue ;; esac
     sentence; left+="${left:+,}\"$text\"" k=$((k + 1))
   done 2>/dev/null <"$STATE/left-alone"
   # The file stays after a good night too: only an unknown one has this reason.
