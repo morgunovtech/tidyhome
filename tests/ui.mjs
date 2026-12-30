@@ -263,6 +263,7 @@ const alarm = () =>
     await t.js(`document.querySelector('[data-gs-tile="raid"]').click()`);
     const said = await t.js(PANEL);
     ok(/Family[\s\S]*Replace a disk\n.+[\s\S]*Disk missing\n.+[\s\S]*3\.4 TB/.test(said), "alarm: a click tells every fault and what to do", said);
+    ok(!/Replace it while/.test(said) && /Copy what you cannot lose now/.test(said), "alarm: with no spare copy the advice is to copy first, not to pull a disk out", said);
     await t.shot("panel");
     await t.js(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Storage").addEventListener("click", () => (window.stored = true))`);
     await press(t, "Open storage");

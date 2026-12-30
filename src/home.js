@@ -989,12 +989,15 @@ var GS = (function () {
           "Some places on the disk cannot be read. Copy what you cannot lose, and plan to replace it.",
         ],
         worn: ["Worn out", "warn", 0, "It has written as much as it was made for. Plan to replace it."],
+        /* No spare copy and a failing disk: whoever pulls a disk out now loses everything. */
         failing: raid
           ? [
               "Replace a disk",
               "bad",
               0,
-              "A disk of the array fails its own test. Replace it while the others are well.",
+              k.state === "degraded"
+                ? "A disk that is left fails its own test. Copy what you cannot lose now, before you take any disk out."
+                : "A disk of the array fails its own test. Replace it while the others are well.",
             ]
           : [
               "Disk is failing",
@@ -1077,7 +1080,7 @@ var GS = (function () {
           : "",
         says: [
           c.temp >= 90
-            ? ["Too hot", "bad", 1, "It slows down to save itself. Look at the fan and the dust."]
+            ? ["Too hot", "bad", 1, "It may slow down to save itself. Look at the fan and the dust."]
             : c.temp >= 80
               ? ["Hot", "warn", 1, "Look at the fan and the dust."]
               : long
