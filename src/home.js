@@ -1780,6 +1780,61 @@ var GS = (function () {
     });
     return all;
   }
+  /* The apps begin a row of their own: a widget more or less moves no app to another column. The cells left over by the widgets are taken by empty ones, or the grid would put apps there. */
+  /* Not when you have put a widget among the apps: then the order is yours. */
+  function fill(all) {
+    var w = columns(),
+      list = all.map(function (x) {
+        return { order: x[0], w: x[1], h: x[2] };
+      }),
+      clock = native(0),
+      have = box.querySelectorAll(".gs-fill"),
+      left = 0,
+      f;
+    if (clock && clock.offsetWidth) {
+      GS.blocks().forEach(function (b) {
+        if (b.ids[0] === "clock") {
+          list.push({ order: b.order, w: 2, h: 1 });
+        }
+      });
+    }
+    /* What else ZimaOS has above its apps: the search field, the heading with the "+", a banner. */
+    box.parentElement
+      .querySelectorAll(
+        ":scope>.relative>.mb-4:has(>.desktop-card-surface>input),:scope>.relative>.py-4>.mb-2,:scope>.relative>.relative:has(#ysk-swiper-container)",
+      )
+      .forEach(function (e) {
+        if (e.offsetWidth && getComputedStyle(e).position !== "absolute") {
+          list.push({ order: 0, w: e.matches(".mb-4") ? 2 : w, h: 1 });
+        }
+      });
+    if (
+      !list.some(function (x) {
+        return x.order > 0 && x.order < 999000;
+      })
+    ) {
+      list = list
+        .filter(function (x) {
+          return x.order <= 0;
+        })
+        .sort(function (a, b) {
+          return a.order - b.order;
+        });
+      left =
+        w * rows(list, w) -
+        list.reduce(function (n, x) {
+          return n + Math.min(w, x.w) * x.h;
+        }, 0);
+    }
+    for (var i = have.length; i > left; i--) {
+      have[i - 1].remove();
+    }
+    for (i = have.length; i < left; i++) {
+      f = el("gs-fill");
+      f.setAttribute("aria-hidden", "true");
+      box.append(f);
+    }
+  }
   /* Before the figures come, the same cards as the last time stand empty: nothing jumps when they do. */
   function empty() {
     var all = [],
@@ -1787,16 +1842,21 @@ var GS = (function () {
     try {
       all = JSON.parse(localStorage.getItem("gs-cards")) || [];
     } catch (e) {}
-    (Array.isArray(all) ? all : []).slice(0, 20).forEach(function (x) {
-      if (!Array.isArray(x)) {
-        return;
-      }
+    all = (Array.isArray(all) ? all : [])
+      .slice(0, 20)
+      .filter(Array.isArray)
+      .map(function (x) {
+        return [Number(x[0]) || 0, Math.min(most, Number(x[1]) || 1), Math.min(9, Number(x[2]) || 1)];
+      });
+    all.forEach(function (x) {
       var c = el("gs-blank gs-tile desktop-card-surface");
-      c.style.order = Number(x[0]) || 0;
-      c.style.gridArea =
-        "span " + Math.min(4, Number(x[2]) || 1) + "/span " + Math.min(most, Number(x[1]) || 1);
+      c.style.order = x[0];
+      c.style.gridArea = "span " + x[2] + "/span " + x[1];
       box.append(c);
     });
+    if (all.length) {
+      fill(all);
+    }
   }
   function show() {
     if (!box) {
@@ -1829,7 +1889,9 @@ var GS = (function () {
         delete seen[k];
       }
     });
-    var set = JSON.stringify(arrange());
+    var cards = arrange(),
+      set = JSON.stringify(cards);
+    fill(cards);
     if (set !== drawn) {
       drawn = set;
       try {

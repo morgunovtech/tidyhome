@@ -303,6 +303,9 @@ html[data-gs-size="l"] {
   background: #ff7a70;
 }
 @media (min-width: 641px) {
+  .gs-grid.gs-nobar .min-h-100vh:has(> .gs-box > .gs-alerts) {
+    grid-template-rows: none;
+  }
   .gs-nobar .gs-alerts {
     position: absolute;
     top: -2.1rem;
@@ -377,6 +380,11 @@ html[data-gs-size="l"] {
   grid-auto-flow: row dense;
   border-radius: 1rem;
   min-width: 0;
+}
+/* An empty cell after the widgets, before the first app. */
+.gs-fill {
+  order: 500;
+  visibility: hidden;
 }
 /* Lists one under another (a phone): by their own height, the room between them shared out. */
 .gs-stack {

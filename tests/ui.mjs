@@ -195,7 +195,7 @@ async function set(name, checks, screen) {
   const t = await tab(s.url, screen);
   ok(await t.until(DRAWN.replace("5", "4")), `${name}: widgets are drawn`);
   await wait(2500);
-  await t.shot(screen ? `${name}-${screen.width}` : name);
+  await t.shot(screen?.width ? `${name}-${screen.width}` : name);
   if (checks) await checks(t);
   ok(!t.errors.length, `${name}: no errors of ours`, t.errors);
   t.close(), s.stop();
@@ -283,6 +283,7 @@ const alarmPhone = () =>
     "alarm",
     async (t) => {
       await whole(t, "alarm on a phone");
+      await below(t, "alarm on a phone");
       ok(await t.js(`(() => { const a = document.querySelector(".gs-alerts")?.getBoundingClientRect(), g = document.querySelector('[data-gs-tile="cpu"]').getBoundingClientRect(); return a && a.height > 40 && a.top >= 0 && a.bottom <= g.top })()`), "alarm on a phone: a card above the widgets");
       const [x, y] = await t.js(centre('[data-gs-tile="ups"]'));
       // Chrome makes no click of a touch in a tab that is not the front one, and here are many: so a press.
@@ -301,6 +302,7 @@ const small = () =>
     async (t) => {
       ok((await t.js(LEAST)) >= 12, "320 pixels: no letter is smaller than 12", await t.js(LEAST));
       await whole(t, "320 pixels");
+      await below(t, "320 pixels");
       ok(await t.js(`document.documentElement.scrollWidth <= innerWidth`), "320 pixels: nothing sticks out at the side");
       const names = await t.js(`[...document.querySelectorAll('[data-gs-tile^="usb"] .gs-name')].map((e) => { const r = document.createRange(), l = e.lastElementChild || e; r.selectNodeContents(l); const a = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return [e.textContent, a.right <= b.right + 1 && getComputedStyle(l).textOverflow !== "ellipsis"] })`);
       ok(names?.map((n) => n[0]).join() === "WD Elements Backup A,WD Elements Backup B" && names.every((n) => n[1]), "320 pixels: two disks with the same beginning are told apart by the end of the name", names);
@@ -311,11 +313,12 @@ const tiny = async () => {
   const s = await server({ DEMO: "alarm" });
   const t = await tab(s.url);
   await t.until(DRAWN);
-  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, size: "s" }) }).then(() => 1)`);
+  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, size: "s", at: { now: 2 } }) }).then(() => 1)`);
   await t.c("Page.reload"), await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`), await wait(1000);
   ok((await t.js(LEAST)) >= 12, "small tiles: no letter is smaller than 12", await t.js(LEAST));
   await whole(t, "small tiles");
   ok(await t.js(`[...document.querySelectorAll(".gs-ring > .gs-dot")].every((d) => d.getBoundingClientRect().bottom <= d.closest(".gs-tile").querySelector(".gs-name").getBoundingClientRect().top + 1)`), "small tiles: the dot does not lie on the name");
+  ok(await t.js(`!document.querySelector(".gs-fill") && +document.querySelector('[data-gs-tile="now"]').closest(".gs-pack").style.order > 2000`), "small tiles: a widget that you put among the apps stands there, and nothing is kept free");
   await t.shot("small");
   t.close(), s.stop();
 };
@@ -324,10 +327,31 @@ const unknown = () =>
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
     ok(answers === "Not checked,Not checked", "unknown: no go-ahead", answers);
     ok(/Jellyfin: not checked/.test(why) && /UPS: not checked/.test(why) && /ZimaOS update: not checked/.test(why), "unknown: what could not be checked is named", why);
+    await below(t, "unknown");
     await readable(t, "unknown");
     await whole(t, "unknown");
   });
-const many = () => set("many");
+// Where the apps stand: the first at the left edge under all the widgets, the rest after it without a gap.
+const ROWS = `(() => {
+  const at = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+  const apps = at(".apps-panel-app-card-item"), low = Math.max(...at("[data-gs-tile], .gs-pack, .clock-state").map((r) => r.bottom)), left = Math.min(...at("[data-gs-tile], .gs-pack, .apps-panel-app-card-item").map((r) => r.left));
+  const columns = [...new Set(apps.map((r) => Math.round(r.left)))].sort((a, b) => a - b);
+  return apps[0].top > low - 1 && Math.abs(apps[0].left - left) < 8 && apps.every((r, i) => Math.round(r.left) === columns[i % columns.length]);
+})()`;
+const below = async (t, name) => ok(await t.js(ROWS), `${name}: the apps have rows of their own under the widgets`);
+// Every place the first app has had since the page was opened.
+const JUMPS = `window.tops = new Set(); (function look() { const a = document.querySelector(".gs-grid .apps-panel-app-card-item"); if (a && document.querySelector(".gs-box")) tops.add(Math.round(a.getBoundingClientRect().top)); requestAnimationFrame(look) })()`;
+const many = () =>
+  set(
+    "many",
+    async (t) => {
+      await below(t, "many disks");
+      await t.c("Page.reload");
+      await t.until(DRAWN), await wait(1500);
+      ok(await t.js(`tops.size === 1`), "many disks: the apps do not jump when the figures come", await t.js(`[...tops]`));
+    },
+    { init: JUMPS },
+  );
 // The weather stands beside the date in every language ZimaOS writes it in: neither runs into the other.
 const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
 const PLACE = `fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, place: { lat: 41.3, lon: 69.2, name: "Tashkent" } }) }).then(() => 1)`;
