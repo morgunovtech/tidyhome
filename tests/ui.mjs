@@ -108,7 +108,7 @@ async function copying() {
 }
 async function phone() {
   const s = await server({});
-  const t = await tab(s.url, { width: 390, height: 844, scale: 2, mobile: true });
+  const t = await tab(s.url, PHONE);
   ok(await t.until(DRAWN), "phone: widgets are drawn");
   await wait(1500);
   ok((await t.js(`document.documentElement.scrollWidth<=innerWidth`)) === true, "phone: nothing sticks out at the side");
@@ -142,7 +142,23 @@ async function lacking() {
   ok(!t.errors.length, "a plain server: no errors of ours", t.errors);
   t.close(), s.stop();
 }
-await Promise.all([desktop(), copying(), phone(), fallback(), lacking()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+// The sets of figures of demo/serve.mjs, each in a picture: a change of the screen is looked at in trouble too, not only at rest.
+async function set(name, checks, screen) {
+  const s = await server({ DEMO: name });
+  const t = await tab(s.url, screen);
+  ok(await t.until(DRAWN.replace("5", "4")), `${name}: widgets are drawn`);
+  await wait(2500);
+  await t.shot(screen?.mobile ? `${name}-phone` : name);
+  if (checks) await checks(t);
+  ok(!t.errors.length, `${name}: no errors of ours`, t.errors);
+  t.close(), s.stop();
+}
+const PHONE = { width: 390, height: 844, scale: 2, mobile: true };
+const alarm = () => set("alarm");
+const alarmPhone = () => set("alarm", null, PHONE);
+const unknown = () => set("unknown");
+const many = () => set("many");
+await Promise.all([desktop(), copying(), phone(), fallback(), lacking(), alarm(), alarmPhone(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

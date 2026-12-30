@@ -39,6 +39,7 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 
 ```bash
 node demo/serve.mjs          # the screen with invented figures: http://127.0.0.1:8377
+DEMO=alarm node demo/serve.mjs   # the same server in trouble; also "unknown" and "many"
 node tests/ui.mjs            # the screen in a real Chrome
 bash tests/figures.test.sh   # the words about disks, UPS, backup
 ```

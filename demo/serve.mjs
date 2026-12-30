@@ -1,6 +1,7 @@
 // A made-up server for looking at the screen without ZimaOS: invented figures, invented apps, nothing real.
 //   node demo/serve.mjs              the small stand-in page of this repository (demo/page.html)
 //   node demo/serve.mjs /path/to/www the real page of ZimaOS, if you have a copy of its folder /usr/share/casaos/www
+// DEMO=alarm, unknown or many shows a server in trouble, one that cannot be asked, one with many disks; DEMO='{"ups":null}' any figures you like.
 // Then open http://127.0.0.1:8377/?demo . Pages of ZimaOS belong to IceWhale and are not in this repository.
 import http from "node:http";
 import crypto from "node:crypto";
@@ -39,6 +40,35 @@ const icon = ([, bg, d, fg = "#fff"]) =>
 const part = (x) => Buffer.from(JSON.stringify(x)).toString("base64url");
 const TOKEN = `${part({ alg: "none" })}.${part({ username: "demo", role: "admin", id: 1, exp: 4102444800 })}.demo`;
 
+const ago = (hours) => Math.floor(Date.now() / 1000 - hours * 3600);
+const disk = (kind, name, used, free, more) => ({ kind, name, used, free, silent: false, state: "", health: "ok", temp: 38, ...more });
+const SETS = {
+  alarm: () => ({
+    disks: [
+      disk("sys", "Built-in", 93, 4e9, { temp: 0 }),
+      disk("raid", "Family", 58, 3.4e12, { state: "degraded", health: "failing" }),
+      disk("disk", "Work", 23, 1.5e12, { health: "hot", temp: 61 }),
+      disk("usb", "WD Elements Backup A", 82, 0.7e12, { health: "sectors" }),
+      disk("usb", "WD Elements Backup B", 40, 2.4e12),
+    ],
+    ups: { status: "OB DISCHRG", charge: 44, load: 18, volt: 0, since: ago(1) },
+    backup: { at: ago(70), hours: 36, pct: null },
+    down: ["demo3", "demo5"],
+  }),
+  unknown: () => ({
+    disks: [disk("sys", "Built-in", 31, 41e9, { health: "unknown", temp: 0 }), disk("usb", "Films", null, 0, { silent: true, health: "unknown", temp: 0 })],
+    ups: { status: "", charge: 0, load: 0, volt: 0, since: 0 },
+    down: null,
+    watching: null,
+    now: { at: Date.now() * 1000, jobs: [], macs: 0, ota: "unknown", moving: 0, usb: "unknown" },
+  }),
+  many: () => ({
+    disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok" }), ...[1, 2, 3, 4, 5, 6].map((i) => disk("disk", `Seagate Archive ${i}`, 10 * i, 1.5e12))],
+  }),
+};
+const wish = process.env.DEMO || "{}";
+const given = SETS[wish] || (() => JSON.parse(wish));
+
 let turn = 0;
 let saved = null;
 const WALL = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 10"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#16324a"/><stop offset=".6" stop-color="#2b2440"/><stop offset="1" stop-color="#5a2f33"/></linearGradient></defs><rect width="16" height="10" fill="url(#g)"/></svg>`;
@@ -65,7 +95,7 @@ function figures() {
     now: { at: t, jobs: [], macs: 0, ota: "idle", moving: 0, usb: "free" },
     ups: { status: "OL", charge: 100, load: 12, volt: 230, since: 0 },
     page: "",
-    ...JSON.parse(process.env.DEMO || "{}"),
+    ...given(),
   };
 }
 /* The same figures for ZimaOS's own cards, so that "before" and "after" show one server. */
