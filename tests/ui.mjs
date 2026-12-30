@@ -64,6 +64,10 @@ const TILES = `[...document.querySelectorAll("[data-gs-tile]")].map(e=>e.dataset
 const DRAWN = `document.querySelectorAll("[data-gs-tile]").length>5`;
 const centre = (s) => `(()=>{const r=document.querySelector('${s}').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`;
 
+// "Safe to restart" and "Safe to unplug USB": what stands beside each, and why.
+const ANSWERS = `[...document.querySelectorAll('[data-gs-tile="now"] .gs-answer')].map((e) => e.textContent).join()`;
+const WHY = `[...document.querySelectorAll('[data-gs-tile="now"] .gs-line')].map((e) => [...e.children].map((c) => c.textContent).join(": ")).join("; ")`;
+
 async function desktop() {
   const s = await server({});
   const t = await tab(s.url);
@@ -71,8 +75,7 @@ async function desktop() {
   const tiles = await t.js(TILES);
   ok(/backup.*cpu.*disk.*net.*now.*raid.*ram.*sys.*ups.*usb/.test(tiles), "a widget for each figure", tiles);
   // The first answers have no "now" yet: a word of safety needs two looks.
-  const now = (n) => `document.querySelectorAll('[data-gs-tile="now"] .gs-line')[${n}]`;
-  ok(await t.until(`${now(0)}?.querySelector(".gs-ok") && ${now(1)}?.querySelector(".gs-ok")`), "says it is safe to restart and to unplug", await t.js(`document.querySelector('[data-gs-tile="now"]').outerHTML`));
+  ok(await t.until(`${ANSWERS} === "Yes,Yes"`), "says it is safe to restart and to unplug", await t.js(ANSWERS));
   ok(await t.until(`/\\d:\\d\\d/.test(document.querySelector(".clock-state")?.textContent || document.body.textContent)`), "the clock is there");
   await wait(2500);
   await t.shot("after");
@@ -116,6 +119,16 @@ async function copying() {
   const s = await server({ DEMO: JSON.stringify({ backup: { at: Math.floor(Date.now() / 1000) - 86000, hours: 36, pct: 64 } }) });
   const t = await tab(s.url);
   ok(await t.until(`/64/.test(document.querySelector('[data-gs-tile="backup"] .gs-ring')?.textContent)`), "a backup under way: a ring with its progress");
+  t.close(), s.stop();
+}
+async function working() {
+  const t0 = Date.now() * 1000;
+  const s = await server({ DEMO: JSON.stringify({ watching: 2, now: { at: t0 + 60e6, jobs: [{ k: "check", at: 0, pct: 43 }], macs: 0, ota: "idle", moving: 0, usb: "busy" } }) });
+  const t = await tab(s.url);
+  ok(await t.until(`${ANSWERS} === "No,No: in use"`), "a server at work: no, and the disk is in use", await t.js(ANSWERS));
+  const why = await t.js(WHY);
+  ok(/RAID check: 43 %; Jellyfin: 2 watching/.test(why), "a server at work: what it does is the reason", why);
+  ok(await t.js(`!document.querySelector('[data-gs-tile="now"] :is(.gs-warn, .gs-bad)')`), "ordinary work has no colour");
   t.close(), s.stop();
 }
 async function phone() {
@@ -189,17 +202,38 @@ const readable = async (t, name) => {
   const [least, text] = await t.js(CONTRAST);
   ok(least >= 4.5, `${name}: every word can be read on a white wallpaper`, [least, text]);
 };
+// Words that stick out of their tile, which cuts them off.
+const CUT = `[...document.querySelectorAll("[data-gs-tile]")].flatMap((t) => {
+  const r = t.getBoundingClientRect();
+  return [...t.querySelectorAll("*")].filter((e) => !e.children.length && e.textContent.trim()).filter((e) => {
+    const m = document.createRange(); m.selectNodeContents(e);
+    const w = m.getBoundingClientRect(), c = getComputedStyle(e).textOverflow === "ellipsis";
+    return w.bottom > r.bottom + 1 || w.top < r.top - 1 || (!c && (w.right > r.right + 1 || w.left < r.left - 1));
+  }).map((e) => e.textContent);
+}).join()`;
+const whole = async (t, name) => ok((await t.js(CUT)) === "", `${name}: no word is cut off by its tile`, await t.js(CUT));
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
 const alarm = () =>
   set("alarm", async (t) => {
     ok(await t.js(`${ringOf("raid")} === ${ringOf("sys")}`), "alarm: the ring of a failing disk is as red as that of a full one", await t.js(ringOf("raid")));
     ok(await t.js(`/Replace a disk/.test(document.querySelector('[data-gs-tile="raid"]').title) && /Disk missing/.test(document.querySelector('[data-gs-tile="raid"]').title)`), "alarm: every fault of a disk is told, not only the worst", await t.js(`document.querySelector('[data-gs-tile="raid"]').title`));
+    const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
+    ok(answers === "No,Yes", "alarm: not safe to restart without a spare copy", answers);
+    ok(/Family: no spare copy/.test(why) && /UPS: on battery/.test(why), "alarm: and the reasons stand there", why);
     await readable(t, "alarm");
+    await whole(t, "alarm");
     await t.c("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
     ok(await t.js(`(() => { const d = getComputedStyle(document.querySelector(".gs-dot")).backgroundColor, p = document.createElement("p"); p.style.background = "Canvas"; document.body.append(p); return d !== getComputedStyle(p).backgroundColor })()`), "alarm: the dots stay when the system forces its own colours");
   });
-const alarmPhone = () => set("alarm", null, PHONE);
-const unknown = () => set("unknown", (t) => readable(t, "unknown"));
+const alarmPhone = () => set("alarm", (t) => whole(t, "alarm on a phone"), PHONE);
+const unknown = () =>
+  set("unknown", async (t) => {
+    const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
+    ok(answers === "Not checked,Not checked", "unknown: no go-ahead", answers);
+    ok(/Jellyfin: not checked/.test(why) && /UPS: not checked/.test(why) && /ZimaOS update: not checked/.test(why), "unknown: what could not be checked is named", why);
+    await readable(t, "unknown");
+    await whole(t, "unknown");
+  });
 const many = () => set("many");
 // The weather stands beside the date in every language ZimaOS writes it in: neither runs into the other.
 const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
@@ -222,7 +256,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]+day, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), phone(), fallback(), lacking(), alarm(), alarmPhone(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]+day, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

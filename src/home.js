@@ -238,7 +238,7 @@ var GS = (function () {
       own: "Built-in storage",
       disks: "Disks",
       ups: "UPS",
-      now: "Now: what the server does",
+      now: "Safe to restart, safe to unplug",
       net: "Network",
       backup: "Backup",
     },
@@ -794,6 +794,15 @@ var GS = (function () {
   function badge(v) {
     return v && (v[1] === "ok" ? dot(v) : el("gs-badge gs-" + v[1], v[0]));
   }
+  /* An answer to a question: always a word, with a dot if it has a colour. */
+  function answer(v) {
+    var e = el("gs-answer", v[0]),
+      d = v[1] && el("gs-badge gs-dot gs-" + v[1]);
+    if (d) {
+      e.prepend(d);
+    }
+    return e;
+  }
   /* Under a ring there are two lines. The dot stands in its gap; a fault takes the place of the note, or colours it when the note itself says it (a third element of the verdict). */
   function under(name, note, v) {
     var bad = v && v[1] !== "ok";
@@ -1098,83 +1107,99 @@ var GS = (function () {
           : "",
       });
     },
-    /* What the server does now, and what follows from it: may it be restarted, may the USB disk be taken out. */
+    /* May the server be restarted, may the USB disk be taken out: yes or no, and why. "No" always has its reasons under it: what broke, then what the server does now. */
     now: function (d, n) {
       var w = d.now,
-        p = [],
-        power = d.ups && (" " + d.ups.status + " ").indexOf(" OB ") >= 0;
+        ask = "Safe to restart",
+        why = [],
+        level = "";
+      function no(name, text, how) {
+        why.push([name, text]);
+        level = how === "bad" || !level ? how || level : level;
+      }
       if (!w) {
         tile(
           "now",
           n,
           ["none"],
           function () {
-            return [el("gs-head", "", [el("", "Now"), badge(GREY)])];
+            return [el("gs-head", "", [el("", ask), answer(GREY)])];
           },
           null,
           2,
         );
         return;
       }
+      /* A restart is when a tired disk does not start again. */
+      d.disks.forEach(function (k) {
+        if (k.state === "degraded") {
+          no(k.name, "no spare copy", "bad");
+        }
+        if (k.health === "failing") {
+          no(k.name, (k.kind === "raid" ? "a " : "") + "disk is failing", "bad");
+        }
+      });
+      if (d.ups && (" " + d.ups.status + " ").indexOf(" OB ") >= 0) {
+        no("UPS", "on battery", "warn");
+      }
+      /* Ordinary work has no colour. */
       w.jobs.forEach(function (j) {
-        p.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : j.at ? "since " + clock(j.at) : "running"]);
+        no(JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : j.at ? "since " + clock(j.at) : "running");
       });
       if (w.macs) {
-        p.push(["Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs")]);
+        no("Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs"));
       }
       if (d.watching) {
-        p.push(["Jellyfin", d.watching + " watching"]);
+        no("Jellyfin", d.watching + " watching");
       }
       if (w.moving >= 5e6) {
-        p.push(["Files moving", rate(w.moving)]);
+        no("Files moving", rate(w.moving));
       }
       /* A look at the server older than 15 seconds (it looks every 10) gives no verdict; a check without an answer is never a go-ahead. */
-      var on = p.length,
+      var on = why.length,
         wait = w.moving === null || !((d.t - w.at) / 1000 + Date.now() - came < 15000),
-        unsure = d.watching === null || w.ota === "unknown" || (d.ups && !d.ups.status);
-      var may = on || power ? "not now" : unsure ? GREY : wait ? "checking" : OK;
+        unsure = [
+          d.watching === null && "Jellyfin",
+          w.ota === "unknown" && "ZimaOS update",
+          d.ups && !d.ups.status && "UPS",
+        ].filter(Boolean);
+      unsure.forEach(function (x) {
+        why.push([x, "not checked"]);
+      });
+      var may = on ? ["No", level] : unsure.length ? GREY : wait ? ["Checking", ""] : ["Yes", "ok"];
       var usb = !w.usb
         ? null
         : w.usb === "busy" || d.watching > 0
-          ? "in use"
+          ? ["No: in use", ""]
           : wait
-            ? "checking"
+            ? ["Checking", ""]
             : w.usb === "free"
               ? d.watching === null
                 ? GREY
-                : OK
+                : ["Yes", "ok"]
               : w.usb === "unknown"
                 ? GREY
-                : "checking";
-      var tall = wide && on > 2;
+                : ["Checking", ""];
+      var room = usb ? 3 : 4,
+        tall = wide && why.length > room;
       tile(
         "now",
         n,
-        [p, may, usb, tall],
+        [why, may, usb, tall],
         function () {
-          var rows = tall ? p : p.slice(0, on > 2 ? 1 : 2),
-            val = function (x) {
-              return Array.isArray(x) ? badge(x) : x;
-            };
-          seen.now.e.title = p
+          seen.now.e.title = why
             .map(function (x) {
               return x.join(": ");
             })
             .join("\n");
-          return [
-            el("gs-head", "", [
-              el("", "Now"),
-              el("gs-side", on ? (on > 1 ? on + " jobs" : "") : wait ? "looking" : "nothing is running"),
-            ]),
-          ].concat(
-            rows.map(function (x) {
-              return line(x[0], x[1]);
-            }),
-            [
-              on > 2 && more(tall, on - 1),
-              line("Safe to restart", val(may)),
-              usb && line("Safe to unplug USB", val(usb)),
-            ],
+          return [el("gs-head", "", [el("", ask), answer(may)])].concat(
+            why.length
+              ? why.slice(0, tall ? 99 : why.length > room ? room - 1 : room).map(function (x) {
+                  return line(x[0], x[1]);
+                })
+              : el("gs-line", "", [el("", wait ? "Looking at the disks" : "Nothing is running")]),
+            why.length > room && more(tall, why.length - room + 1),
+            usb && el("gs-line gs-next", "", [el("", "Safe to unplug USB"), answer(usb)]),
           );
         },
         null,

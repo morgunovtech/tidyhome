@@ -615,6 +615,19 @@ html[data-gs-size="l"] {
   top: 4.3em;
   margin: -0.275em 0 0 -0.275em;
 }
+.gs-answer {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+/* The second question under the reasons of the first. */
+.gs-next {
+  font-weight: 500;
+}
+.gs-next > :first-child {
+  opacity: 1;
+}
 .gs-more {
   align-self: flex-start;
   background: none;
