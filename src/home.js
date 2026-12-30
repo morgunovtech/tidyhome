@@ -687,7 +687,7 @@ var GS = (function () {
   GS.listen(draw);
 })();
 /* 5. One grid for the widgets and the apps. Every widget is a tile of one cell or two; the figures come from "tidyhome live". */
-/* Colour says whether something must be done: green fine, orange in the next days, red now, grey could not be checked. Ordinary work is plain text. */
+/* Colour says whether something must be done: orange in the next days, red now, grey could not be checked; a green dot is fine. Ordinary work is plain text. */
 /* The figures stop for half a minute, or do not come in 5 seconds: ZimaOS's own page is back. */
 (function () {
   if (GS.native) {

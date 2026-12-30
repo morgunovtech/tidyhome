@@ -13,7 +13,7 @@
 #   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.1.0
+VERSION=1.2.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 

@@ -8,7 +8,7 @@ The ZimaOS home screen you already know, showing what you actually need to know 
 |---|---|
 | ![The home screen of ZimaOS 1.8.1: a column with the clock, CPU, RAM and one storage card, and large app tiles that run past the window](docs/images/before.webp) | ![The same screen with TidyHome: every disk, the UPS, the backup, the network and all the apps in one grid that fits the window](docs/images/after.webp) |
 
-*Same window, same apps, same figures: a demo server, everything on it is invented.*
+*Same window, same apps, same figures: a demo server, everything on it is invented. The pictures are of version 1.1.0.*
 
 TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and one command takes it off again. It is unofficial and not made by IceWhale.
 
@@ -18,7 +18,9 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 - **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
 - **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
-- **"Safe to restart" and "Safe to unplug USB".** It looks at RAID work, system updates, Time Machine, files being moved, open files on the USB disk and people watching Jellyfin. If something could not be checked, it says so and gives no green light.
+- **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
+- **"Safe to restart" and "Safe to unplug USB": yes or no, and why.** It looks at arrays without a spare copy, failing disks, RAID work, system updates, power, Time Machine, files being moved, open files on the USB disk and people watching Jellyfin. If something could not be checked, it says what and gives no green light.
+- **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
 - **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs.
@@ -30,6 +32,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 - Drag widgets anywhere in the same grid as the apps.
 - Drop one widget on another to join them into one card; pull it out to separate them.
+- No dragging needed either: the panel of a widget has Move, Separate and Remove.
 - Take away what you do not need: it waits in a tray. Three tile sizes, app names on or off.
 - The layout is kept in your ZimaOS profile, so it is the same on every device.
 - What your server does not have is never offered: no UPS, no UPS widget.
@@ -38,10 +41,10 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 **Less clutter**
 
-- One grid instead of a column and a grid. In the picture above all 14 apps and all the widgets fit a window where the stock screen has to be scrolled.
-- Colour means something: green is fine, orange is for the next days, red is for now, grey is "could not check".
+- One grid instead of a column and a grid; the apps start a row of their own, so a new disk does not shuffle them. In the picture above all 14 apps and all the widgets fit a window where the stock screen has to be scrolled.
+- Colour means something: orange is for the next days, red is for now, grey is "could not check". A screen where all is well has only small green dots.
 - App icons of every shape get one shape.
-- Good news is a dot. Words appear when there is something to do.
+- Good news is a dot. Words appear when there is something to do, and can be read on any wallpaper.
 
 **Stable: the stock screen is always underneath**
 

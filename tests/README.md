@@ -3,7 +3,7 @@
 | Test | What it proves | Needs |
 |---|---|---|
 | `bash tests/figures.test.sh` | the words about disks, arrays, UPS, backup, on made-up answers | Bash; `jq` for the part about SMART |
-| `node tests/ui.mjs` | the screen in a real browser: widgets, dragging, settings, phone, the way back to the stock page | Node 22+, Chrome |
+| `node tests/ui.mjs` | the screen in a real browser: widgets, alarms, panels, dragging, settings, phone, contrast and size of letters, the way back to the stock page | Node 22+, Chrome |
 | `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
 | `tests/vm.sh` | the module on a real ZimaOS: `zpkg install`, a newer version, a restart, `zpkg remove` | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |
 
