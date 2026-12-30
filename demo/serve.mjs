@@ -38,6 +38,10 @@ const icon = ([, bg, d, fg = "#fff"]) =>
 // Not a key to anything: an unsigned token with an invented name, in the form the page of ZimaOS reads.
 const part = (x) => Buffer.from(JSON.stringify(x)).toString("base64url");
 const TOKEN = `${part({ alg: "none" })}.${part({ username: "demo", role: "admin", id: 1, exp: 4102444800 })}.demo`;
+// DEMO_SIGN_IN: after so many milliseconds that sign-in has run out, as ZimaOS's does after three hours, and only the renewed one is good.
+const RENEWED = `${TOKEN}-renewed`;
+const until = process.env.DEMO_SIGN_IN ? Date.now() + Number(process.env.DEMO_SIGN_IN) : Infinity;
+const signedIn = (token) => token === RENEWED || (token === TOKEN && Date.now() < until);
 
 let turn = 0;
 let saved = null;
@@ -117,7 +121,7 @@ http
     if (/^\/demo\/plex-sans-[a-z]+-\d+\.woff2$/.test(p)) return send("font/woff2", fs.readFileSync(`${src}/fonts/${path.basename(p)}`));
     if (p === "/") return send("text/html", page());
     // As ZimaOS does: what lies in a profile is only for who is signed in.
-    if (p.startsWith("/v1/users/current/") && q.headers.authorization !== TOKEN) return (r.statusCode = 401), send("application/json", '{"message":"Unauthorized"}');
+    if (p.startsWith("/v1/users/current/") && !signedIn(q.headers.authorization)) return (r.statusCode = 401), send("application/json", '{"message":"Unauthorized"}');
     if (p === "/v1/users/current/custom/tidyhome-now") return json(process.env.DEMO_DEAD ? {} : figures());
     if (p === "/v1/users/current/custom/tidyhome") {
       if (q.method !== "POST") return json(saved);
@@ -127,7 +131,7 @@ http
     }
     // What the page of ZimaOS asks before it shows the home screen.
     if (p === "/v2/zimaos/device/info") return send("application/json", JSON.stringify({ arch: "amd64", device_model: "demo", device_image_path: "", device_code: "" }));
-    if (p === "/v1/users/refresh") return json({ access_token: TOKEN, refresh_token: TOKEN, expires_at: 9999999999 });
+    if (p === "/v1/users/refresh") return json({ access_token: RENEWED, refresh_token: TOKEN, expires_at: 9999999999 });
     if (p === "/v1/sys/utilization") return json(usage());
     if (p === "/v2/dashboard/list") return json(list);
     if (p === "/v1/users/current") return json({ id: 1, username: "demo", role: "admin", nickname: "demo" });

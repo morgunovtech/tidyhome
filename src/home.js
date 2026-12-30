@@ -176,18 +176,52 @@ var GS = (function () {
       f();
     });
   }
+  /* A sign-in of ZimaOS lasts three hours. Its page renews it when a request of its own is refused, but a page that only
+     lies open makes none. So we renew for ourselves, the way it does, and keep the new key in this page only: what ZimaOS
+     has stored is not touched, and who signs out in another tab is signed out here too. */
+  var fresh = { of: "", key: "", at: 0 },
+    renewing = null;
+  function renew(t) {
+    if (!renewing && (fresh.of !== t || Date.now() - fresh.at > 60000)) {
+      fresh = { of: t, key: "", at: Date.now() };
+      renewing = send("/v1/users/refresh", "", JSON.stringify({ refresh_token: localStorage.getItem("refresh_token") }))
+        .then(function (r) {
+          return r.ok ? r.json() : {};
+        })
+        .then(function (r) {
+          fresh.key = (r.data && r.data.access_token) || "";
+        })
+        .finally(function () {
+          renewing = null;
+        });
+    }
+    return renewing || Promise.resolve();
+  }
+  function send(url, key, body) {
+    return fetch(url, {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      headers: Object.assign({ "Content-Type": "application/json" }, key && { Authorization: key }),
+      body: body,
+      signal: AbortSignal.timeout(10000),
+    });
+  }
   function call(body, what) {
-    var t = localStorage.getItem("access_token");
+    var t = localStorage.getItem("access_token"),
+      key = (fresh.of === t && fresh.key) || t,
+      url = URL + (what || "");
     if (!t) {
       return Promise.reject(new Error("signed out"));
     }
-    return fetch(URL + (what || ""), {
-      method: body ? "POST" : "GET",
-      cache: "no-store",
-      headers: { Authorization: t, "Content-Type": "application/json" },
-      body: body,
-      signal: AbortSignal.timeout(10000),
-    })
+    return send(url, key, body)
+      .then(function (r) {
+        if (r.status !== 401) {
+          return r;
+        }
+        return renew(t).then(function () {
+          return fresh.of === t && fresh.key && fresh.key !== key ? send(url, fresh.key, body) : r;
+        });
+      })
       .then(function (r) {
         return r.ok ? r.json() : Promise.reject(new Error(String(r.status)));
       })

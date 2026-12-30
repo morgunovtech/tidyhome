@@ -177,6 +177,20 @@ async function stranger() {
   ok(await t.until(NATIVE, 40000), "signed out: the figures go within half a minute");
   t.close(), s.stop();
 }
+async function longOpen() {
+  const s = await server({ DEMO_SIGN_IN: 9000 });
+  const t = await tab(s.url);
+  ok(await t.until(DRAWN), "a page left open: widgets are drawn");
+  await t.js(`window.asked = 0; { const f = window.fetch; window.fetch = (u, o) => (String(u).endsWith("/refresh") && window.asked++, f(u, o)); }`);
+  const stored = `localStorage.getItem("access_token")`;
+  const before = await t.js(stored);
+  ok(!(await t.until(NATIVE, 45000)) && (await t.js(DRAWN)), "the sign-in ran out: the widgets stay");
+  ok((await t.js("window.asked")) === 1, "it was renewed once", await t.js("window.asked"));
+  ok((await t.js(stored)) === before, "what ZimaOS keeps about the sign-in is not touched");
+  await t.js(`localStorage.removeItem("access_token")`);
+  ok(await t.until(NATIVE, 40000), "signed out after that: the renewed one is not used any more");
+  t.close(), s.stop();
+}
 async function lacking() {
   // A server without a UPS and a backup, with a disk that fails: what is absent is offered nowhere.
   const bare = { ups: null, backup: null, disks: [{ kind: "sys", name: "Built-in", used: 93, free: 2e9, silent: false, state: "", health: "failing", temp: 51 }] };
@@ -192,7 +206,7 @@ async function lacking() {
   ok(!t.errors.length, "a plain server: no errors of ours", t.errors);
   t.close(), s.stop();
 }
-await Promise.all([desktop(), copying(), verdicts(), phone(), fallback(), stranger(), lacking()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([desktop(), copying(), verdicts(), phone(), fallback(), stranger(), longOpen(), lacking()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
