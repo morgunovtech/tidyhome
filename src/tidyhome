@@ -752,15 +752,19 @@ off() {
 # Nothing was removed, so the nights go on. Left off, the next update would take that for the user's own "tidy off".
 night_back() { [ "$night" != enabled ] || systemctl enable --quiet --now tidyhome-tidy.timer; }
 uninstall() {
-  local night
+  local night screen
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
   night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)"
   systemctl disable --now tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
   { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
+  screen="$(systemctl is-enabled "$UNIT" 2>/dev/null)"
   systemctl disable --now "$UNIT" 2>/dev/null
-  bare || { night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
+  # Nothing was removed: after the restart that is asked for, the screen is there again too.
+  bare || {
+    [ "$screen" != enabled ] || systemctl enable --quiet "$UNIT"
+    night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
   rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer
   rm -f /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
   systemctl daemon-reload

@@ -235,7 +235,11 @@ if [ -f $G ]; then
   t "uninstall, and the page cannot be taken away: refused" not $G uninstall
   cp /tmp/gs-out /tmp/gs-on; t "uninstall, and the page cannot be taken away: says why" grep -q 'Could not take the page away.*nothing was removed' /tmp/gs-on
   t "the page cannot be taken away: the night service is on again" timer
+  t "the page cannot be taken away: the screen comes back with the server" systemctl is-enabled tidyhome
   t "the page cannot be taken away: settings and state are there" bash -c "grep -q FULL_WARN=60 $DIR/settings.conf && [ -f $S/mark ]"
+  $G off >/dev/null 2>&1
+  t "the page cannot be taken away, the screen off before: refused" not $G uninstall
+  t "and what was off stays off" not systemctl is-enabled tidyhome
   umount /run/tidyhome/held
   t "the screen on again" $G on
 fi
