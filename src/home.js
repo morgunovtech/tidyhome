@@ -8,7 +8,7 @@ var GS = (function () {
   var NATIVE = /[?&]native\b/.test(location.search),
     URL = "/v1/users/current/custom/tidyhome",
     KEEP = "gs-screen",
-    IDS = ["clock", "cpu", "ram", "own", "disks", "ups", "backup", "now", "net"],
+    IDS = ["clock", "cpu", "ram", "own", "disks", "ups", "backup", "now", "net", "tidy"],
     JOIN = ["ram", "own", "disks", "backup", "net"],
     PHONE = matchMedia("(max-width:640px)");
   var root = document.documentElement,
@@ -76,6 +76,8 @@ var GS = (function () {
       }),
       at: slots(s.at),
       place: place(s.place),
+      /* The first word about the clean-up at night was shown. */
+      told: s.told === true,
     };
   }
   function first() {
@@ -244,7 +246,7 @@ var GS = (function () {
       });
     },
     /* What this server has no figures for: such a widget is not offered anywhere. */
-    absent: ["ups", "backup"],
+    absent: ["ups", "backup", "tidy"],
     names: {
       clock: "Clock and weather",
       cpu: "CPU",
@@ -255,6 +257,7 @@ var GS = (function () {
       now: "Restart, safe to unplug",
       net: "Network",
       backup: "Backup",
+      tidy: "Tidy",
     },
     /* The figures of the server lie in the same profile, so ZimaOS gives them only to who is signed in. */
     figures: function () {
@@ -1508,7 +1511,74 @@ var GS = (function () {
         return [when].concat(under("Backup", note, v));
       });
     },
+    /* The clean-up at night. A good night is a dot; what was left alone is said, or a quiet "OK" would hide that nothing is cleaned. */
+    tidy: function (d, n) {
+      if (d.tidy === undefined) {
+        return;
+      }
+      var t = d.tidy || {},
+        says = nights(t),
+        news = says[0] !== SILENT && t.state !== "off";
+      hear("tidy", {
+        name: "Tidy",
+        says: says,
+        rows: [
+          t.state === "busy" && ["Now", "at work"],
+          news && t.at > 0 && ["Last night", clock(t.at)],
+          news && ["Freed" + (t.since > 0 ? " since " + (day(new Date(t.since * 1000)) || "today") : ""), freed(t.freed)],
+        ],
+        about: [
+          (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps, and what has lain long enough in the network trash.",
+          t.state !== "off" && "To switch it off: sudo tidyhome tidy off",
+        ],
+      });
+      tile("tidy", n, says, function () {
+        var when = el("gs-when gs-broom", "", [drawing(BROOM)]),
+          v = worst.apply(null, says);
+        when.append(dot(v));
+        label("tidy", ["Tidy"], says);
+        return [when].concat(under("Tidy", "", v));
+      });
+    },
   };
+  var SILENT = [
+      "No news",
+      "grey",
+      "",
+      "The night service had no night yet, or has told nothing for two days. To look at it: sudo tidyhome tidy",
+    ],
+    BROOM = "M20 4l-7.5 7.5M9.5 9l5.5 5.5M9.5 9c-3 1-5.5 4-5.5 9.5c0 .9.6 1.5 1.5 1.5c5.5 0 8.5-2.5 9.5-5.5M8 20l2.5-3.5M4.5 16l3.5-1.5";
+  function nights(t) {
+    var left = t.left || [],
+      say = {
+        ok: OK,
+        busy: OK,
+        off: ["Off", "grey", "", "To switch it on: sudo tidyhome tidy on"],
+        unknown: ["Not finished", "warn", "", t.why || "To look at it: sudo tidyhome tidy"],
+        down: about("Down", "bad", t.down, " did not come back after the night. Look at the log in ZimaOS."),
+        stale: about("Behind", "warn", t.stale, " runs an older version than it should. Look at it in ZimaOS."),
+      };
+    if (!Object.prototype.hasOwnProperty.call(say, t.state)) {
+      return [SILENT];
+    }
+    return [say[t.state], left.length > 0 && t.state !== "off" && [left.length + " left alone", "grey", "", left.join("\n")]].filter(
+      Boolean,
+    );
+  }
+  /* One app by its name; of several the number, and the names under it. */
+  function about(word, level, ids, what) {
+    var names = (ids || []).map(app);
+    return [
+      word + ": " + (names.length === 1 ? names[0] : names.length ? names.length + " apps" : "an app"),
+      level,
+      "",
+      (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
+    ];
+  }
+  /* A night may free little: megabytes are said here, too. */
+  function freed(b) {
+    return b >= 9.995e8 ? size(b) : b >= 5e5 ? Math.round(b / 1e6) + " MB" : b > 0 ? "under 1 MB" : "nothing";
+  }
   var JOBS = { check: "RAID check", rebuild: "RAID rebuild", system: "ZimaOS update" };
   /* The tiles: an app that does not answer; null: Docker was asked and kept silent. An attribute, drawn by home.css. */
   function marks(d) {
@@ -2192,6 +2262,7 @@ var GS = (function () {
           draw[id](data, i - 100);
         }
       });
+    tellNights(data.tidy);
     Object.keys(seen).forEach(function (k) {
       if (!seen[k].live) {
         seen[k].e.remove();
@@ -2253,6 +2324,10 @@ var GS = (function () {
           if (!d.disks.some(added)) {
             GS.absent.push("disks");
           }
+          /* null is an answer, too: no news. An older service has no such figure at all. */
+          if (d.tidy === undefined) {
+            GS.absent.push("tidy");
+          }
         }
       })
       .then(
@@ -2272,7 +2347,55 @@ var GS = (function () {
         busy = false;
       });
   }
+  /* The first word about the clean-up, once for all devices: it is shown only after the profile has kept that it was. */
+  var word = null,
+    worded = false;
+  function tellNights(t) {
+    if (worded || !t || !GS.known || GS.now.told || ["ok", "busy", "unknown", "down", "stale"].indexOf(t.state) < 0) {
+      return;
+    }
+    worded = true;
+    GS.load()
+      .then(function () {
+        return (
+          !GS.now.told &&
+          GS.save({ told: true }).then(function () {
+            return true;
+          })
+        );
+      })
+      .then(function (kept) {
+        if (kept && box) {
+          hush();
+          word = el("gs-word", "", [
+            el("", firstWord(t.since)),
+            button("gs-got", "Got it", hush),
+          ]);
+          word.setAttribute("role", "status");
+          document.body.append(word);
+        }
+      })
+      .catch(function () {});
+  }
+  function firstWord(since) {
+    var end = since + 30 * 86400;
+    return (
+      "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps. From the network trash " +
+      (since > 0 && end <= today()
+        ? "it takes only what has lain there long enough"
+        : "nothing goes " +
+          (since > 0 ? "before " + (day(new Date(end * 1000)) || "today") + ", 30 days after installation" : "in the first 30 days after installation")) +
+      ". To switch it off: sudo tidyhome tidy off"
+    );
+  }
+  function hush() {
+    if (word) {
+      word.remove();
+      word = null;
+    }
+  }
   function off() {
+    hush();
     drop(false);
     close();
     shut();
@@ -2293,19 +2416,24 @@ var GS = (function () {
     drawn = "";
     GS.show(false);
   }
-  function gear() {
+  /* A drawing of ours: one line in a square of 24. */
+  function drawing(d) {
     var n = "http://www.w3.org/2000/svg",
-      b = el("gs-tile gs-gear desktop-card-surface text-surface-0"),
       s = document.createElementNS(n, "svg"),
-      p = document.createElementNS(n, "path"),
-      i = el("gs-icon");
+      p = document.createElementNS(n, "path");
     s.setAttribute("viewBox", "0 0 24 24");
-    p.setAttribute(
-      "d",
-      "M4 7h9m5 0h2M4 17h2m5 0h9M13 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
-    );
+    s.setAttribute("aria-hidden", "true");
+    p.setAttribute("d", d);
     s.append(p);
-    i.append(s);
+    return s;
+  }
+  function gear() {
+    var b = el("gs-tile gs-gear desktop-card-surface text-surface-0"),
+      i = el("gs-icon", "", [
+        drawing(
+          "M4 7h9m5 0h2M4 17h2m5 0h9M13 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
+        ),
+      ]);
     b.append(i, Object.assign(document.createElement("span"), { textContent: "Home screen" }));
     b.tabIndex = 0;
     b.setAttribute("role", "button");
