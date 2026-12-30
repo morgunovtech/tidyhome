@@ -104,7 +104,7 @@ is "there was none before either" "$(ups 0 null)" null
 if stat -c %Y . >/dev/null 2>&1; then
   is "no backup set up" "$(backup)" null
   BACKUP_STAMP="$T/stamp" BACKUP_PROGRESS="$T/pct"
-  told() { printf '{"at":%s,"hours":36,"pct":%s,"stuck":%s,"lost":%s,"was":%s}' "$@"; }   # at, pct, stuck, lost, was
+  told() { printf '{"at":%s,"hours":36,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%s}' "$1" "$2" "$3" "$4" "${6:-false}" "$5"; }   # at, pct, stuck, lost, was, blind
   forget() { rm -f "$RUN/backup" "$T/pct"; touch -d @1000000 "$T/stamp"; }
   ago() { touch -d "$1 seconds ago" "$2"; stat -c %Y "$2"; }
   is "a backup that has never ended" "$(backup)" "$(told 0 null null false 0)"
@@ -135,10 +135,10 @@ if stat -c %Y . >/dev/null 2>&1; then
   # No right to look, and a hung disk.
   mkdir "$T/hung"; printf '#!/bin/bash\necho "stat: cannot statx: Permission denied" >&2; exit 1\n' >"$T/hung/stat"; chmod +x "$T/hung/stat"
   forget; printf '#!/bin/bash\n[ "${*: -1}" != "%s" ] || { echo "stat: cannot statx: Permission denied" >&2; exit 1; }\nPATH="${PATH#*:}" exec stat "$@"\n' "$T/pct" >"$T/hung/stat"
-  echo "5 5" >"$RUN/backup"; is "the file of the run cannot be asked: the last good end does not say OK" "$(PATH="$T/hung:$PATH" backup)" "$(told null null null false 0)"
+  echo "5 5" >"$RUN/backup"; is "the file of the run cannot be asked: that is said, and the last good end stays" "$(PATH="$T/hung:$PATH" backup)" "$(told 1000000 null null false 0 true)"
   printf '#!/bin/bash\necho "stat: cannot statx: Permission denied" >&2; exit 1\n' >"$T/hung/stat"
   forget; echo 64 >"$T/pct"; backup >/dev/null
-  is "the stamp cannot be asked: not known, and nothing is called lost" "$(echo "5 5" >"$RUN/backup"; PATH="$T/hung:$PATH" backup)" "$(told null null null false 0)"
+  is "the stamp cannot be asked: not known, and nothing is called lost" "$(echo "5 5" >"$RUN/backup"; PATH="$T/hung:$PATH" backup)" "$(told null null null false 0 true)"
   real="$(PATH="${PATH#*:}" command -v timeout)"
   if [ -n "$real" ]; then
     printf '#!/bin/bash\nexec sleep 60\n' | tee "$T/hung/stat" "$T/hung/lsblk" >"$T/hung/head"; chmod +x "$T"/hung/*; ln -s "$real" "$T/hung/timeout"
@@ -257,7 +257,7 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
     nap() {
       case $((++k)) in
         3) seen=$((EPOCHSECONDS + 18000)); touch -d '5 hours' "$RUN/health" "$RUN/figures"; touch -d '5 hours' "$RUN/rest" ;;
-        5) sleep 0.1; cat "$RUN/figures" >/dev/null ;;
+        5) sleep 0.1; cat "$RUN/figures" >/dev/null; sleep 0.02 ;;
         40) exit ;;
         *) sleep 0.02 ;;
       esac

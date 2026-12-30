@@ -183,6 +183,7 @@ const VERDICTS = [
   ["Samba cannot be asked", { now: { macs: null } }, "Not checked", ["Time Machine"]],
   ["an array cannot be asked", { now: { lost: true } }, "Not checked", ["RAID"]],
   ["an array without a disk", { disks: [{ ...RAID, state: "degraded" }] }, "Take care", ["Family: disk missing"]],
+  ["a backup that cannot be looked at", { backup: { at: ago(3600), blind: true } }, "Not checked", ["Backup"]],
   ["a backup that broke off", { backup: { at: ago(86000), lost: true, was: ago(3600) } }, "Not checked", ["Backup: broke off"]],
   ["a backup that cannot be asked", { backup: { at: null } }, "Not checked", ["Backup"]],
   ["a disk that is silent", { disks: [{ ...RAID, kind: "usb", name: "Films", used: null, silent: true, state: "", health: "unknown", asked: 0 }] }, "Not checked", ["Films"]],
@@ -536,6 +537,8 @@ const stale = () =>
 // What could not be asked is no "No backup yet", and what is hot or full is told by a word, not by the colour alone.
 const TOLD = [
   ["a backup that could not be asked", { backup: { at: null } }, "backup", /Not checked$/, /^$/],
+  ["a copy that cannot be looked at", { backup: { at: ago(3600), blind: true } }, "backup", /Not checked$/, /^$/],
+  ["a late copy, and the next cannot be looked at", { backup: { at: ago(80 * 3600), blind: true } }, "backup", /3 days old$/, /Backup: 3 days old/],
   ["no copy yet", { backup: { at: 0 } }, "backup", /No backup yet$/, /Backup: no backup yet/],
   ["a copy three days old", { backup: { at: ago(80 * 3600) } }, "backup", /^\d+ [A-Z][a-z]{2}Backup3 days old$/, /Backup: 3 days old/],
   ["a hot processor", { cpu: { busy: 20, temp: 84, watt: 9 } }, "cpu", /Hot, 84 °C$/, /^$/],

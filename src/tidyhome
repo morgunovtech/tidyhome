@@ -276,7 +276,7 @@ age() { # when a file was last changed; 0: it is not there; null: no answer in t
   [[ "$said" =~ ^[0-9]+$ ]] && echo "$said" || echo null
 }
 backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age") and how the copy goes
-  local at wrote said now pct=null stuck=null lost=false was=0 run=0 seen=0 good=""
+  local at wrote said now pct=null stuck=null lost=false blind=false was=0 run=0 seen=0 good=""
   [ -n "$BACKUP_STAMP" ] || { echo null; return; }
   now=$EPOCHSECONDS at="$(age "$BACKUP_STAMP")"
   if [ -n "$BACKUP_PROGRESS" ]; then
@@ -306,10 +306,10 @@ backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age
     fi
     [ -z "$good" ] || [ $pct != null ] || run=0 seen=0
     echo "$run $seen" >"$RUN/backup"
-    # Whether a copy goes on could not be looked at: the last good one does not say that all is well.
-    [ "$wrote" != null ] || [ $pct != null ] || at=null
+    # Whether a copy goes on could not be looked at: a good one of late does not say that all is well.
+    [ "$wrote" != null ] || [ $pct != null ] || blind=true
   fi
-  printf '{"at":%s,"hours":%d,"pct":%s,"stuck":%s,"lost":%s,"was":%d}' "$at" "$BACKUP_HOURS" "$pct" "$stuck" "$lost" "$was"
+  printf '{"at":%s,"hours":%d,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%d}' "$at" "$BACKUP_HOURS" "$pct" "$stuck" "$lost" "$blind" "$was"
 }
 tiles() { # two lines: the apps that do not answer, by the name of their tile, and where to ask Jellyfin (see "jellyfin").
   # null: could not be asked, which is not the same as "all is well".
@@ -625,7 +625,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
   rest; nap 0.1; rest || return 1
   while :; do
     # The clock was set back: what was written before would count as new, and as not read, until it is that late again.
-    [ "$EPOCHSECONDS" -ge "$seen" ] || { touch -d @0 "$RUN/health"; touch "$file"; rest || return 1; }
+    [ "$EPOCHSECONDS" -ge "$seen" ] || { touch -d @0 "$RUN/health"; touch "$file"; nap 0.1; rest || return 1; }
     seen=$EPOCHSECONDS
     if [ -N "$file" ]; then
       [ -n "$asleep" ] || [ $((++quiet)) -lt 20 ] || { rest || return 1; asleep=1; }

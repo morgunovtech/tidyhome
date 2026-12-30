@@ -1167,7 +1167,8 @@ var GS = (function () {
               "",
               "The file that your backup touches when it has ended well is not there.",
             ],
-          b.at > 0 && !late && !runs && !b.lost && b.stuck === null && OK,
+          b.blind && ["Not checked", "grey", "", "The file where your backup writes how far it is could not be read in time."],
+          b.at > 0 && !late && !runs && !b.lost && !b.blind && b.stuck === null && OK,
         ].filter(Boolean);
   }
   /* May the server be restarted: the word, and every reason for it, the weightiest first. Green only when all that was asked has answered and nothing speaks against it. */
@@ -1204,7 +1205,7 @@ var GS = (function () {
     } else if (d.backup && d.backup.lost && d.backup.pct === null) {
       dark.push(["Backup", "broke off"]);
     }
-    asked("Backup", d.backup && d.backup.at === null && d.backup.pct === null);
+    asked("Backup", d.backup && (d.backup.at === null || d.backup.blind) && d.backup.pct === null);
     asked("RAID", w.lost);
     asked("ZimaOS update", w.ota === "unknown");
     asked("Time Machine", w.macs === null);
