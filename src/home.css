@@ -839,6 +839,10 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   padding: 0.6rem 1.5rem;
   background: #14130f;
 }
+.gs-window .gs-status > button {
+  margin-left: 1rem;
+  color: #ece7dd;
+}
 .gs-window .gs-status:empty {
   display: none;
 }

@@ -16,16 +16,18 @@ let bad = 0;
 setTimeout(() => (console.log("FAIL  it hangs"), browser.kill(), process.exit(1)), 80000).unref();
 const ok = (good, what, more = "") => (console.log(`${good ? "ok   " : "FAIL "} ${what}${good ? "" : ` ${JSON.stringify(more)}`}`), good || (bad = 1));
 
+const servers = [];
+process.on("exit", () => servers.forEach((p) => p.kill()));
 async function server(env) {
   const p = spawn(process.execPath, ["demo/serve.mjs", ...(www ? [www] : [])], { env: { ...process.env, PORT: 0, ...env }, stdio: ["ignore", "pipe", "inherit"] });
   const url = String(await new Promise((r) => p.stdout.once("data", r))).trim();
-  process.on("exit", () => p.kill());
+  servers.push(p);
   return { url, stop: () => p.kill() };
 }
 const browser = spawn(chrome, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 const debug = await new Promise((r) => browser.stderr.on("data", (d) => /ws:\/\/127\.0\.0\.1:(\d+)/.test(d) && r(RegExp.$1)));
 
-async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = false, init = "" } = {}) {
+async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = false, init = "", locale = "" } = {}) {
   const t = await (await fetch(`http://127.0.0.1:${debug}/json/new?about:blank`, { method: "PUT" })).json();
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
@@ -45,6 +47,7 @@ async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = fals
   await c("Emulation.setFocusEmulationEnabled", { enabled: true });
   await c("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile });
   if (mobile) await c("Emulation.setTouchEmulationEnabled", { enabled: true });
+  if (locale) await c("Emulation.setLocaleOverride", { locale });
   if (init) await c("Page.addScriptToEvaluateOnNewDocument", { source: init });
   await c("Page.navigate", { url });
   const js = async (e) => (await c("Runtime.evaluate", { expression: e, returnByValue: true, awaitPromise: true })).result?.value;
@@ -97,6 +100,15 @@ async function desktop() {
   ok(await t.until(`!!document.querySelector(".gs-window .gs-about")`), "the settings open");
   await wait(400);
   await t.shot("settings");
+  const layout = `fetch("/v1/users/current/custom/tidyhome").then(r=>r.json()).then(d=>JSON.stringify([d.data.order,d.data.join,d.data.at]))`;
+  const press = (text) => t.js(`[...document.querySelectorAll(".gs-window button")].find((b) => b.textContent === "${text}")?.click()`);
+  const mine = await t.js(layout);
+  await press("Reset layout");
+  await wait(600);
+  ok((await t.js(layout)) !== mine, "the layout can be reset");
+  await press("Undo");
+  await wait(600);
+  ok((await t.js(layout)) === mine, "and the reset can be undone", [mine, await t.js(layout)]);
   ok(!t.errors.length, "no errors of ours", t.errors);
   t.close(), s.stop();
 }
@@ -189,7 +201,28 @@ const alarm = () =>
 const alarmPhone = () => set("alarm", null, PHONE);
 const unknown = () => set("unknown", (t) => readable(t, "unknown"));
 const many = () => set("many");
-await Promise.all([desktop(), copying(), phone(), fallback(), lacking(), alarm(), alarmPhone(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+// The weather stands beside the date in every language ZimaOS writes it in: neither runs into the other.
+const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
+const PLACE = `fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, place: { lat: 41.3, lon: 69.2, name: "Tashkent" } }) }).then(() => 1)`;
+async function sky(locale, short) {
+  const s = await server({});
+  const t = await tab(s.url, { locale, init: SKY });
+  await t.until(DRAWN);
+  await t.js(PLACE);
+  await t.c("Page.reload");
+  ok(await t.until(`document.querySelector(".gs-weather")?.children.length > 1`), `${locale}: the weather is there`);
+  await wait(1200);
+  const seen = await t.js(`(() => {
+    const own = document.querySelector(".clock-state > .text-sm"), box = document.querySelector(".gs-weather");
+    const parts = [...box.children].map((e) => e.getBoundingClientRect()).slice(1);
+    if (getComputedStyle(own).visibility !== "hidden") parts.push(own.firstElementChild.getBoundingClientRect());
+    return { text: box.innerText, apart: parts.every((a, i) => parts.every((b, k) => i === k || a.right <= b.left || b.right <= a.left)), fits: box.scrollWidth <= box.clientWidth };
+  })()`);
+  ok(seen?.apart && seen.fits && short.test(seen.text), `${locale}: the date and the range of the day do not touch`, seen);
+  await t.shot(`sky-${locale}`);
+  t.close(), s.stop();
+}
+await Promise.all([sky("en-US", /[A-Z][a-z]+day, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), phone(), fallback(), lacking(), alarm(), alarmPhone(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

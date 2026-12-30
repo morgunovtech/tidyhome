@@ -606,6 +606,21 @@ var GS = (function () {
       })
       .catch(function () {});
   }
+  /* ZimaOS writes the date whole and in the language of its settings, which it does not tell: found by the name of today's weekday. */
+  var TONGUES = "en ru uk pt de fr es it nl pl cs sk hu ro tr el sv da nb fi ja ko zh-CN zh-TW vi id".split(
+    " ",
+  );
+  function short(text) {
+    var now = new Date(),
+      mine = TONGUES.filter(function (l) {
+        return text.toLowerCase().indexOf(now.toLocaleDateString(l, { weekday: "long" }).toLowerCase()) >= 0;
+      })[0];
+    return !mine
+      ? []
+      : ["long", "short"].map(function (w) {
+          return now.toLocaleDateString(mine, { weekday: w, month: "short", day: "numeric" });
+        });
+  }
   function draw() {
     if (document.hidden) {
       return;
@@ -638,25 +653,35 @@ var GS = (function () {
       card.append(box);
     }
     /* Two lines of two: the time and the weather, the date and the range. The date is ZimaOS's own, made short to stand beside the range. */
+    /* A date we cannot read stays as ZimaOS wrote it, over the whole line, and the range gives way. */
     var own = card.querySelector(".clock-state>.text-sm>span"),
-      m = /^(\w+), (\w{3})\w* (\d+), \d{4}$/.exec(own ? own.textContent.trim() : ""),
-      date = m ? m[1] + ", " + m[2] + " " + m[3] : "";
-    var words = [
-      icon(last.current.weather_code, last.current.is_day) + " " + deg(last.current.temperature_2m) + " °C",
-      date,
-      deg(last.daily.temperature_2m_min[0]) + " … " + deg(last.daily.temperature_2m_max[0]) + " °C",
-    ];
-    card.classList.toggle("gs-dated", !!date);
-    if (box.dataset.now === words.join("|")) {
+      text = own ? own.textContent.trim() : "",
+      sky =
+        icon(last.current.weather_code, last.current.is_day) + " " + deg(last.current.temperature_2m) + " °C",
+      range = deg(last.daily.temperature_2m_min[0]) + " … " + deg(last.daily.temperature_2m_max[0]) + " °C",
+      key = [sky, text, range, card.offsetWidth].join("|"),
+      dates;
+    if (box.dataset.now === key) {
       return;
     }
-    box.dataset.now = words.join("|");
-    box.replaceChildren.apply(
-      box,
-      words.filter(Boolean).map(function (t) {
-        return Object.assign(document.createElement("span"), { textContent: t });
-      }),
-    );
+    box.dataset.now = key;
+    dates = text ? short(text) : [];
+    function put(words) {
+      box.replaceChildren.apply(
+        box,
+        words.map(function (t) {
+          return Object.assign(document.createElement("span"), { textContent: t });
+        }),
+      );
+      return box.scrollWidth <= box.clientWidth;
+    }
+    var fits = dates.some(function (d) {
+      return put([sky, d, range]);
+    });
+    if (!fits) {
+      put(text ? [sky] : [sky, range]);
+    }
+    card.classList.toggle("gs-dated", fits);
   }
   setInterval(draw, 1000);
   GS.listen(draw);
@@ -2109,13 +2134,20 @@ var GS = (function () {
     note.textContent = text;
     note.classList.toggle("gs-notsaved", !!bad);
   }
-  function save(change) {
-    var n = ++saving;
+  function save(change, said, undo) {
+    var n = ++saving,
+      b;
     tell("Saving…");
     GS.save(change).then(
       function () {
         if (n === saving) {
-          tell("Saved for every device");
+          tell(said || "Saved for every device");
+          if (undo) {
+            b = el("button", "", "Undo");
+            b.type = "button";
+            b.addEventListener("click", undo);
+            note.append(b);
+          }
         }
       },
       function () {
@@ -2145,10 +2177,13 @@ var GS = (function () {
   }
   function widgets() {
     var ul = el("ul", "gs-two"),
-      back = el("button", "", "Usual layout");
+      back = el("button", "", "Reset layout");
     back.type = "button";
     back.addEventListener("click", function () {
-      save({ order: null, join: null, at: null });
+      var was = { order: GS.now.order, join: GS.now.join, at: GS.now.at };
+      save({ order: null, join: null, at: null }, "Layout is reset on every device", function () {
+        save(was);
+      });
     });
     ul.append.apply(
       ul,
