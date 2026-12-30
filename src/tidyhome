@@ -136,7 +136,25 @@ page_is_ours() { grep -qsF "$MARK" "$PAGE"; }
 stays() { page_is_ours && ! orphan; }
 
 # --- the figures, as JSON. While somebody looks: files of the kernel every 2 seconds, programs only every 10 seconds and more seldom.
-quote() { local s; s="$(printf %b "$1" | tr -cd '[:alnum:] ._-' | cut -c1-14)"; printf '%s' "${s:-$2}"; }
+plain() { printf %b "${1//\\0/\\00}"; } # a name without the escapes of /proc/mounts and lsblk. "%b" alone reads "\0401", a space and a 1, as one number.
+quote() { # a name for the JSON, or $2 if nothing is left of it: letters of any script, no more than 14
+  # Byte by byte, so in any locale the same. Of ASCII only what is listed; the rest must be whole UTF-8 and no control character.
+  local LC_ALL=C s out="" n=0 k
+  s="$(plain "$1")"
+  while [ -n "$s" ] && [ $n -lt 14 ]; do
+    case "$s" in
+      [A-Za-z0-9\ ._-]*) k=1 ;;
+      # Control characters, written too long, halves of UTF-16, past the last letter of Unicode.
+      $'\xC2'[$'\x80'-$'\x9F']*|$'\xE0'[$'\x80'-$'\x9F']*|$'\xED'[$'\xA0'-$'\xBF']*|$'\xF0'[$'\x80'-$'\x8F']*|$'\xF4'[$'\x90'-$'\xBF']*) k=0 ;;
+      [$'\xC2'-$'\xDF'][$'\x80'-$'\xBF']*) k=2 ;;
+      [$'\xE0'-$'\xEF'][$'\x80'-$'\xBF'][$'\x80'-$'\xBF']*) k=3 ;;
+      [$'\xF0'-$'\xF4'][$'\x80'-$'\xBF'][$'\x80'-$'\xBF'][$'\x80'-$'\xBF']*) k=4 ;;
+      *) k=0 ;;
+    esac
+    if [ $k = 0 ]; then s="${s:1}"; else out+="${s:0:k}" s="${s:k}" n=$((n + 1)); fi
+  done
+  printf '%s' "${out:-$2}"
+}
 members() { # the physical disks under a block device: of an array all of them, of a partition its disk
   local d=$1 s real
   if [ -n "$(ls "$SYS/class/block/$d/slaves" 2>/dev/null)" ]; then
@@ -213,7 +231,7 @@ disks() { # the system's own disk and everything mounted under /media, once each
       # ZimaOS calls a disk without a name by its device: then its label, else what it is.
       if [ "$name" = "$d" ]; then label="$(lsblk -dnro LABEL "/dev/$d" 2>/dev/null)"; name="${label:-$([ $kind = usb ] && echo USB || echo Disk)}"; fi
     fi
-    out+="${out:+,}$(disk "$d" "$(printf %b "$at")" "$kind" "$name")"
+    out+="${out:+,}$(disk "$d" "$(plain "$at")" "$kind" "$name")"
   # The system first, then the arrays, then the rest.
   done < <(awk '{ print ($2 == "/DATA" ? 0 : $1 ~ /\/md/ ? 1 : 2), $0 }' "$PROC/mounts" | sort -s -n -k1,1 | cut -d' ' -f2-)
   for md in "$SYS"/block/md*; do
