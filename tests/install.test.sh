@@ -50,6 +50,7 @@ $G check >/tmp/gs-on; t "check: how it was installed, and that nobody looks" tes
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "the night service starts with the server" systemctl is-enabled $N.timer
 t "and waits for the night" systemctl is-active $N.timer
+t "if memory runs out, the night is stopped first, and the screen like any other" test "$(systemctl show -p OOMScoreAdjust --value $N.service) $(systemctl show -p OOMScoreAdjust --value tidyhome.service)" = "1000 0"
 t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service
 t "a night: went well" state ok

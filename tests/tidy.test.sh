@@ -15,6 +15,7 @@ export TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME
 cat >"$T/bin/docker" <<'X'
 #!/bin/bash
 echo "$*" >>"$T/docker.asked"; D="$T/docker.has"
+cat /proc/self/oom_score_adj >"$T/docker.oom"
 [ ! -e "$T/docker.silent" ] && [ ! -e "$D/$1.fails" ] || exit 1
 [ -d "$D" ] || exit 0
 have() { jq -ce --arg n "$1" '[.[] | select(.Id == $n or ((.RepoTags // []) + (.RepoDigests // []) | index($n)))][0] // empty' "$D/image.json"; }
@@ -120,6 +121,17 @@ steps="one torn two"
 is "a step that could not check: no error" "$(night tidy_run)" 0
 is "a step that could not check: unknown, the ones after it wait" "$(of state) $(called)" "unknown one 0 torn 0 "
 is "what was freed until then is counted" "$(of freed)" 2555
+
+# --- if memory runs out, the kernel stops the night first, and no app. The whole program, as a hand starts it: without its unit
+own="$(cat /proc/$$/oom_score_adj)"; : >"$T/docker.silent"
+mkdir "$T/hand"; printf '#!/bin/bash\necho 0\n' >"$T/hand/id"; chmod +x "$T/hand/id"   # it asks for root
+for i in run --dry-run; do
+  rm -f "$T/docker.oom"
+  PATH="$T/hand:$PATH" TIDYHOME_STATE="$T/hand/state" bash "$H/tidy" "$i" >"$T/said" 2>&1
+  is "memory: what \"tidy $i\" starts is stopped before any app" "$(cat "$T/docker.oom" 2>&1)" 1000
+done
+is "memory: the shell that started it stays as it was" "$(cat /proc/$$/oom_score_adj)" "$own"
+rm -r "$T/docker.silent" "${T:?}/hand"
 
 # --- cut off in the middle, by a power loss or by "systemctl stop": never reads as a good night
 steps="one two"; night tidy_run >/dev/null; was="$(of state) $(of freed) $(of since)"

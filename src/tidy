@@ -230,6 +230,8 @@ tidy_status() {
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings
+# If memory runs out, this program is stopped first, with all it starts, and not somebody's app: started by hand too, without its unit.
+echo 1000 2>/dev/null >/proc/self/oom_score_adj
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check"
   --dry-run) root "$1"; tidy_dry ;;

@@ -37,3 +37,5 @@ So on exFAT and FAT a file moved today can look years old. That is why the clean
 **A file that cannot be deleted** (the same day, a file made immutable with `chattr +i`). `find -delete` of BusyBox 1.36.1 writes the error and still returns 0; GNU find returns 1. So the clean-up does not go by that answer: it looks whether the file is gone, and counts only what is.
 
 **How long one `rm` in the network trash lasts** (the same day). The clean-up asks where a folder is, then deletes up to 100 of its files with one `rm`. If somebody moves the folder in between, these may still go. In a Linux virtual machine on a Mac, 20 000 files of 2 bytes, one run each: 0.7 ms for an `rm` of 100 files, 2.5 ms for 500, 0.4 ms for 25. Large files take longer to delete; that was not measured, nor was a hard disk.
+
+**The memory of the night clean-up** (31 December 2026). It keeps a mark for every file in the network trash in memory; on the second night, with long Cyrillic names, it took at its peak 108 MB for 20 000 files, 265 MB for 50 000 and 525 MB for 100 000 (a Linux virtual machine on a Mac), so the kernel is told to stop the clean-up first if the server runs out of memory.

@@ -12,3 +12,5 @@ ExecStart=/bin/bash /etc/tidyhome/tidy run
 # Everything else on the server goes first.
 Nice=10
 IOSchedulingClass=idle
+# If memory runs out, the clean-up is stopped first, and not somebody's app.
+OOMScoreAdjust=1000

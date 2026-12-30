@@ -33,6 +33,7 @@ To see first what would go, without deleting: `sudo /etc/tidyhome/tidyhome tidy 
 - On a page of ZimaOS that TidyHome does not know, an update now replaces the old version all the same. The screen of ZimaOS stays until TidyHome knows the page; the night works.
 - Take a folder out of the network trash at the very moment it is being deleted, and up to 100 of its files may still go: about a millisecond with small files, longer with large ones ([measured](https://github.com/morgunovtech/tidyhome/blob/main/docs/MEASUREMENTS.md)).
 - Going back to 1.2.0 drops what the clean-up remembers and the packed logs. The `uninstall` of 1.2.0 leaves two units behind that do nothing. To remove them: `sudo systemctl disable --now tidyhome-tidy.timer; sudo rm -f /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer; sudo systemctl daemon-reload`.
+- With very many files in the network trash the clean-up needs memory: 525 MB for 100,000 with long names. If the server runs out of it, the clean-up is stopped first.
 - What runs as root at night and what guards the deletion: [SECURITY.md](https://github.com/morgunovtech/tidyhome/blob/main/SECURITY.md).
 
 ## 1.2.0 — 2026-12-30
