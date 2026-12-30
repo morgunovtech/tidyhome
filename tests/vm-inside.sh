@@ -45,11 +45,12 @@ guest() { [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$(ip -4 route get 10
 
 # --- the night service. It deletes on people's servers. So here lies, beside the one thing it may delete in a first night,
 # what it must never touch; and what was not looked at is said in words, never with an "ok".
+DUMB="NOT LOOKED AT: a volume, images, a log. Docker does not answer in this ZimaOS"
 T=tidyhome-test N=tidyhome-tidy STATE=/etc/tidyhome/state LOG=""
 says() { sed 's/^/      # /'; }
 tools() { # BusyBox or GNU: the night service has to stand what is here
   local t
-  for t in find stat tar bash docker; do
+  for t in find stat tar bash docker gzip tail truncate df sync; do
     echo "$t: $(readlink -f "$(command -v $t)"), $($t --version 2>&1 | grep -m1 -E 'BusyBox|[0-9]\.[0-9]')"
   done | says
   df -h /etc /DATA | says
@@ -72,7 +73,7 @@ plant() { # sets LOG, if there is a log to cut
   echo "deleted over the network today" >"${files[2]}"
   echo "deleted long ago, but the night sees it for the first time" >"${files[3]}"; touch -d '2025-01-01 00:00' "${files[3]}"
   for _ in $(seq 45); do ! timeout 20 docker ps -q >/dev/null 2>&1 || break; sleep 2; done
-  if ! timeout 20 docker ps -q >/dev/null; then echo "NOT LOOKED AT: a volume, images, a log. Docker does not answer in this ZimaOS" | says
+  if ! timeout 20 docker ps -q >/dev/null; then echo "$DUMB" | tee $S/dumb | says
   else
     # The size of a log is set here, in case this ZimaOS limits it by itself.
     image used && image unused && docker run -di --name $T --network none --log-driver json-file --log-opt max-size=1g \
@@ -88,15 +89,15 @@ flooded() { tail -c 300 "$LOG" | grep -q 'the last line'; }
 goes_on() { grep -q 'after the cut' "$LOG"; }
 planted() { sha256sum -c $S/planted >$S/said 2>&1; local rc=$?; ok $rc "$1: $(wc -l <$S/planted) planted files are there to the byte"; [ $rc = 0 ] || says <$S/said; }
 night() {
-  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room full="container logs are left alone: there is not enough free room"
+  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room need=58594   # KB: LOG_KEPT and LOG_ROOM of tidy-clean.sh
   [ -z "$LOG" ] || { size="$(stat -c %s "$LOG")"; end="$(tail -c 10000000 "$LOG" | sha256sum)"; }
-  # The last 10 MB of a log are kept only where 50 MB stay free after that. How much there is depends on this ZimaOS.
-  room="$(df -P -k /etc/tidyhome | sed -nE '2s/.* ([0-9]+) +[0-9]+% .*/\1/p')"; echo "free in /etc/tidyhome: ${room:-not known} KB" | says
+  # The last 10 MB of a log are kept only where 50 MB stay free after that. ZimaOS has 77 MB free there. If one has less, no log
+  # is ever emptied on it, and that must be known: a failure.
+  room="$(df -P -k /etc/tidyhome | sed -nE '2s/.* ([0-9]+) +[0-9]+% .*/\1/p')"
+  [ "${room:-0}" -ge $need ]; ok $? "room for the end of a log in /etc/tidyhome: ${room:-not known} KB are free, $need are needed"
   out="$($G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
   [ ! -e $STATE/status.json ] && { [ -z "$LOG" ] || [ "$(stat -c %s "$LOG")" = "$size" ]; }; ok $? "it changes nothing"
-  if [ -z "$LOG" ]; then :
-  elif [ "${room:-0}" -ge 58594 ]; then grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"
-  else grep -q "$full" <<<"$out" && ! grep -q " log  $T\$" <<<"$out"; ok $? "too little room for the end of a log: it says so and names no log"; fi
+  [ -z "$LOG" ] || { grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"; }
   out="$($G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
   says <$STATE/status.json
   # "tidy run" ends with 0 also when it did nothing: only the state tells whether it came to its end.
@@ -105,13 +106,8 @@ night() {
   if [ -z "$LOG" ]; then [ "$state" = unknown ]; ok $? "without Docker the night does not say that all is well"
   else
     [ "$state" = ok ]; ok $? "the night came to its end"
-    if [ "${room:-0}" -ge 58594 ]; then
-      [ "$(stat -c %s "$LOG")" = 0 ]; ok $? "the log over 100 MB is emptied"
-      [ "$(gzip -dc $STATE/log-$T.gz | wc -c)" = 10000000 ] && [ "$(gzip -dc $STATE/log-$T.gz | sha256sum)" = "$end" ]; ok $? "its last 10 MB are kept to the byte"
-    else
-      echo "NOT LOOKED AT: how a log is emptied. There is too little room in /etc/tidyhome" | says
-      grep -q "$full" <<<"$out" && [ "$(stat -c %s "$LOG")" = "$size" ] && [ ! -e $STATE/log-$T.gz ]; ok $? "too little room for the end of a log: it stays, and the night says so"
-    fi
+    [ "$(stat -c %s "$LOG")" = 0 ]; ok $? "the log over 100 MB is emptied"
+    [ "$(gzip -dc $STATE/log-$T.gz | wc -c)" = 10000000 ] && [ "$(gzip -dc $STATE/log-$T.gz | sha256sum)" = "$end" ]; ok $? "its last 10 MB are kept to the byte"
     : >"$(docker volume inspect -f '{{.Mountpoint}}' $T)/go"
     within 20 "Docker writes on into the log" goes_on
     [ "$(docker inspect -f '{{.State.Running}}' $T)" = true ]; ok $? "the container still runs"
@@ -122,7 +118,9 @@ night() {
   echo "NOT LOOKED AT: whether old images, old build cache and old files of the trash go. That needs days, here is one night" | says
 }
 idle() { # $1: a release from before the night service. The way back to it leaves the two units, and they must start nothing
-  if [ -e /etc/tidyhome/tidy ]; then echo "NOT LOOKED AT: idle units. $1 has a night service itself" | says; return; fi
+  local major minor; IFS=. read -r major minor _ <<<"$1"
+  if [ "$major" -gt 1 ] || { [ "$major" = 1 ] && [ "$minor" -ge 3 ]; }; then echo "NOT LOOKED AT: idle units. $1 has a night service itself" | says; return; fi
+  [ ! -e /etc/tidyhome/tidy ]; ok $? "$2: the program of the night service is gone, $1 has none"
   if [ ! -e /etc/systemd/system/$N.service ]; then echo "$2: no unit of the night service lies there" | says; return; fi
   systemctl start $N.service
   # The time too: a condition nobody asked for says "no" as well.
@@ -192,5 +190,6 @@ $G uninstall; z remove tidyhome; ok $? "uninstall, then zpkg remove"
 within 20 "ZimaOS's own page to the byte" native
 within 5 "nothing is left" clean; left | says
 planted "after the uninstall"
+[ ! -e $S/dumb ] || cat $S/dumb
 echo "THE END: $bad"
 sync; systemctl poweroff

@@ -186,16 +186,19 @@ free_room() { # bytes that are free where the state lies, or will lie; 1: not kn
   [ -d "$where" ] || where="${where%/*}"
   said="$(timeout 10 df -P -k "$where" 2>/dev/null)" && [[ "$said" =~ \ ([0-9]{1,15})\ +[0-9]+%\ +/[^$'\n']*$ ]] && echo $((10#${BASH_REMATCH[1]} * 1024))
 }
-packed_end() { # PATH NAME: the last 10 MB of the log become log-NAME.gz; 1 and nothing changed if that is not proved
+packed_end() { # PATH NAME: the last 10 MB of the log become log-NAME.gz; 1 if it is not proved that they lie there
   local copy; copy="$(state "log-$2.gz")"
   [ -d "$STATE" ] || mkdir -m 700 "$STATE" 2>/dev/null || return 1
   # Read back before it takes its name: the log is emptied on the strength of it. On stdin, because gzip wants no file named .new.
+  # And a power cut must not take both: first the copy goes to the disk, then its name and that of its folder. "sync FILE" is the form of
+  # ZimaOS (GNU) that waits for just these and says when it failed. A BusyBox built without it writes the whole disk instead.
   ( set -o pipefail; umask 077
     tail -c "$LOG_KEPT" "$1" | gzip -c >"$copy.new" && gzip -t <"$copy.new" && [ "$(gzip -dc <"$copy.new" | wc -c)" = "$LOG_KEPT" ] &&
-      mv -f "$copy.new" "$copy" ) 2>/dev/null || { rm -f "$copy.new" 2>/dev/null; return 1; }
+      sync "$copy.new" && mv -f "$copy.new" "$copy" && sync "$copy" "$STATE" "${STATE%/*}" ) 2>/dev/null || { rm -f "$copy.new" 2>/dev/null; return 1; }
 }
 clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the state, in log-NAME.gz (gzip -dc shows them)
-  local list id name path size room old new taken=0
+  local list id name path size room old new taken=0 told=0
+  local lost="Large container logs are left alone: a packed copy of their last 10 MB could not be made"
   list="$(described container)" &&
     list="$(jq -r '.[] | select(.HostConfig.LogConfig.Type == "json-file") | [.Id, .Name, .LogPath] | @tsv' <<<"$list" 2>/dev/null)" || return 1
   while IFS=$'\t' read -r id name path; do
@@ -203,6 +206,7 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     [[ "$id" =~ ^[0-9a-f]{64}$ && "$path" = /*/"$id/$id-json.log" && -f "$path" && ! -L "$path" ]] || continue
     size="$(stat -c %s "$path")" || return 1
     [ "$size" -gt "$LOG_MAX" ] || continue
+    type -P gzip sync >/dev/null || { leave logs "$lost"; return; }
     name="${name#/}"; [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || name="$id"
     # Asked anew before every log. Without room for this one there is none for the next: a log
     # may be of a kind that cannot be packed, so before each one a whole 10 MB is asked for, whatever the copies before it took.
@@ -212,7 +216,9 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     old="$(stat -c %s "$(state "log-$name.gz")" 2>/dev/null)" || old=0
     if [ "$DRY" = 0 ]; then packed_end "$path" "$name" && new="$(stat -c %s "$(state "log-$name.gz")")"
     else new="$(set -o pipefail; tail -c "$LOG_KEPT" "$path" 2>/dev/null | gzip -c 2>/dev/null | wc -c)"; fi ||
-      { leave logs "Large container logs are left alone: a packed copy of their last 10 MB could not be made"; return; }
+      { # The cause may lie in this one log, so the next one is tried. The reason is told once.
+        [ "$told" = 1 ] || leave logs "$lost" || return 1
+        told=1; continue; }
     # A dry run writes no copy, so it counts what the copies would take, in blocks of 4 KB, less the older ones they replace.
     if [ "$DRY" = 1 ]; then taken=$((taken + (new + 4095) / 4096 * 4096 - (old + 4095) / 4096 * 4096))
     # Emptied and not deleted: Docker holds it open and writes on at its end.

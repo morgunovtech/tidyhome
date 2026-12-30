@@ -41,7 +41,7 @@ t "the plan: logs" says "container logs above $(mb LOG_MAX) MB: only the last $(
 t "the plan: the network trash" says "files that lay 30 days in the network trash (.trash/smb), none before it has worked here for 30 days"
 t "the plan: what never goes" says "ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
 t "the plan: the old promise is gone" not says "your disks and your data. No container"
-t "the plan: how to look first, and how to switch it off" says "What would go, without deleting: sudo $G tidy --dry-run To switch it off: sudo $G tidy off"
+t "the plan: how to look first, and how to switch it off" says "Once it is installed: what would go, without deleting: sudo $G tidy --dry-run to switch it off: sudo $G tidy off"
 t "a dry run leaves nothing" test "$(left)" = "$bench"
 t "refuses an unknown option" not bash install.sh --force
 t "installs" bash install.sh --yes
@@ -54,7 +54,7 @@ t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service
 t "a night: went well" state ok
 $G check >/tmp/gs-on; t "check: how the night went" grep -q '^Night service: on, the last night (less than an hour ago) went well\.$' /tmp/gs-on
-plan | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/gs-named
+bash install.sh --dry-run 2>&1 | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/gs-named
 t "the plan names commands" test "$(grep -cE ' (tidy --dry-run|tidy off|uninstall)$' /tmp/gs-named)" = 3
 t "a dry run of a night" $G tidy --dry-run
 t "only root sees the state" test "$(stat -c '%a %u' $S $S/status.json | xargs)" = "700 0 600 0"

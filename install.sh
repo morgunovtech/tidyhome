@@ -104,8 +104,9 @@ else
     say "   - files that lay $TRASH_DAYS days in the network trash (.trash/smb),"
     say "     none before it has worked here for $((TRASH_DAYS > 30 ? TRASH_DAYS : 30)) days"
   fi
-  say "   What would go, without deleting: sudo $DIR/tidyhome tidy --dry-run"
-  say "   To switch it off:                sudo $DIR/tidyhome tidy off"
+  say "   Once it is installed:"
+  say "     what would go, without deleting: sudo $DIR/tidyhome tidy --dry-run"
+  say "     to switch it off:                sudo $DIR/tidyhome tidy off"
 fi
 say ""
 say "4. What will not be touched"

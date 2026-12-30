@@ -428,15 +428,23 @@ noisy; mkdir "$S"; tail -c 10000000 "$T"/logs/*2/* | gzip >"$S/log-c2.gz"; room 
 night tidy_dry >/dev/null; is "logs: a copy that replaces the one of an earlier night takes no more room" "$(says '  log  ') $(says "^$few\.\$")" "2 0"
 rm "$T/df" "$T/bin/df"
 
-# A log is emptied only after its copy was read back. The file $T/gzip or $T/tail runs in place of the real one.
+# A log is emptied only after its copy was read back and lies on the disk. The file $T/gzip, $T/tail and so on runs in place of the real one.
+# In what order they were called: $T/order.
 lost="Large container logs are left alone: a packed copy of their last 10 MB could not be made"
-for i in gzip tail; do
+for i in gzip tail sync mv truncate; do
   type -P "$i" >"$T/$i.real"
-  printf '#!/bin/bash\nreal="$(cat "%s")"\nif [ -e "%s" ]; then . "%s"; else exec $real "$@"; fi\n' "$T/$i.real" "$T/$i" "$T/$i" >"$T/bin/$i"; chmod +x "$T/bin/$i"
-done
+  printf '#!/bin/bash\necho "%s $*" >>"%s"; real="$(cat "%s")"\nif [ -e "%s" ]; then . "%s"; else exec $real "$@"; fi\n' "$i" "$T/order" "$T/$i.real" "$T/$i" "$T/$i" >"$T/bin/$i"; chmod +x "$T/bin/$i"
+done; hash -r
 real="$(cat "$T/gzip.real")"; echo "busybox gzip" >"$T/gzip.real"; pair; night tidy_run >/dev/null
 is "logs: gzip of BusyBox does it too" "$(of state) $(logged) $(packed)" "ok 0 0 log-c2.gz 10000000 log-c4.gz 10000000"
 echo "$real" >"$T/gzip.real"
+for i in "$(cat "$T/sync.real")" "busybox sync"; do   # a power cut may come at any moment: first the data, then the name, then the log
+  echo "$i" >"$T/sync.real"; logs; log 2 101000000; listed; rm "$T/order"; night tidy_run >/dev/null
+  is "logs ($i): the copy and its name are on the disk before the log is emptied" "$(of state) $(grep -E 'log-c2|json.log' "$T/order" | grep -vE '^(tail|gzip) ')" "ok sync $S/log-c2.gz.new
+mv -f $S/log-c2.gz.new $S/log-c2.gz
+sync $S/log-c2.gz $S $H
+truncate -s 0 $(ls "$T"/logs/*/*)"
+done
 unproved() { # WHAT [TRAP IN THE STATE]: neither the logs nor the copy of an earlier night may change
   local was; pair; echo 5MB >"$D/cache"; mkdir "$S"; echo old | "$real" >"$S/log-c2.gz"; was="$(sha256sum "$S/log-c2.gz")"
   [ $# = 1 ] || "${@:2}" "$S/log-c2.gz.new"
@@ -453,14 +461,32 @@ echo 'case "$*" in -c) $real "$@" | head -c 3000; exit 0 ;; esac; exec $real "$@
 echo 'case "$*" in -c) head -c 9999999 | $real "$@"; exit ;; esac; exec $real "$@"' >"$T/gzip"; unproved "a sound copy that lacks a byte"
 echo 'case "$*" in -t) exit 1 ;; esac; exec $real "$@"' >"$T/gzip"; unproved "the copy does not pass its test"
 rm "$T/gzip"
+echo 'exit 1' >"$T/sync"; unproved "the copy does not get to the disk"
+echo '[ $# = 1 ] || exit 1' >"$T/sync"; pair; night tidy_run >/dev/null; rm "$T/sync"
+is "logs, the name of the copy does not get to the disk: they stay to the byte" "$(same) $(of state) $(packed) $(cat "$S/left-alone")" "same ok log-c2.gz 10000000 log-c4.gz 10000000 logs	$lost"
 echo '$real "$@"; exit 1' >"$T/tail"; unproved "the log could not be read to its end"; unlisted "the log could not be read to its end"; rm "$T/tail"
-unproved "the disk is full" ln -s /dev/full
-mkdir "$T/without"; cp -s /usr/bin/* "$T/without/"; rm "$T/without/gzip" "$T/bin/gzip"; was="$PATH"; PATH="$T/bin:$T/without"
-is "without gzip: it is really gone" "$(type -P gzip)" ""
-unproved "no gzip"; unlisted "no gzip"; PATH="$was"
-pair; mkdir -p "$S/log-c2.gz.new"; night tidy_run >/dev/null
-is "logs: a folder where the copy goes: they stay" "$(same) $(of state) $(cat "$S/left-alone")" "same ok logs	$lost"
-rm -r "$T/without" "$T/bin/tail"
+full() { ln -s /dev/full "$1"; ln -s /dev/full "$S/log-c4.gz.new"; }; unproved "the disk is full" full
+mkdir "$T/without"; cp -s /usr/bin/* "$T/without/"; was="$PATH"
+for i in gzip sync; do
+  rm "$T/without/$i"; mv "$T/bin/$i" "$T/kept"; PATH="$T/bin:$T/without"
+  is "without $i: it is really gone" "$(type -P "$i")" ""
+  unproved "no $i"; unlisted "no $i"; PATH="$was"; mv "$T/kept" "$T/bin/$i"; cp -s "/usr/bin/$i" "$T/without/"
+done
+# What is wrong with one log is not wrong with the next: else the same one would keep all the others from being emptied, every night.
+others() { # WHAT: c2 stays, c4 goes
+  local two; two="$(sha256sum "$T"/logs/*2/*)"; night tidy_run >/dev/null
+  is "logs, $1: it stays, the next one is emptied, the reason is told once" "$([ "$two" = "$(sha256sum "$T"/logs/*2/*)" ] && echo same) $(of state) $(logged) $(says "^$lost\.\$") $(cat "$S/left-alone")" "same ok 101000000 0 1 logs	$lost"
+}
+pair; mkdir -p "$S/log-c2.gz.new"; others "a folder where the copy of one goes"
+echo 'case "$*" in *2-json.log) head -c 5000000 /dev/zero; exit 1 ;; esac; exec $real "$@"' >"$T/tail"
+pair; night tidy_dry >/dev/null
+is "logs, one cannot be read: a dry run shows only the next one, and says why" "$(same) $(says '  log  ') $(says '  log  c4$') $(says "^$lost\.\$")" "same 1 1 1"
+others "one cannot be read"
+echo 'case "$*" in *json.log) exit 1 ;; esac; exec $real "$@"' >"$T/tail"; pair; night tidy_run >/dev/null
+is "logs, none can be read: the reason is told once" "$(same) $(says "^$lost\.\$") $(grep -c . "$S/left-alone")" "same 1 1"
+echo 'case "$*" in *2-json.log) exit 1 ;; esac; exec $real "$@"' >"$T/tail"; pair; mkdir -p "$S/left-alone.new"; night tidy_run >/dev/null
+is "logs, one cannot be read and the reason cannot be written down: unknown, nothing more is emptied" "$(same) $(of state) $(says 'build cache')" "same unknown 0"
+rm -r "$T/without" "$T/tail"; for i in gzip tail sync mv truncate; do rm "$T/bin/$i"; done; hash -r
 rm "$T/enabled" "$T/units"/*; steps=clean_logs
 fi
 
