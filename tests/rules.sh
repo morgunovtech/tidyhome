@@ -9,5 +9,6 @@ no() { echo "FAIL  $1"; bad=1; }
 hosts="$(grep -hoE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhome src/tidy src/tidy-clean.sh src/*.service src/*.timer install.sh | sort -u | grep -vE '^https?://(github\.com|127\.0\.0\.1|www\.w3\.org|(api|geocoding-api)\.open-meteo\.com|open-meteo\.com)$')"
 [ -z "$hosts" ] || no "an address that was not there before: $hosts"
 ! grep -hnE '\b(curl|wget)\b' src/tidyhome src/tidy src/tidy-clean.sh src/*.service src/*.timer | grep -v '127\.0\.0\.1' | grep -vE '^[0-9]+: *#' || no "a service asks somebody outside this server"
+! grep -nE 'sudo tidyhome( |$)' src/home.js src/home.css src/tidyhome src/tidy src/tidy-clean.sh src/*.service src/*.timer install.sh || no "a command nobody has: it lies in no PATH, its name is /etc/tidyhome/tidyhome"
 [ $bad = 0 ] && echo "ok    the rules"
 exit $bad

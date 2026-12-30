@@ -701,16 +701,19 @@ const TIDY = `document.querySelector('[data-gs-tile="tidy"]')`;
 const LEVEL = `${TIDY}?.querySelector(".gs-dot")?.className.replace(/.*gs-(ok|grey|warn|bad).*/, "$1")`;
 const WORD = `document.querySelector(".gs-word")?.innerText || ""`;
 const HTML = `<img src=x onerror="window.hurt=1">`;
+// The command is long and has no spaces to break at in its path: how much of the panel or the word sticks out of it, or of the screen.
+const WIDER = (e) => `[...document.querySelectorAll("${e}, ${e} *")].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth || x.getBoundingClientRect().right > innerWidth).map((x) => x.className + " " + x.scrollWidth + ">" + x.clientWidth)`;
 const NIGHTS = [
-  ["a good night", {}, /^Tidy$/, "ok", /^$/, new RegExp(`Last night[\\s\\S]*\\d\\d:\\d\\d[\\s\\S]*Freed since ${date(NIGHT.since)}[\\s\\S]*1\\.2 GB[\\s\\S]*sudo tidyhome tidy off`)],
+  ["a good night", {}, /^Tidy$/, "ok", /^$/, new RegExp(`Last night[\\s\\S]*\\d\\d:\\d\\d[\\s\\S]*Freed since ${date(NIGHT.since)}[\\s\\S]*1\\.2 GB[\\s\\S]*sudo /etc/tidyhome/tidyhome tidy off`)],
   ["a good night that freed little", { freed: 34.4e6 }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+34 MB/],
   ["a good night with nothing to free, an hour after the 30 days", { freed: 0, since: ago(MONTH + 3600) }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
   ["the trash still waits", { since: YOUNG }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
   ["something was left alone", { left: ["Old images are left alone: a list is not clear", "The network trash is left alone"] }, /^Tidy ?2 left alone$/, "grey", /^$/, /Old images are left alone: a list is not clear\s*\n\s*The network trash is left alone/],
-  ["no news", null, /^Tidy ?No news$/, "grey", /^$/, /two days/],
+  ["no news", null, /^Tidy ?No news$/, "grey", /^$/, /two days\. To look at it: sudo \/etc\/tidyhome\/tidyhome tidy$/m],
   ["a word of a later version", { state: "dancing" }, /^Tidy ?No news$/, "grey", /^$/, /two days/],
-  ["switched off", { state: "off", since: YOUNG }, /^Tidy ?Off$/, "grey", /^$/, /sudo tidyhome tidy on[\s\S]*When it is on, it clears/],
+  ["switched off", { state: "off", since: YOUNG }, /^Tidy ?Off$/, "grey", /^$/, /sudo \/etc\/tidyhome\/tidyhome tidy on[\s\S]*When it is on, it clears/],
   ["a night cut off", { state: "unknown", why: "The disk did not answer" }, /^Tidy ?Not finished$/, "warn", /^Tidy: not finished$/, /The disk did not answer/],
+  ["a night cut off without a reason", { state: "unknown" }, /^Tidy ?Not finished$/, "warn", /^Tidy: not finished$/, /To look at it: sudo \/etc\/tidyhome\/tidyhome tidy$/m],
   ["an app that did not come back", { state: "down", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*log in ZimaOS/],
   ["an app that stays behind", { state: "stale", stale: ["demo5"] }, /^Tidy ?Music is behind$/, "warn", /^Tidy: Music is behind$/, /Music is behind/],
   ["two apps that did not come back", { state: "down", down: ["demo3", "demo5"] }, /^Tidy ?2 apps are down$/, "bad", /^Tidy: 2 apps are down$/, /Photos, Music: each did not come back/],
@@ -719,7 +722,7 @@ const NIGHTS = [
   ["HTML in a reason", { state: "unknown", why: HTML, left: [HTML] }, /Not finished$/, "warn", /not finished/, /<img src=x onerror="window\.hurt=1">[\s\S]*<img src=x onerror="window\.hurt=1">/],
 ];
 const nights = async (screen) => {
-  const on = screen ? "phone, " : "";
+  const on = screen ? `${screen.width} pixels, ` : "";
   const s = await server({}), t = await tab(s.url, { ...screen, init: TWIST });
   await t.until(DRAWN);
   for (const [what, tidy, tile, level, alerts, panel] of NIGHTS) {
@@ -729,12 +732,15 @@ const nights = async (screen) => {
     await t.js(`${TIDY}?.click()`);
     const opened = await t.until(`${panel}.test(${PANEL})`, 4000), words = await t.js(PANEL);
     ok(tile.test(said[0]) && said[1] === level && alerts.test(said[2]) && opened, `${on}Tidy, ${what}: a ${level} dot, its words, its panel`, [...said, words]);
+    const wider = await t.js(WIDER("dialog.gs-details[open]"));
+    ok(words && !wider.length, `${on}Tidy, ${what}: the panel holds its words`, wider);
+    if (screen === SMALL && what === "a good night") await t.shot("tidy-panel-320");
     ok(words && !/\bupdate/i.test(said.join() + words), `${on}Tidy, ${what}: nothing about updates`, words);
     ok((said[2].match(/:/g) || []).length <= 1, `${on}Tidy, ${what}: one colon at most in the alarm`, said[2]);
     const waits = !!tidy && tidy.state !== "off" && tidy.since > ago(MONTH);
     ok(/Nothing leaves/.test(words) === waits, `${on}Tidy, ${what}: ${waits ? "the panel tells from which day the trash goes" : "no day of the trash in the panel"}`, words);
     await t.js(`document.querySelector("dialog.gs-details")?.close()`);
-    if (screen) await sound(t, `phone, Tidy, ${what}`);
+    if (screen) await sound(t, `${on}Tidy, ${what}`);
   }
   ok(await t.js(`window.hurt === undefined && !document.querySelector('.gs-box img[src="x"], .gs-details img')`), `${on}Tidy: HTML stays text`);
   // An older service under this page tells nothing of the nights.
@@ -754,10 +760,17 @@ const word = async () => {
   await t.until(DRAWN);
   ok(await t.until(`!!document.querySelector(".gs-word")`, 5000), "the first word about the clean-up is there");
   const said = await t.js(WORD);
-  ok(/night/.test(said) && said.includes(`before ${date(since + 30 * 86400)}`) && /sudo tidyhome tidy off/.test(said) && !/\bupdate/i.test(said), "it tells what is done, from which day the network trash is, how to switch it off", said);
+  ok(/night/.test(said) && said.includes(`before ${date(since + 30 * 86400)}`) && /sudo \/etc\/tidyhome\/tidyhome tidy off$/m.test(said) && !/\bupdate/i.test(said), "it tells what is done, from which day the network trash is, how to switch it off", said);
   const noted = await t.js(`${PROFILE}.then((d) => JSON.stringify(d))`);
   ok(noted === '{"v":1,"told":true}', "the profile knows that it was told, and nothing else is written", noted);
   await t.shot("tidy-word");
+  const metrics = (on) => t.c(`Emulation.${on ? "set" : "clear"}DeviceMetricsOverride`, on ? { ...SMALL, deviceScaleFactor: SMALL.scale } : {});
+  await metrics(true);
+  await wait(500);
+  const wider = await t.js(WIDER(".gs-word"));
+  ok(!wider.length, "320 pixels: the first word holds its words", wider);
+  await t.shot("tidy-word-320");
+  await metrics(false);
   const other = await tab(s.url, PHONE);
   await other.until(DRAWN);
   await wait(2500);
@@ -915,7 +928,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), nights(), nights(PHONE), word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute), settled(), settled(PHONE), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), nights(), nights(PHONE), nights(SMALL), word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute), settled(), settled(PHONE), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

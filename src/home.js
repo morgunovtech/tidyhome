@@ -1531,7 +1531,7 @@ var GS = (function () {
         about: [
           (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps, and what has lain long enough in the network trash.",
           news && untouched(t.since) && "Nothing leaves the network trash before " + untouched(t.since) + ".",
-          t.state !== "off" && "To switch it off: sudo tidyhome tidy off",
+          t.state !== "off" && "To switch it off: sudo /etc/tidyhome/tidyhome tidy off",
         ],
       });
       tile("tidy", n, says, function () {
@@ -1547,7 +1547,7 @@ var GS = (function () {
       "No news",
       "grey",
       "",
-      "The night service had no night yet, or has told nothing for two days. To look at it: sudo tidyhome tidy",
+      "The night service had no night yet, or has told nothing for two days. To look at it: sudo /etc/tidyhome/tidyhome tidy",
     ],
     BROOM = "M20 4l-7.5 7.5M9.5 9l5.5 5.5M9.5 9c-3 1-5.5 4-5.5 9.5c0 .9.6 1.5 1.5 1.5c5.5 0 8.5-2.5 9.5-5.5M8 20l2.5-3.5M4.5 16l3.5-1.5";
   function nights(t) {
@@ -1555,8 +1555,8 @@ var GS = (function () {
       say = {
         ok: OK,
         busy: OK,
-        off: ["Off", "grey", "", "To switch it on: sudo tidyhome tidy on"],
-        unknown: ["Not finished", "warn", "", t.why || "To look at it: sudo tidyhome tidy"],
+        off: ["Off", "grey", "", "To switch it on: sudo /etc/tidyhome/tidyhome tidy on"],
+        unknown: ["Not finished", "warn", "", t.why || "To look at it: sudo /etc/tidyhome/tidyhome tidy"],
         down: about("down", "bad", t.down, " did not come back after the night. Look at the log in ZimaOS."),
         stale: about("behind", "warn", t.stale, " runs an older version than it should. Look at it in ZimaOS."),
       };
@@ -2420,7 +2420,7 @@ var GS = (function () {
       (since > 0 && !till
         ? "it takes only what has lain there long enough"
         : "nothing goes " + (till ? "before " + till + ", 30 days after installation" : "in the first 30 days after installation")) +
-      ". To switch it off: sudo tidyhome tidy off"
+      ". To switch it off: sudo /etc/tidyhome/tidyhome tidy off"
     );
   }
   function hush() {
