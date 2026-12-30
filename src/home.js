@@ -658,11 +658,11 @@ var GS = (function () {
       last = null;
       asked = 0;
     }
-    if (p && Date.now() - asked > 1800000) {
+    if (p && Math.abs(Date.now() - asked) > 1800000) {
       ask(p);
     }
     box = card.querySelector(".gs-weather");
-    if (!p || !last || Date.now() - got > 5400000) {
+    if (!p || !last || Math.abs(Date.now() - got) > 5400000) {
       if (box) {
         box.remove();
         card.classList.remove("gs-dated");
@@ -723,6 +723,8 @@ var GS = (function () {
     foot = null,
     data = null,
     came = 0,
+    beat = 0,
+    failed = 0,
     refused = { of: "", at: 0 },
     busy = false,
     first = 0,
@@ -803,8 +805,12 @@ var GS = (function () {
     var d = new Date(ms);
     return hour(d) + ":" + ("0" + d.getSeconds()).slice(-2);
   }
+  /* "Now" by the clock of the server, in seconds: what it tells of was dated by that clock, and the one here may be wrong. */
+  function today() {
+    return data ? data.t / 1e6 : Date.now() / 1000;
+  }
   function day(d) {
-    return d.toDateString() === new Date().toDateString()
+    return d.toDateString() === new Date(today() * 1000).toDateString()
       ? ""
       : d.getDate() + " " + d.toLocaleString("en", { month: "short" });
   }
@@ -815,7 +821,7 @@ var GS = (function () {
   }
   /* How long ago: hours up to three days, then days. */
   function age(t) {
-    var h = Math.max(0, Math.floor((Date.now() / 1000 - t) / 3600));
+    var h = Math.max(0, Math.floor((today() - t) / 3600));
     return h < 72 ? h + " h" : Math.floor(h / 24) + " days";
   }
   /* A verdict: its words, its level ("ok", "warn", "bad", "grey"). "OK" is a dot, all the rest is said in words. */
@@ -1099,7 +1105,7 @@ var GS = (function () {
         health = health === OK ? null : health;
         mirror = mirror === OK ? null : mirror;
       }
-      var told = k.asked > 0 && Date.now() / 1000 - k.asked > 3600;
+      var told = k.asked > 0 && today() - k.asked > 3600;
       round(id, n, {
         name: k.name,
         value: v,
@@ -1124,7 +1130,7 @@ var GS = (function () {
   function copies(b) {
     var t = b.at * 1000,
       runs = b.pct !== null,
-      late = b.at > 0 && Date.now() / 1000 - b.at > b.hours * 3600;
+      late = b.at > 0 && today() - b.at > b.hours * 3600;
     return b.at === null
       ? [["Not checked", "grey", "", "The file that your backup touches could not be read in time."]]
       : [
@@ -1304,7 +1310,8 @@ var GS = (function () {
           return s.indexOf(" " + w + " ") >= 0;
         },
         out = is("OB"),
-        low = is("LB") || is("FSD") || (out && u.charge <= 30);
+        /* Mains back and the battery still low is no reason to shut down. Not every UPS tells its charge and its load: null. */
+        low = is("FSD") || (out && (is("LB") || (u.charge !== null && u.charge <= 30)));
       var v = !u.status
         ? ["No answer", "grey", "", "The program that asks the UPS got no reply. Look at its cable."]
         : low
@@ -1333,14 +1340,16 @@ var GS = (function () {
             ? u.since
               ? "since " + clock(u.since)
               : "no mains"
-            : u.charge < 100
+            : u.charge !== null && u.charge < 100
               ? "charging"
-              : "load " + u.load + "%",
+              : u.load === null
+                ? "on mains"
+                : "load " + u.load + "%",
         says: [v],
         rows: u.status
           ? [
-              ["Battery", u.charge + "%"],
-              ["Load", u.load + "%"],
+              ["Battery", u.charge === null ? "Not told" : u.charge + "%"],
+              u.load !== null && ["Load", u.load + "%"],
               u.volt > 0 && ["Mains", u.volt + " V"],
               out && u.since > 0 && ["On battery since", clock(u.since)],
             ]
@@ -1543,7 +1552,9 @@ var GS = (function () {
     });
     var all = Object.keys(heard)
         .map(function (id) {
-          return { id: id, name: heard[id].name, v: worst.apply(null, heard[id].says) };
+          var v = worst.apply(null, heard[id].says);
+          /* Without the degrees: they change all the time, and the line would be read out anew each time. */
+          return { id: id, name: heard[id].name, v: v && [v[0].replace(/, \d+ °C$/, "")].concat(v.slice(1)) };
         })
         .filter(function (x) {
           return x.v && (x.v[1] === "bad" || (x.v[1] === "warn" && x.id !== "cpu")) && x.id !== "ram";
@@ -1576,6 +1587,7 @@ var GS = (function () {
           b.append(Object.assign(document.createElement("span"), { textContent: x, className: i > 1 ? "gs-extra" : "" }));
         }
       });
+      b.dataset.gsOf = id;
       if (id === "all") {
         b.dataset.gsAll = "";
       }
@@ -1614,6 +1626,7 @@ var GS = (function () {
       return;
     }
     e.dataset.now = now;
+    var held = e.contains(document.activeElement) && document.activeElement.dataset.gsOf;
     e.replaceChildren.apply(
       e,
       few
@@ -1632,6 +1645,13 @@ var GS = (function () {
             : [],
         ),
     );
+    if (held) {
+      (
+        [].filter.call(e.children, function (b) {
+          return b.dataset.gsOf === held;
+        })[0] || e.firstChild
+      ).focus();
+    }
   }
   /* The panel of a tile: all its verdicts with what to do, all its figures, and what can be done without dragging. By a click, a touch or the keyboard. */
   function shut() {
@@ -1659,7 +1679,7 @@ var GS = (function () {
         shut();
       }
     });
-    open = { id: id, e: e };
+    open = { id: id, e: e, name: heard[id] && heard[id].name };
     facing();
     if (open) {
       document.body.append(e);
@@ -1676,7 +1696,8 @@ var GS = (function () {
     if (!open) {
       return;
     }
-    if (!f) {
+    /* The disks are numbered: one was pulled out, and another has its number now. */
+    if (!f || (f.part === "disks" && f.name !== open.name)) {
       shut();
       return;
     }
@@ -1768,6 +1789,7 @@ var GS = (function () {
           shut();
           GS.save({ off: GS.now.off.concat(f.part) }).catch(lost);
           stock();
+          tray.querySelector("button").focus();
         }),
       ]);
     }
@@ -2253,6 +2275,7 @@ var GS = (function () {
     drop(false);
     close();
     shut();
+    GS.shut();
     var s = native(1);
     if (s) {
       s.style.left = s.style.top = "";
@@ -2301,6 +2324,13 @@ var GS = (function () {
     if (document.hidden) {
       return;
     }
+    /* The clock here was set back: all that was counted from it begins anew, or the old figures would stay. */
+    if (Date.now() < beat) {
+      asked = refused.at = 0;
+      first = first && Date.now();
+      came = Date.now() - 25000;
+    }
+    beat = Date.now();
     ask();
     var grid = document.querySelector(".min-h-100vh>.relative>.py-4>.grid"),
       home = grid && grid.closest(".min-h-100vh");
@@ -2317,12 +2347,19 @@ var GS = (function () {
     }
     /* A sign-in of ZimaOS lasts three hours, and its page renews it only when a request of its own is refused; a page that only lies open makes none. Loaded again, it does. Not by our hand: a key to renew with is good for one time only. */
     reload("gs-refused", refused.at && Date.now() - refused.at > 4000 && refused.of.slice(-16));
-    if (data ? Date.now() - came > 30000 : Date.now() - first > 5000) {
+    /* The service was started with another page: this one is old. Before the drawing, which may not know what the new figures mean. */
+    reload("gs-page", data && !grab && data.page !== BUILD && data.page);
+    if (failed > 2 || (data ? Date.now() - came > 30000 : Date.now() - first > 5000)) {
       off();
       return;
     }
-    /* ZimaOS draws its clock a moment after the apps. Without it we would count one card too few, and the apps would jump. */
-    if (!box && !native(0) && !GS.phone.matches && Date.now() - first < 300) {
+    /* ZimaOS draws its apps and its clock a moment later, on a slow line seconds later. Before them our cards would stand alone, and jump when they come. */
+    if (
+      !box &&
+      !native(0) &&
+      !GS.phone.matches &&
+      Date.now() - first < (home.querySelector(".apps-panel-app-card-item") ? 300 : 3000)
+    ) {
       return;
     }
     if (!box || box.parentElement !== home || foot.parentElement !== home) {
@@ -2345,9 +2382,14 @@ var GS = (function () {
     root.add("gs-grid");
     /* Not under a finger: a tile filled again loses the touch that holds it. */
     if (data && !grab) {
-      show();
-      /* The service was started with another page: this one is old. */
-      reload("gs-page", data.page !== BUILD && data.page);
+      try {
+        show();
+        failed = 0;
+      } catch (e) {
+        /* Three times in a row: ZimaOS's own screen is better than half of ours. */
+        failed++;
+        console.error("TidyHome could not draw the figures", e);
+      }
     }
   }
   /* Back to this tab: the old figures stay for 5 seconds, until the new ones come. */
@@ -2618,6 +2660,10 @@ var GS = (function () {
     ).catch(lost);
   }
   function lift() {
+    if (!ready()) {
+      drop(false);
+      return;
+    }
     var r = grab.e.getBoundingClientRect(),
       c = grab.e.cloneNode(true);
     clearTimeout(grab.wait);
@@ -2664,6 +2710,9 @@ var GS = (function () {
     }, 30);
   }
   function follow() {
+    if (!grab || !grab.on) {
+      return;
+    }
     grab.ghost.style.transform = "translate(" + (grab.x - grab.x0) + "px," + (grab.y - grab.y0) + "px)";
     /* Held in place it lands nowhere; and the tray may open right under it: it counts once the pointer has been outside. */
     if (!grab.fresh && !over(grab.x, grab.y)) {
@@ -2748,9 +2797,6 @@ var GS = (function () {
       !e.target.closest("[data-gs-tile],.gs-pack,.gs-chip") &&
       !(native(0) && native(0).contains(e.target))
     ) {
-      return;
-    }
-    if (!ready()) {
       return;
     }
     var card = e.target.closest(".gs-pack"),
@@ -2918,10 +2964,22 @@ var GS = (function () {
           }
         }
       },
-      function () {
+      function (e) {
         if (n === saving && win) {
+          var all = function () {
+              return [].slice.call(win.querySelectorAll("button,input"));
+            },
+            held = all().indexOf(document.activeElement);
           fill();
-          tell("Not saved: the server did not take it, so it is as it was.", true);
+          tell(
+            e && e.message === "401"
+              ? "Not saved: your sign-in ran out. Close this window, and the page signs in again."
+              : "Not saved: the server did not take it, so it is as it was.",
+            true,
+          );
+          if (held >= 0) {
+            (all()[held] || win.querySelector("button")).focus();
+          }
         }
       },
     );
@@ -3123,6 +3181,7 @@ var GS = (function () {
       win = null;
     }
   }
+  GS.shut = shut;
   function fill() {
     var x = el("button", "gs-close", "×");
     x.type = "button";

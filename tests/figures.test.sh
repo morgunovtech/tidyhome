@@ -47,6 +47,10 @@ else echo "skip  SMART: there is no jq here"; examine; fi
 is "eMMC within its life" "$(health mmcblk0 | cut -d' ' -f1,2)" "ok 0"
 echo 0x0b 0x01 >"$T/sys/block/mmcblk0/device/life_time"
 is "eMMC past its life" "$(word mmcblk0)" "worn 0"
+echo 0x01 0x0b >"$T/sys/block/mmcblk0/device/life_time"
+is "eMMC: the worse of its two kinds of memory counts" "$(word mmcblk0)" "worn 0"
+echo 0x00 0x00 >"$T/sys/block/mmcblk0/device/life_time"
+is "eMMC that does not tell is not called sound" "$(word mmcblk0)" "unknown 0"
 
 md() { echo "$1" >"$T/sys/block/md0/md/degraded"; echo "$2" >"$T/sys/block/md0/md/sync_action"; array md0; }
 is "an array in order" "$(md 0 idle)" ok
@@ -64,6 +68,12 @@ is "an array without a spare copy (RAID 0) has no such work" "$(jobs_now idle &&
 mkdir "$T/sys/block/md0/md/sync_action"
 is "work of an array that cannot be read is not \"no work\"" "$(jobs_now idle || echo lost)" $'\n'lost
 rmdir "$T/sys/block/md0/md/sync_action"
+rm "$T/sys/block/md0/md/degraded"; echo inactive >"$T/sys/block/md0/md/array_state"
+is "an array that did not start is told" "$(array md0)" unknown
+is "and is not \"no work\"" "$(jobs_now idle || echo lost)" $'\n'lost
+echo external:imsm >"$T/sys/block/md0/md/metadata_version"
+is "a container of the BIOS's own RAID never starts, and that is no fault" "$(array md0)$(jobs_now idle && echo read)" $'\n'read
+rm "$T/sys/block/md0/md/array_state" "$T/sys/block/md0/md/metadata_version"; echo 0 >"$T/sys/block/md0/md/degraded"
 
 is "no sensor of heat" "$(chip)" ""
 H="$T/sys/class/hwmon"; mkdir -p "$H/hwmon0" "$H/hwmon1" "$T/proc"
@@ -83,6 +93,8 @@ else echo "skip  the degrees: this Bash is older than 5"; fi
 is "no UPS" "$(ups 0)" null
 echo home >"$T/ups.names"; printf 'battery.charge: 87\ninput.voltage: 228.0\nups.load: 12\nups.status: OB DISCHRG\n' >"$T/ups"
 is "a UPS on battery" "$(ups 5)" '{"status":"OB DISCHRG","charge":87,"load":12,"volt":228,"since":5}'
+echo 'ups.status: OL' >"$T/ups"
+is "a UPS that tells neither its charge nor its load" "$(ups 0)" '{"status":"OL","charge":null,"load":null,"volt":0,"since":0}'
 : >"$T/ups"
 is "a UPS that does not answer" "$(ups 0)" '{"status":"","charge":0,"load":0,"volt":0,"since":0}'
 rm "$T/ups.names"
@@ -214,11 +226,21 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
     turns 5; is "a link in place of the folder of Jellyfin is not followed: not known" "$(value watching)" null
     rm "$J/data"; mv "$J/real" "$J/data"
     turns 5; is "the folder is back" "$(value watching)" 1
+    mkdir "$J/deep"; mv "$J/data" "$J/deep/data"; mv "$J/deep" "$J/data"
+    turns 5; is "linuxserver.io keeps the database one folder deeper" "$(value watching)" 1
+    mv "$J/data" "$J/deep"; mv "$J/deep/data" "$J/data"; rmdir "$J/deep"
     rmdir "$T/proc/4711"; echo 'jellyfin|jellyfin|exited|Exited|jellyfin/jellyfin:10' >"$T/ps"
     turns 5; is "Jellyfin was stopped: within 10 seconds nobody watches" "$(value watching)" 0
     mkdir "$T/proc/4711"; echo 'jellyfin|jellyfin|running|Up|jellyfin/jellyfin:10' >"$T/ps"; stub docker 'exit 1'
     turns 30; is "Docker gives no answer: not known" "$(value watching) $(value down)" "null null"
-    echo home >"$T/ups.names"; echo 'ups.status: OL' >"$T/ups"; power=""; turns 5; is "a UPS" "$(value status)" '"OL"'
+    stub docker 'if [ "$1" = ps ]; then cat "'"$T"'/ps"; else cat "'"$T"'/inspect"; fi'
+    for image in lscr.io/linuxserver/jellyfin jellyfin/jellyfin@sha256:1f 0123456789ab; do
+      echo "|jellyfin|running|Up|$image" >"$T/ps"; look_at_apps; is "Jellyfin without a tag and without a project: $image" "${jelly%%|*}" 4711
+    done
+    echo "|db|running|Up|0123456789ab" >"$T/ps"; look_at_apps; is "another app is not Jellyfin" "$jelly" ""
+    echo home >"$T/ups.names"; echo 'ups.status: OL' >"$T/ups"; begin; turn; echo 'ups.status: OB' >"$T/ups"; begin; turn
+    is "on battery since nobody knows when: nobody looked" "$(value since)" 0
+    echo 'ups.status: OL' >"$T/ups"; power=""; turns 5; is "a UPS" "$(value status)" '"OL"'
     rm "$T/ups.names"; turns 5; is "the program that asks the UPS has stopped: no answer, not \"no UPS\"" "$(value status)" '""'
     : >"$T/lsblk"; plug "/dev/sdc1 /media/Films exfat rw 0 0"; turns 10; wait
     is "lsblk gives no answer: whether a USB disk is free is not known" "$(value usb)" '"unknown"'

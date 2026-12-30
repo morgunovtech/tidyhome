@@ -8,7 +8,7 @@ The ZimaOS home screen you already know, showing what you actually need to know 
 |---|---|
 | ![The home screen of ZimaOS 1.8.1: a column with the clock, CPU, RAM and one storage card, and large app tiles that run past the window](docs/images/before.webp) | ![The same screen with TidyHome: every disk, the UPS, the backup, the network and all the apps in one grid that fits the window](docs/images/after.webp) |
 
-*Same window, same apps, same figures: a demo server, everything on it is invented. The pictures are of version 1.1.0.*
+*Same window, same apps, same figures: a demo server, everything on it is invented. The pictures are of version 1.2.0.*
 
 TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and [it comes off again](#remove) without a trace on ZimaOS. It is unofficial and not made by IceWhale.
 
@@ -19,11 +19,11 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 - **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
 - **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
 - **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
-- **"Restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
+- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
 - **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
-- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs. "Backup 64 %" also makes "Restart" say "Not now".
+- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs. "Backup 64 %" also makes "Safe to restart" say "Not now".
 - **Network:** speed now, traffic since the start, the speed of the link.
 - **Apps that do not answer** are marked on their tile.
 - **CPU** with heat and watts, **RAM** with what is free. Weather beside the clock, if you choose a city.
@@ -32,7 +32,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 - Drag widgets anywhere in the same grid as the apps.
 - Drop one widget on another to join them into one card; pull it out to separate them.
-- No dragging needed either: the panel of a widget has Move, Separate and Remove.
+- No dragging needed either: the panel of a widget has Move, Join, Separate and Remove.
 - Take away what you do not need: it waits in a tray. Three tile sizes, app names on or off.
 - The layout is kept in your ZimaOS profile, so it is the same on every device.
 - What your server does not have is never offered: no UPS, no UPS widget.
@@ -149,12 +149,12 @@ ok=/DATA/backup/ok progress=/run/backup.progress   # BACKUP_STAMP and BACKUP_PRO
 trap '[ $? = 0 ] || echo failed >"$progress"' EXIT  # broke off: told within a minute
 echo 0 >"$progress"
 rsync -a --info=progress2 /media/RAID/Photos/ /media/Backup/Photos/ |
-  while read -rd $'\r' _ percent _; do echo "$percent" >"$progress"; done
+  while read -rd $'\r' _ percent _; do echo "${percent/100%/99%}" >"$progress"; done
 touch "$ok"                                         # only here: all of it is copied
 echo 100 >"$progress"
 ```
 
-Touch the stamp only after success: it is what "ended well" means here. Tried on Debian with rsync 3.5, a good run and one that broke off; not on ZimaOS itself.
+Touch the stamp only after success: it is what "ended well" means here. A copy whose progress file nobody touches for 10 minutes is called stuck: if yours compares files for longer than that before it copies, let it `touch` the file meanwhile. Tried on Debian with rsync 3.5, a good run and one that broke off; not on ZimaOS itself.
 
 </details>
 
@@ -193,7 +193,7 @@ Fork it, change it, send it back. Bugs and figures a NAS owner misses are the mo
 
 | Where | What |
 |---|---|
-| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome`, `/etc/systemd/system/tidyhome.service`, `tidyhome.json` in the ZimaOS profile of each user; `uninstall` removes these |
+| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome`, `/etc/systemd/system/tidyhome.service`, `tidyhome.json` and `tidyhome-now.json` in the ZimaOS profile of each user; `uninstall` removes these |
 | Each browser | the last layout and city (`gs-screen`, `gs-cards`, `gs-page`), so the page opens without a jump; it goes when you clear the site data of your server |
 | Accounts, keys, servers | none |
 

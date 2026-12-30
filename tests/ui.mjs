@@ -235,6 +235,53 @@ async function phone() {
   t.close(), s.stop();
 }
 const NATIVE = `(()=>{const w=[...document.querySelectorAll(".min-w-68.flex-col > *")];return !document.querySelector(".gs-box")&&w.length>2&&w[1].offsetHeight>0&&document.querySelector("#tidyhome").disabled})()`;
+// What a person must not be told wrongly: "twist" changes the figures on their way, "ahead" is how wrong the clock of the browser is.
+const TWIST = `(() => { const real = Date.now, ask = fetch; window.ahead = 0; window.asked = 0; window.twist = null; Date.now = () => real() + window.ahead;
+  window.fetch = async (u, o) => { const r = await ask(u, o); if (!String(u).includes("tidyhome-now")) return r; window.asked++; const b = await r.json();
+    const d = b.data; if (d && d.disks && window.twist) window.twist(d); return Response.json(b, { status: r.status }); }; })()`;
+const TILE = (id) => `(document.querySelector('[data-gs-tile="${id}"]')?.innerText || "").replace(/\\s+/g, " ")`;
+async function twisted() {
+  const s = await server({}), t = await tab(s.url, { init: TWIST });
+  const alarms = () => t.js(ALERTS);
+  ok(await t.until(DRAWN), "twisted figures: widgets are drawn");
+  await t.js(`window.ahead = 3 * 864e5`);
+  await wait(3500);
+  ok(!/days? old/.test((await alarms()) || ""), "a browser three days ahead does not make a good backup old", await alarms());
+  const before = await t.js(`window.asked`);
+  await t.js(`window.ahead = -36e5`);
+  await wait(6000);
+  ok((await t.js(`window.asked`)) > before + 1, "the clock was set back: the figures are still asked for", [before, await t.js(`window.asked`)]);
+  await t.js(`window.twist = (d) => { d.ups = { status: "OL CHRG LB", charge: 35, load: 10, volt: 230, since: 0 } }`);
+  await wait(3500);
+  ok(!/UPS/.test((await alarms()) || ""), "mains are back, the battery is still low: nobody is told to shut down", await alarms());
+  await t.js(`window.twist = (d) => { d.ups = { status: "OB", charge: null, load: null, volt: 0, since: 0 } }`);
+  await wait(3500);
+  ok(/UPS: on battery/.test((await alarms()) || "") && !/0%/.test(await t.js(TILE("ups"))), "a UPS that does not tell its charge is not called empty", [await alarms(), await t.js(TILE("ups"))]);
+  await t.js(`window.heat = 60; window.twist = (d) => { const k = d.disks.find((x) => x.kind !== "sys"); k.health = "hot"; k.temp = window.heat++; }`);
+  await wait(3500);
+  await t.js(`document.querySelector(".gs-alert").focus(); window.chip = document.activeElement`);
+  await wait(6000);
+  ok(await t.js(`document.activeElement === window.chip && window.chip.isConnected && !/\\d/.test(window.chip.innerText)`), "a disk that gets hotter does not write the line anew", await alarms());
+  // Two disks of a kind: the panel of the first must not become the panel of the second.
+  await t.js(`window.twist = (d) => { const k = d.disks.find((x) => x.kind === "usb"); d.disks = d.disks.filter((x) => x.kind !== "usb").concat([{ ...k, name: "First" }, { ...k, name: "Second" }]); }`);
+  ok(await t.until(`/Second/.test(document.querySelector(".gs-box").innerText)`), "two USB disks");
+  await t.js(`document.querySelector('[data-gs-tile="usb"]').click()`);
+  ok(await t.until(`document.querySelector(".gs-details h2")?.textContent === "First"`), "the panel of the first");
+  await t.js(`window.twist = (d) => { const k = d.disks.find((x) => x.kind === "usb"); k.name = "Second"; }`);
+  ok(await t.until(`!document.querySelector(".gs-details")`, 6000), "it was pulled out: its panel goes, and is not the other's now", await t.js(`document.querySelector(".gs-details h2")?.textContent`));
+  // Without dragging, by the keyboard.
+  await t.js(`document.querySelector('[data-gs-tile="ram"]').click()`);
+  await t.until(`!!document.querySelector(".gs-details")`);
+  await press(t, "Remove");
+  await wait(400);
+  ok(await t.js(`!!document.activeElement.closest(".gs-tray")`), "Remove: the focus goes to the tray, not to the top of the page", await t.js(`document.activeElement.outerHTML.slice(0, 120)`));
+  // Figures of a later version that this page cannot draw.
+  await t.js(`window.twist = (d) => { delete d.now.jobs; }`);
+  ok(await t.until(NATIVE, 12000), "figures it cannot draw: ZimaOS's own screen");
+  await t.js(`window.loaded = "first"; window.twist = (d) => { delete d.now.jobs; d.page = "1"; }`);
+  ok(await t.until(`window.loaded !== "first"`, 12000), "and the new page is loaded all the same");
+  t.close(), s.stop();
+}
 async function fallback() {
   const s = await server({ DEMO_DEAD: "1" });
   const t = await tab(s.url);
@@ -663,7 +710,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

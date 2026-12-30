@@ -756,6 +756,9 @@ html[data-gs-size="l"] {
   .gs-dot {
     background: CanvasText;
   }
+  .gs-icon svg {
+    stroke: CanvasText;
+  }
 }
 /* A time where others have a ring: in the same place, so names stand on one line. */
 .gs-when {

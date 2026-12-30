@@ -17,11 +17,14 @@ The screen says what is wrong at once, and does not call wrong what is not. The 
 
 **The word about a restart** was green in cases where it should not have been.
 
-- "Safe to restart" is now "Restart", with the answer beside it and every reason in words. Nothing promises "safe" about apps it does not know.
+- "Safe to restart" has its answer beside it, "Yes", "Take care", "Not now" or "Not checked", and every reason in words. Its panel says what was looked at, and that other apps are not asked.
 - Files being written to a plain disk (no RAID, no USB) were not seen at all. Now every disk that holds data counts, from 1 MB/s written or 5 MB/s read.
 - A backup under way, by the progress it writes, is a reason not to restart. One that went silent halfway, or ended without success, is told.
 - An array without a disk and a failing disk give a warning: "Take care".
-- "Could not be read" is no longer taken for "nothing is running" (Time Machine, arrays, Jellyfin, UPS), and an array with a disk that does not tell its health is not called sound.
+- "Could not be read" is no longer taken for "nothing is running" (Time Machine, arrays, Jellyfin, UPS), and an array with a disk that does not tell its health is not called sound. Nor is an array that did not start, or an eMMC that does not tell its wear.
+- Jellyfin is known by any name of its image, also when it was started without a compose file.
+- A UPS whose battery is still low when the mains are back no longer calls for a shutdown, and one that does not tell its charge is not called empty.
+- Ages are counted by the clock of the server: a wrong clock of your computer makes no backup late.
 
 **Who can read the figures**
 
@@ -33,7 +36,7 @@ The screen says what is wrong at once, and does not call wrong what is not. The 
 
 - `tidyhome check` says why, how fresh the figures are, who can read them and what to do next, without a name in it.
 - A USB disk just plugged in is there within 10 seconds, and is asked for its health at once.
-- A disk, Docker or a UPS that does not answer cannot hold the rest for more than a few seconds.
+- A disk, Docker or a UPS that does not answer cannot hold the rest for more than a few seconds each.
 - The files of a release are signed by GitHub, and their sums are in `SHA256SUMS`. How to check both: README.
 - What runs as root and why: [SECURITY.md](https://github.com/morgunovtech/tidyhome/blob/main/SECURITY.md).
 
