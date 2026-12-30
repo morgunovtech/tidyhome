@@ -290,6 +290,11 @@ const alarmPhone = () =>
       await t.mouse("mousePressed", x, y), await t.mouse("mouseReleased", x, y);
       ok(await t.until(`/On battery[^\\n]*\\n.+[\\s\\S]*44 %/.test(${PANEL})`, 2000), "alarm on a phone: a press tells why", await t.js(PANEL));
       await t.shot("panel-phone");
+      const first = `Object.values(document.querySelectorAll(".gs-pack")).sort((a, b) => a.style.order - b.style.order)[0].querySelector("[data-gs-tile]").dataset.gsTile`;
+      for (const [way, place] of [["Move back", true], ["Move back", true], ["Move forward", false]]) {
+        await press(t, way), await wait(400);
+        ok(((await t.js(first)) === "ups") === place, `alarm on a phone: "${way}" is one place that can be seen, a clock that is not there does not count`, await t.js(first));
+      }
       await press(t, "×"), await press(t, "5 more");
       ok(await t.js(`/Photos: no answer/i.test(${PANEL}) && /Work: hot/i.test(${PANEL})`), "alarm on a phone: the rest is one touch away", await t.js(PANEL));
     },

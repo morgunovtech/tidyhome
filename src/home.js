@@ -1614,8 +1614,9 @@ var GS = (function () {
   function step(id, by) {
     var all = GS.blocks(),
       apps = document.querySelectorAll(".grid>.apps-panel-app-card-item"),
+      clock = native(0),
       shown = all.filter(function (b) {
-        return live(b).length;
+        return b.ids[0] === "clock" ? clock && clock.offsetWidth : live(b).length;
       }),
       b = shown.filter(function (b) {
         return b.ids.indexOf(id) >= 0;
@@ -2828,7 +2829,7 @@ var GS = (function () {
       part(
         "Widgets",
         widgets(),
-        "Drag widgets on the screen: onto another one to join them in a block, out of the block to separate them. The dots at the top of a block move all of it. While you hold a widget, a tray is open at the bottom: drop it there to remove it, or take an unused one from it. With a finger, press and wait a moment first.",
+        "Drag widgets on the screen: onto another one to join them in a block, out of the block to separate them. The dots at the top of a block move all of it. While you hold a widget, a tray is open at the bottom: drop it there to remove it, or take an unused one from it. With a finger, press and wait a moment first. Without dragging: click a widget, its panel has the same.",
       ),
       part("Weather", city()),
       part(
