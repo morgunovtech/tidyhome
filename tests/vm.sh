@@ -61,12 +61,10 @@ qemu-system-x86_64 -enable-kvm -cpu host -smp "$(nproc)" -m 6G -machine q35 \
   -netdev user,id=n,hostfwd=tcp:127.0.0.1:8088-:80 -device e1000e,netdev=n -vga std -display none -monitor none -serial file:"$W/serial" &
 vm=$!
 tail -f -n +1 --pid=$vm "$W/serial" | tr -d '\r' &
-page=1
 { until grep -aq '^READY FOR A BROWSER' "$W/serial"; do sleep 1; done
   timeout 240 node tests/vm-page.mjs http://127.0.0.1:8088 "$W/web" && touch "$W/page.good"; touch "$W/web/page.done"; } &
 for _ in $(seq 660); do kill -0 $vm 2>/dev/null || break; sleep 1; done
 ! kill $vm 2>/dev/null || echo "FAIL  the machine did not end by itself in 11 minutes"
 wait $vm || true; sleep 1
-[ ! -f "$W/page.good" ] || page=0
-[ $page = 0 ] || { echo "FAIL  the page in the browser, see above"; exit 1; }
+[[ -f "$W/page.good" ]] || { echo "FAIL  the page in the browser, see above"; exit 1; }
 ! grep -aq '^FAIL' "$W/serial" && grep -aq '^THE END: 0' "$W/serial"

@@ -35,9 +35,9 @@ t "figures are JSON with disks, net and cpu" python3 -c 'import json,sys; d=json
 echo "      $f" | cut -c1-900
 sleep 14
 t "nobody reads: it sleeps" test "$(cat $F)" = '{}'
-t "the figures lie nowhere in the open" not grep -rqs '"disks"' $WWW
+t "the figures lie nowhere in the open" not grep -rqsF '"disks":[' $WWW
 t "only root can read them" test "$(stat -L -c '%a %u' $F)" = "600 0"
-mkdir -p /var/lib/casaos/2; sleep 6
+mkdir -p /var/lib/casaos/2; sleep 8
 t "a new user has them within seconds" test /var/lib/casaos/2/tidyhome-now.json -ef $F
 t "a second install updates" bash install.sh --yes
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1

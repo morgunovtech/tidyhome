@@ -24,11 +24,11 @@ z() { # zpkg; just after a start the part of ZimaOS that keeps modules is not up
 browser() { # tests/vm-page.mjs looks at the page from outside; when it says so, four hours pass here
   local t0=$SECONDS moved=0
   echo; echo "READY FOR A BROWSER"
-  while [ $((SECONDS - t0)) -lt 250 ] && ! curl -sf -o /dev/null $FROM/page.done; do
-    [ $moved = 1 ] || ! curl -sf -o /dev/null $FROM/clock || { date -s "@$((EPOCHSECONDS + 14400))" >/dev/null; moved=1; }
+  while [[ $((SECONDS - t0)) -lt 250 ]] && ! curl -sf -o /dev/null $FROM/page.done; do
+    [[ $moved = 1 ]] || ! curl -sf -o /dev/null $FROM/clock || { date -s "@$((EPOCHSECONDS + 14400))" >/dev/null; moved=1; }
     sleep 1
   done
-  [ $moved = 0 ] || date -s "@$((EPOCHSECONDS - 14400))" >/dev/null
+  [[ $moved = 0 ]] || date -s "@$((EPOCHSECONDS - 14400))" >/dev/null
 }
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 

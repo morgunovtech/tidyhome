@@ -495,7 +495,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
   while :; do
     if [ -N "$file" ]; then
       [ -n "$asleep" ] || [ $((++quiet)) -lt 20 ] || { echo '{}' >"$file" || return 1; asleep=1; }
-      # A new user is seen within 5 seconds.
+      # A new user of ZimaOS is seen within seconds.
       [ $((++idle % 10)) != 0 ] || seats
       # Once a minute: a module of ZimaOS that was installed lays its system anew, and our page may be gone from it.
       [ $((idle % 120)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
@@ -506,7 +506,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
     turn
     # Written in place: "read since" is asked of this very file. A page that reads it half-written asks again.
     printf '%s\n' "$figures" >"$file" || return 1
-    [ $((n % 15)) != 0 ] || seats
+    seats
     [ $((n % 15)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
     nap 2
   done
