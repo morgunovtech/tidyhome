@@ -13,7 +13,7 @@
 #   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.1.0
+VERSION=1.1.1
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
@@ -179,10 +179,10 @@ health() { # the worst of the disks given: "ok 38", or nothing
     index(list, " " $1 " ") && ($2 in r) { if (!w || r[$2] + 0 > r[w] + 0) w = $2; if ($3 + 0 > t) t = $3 + 0 }
     END { if (w) print w, t + 0 }' "$RUN/health" 2>/dev/null
 }
-array() { # ok, degraded or rebuild; nothing if it is not an array with a spare copy
+array() { # ok, degraded, rebuild or unknown (no answer); nothing if it is not an array with a spare copy
   local md="$SYS/block/$1/md" sync="" lost=""
   { read -r lost <"$md/degraded"; read -r sync <"$md/sync_action"; } 2>/dev/null
-  [ -n "$lost" ] || return
+  [ -n "$lost" ] || { [ ! -e "$md/degraded" ] || echo unknown; return; }
   case "$sync" in recover|resync|reshape) echo rebuild ;; *) [ "$lost" = 0 ] && echo ok || echo degraded ;; esac
 }
 disk() { # device, folder, kind, name
@@ -223,16 +223,22 @@ disks() { # the system's own disk and everything mounted under /media, once each
   echo "$out"
 }
 backup() { # null without BACKUP_STAMP; else when that file was last changed (0: it is not there yet)
-  local at pct=null
+  local at pct=null stuck=null wrote
   [ -n "$BACKUP_STAMP" ] || { echo null; return; }
   at="$(stat -c %Y "$BACKUP_STAMP" 2>/dev/null)" || at=0
-  # How far a copy is, 0 to 100, as the backup itself writes it. A file not touched for 10 minutes, or a full one: nothing is being copied.
-  if [ -f "$BACKUP_PROGRESS" ] && [ -n "$(find "$BACKUP_PROGRESS" -mmin -10 2>/dev/null)" ]; then
+  # How far a copy is, 0 to 100, as the backup itself writes it. Full: nothing is being copied.
+  if [ -f "$BACKUP_PROGRESS" ]; then
     read -r pct _ < <(timeout 1 head -c 16 "$BACKUP_PROGRESS" 2>/dev/null)
     pct="${pct%%[.%]*}"
     [[ "$pct" =~ ^[0-9]{1,2}$ ]] && pct=$((10#$pct)) || pct=null
+    wrote="$(stat -c %Y "$BACKUP_PROGRESS" 2>/dev/null)" || wrote=0
+    # Not touched for 10 minutes: it broke off or is very slow. Unless a good end came after it (a script may tidy up a little later).
+    if [ $((EPOCHSECONDS - wrote)) -ge 600 ]; then
+      [ "$wrote" -le $((at + 60)) ] || stuck=$pct
+      pct=null
+    elif [ "$at" -gt "$wrote" ]; then pct=null; fi
   fi
-  printf '{"at":%d,"hours":%d,"pct":%s}' "$at" "$BACKUP_HOURS" "$pct"
+  printf '{"at":%d,"hours":%d,"pct":%s,"stuck":%s}' "$at" "$BACKUP_HOURS" "$pct" "$stuck"
 }
 tiles() { # the apps that do not answer, by the name of their tile, and how many videos Jellyfin plays now.
   # null: could not be asked, which is not the same as "all is well".
@@ -313,6 +319,17 @@ usb_disks() { # the USB disks that are mounted: "sdc /media/sdc1"
   lsblk -nPo NAME,PKNAME,TRAN,MOUNTPOINT 2>/dev/null |
     awk -F'"' '$6 == "usb" { usb[$2] = 1 } $8 != "" { d = $2 in usb ? $2 : $4; if (d in usb) print d, $8 }'
 }
+plain_disks() { # what holds data and is neither an array nor a USB disk: the parts that are mounted, " sda1 nvme0n1p8"
+  local dev at d out=" " _
+  while read -r dev at _; do
+    [[ "$dev" = /dev/* ]] || continue
+    case "$at" in /DATA|/media/*) ;; *) continue ;; esac
+    d="$(readlink -f "$dev")"; d="${d##*/}"
+    [[ "$d" != md[0-9]* && "$out" != *" $d "* && " $usbs_dev " != *" $(members "$d" | head -1) "* ]] || continue
+    out+="$d "
+  done <"$PROC/mounts"
+  echo "$out"
+}
 held() { # whether a file or folder of a USB disk is open, by apps in containers too: yes, no, or nothing if there was no answer
   local id open
   open="$(timeout 5 stat -L -c %d "$PROC"/[0-9]*/fd/* "$PROC"/[0-9]*/cwd 2>/dev/null)"
@@ -329,19 +346,25 @@ written() { # nothing in memory waits to be written to a USB disk (a file just c
     done <"$SYS/kernel/debug/bdi/$id/stats"
   done
 }
-macs() { # how many Macs are copying with Time Machine: Samba keeps the pieces of the image open only while one copies
-  local p list=()
-  while read -r p; do list+=("$PROC/$p/fd/"*); done 2>/dev/null <"$SYS/fs/cgroup/system.slice/smb.service/cgroup.procs"
+macs() { # how many Macs are copying with Time Machine: Samba keeps the pieces of the image open only while one copies. null: no answer
+  local p list=() open services="$SYS/fs/cgroup/system.slice"
+  [ -d "$services" ] || { echo null; return; }
+  while read -r p; do list+=("$PROC/$p/fd/"*); done 2>/dev/null <"$services/smb.service/cgroup.procs"
   [ "${#list[@]}" -gt 0 ] || { echo 0; return; }
-  readlink "${list[@]}" 2>/dev/null | awk 'match($0, /\/[^\/]+\.sparsebundle\/bands\//) { m[substr($0, 1, RSTART + RLENGTH - 1)] = 1 } END { for (i in m) n++; print n + 0 }'
+  # A program always has something open: nothing at all means that we were not let look.
+  open="$(readlink "${list[@]}" 2>/dev/null)"
+  [ -n "$open" ] || { echo null; return; }
+  awk 'match($0, /\/[^\/]+\.sparsebundle\/bands\//) { m[substr($0, 1, RSTART + RLENGTH - 1)] = 1 } END { for (i in m) n++; print n + 0 }' <<<"$open"
 }
 ota() { # an update of ZimaOS: idle, busy (being installed) or unknown (no answer)
   case "$(timeout 3 busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null)" in *'"idle"'*) echo idle ;; *'"'*) echo busy ;; *) echo unknown ;; esac
 }
-jobs_now() { # a check or a rebuild of an array, an update of ZimaOS ($1), in fixed words
-  local out="" k v md did total _
+jobs_now() { # a check or a rebuild of an array, an update of ZimaOS ($1), in fixed words. Fails if an array gave no answer.
+  local out="" k v md did total lost=0 _
   for md in "$SYS"/block/md*/md; do
-    { read -r k <"$md/sync_action"; } 2>/dev/null || continue
+    # An array without a spare copy (RAID 0) has no such file.
+    [ -e "$md/sync_action" ] || continue
+    { read -r k <"$md/sync_action"; } 2>/dev/null || { lost=1; continue; }
     case "$k" in check|repair) k=check ;; recover|resync|reshape) k=rebuild ;; *) continue ;; esac
     did=0 total=0
     { read -r did _ total <"$md/sync_completed"; } 2>/dev/null
@@ -349,7 +372,7 @@ jobs_now() { # a check or a rebuild of an array, an update of ZimaOS ($1), in fi
     out+="${out:+,}{\"k\":\"$k\",\"at\":0,\"pct\":$v}"
   done
   [ "$1" != busy ] || out+="${out:+,}{\"k\":\"system\",\"at\":0,\"pct\":null}"
-  echo "$out"
+  echo "$out"; return $lost
 }
 gateway() { # the network card of the default route, without a process
   local i to metric best="" _
@@ -365,11 +388,12 @@ internet() { # the default route, the speed of the cable in Mbit/s, the bytes si
   [[ "$link" =~ ^[0-9]+$ ]] || link=0
   printf '{"up":%s,"link":%d,"rx":%d,"tx":%d}' "$up" "$link" "$rx" "$tx"
 }
-moved() { # bytes read and written so far: by the arrays and the USB disks together, then by the USB disks alone
+moved() { # bytes read and written so far: by all the disks that hold data together, each once, then by the USB disks alone
   local name r w _
   all=0 usb=0
   while read -r _ _ name _ _ r _ _ _ w _; do
     case " $usbs_dev " in *" $name "*) usb=$((usb + (r + w) * 512)) all=$((all + (r + w) * 512)) ;; esac
+    [[ "$plain_dev" != *" $name "* ]] || all=$((all + (r + w) * 512))
     case "$name" in md[0-9]*) [[ "$name" = *p* ]] || all=$((all + (r + w) * 512)) ;; esac
   done <"$PROC/diskstats"
 }
@@ -377,7 +401,7 @@ begin() { # as after a pause: nothing to compare with yet
   n=0 t0=0 all0=0 usb0=0 at0=0 cpu_all=0 cpu_idle=0 energy=0 energy_at=0
 }
 turn() { # one look at the server; prints the line of figures. The caller's variables keep what the next one compares with.
-  local t rx0 tx0 word mount jobs
+  local t rx0 tx0 word mount jobs lost
   # Each question as seldom as its answer allows: a start of a program is what costs here.
   [ $((n % 30)) != 0 ] || apps="$(tiles)"
   [ $((n % 60)) != 0 ] || {
@@ -386,8 +410,9 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
       [ -n "$mount" ] || continue
       usbs_dev+=" $word" usbs_id+=" $(stat -c %d "$(printf %b "$mount")" 2>/dev/null || echo unknown)"
     done <<<"$usbs"
+    plain_dev="$(plain_disks)"
     # Another disk: its counter began long ago, so there is nothing to compare with yet.
-    [ "$usbs_dev" = "$usbs_dev0" ] || at0=0 usbs_dev0="$usbs_dev"
+    [ "$usbs_dev/$plain_dev" = "$held_dev0" ] || at0=0 held_dev0="$usbs_dev/$plain_dev"
     # The disks are asked how they are every half an hour, and nobody waits for it.
     [ -n "$(find "$RUN/health" -mmin -30 2>/dev/null)" ] || { : >>"$RUN/health"; touch "$RUN/health"; examine & }
   }
@@ -395,7 +420,7 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
   [ $((n % 10)) != 0 ] || gateway
   [ $((n % 5)) != 0 ] || copy="\"backup\":$(backup)"
   # The second turn too: two looks at the disks tell whether they are busy. Every 10 seconds, because
-  # "safe to restart" and "safe to unplug" stand on it: the page gives no such word from an older look.
+  # "Restart" and "Safe to unplug" stand on it: the page gives no such word from an older look.
   [ $((n % 5)) != 0 ] && [ "$n" != 1 ] || {
     # Without a UPS: asked again every 2 minutes. On battery since: seen by us, so not known if it began before anybody looked.
     [ "$power" = null ] && [ $((n % 60)) != 0 ] || {
@@ -407,9 +432,10 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
     }
     mac="$(macs)" ota="$(ota)"
     moved; t="${EPOCHREALTIME/[.,]/}"
-    jobs="$(jobs_now "$ota")" word=null
+    lost=false word=null
+    jobs="$(jobs_now "$ota")" || lost=true
     [ "$at0" = 0 ] || word=$((all >= all0 ? (all - all0) * 1000000 / (t - at0) : 0))
-    now="{\"at\":$t,\"jobs\":[$jobs],\"macs\":${mac:-0},\"ota\":\"$ota\",\"moving\":$word"
+    now="{\"at\":$t,\"jobs\":[$jobs],\"lost\":$lost,\"macs\":${mac:-null},\"ota\":\"$ota\",\"moving\":$word"
     # A USB disk is free: neither read nor written since the last look, nothing waits to be written, no file is open
     # (asked last, just before the word is given). One look says nothing yet.
     if [ -z "$usbs" ]; then word=null
@@ -435,7 +461,7 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
 # for 10 seconds: "{}" is laid there and the service does nothing but look, twice a second, whether a page came.
 live() { # $1 "once": print the figures instead (after a few seconds, for what is a speed)
   local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" slow="" copy="" now=null figures=""
-  local usbs="" usbs_dev="" usbs_dev0="" usbs_id="" mac=0 ota="" all=0 usb=0 all0 usb0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
+  local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mac=0 ota="" all=0 usb=0 all0 usb0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
   begin; mapfile -t heat < <(chip)
   exec {NAP}<> <(:)
   if [ "${1:-}" = once ]; then
