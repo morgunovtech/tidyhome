@@ -22,14 +22,18 @@ z() { # zpkg; just after a start the part of ZimaOS that keeps modules is not up
   echo "      # zpkg $* (after $((SECONDS - t0)) s)"; tr '\r' '\n' <<<"$said" | grep -v '^ *$' | tail -6 | sed 's/^/      /'; return $rc
 }
 browser() { # tests/vm-page.mjs looks at the page from outside; when it says so, four hours pass here
-  local t0=$SECONDS moved=0
+  local moved=0   # turns are counted, not SECONDS: the shell takes those from the clock
+  timedatectl set-ntp false   # else ZimaOS puts the clock right at once
   echo; echo "READY FOR A BROWSER"
-  while [[ $((SECONDS - t0)) -lt 250 ]] && ! curl -sf -o /dev/null $FROM/page.done; do
-    [[ $moved = 1 ]] || ! curl -sf -o /dev/null $FROM/clock || { date -s "@$((EPOCHSECONDS + 14400))" >/dev/null; moved=1; }
+  for _ in $(seq 250); do
+    ! curl -sf -m 5 -o /dev/null $FROM/page.done || break
+    [[ $moved = 1 ]] || ! curl -sf -m 5 -o /dev/null $FROM/clock || { date -s "@$((EPOCHSECONDS + 14400))"; moved=1; }
     sleep 1
   done
-  [[ $moved = 0 ]] || date -s "@$((EPOCHSECONDS - 14400))" >/dev/null
+  [[ $moved = 0 ]] || date -s "@$((EPOCHSECONDS - 14400))"
+  timedatectl set-ntp true
 }
+layout() { grep -q '"kept":"by the test"' /var/lib/casaos/*/tidyhome.json; }
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 
 echo; echo "== $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release), start $(cat $S/start 2>/dev/null || echo 1), $(cut -d' ' -f1 /proc/uptime) s after the kernel"
@@ -46,7 +50,7 @@ if [ ! -f $S/start ]; then
   browser
   z install --force $FROM/next/tidyhome.raw; ok $? "zpkg install --force of a newer version"
   within 130 "the newer version is on" version 9.9.9
-  grep -q . /var/lib/casaos/*/tidyhome.json; ok $? "the layout of the user is still there"
+  layout; ok $? "the layout of the user is still there"
   systemctl reboot
   exit
 fi
@@ -60,6 +64,7 @@ within 100 "TidyHome is on again" on
 read -r this last <$S/versions
 z install --force $FROM/last/tidyhome.raw; ok $? "the way back: zpkg install --force of $last over $this"
 within 130 "$last is on" version "$last"
+layout; ok $? "the layout of the user outlived all of it"
 $G uninstall; z remove tidyhome; ok $? "uninstall, then zpkg remove"
 within 20 "ZimaOS's own page to the byte" native
 within 5 "nothing is left" clean

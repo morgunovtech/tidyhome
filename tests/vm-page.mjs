@@ -70,6 +70,8 @@ for (const end = Date.now() + 40000; Date.now() < end && !refused; await wait(25
 ok(refused, "the sign-in runs out: ZimaOS refuses the figures", seen.slice(from).slice(-10));
 ok(await until(`localStorage.getItem("access_token") !== ${JSON.stringify(before)}`, 60000), "the sign-in is renewed without a hand");
 ok(await until(DRAWN, 40000), "the widgets are there again");
+const saved = await js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token"), "Content-Type": "application/json" }, body: '{"v":1,"kept":"by the test"}' }).then((r) => r.status)`);
+ok(saved === 200, "a layout is saved", saved);
 const told = {};
 for (const [, what, status] of seen.slice(from)) told[`${what} ${status}`] = (told[`${what} ${status}`] || 0) + 1;
 console.log(`      asked since the clock moved: ${JSON.stringify(told)}`);
