@@ -10,6 +10,12 @@ APPS="$ROOT/var/lib/casaos/apps"
 WEEK=$((7 * 86400))         # how long nobody must need an image; the build cache has the same week
 
 note() { echo "$1" >&2; }
+leave() { # images|trash SENTENCE: what this night leaves alone, and why. It is repeated in public issues: no names, no full stop
+  note "$2."
+  [ "$DRY" = 0 ] || return 0
+  grep -qxF "$1"$'\t'"$2" "$(state left-alone)" 2>/dev/null ||
+    { cat "$(state left-alone)" 2>/dev/null; printf '%s\t%s\n' "$1" "$2"; } | keep left-alone
+}
 dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGUMENTS…: Docker that hangs must not hold the night
 
 # --- since when something is so. Files seen-NAME, a line "second<TAB>key" for each thing.
@@ -109,22 +115,28 @@ END {
   for (i = 1; i <= n; i++) if (free[i]) print id[i] "\t" size[i] "\t" tags[i] "\t" name[i]
 }'
 
+spare_images() { # WHY: none goes this night, and the other steps go on. The marks go: a night that could not judge breaks the seven days in a row
+  OLD=() NEW=()
+  remember images && leave images "Old images are left alone: $1"
+}
 # Images that no container (a stopped one counts) and no app has needed for seven days in a row.
 # Left alone: what was built by hand, for nobody could bring it back, and the last former image of every app.
 clean_images() {
   local containers images words list id size tags name out rc go=()
-  containers="$(described container)" && images="$(described image)" && words="$(set -o pipefail; words)" || return 1
-  # Apps that run while none of their files is there: this is not the folder it should be.
-  [ -n "${words//[[:space:]]/}" ] || ! jq -e 'any(.[]; (.Config.Labels["com.docker.compose.project.working_dir"] // "") | startswith("/var/lib/casaos/apps/"))' \
-    <<<"$containers" >/dev/null || return 1
+  containers="$(described container)" && images="$(described image)" || return 1
+  # No words at all are right only if no app runs from there: else this is not the folder it should be.
+  words="$(set -o pipefail; words)" && { [ -n "${words//[[:space:]]/}" ] ||
+    jq -e 'any(.[]; (.Config.Labels["com.docker.compose.project.working_dir"] // "") | startswith("/var/lib/casaos/apps/")) | not' \
+      <<<"$containers" >/dev/null 2>&1; } ||
+    { spare_images "the folder of the apps, /var/lib/casaos/apps, could not be checked"; return; }
   containers="$(jq -r '.[] | if (.Image | type) == "string" then .Image, (.Config.Image // "-") else error("no image") end' <<<"$containers" 2>/dev/null)" &&
     images="$(jq -r "$MOMENT"' def some: if length == 0 then "-" else join(" ") end;
       .[] | if (.Id | type) == "string" then . else error("no id") end
       | [.Id, (.Size // 0 | floor), (try (.Created | moment | if . > 0 then . else "-" end) catch "-"),
          (.RepoTags // [] | some), (.RepoDigests // [] | some), ([.Identity.Pull[]?.Repository // empty] | some)] | @tsv' <<<"$images" 2>/dev/null)" &&
     list="$(printf '%s\n' "$words" "$containers" "$images" | LC_ALL=C awk "$NEEDLESS")" || return 1
+  if [ "$list" = untold ]; then spare_images "an app names its image only by a variable"; return; fi
   recall images
-  if [ "$list" = untold ]; then note "Images are left alone: an app does not tell its image, only a variable."; remember images; return; fi
   while IFS=$'\t' read -r id size tags name; do
     [ -n "$id" ] || continue
     seen "$id"
@@ -268,11 +280,7 @@ clean_trash() {
   stat="$(type -P stat)" || return 1   # with its path: by the bare name BusyBox may run a stat of its own, which has no --printf
   mounts || return 1
   # Which disk was meant to be left alone? Nobody can tell, so all are. The other steps go on, and "check" repeats it without the path.
-  skips || {
-    note "The network trash is left alone: $WRONG. It is about: ${BAD//[[:cntrl:]]/?}"
-    [ "$DRY" = 1 ] || echo "$WRONG" | keep trash || return 1
-    return 0
-  }
+  skips || { note "In TRASH_SKIP it is about: ${BAD//[[:cntrl:]]/?}"; leave trash "The network trash is left alone: $WRONG"; return; }
   since="$(number since)" days="$(raised "$TRASH_DAYS")"
   limit="+$((TRASH_DAYS - 1 + days))"   # find counts whole days, and + is "more than"
   recall disks
@@ -288,7 +296,8 @@ clean_trash() {
     # into a folder first and looks whose it is afterwards. And a folder of the same disk mounted there no find can tell from the rest.
     for i in "${PLACES[@]}"; do
       [[ "$i/" = "$at/.trash/"* ]] || continue
-      note "The trash on ${at//[[:cntrl:]]/?} is left alone: something is mounted in it."
+      note "Something is mounted in the trash on ${at//[[:cntrl:]]/?}."
+      leave trash "The network trash of a disk is left alone: something is mounted in it" || return 1
       continue 2
     done
     # A link in its place, or another disk, is not the trash.

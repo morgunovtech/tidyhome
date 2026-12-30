@@ -61,10 +61,13 @@ number() { # NAME -> the number in it; nothing if there is none
 }
 write_status() { # ok|busy|down|stale|off|unknown. The screen reads this file and nothing else of the night service
   local freed since
+  [ "$1" != off ] || rm -f "${STATE:?}/left-alone" || return 1
   freed="$(number freed)" since="$(number since)"
   printf '{"at":%s,"state":"%s","moving":null,"down":[],"stale":[],"skipped":[],"freed":%s,"since":%s}\n' \
     "$(now)" "$1" "${freed:-0}" "${since:-0}" | keep status.json
 }
+# What the last night left alone, the file "left-alone": a line "images|trash<TAB>sentence" for each reason, none if there was none.
+left_alone() { cat "$(state left-alone)" 2>/dev/null; }
 told() { # at|state -> what the last night wrote
   local s=""
   read -r s 2>/dev/null < <(cat "$(state status.json)" 2>/dev/null)
@@ -139,7 +142,7 @@ tidy_run() {
   # The state first: a night that cannot remember what it did does nothing. And it is "unknown" until the end is reached:
   # a night cut off by a power loss must not leave the good word of the one before it.
   # Marks of an age without the clock they were made by could be from before a jump: they begin anew.
-  rm -f "${STATE:?}/trash" && { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
+  rm -f "${STATE:?}/left-alone" && { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
     { [ -n "$WHY" ] || [ -n "$(number since)" ] || now | keep since; } &&
     echo "${WHY:-it is still at work or was cut off}" | keep why && write_status unknown ||
     { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
@@ -192,8 +195,8 @@ ago() { # SECONDS
   if [ "$1" -lt 0 ]; then echo "by a clock that was ahead"; elif [ "$1" -lt 3600 ]; then echo "less than an hour ago"
   elif [ "$1" -lt 172800 ]; then echo "$(($1 / 3600)) h ago"; else echo "$(($1 / 86400)) days ago"; fi
 }
-tidy_line() { # one sentence for "check", which people paste into public issues: no names
-  local at why=""
+tidy_line() { # a sentence for "check", and a line for each reason why something was left alone. People paste it into public issues: no names
+  local at why="" left
   if orphan; then echo "starts nothing, its module was removed"; return; fi
   [ -f "$UNITS/$TIDY_TIMER" ] || { echo "not installed"; return; }
   [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" = enabled ] || { echo "switched off. Back: $AGAIN on"; return; }
@@ -204,10 +207,11 @@ tidy_line() { # one sentence for "check", which people paste into public issues:
   at="$(told at)"
   [ -n "$at" ] || { [ -e "$(state status.json)" ] && echo "on, but how the last night went could not be told" || echo "on, no night yet"; return; }
   at="$(ago $(($(now) - at)))"
+  left="$(left_alone | while IFS=$'\t' read -r _ why; do printf '.\n%s' "$why"; done)"
   case "$(told state)" in
-    unknown) read -r why 2>/dev/null < <(cat "$(state why)" 2>/dev/null); echo "on, the last night ($at) did not come to its end: ${why:-something could not be checked}" ;;
+    unknown) read -r why 2>/dev/null < <(cat "$(state why)" 2>/dev/null); echo "on, the last night ($at) did not come to its end: ${why:-something could not be checked}$left" ;;
     off) echo "on, the last night ($at) did nothing" ;;
-    ok) read -r why 2>/dev/null < <(cat "$(state trash)" 2>/dev/null); echo "on, the last night ($at) went well${why:+, but the network trash was left alone: $why}" ;;
+    ok) echo "on, the last night ($at) went well$left" ;;
     *) echo "on, but how the last night ($at) went could not be told" ;;
   esac
 }

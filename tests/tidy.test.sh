@@ -306,8 +306,16 @@ is "images: a mark from the future does not keep an image forever" "$(left)" "$r
 stock; runs 0 3 23 24; rm "$S/clock"; : >"$D/image.fails"; runs 25; rm "$D/image.fails"; runs 26
 is "images: marks from before a jump are worth nothing when the jump is forgotten" "$(of state) $(left)" "ok $all"
 runs 29 32 33; is "images: seven days later they go" "$(left)" "$rest"
-stock; runs 0 3 6; rm -r "${T:?}/root/var/lib/casaos/apps"; runs 7
-is "images: the folder of the apps is missing: unknown, all stay" "$(of state) $(left)" "unknown $all"
+stock; cp -r "$R/var/lib/casaos/apps" "$T/apps"; runs 0 3 6; rm -r "${T:?}/root/var/lib/casaos/apps"; runs 7
+is "images: the folder of the apps is missing: all stay, and that ends no night" "$(of state) $(left)" "ok $all"
+is "images: and why is kept, for root only" "$(cat "$S/left-alone") $(stat -c %a "$S/left-alone")" "images	Old images are left alone: the folder of the apps, /var/lib/casaos/apps, could not be checked 600"
+mkdir -p "$R/var/lib/casaos"; cp -r "$T/apps" "$R/var/lib/casaos/apps"; runs 8 11 14
+is "images: the folder is back: what was seen before proves nothing, the seven days begin anew" "$(of state) $(left) $(ls "$S/left-alone" 2>/dev/null)" "ok $all "
+runs 15; is "images: and run out after a week that could be judged" "$(left)" "$rest"
+stock; runs 0 3 6; rm -r "${T:?}/root/var/lib/casaos/apps"; at $((7 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
+is "images: a dry run without the folder: says why, shows none, writes nothing" "$(says 'images are left alone: .*could not be checked') $(says '  image') $([ "$was" = "$(cat "$S"/*)" ] && echo same) $(ls "$S/left-alone" 2>/dev/null)" "1 0 same "
+stock; rm -r "${T:?}/root/var/lib/casaos/apps"; : >"$D/image.fails"; runs 0
+is "images: no folder, and Docker does not tell its images: unknown" "$(of state) $(ls "$S/left-alone" 2>/dev/null)" "unknown "
 stock; runs 0 3 6; : >"$D/image.fails"; runs 7; is "images: Docker does not tell its images: unknown" "$(of state) $(left)" "unknown $all"
 stock; runs 0 3 6; : >"$D/half"; runs 7; is "images: Docker tells less than it was asked for: unknown, all stay" "$(of state) $(left)" "unknown $all"
 stock; runs 0 3 6; jq --argjson new "$(image 19 "two/tags:1 two/tags:latest" "two/tags" 2026-06-01T00:00:00Z)" --arg i "$(id 10)" \
@@ -317,11 +325,14 @@ stock; runs 0 3 6; echo '[{"Id":' >"$D/container.json"; runs 7; is "images: an a
 stock; runs 0 3 6; : >"$D/gone"; runs 7; is "images: something went away in between: asked once more" "$(of state) $(left)" "ok $rest"
 stock; rm "${T:?}"/root/var/lib/casaos/apps/*/*; runs 0 3 6
 container 1 1 stopped/x:1 '{"Config": {"Image": "stopped/x:1", "Labels": {"com.docker.compose.project.working_dir": "/var/lib/casaos/apps/a"}}}' | jq -s . >"$D/container.json"
-runs 7; is "images: apps run but their files are not there: unknown, all stay" "$(of state) $(left)" "unknown $all"
+runs 7; is "images: apps run but their files are not there: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: .*could not be checked')" "ok $all 1"
 stock; printf 'services:\n  e:\n    image: ${WHAT}\n' | app e; runs 0 3 6 7
-is "images: an app that does not tell its image: all stay, and it is said" "$(of state) $(left) $(says 'an app does not tell its image')" "ok $all 1"
+is "images: an app that does not tell its image: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: an app names its image only by a variable')" "ok $all 1"
+stock; runs 0 3 6; printf 'services:\n  e:\n    image: ${WHAT}\n' | app e; runs 7; rm -r "$R/var/lib/casaos/apps/e"; runs 8 11 14
+is "images: it tells its image again: the seven days begin anew" "$(left)" "$all"
+runs 15; is "images: and run out too" "$(left)" "$rest"
 stock; rm "$R/var/lib/casaos/apps/a/docker-compose.yml"; mkdir "$R/var/lib/casaos/apps/a/docker-compose.yml"; runs 0 3 6 7
-is "images: a compose file that cannot be read: unknown, all stay" "$(of state) $(left)" "unknown $all"
+is "images: a compose file that cannot be read: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: .*could not be checked')" "ok $all 1"
 
 # --- the build cache
 steps=clean_builds; docks; echo 1.5MB >"$D/cache"; at 0
@@ -519,7 +530,7 @@ wrong() { # NAME ENTRIES WORDS: all stays, and the dry run, the journal and the 
   night tidy_dry >/dev/null; dry="$(says 'network trash is left alone: .*'"$3") $(says ' trash  ')$([ "$was" = "$(cat "$S"/*)" ] && echo same)"
   night tidy_run >/dev/null
   is "TRASH_SKIP, $1: no trash is emptied, and why" "$dry $(says 'network trash is left alone: .*'"$3") $(of state) $(in_trash /DATA)$(in_trash /media/Films)" "1 0same 1 ok ab"
-  is "TRASH_SKIP, $1: the status says it without names" "$(line | grep -c "went well, but the network trash was left alone: .*$3") $(line | grep -cE '/media|/DATA|Films|Filmz|Gone|Photo')" "1 0"
+  is "TRASH_SKIP, $1: the status says it without names" "$(line | grep -c "^The network trash is left alone: .*$3") $(line | grep -cE '/media|/DATA|Films|Filmz|Gone|Photo')" "1 0"
 }
 lost="on no disk .*plug" away="does not exist" form="whole path"
 wrong "a typo in the name of a disk" /media/Filmz "$lost"
@@ -542,6 +553,38 @@ both; echo TRASH_SKIP=/media/Asleep/Photoz >"$H/settings.conf"; night tidy_run >
 is "TRASH_SKIP: a disk that sleeps is not woken to look for the folder" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+ 0"
 both; echo TRASH_SKIP=/media >"$H/settings.conf"; night tidy_run >/dev/null
 is "TRASH_SKIP: /media stands for all that is in it" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "a+b 0"
+
+
+# --- what was left alone is told: by the status and by "check", a line for each reason, without names
+whole() { place; stock; disk a /DATA ext4; disk b /media/Stick exfat; file 31 /DATA/.trash/smb/s/a; echo 5MB >"$D/cache"; }
+apps="Old images are left alone: the folder of the apps, /var/lib/casaos/apps, could not be checked"
+inside="The network trash of a disk is left alone: something is mounted in it"
+steps="clean_images clean_builds clean_logs clean_trash"
+whole; rm -r "${T:?}/root/var/lib/casaos/apps"; nights 0 27; at $((30 * DAY))
+is "no folder of the apps: the night ends without an error" "$(night tidy_run)" 0
+is "no folder of the apps: images stay, build cache and trash go" "$(of state) $(left) $(says 'build cache') $(in_trash /DATA)" "ok $all 1 "
+is "status.json: no other shape for it" "$(jq -c '[keys_unsorted, .skipped]' "$S/status.json")" '[["at","state","moving","down","stale","skipped","freed","since"],[]]'
+is "one reason: a line of its own" "$(line)" "on, the last night (less than an hour ago) went well.
+$apps"
+is "the status shows it" "$(night tidy_status) $(says "^$apps\$")" "0 1"
+printf '%s rw 0 0\n' "/dev/tidyx1 /DATA/.trash/smb/in ext4" "/dev/tidyx1 /media/Stick/.trash/smb/in ext4" >>"$T/proc/mounts"; night tidy_run >/dev/null
+is "two reasons, one of them on two disks: a line for each" "$(line)" "on, the last night (less than an hour ago) went well.
+$apps.
+$inside"
+bash "$H/tidyhome" check >"$T/said" 2>&1; rc=$?
+is "check: every reason is a sentence, and none has a name" "$(says "^$apps\.\$") $(says "^$inside\.\$") $(grep -cE '/media|/DATA|Stick|named|stopped' "$T/said")" "1 1 0"
+: >"$D/builder.fails"; night tidy_run >/dev/null; rm "$D/builder.fails"
+is "Docker fails after it: unknown, and the reason is told too" "$(of state) $(line | tail -n +2)" "unknown $apps"
+night tidy_run >/dev/null; : >"$T/docker.silent"; night tidy_run >/dev/null; rm "$T/docker.silent"
+is "a night that did not begin: no reasons of the one before" "$(of state) $(line | wc -l)" "unknown 1"
+night tidy_run >/dev/null; echo TIDY=0 >"$H/settings.conf"; night tidy_run >/dev/null; rm "$H/settings.conf"
+is "a night that is switched off has none either" "$(of state) $(ls "$S/left-alone" 2>/dev/null)" "off "
+night tidy_run >/dev/null; sed -i /tidyx1/d "$T/proc/mounts"; cp -r "$T/apps" "$R/var/lib/casaos/apps"; night tidy_run >/dev/null
+is "a good night: the reasons are gone" "$(of state) $(line) $(ls "$S/left-alone" 2>/dev/null)" "ok on, the last night (less than an hour ago) went well "
+bash "$H/tidyhome" check >"$T/said" 2>&1; is "check: a reason does not change its exit code" "$?" "$rc"
+night tidy_run >/dev/null; mkdir "$S/left-alone.new"; rm -r "${T:?}/root/var/lib/casaos/apps"; night tidy_run >/dev/null
+is "a reason that cannot be written down: unknown, nothing more is deleted" "$(of state) $(left) $(says 'build cache')" "unknown $all 0"
+steps=clean_trash
 
 # A find that fails: said, and what is not sure stays.
 export FIND="$real"; place; file 31 /DATA/.trash/smb/s/a; nights 0 27; FIND=false; nights 30 30
