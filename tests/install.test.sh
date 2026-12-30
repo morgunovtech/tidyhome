@@ -250,8 +250,14 @@ if [ -f $G ]; then
   t "the screen on again" $G on
 fi
 # An update and the room in /etc: a disk as small as that of ZimaOS. Until the folders are swapped the state lies there twice.
-mkdir /tmp/gs-etc /tmp/gs-bin; mount -t tmpfs -o size=77m,mode=755 none /tmp/gs-etc; cp -a /etc/. /tmp/gs-etc/
-mount --bind /tmp/gs-etc /etc; umount /tmp/gs-etc; systemctl daemon-reload; systemctl restart tidyhome; sleep 1
+# shellcheck disable=SC2329
+small_etc() { # /etc on a disk of its own: 77 MB, and what lies in /etc here, in the 4 KB pages of tmpfs. Only a whole copy covers /etc
+  local kb files
+  read -r kb files < <(find /etc -printf '%s\n' | awk '{ p += int(($1 + 4095) / 4096) } END { print p * 4 + 77 * 1024, NR + 1000 }')
+  mkdir /tmp/gs-etc; mount -t tmpfs -o "size=${kb}k,nr_inodes=$files,mode=755" none /tmp/gs-etc || { rmdir /tmp/gs-etc; return 1; }
+  if cp -a /etc/. /tmp/gs-etc/ 2>/tmp/gs-cp && mount --bind /tmp/gs-etc /etc; then small=1; umount /tmp/gs-etc; return; fi
+  echo "a disk of $kb KB for $files files:"; head -3 /tmp/gs-cp; umount /tmp/gs-etc; rmdir /tmp/gs-etc; return 1
+}
 room() { echo $(($(stat -f -c '%a * %S' /etc))); }
 leave() { rm -f /etc/gs-ballast; head -c $(($(room) - $1)) /dev/zero >/etc/gs-ballast; }   # BYTES that stay free
 marks=$S/seen-files-0000-a.gz
@@ -266,46 +272,50 @@ refused() { # WHAT SENTENCE [VARIABLE=VALUE…]: exit 1, one sentence, and all i
   t "$1: and nothing else" test "$(grep -cE '^[a-z/]+: |install.sh: line' /tmp/gs-on)" = 0
   same "$1"; t "$1: the state is the same to the byte" test "$(content)" = "$had"
 }
-fill; leave 60000000; had="$(content)"
-t "there is room for the state twice: an update" bash install.sh --yes
-t "all of the state came along" test "$(content)" = "$had" -a "$(grep -c 'waiting time' /tmp/gs-out)" = 0
-t "closed as before" kept
-leave 54500000; had="$(content | grep -v seen-files)"
-t "room only without the marks of the trash: an update" bash install.sh --yes
-cp /tmp/gs-out /tmp/gs-on; t "it says that the waiting time starts anew" test "$(grep -c 'waiting time.* starts anew' /tmp/gs-on)" = 1
-t "all the rest of the state came along" test "$(content)" = "$had" -a ! -e $marks
-t "that is closed as before" kept
-fill; leave 51500000; refused "no room for the state" "there is not enough free room"
-leave 200000; refused "no room even for the program" "the new files could not be written"
-fake df 'exit 1'; rm /etc/gs-ballast; refused "the room cannot be read" "how much room is free in /etc could not be read" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/df
-# "df" says that there is room, and the copy fails all the same.
-fake cp '[[ "$*" != */state* ]] || { echo "cp: error writing" >&2; exit 1; }'
-refused "the state cannot be copied" "the new files could not be written" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/cp
-# Broken off from outside: while it waits for the lock, that is with the new files laid and before the swap.
-for i in TERM INT; do
-  was="$(screen)" had="$(content)"; hold
-  # Not simply with "&": a shell without a terminal lets such a program ignore Ctrl-C.
-  python3 -c 'import signal,os,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash", "install.sh", "--yes"])' >/tmp/gs-on 2>&1 & broken=$!
-  for _ in $(seq 50); do [ ! -e $DIR.new/tidy ] || break; sleep 0.2; done; sleep 0.5
-  t "$i before the swap: the new files are there" test -e $DIR.new/tidy
-  kill -$i $broken; wait $broken; rc=$?; kill $held 2>/dev/null; wait
-  t "$i before the swap: it ends" test $rc = $((128 + $(kill -l $i)))
-  t "$i before the swap: says so" grep -q '^Not installed: .*broken off.* Nothing was changed' /tmp/gs-on
-  same "$i before the swap"; t "$i before the swap: the state is the same to the byte" test "$(content)" = "$had"
-done
-# In the middle of the swap it is ended first; after it nothing of the new version is taken away.
-had="$(content)"; fake mv "[ \"\$1\" != $DIR ] || kill -TERM \$PPID"
-t "TERM during the swap: the update goes on" env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
-t "TERM during the swap: the state came along" test "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
-rm /tmp/gs-bin/mv
-# shellcheck disable=SC2016  # $PPID belongs to the fake command
-fake install 'kill -TERM $PPID'
-t "TERM after the swap: it ends" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
-t "TERM after the swap: the new version stays, with its state" test -f $DIR/tidyhome -a "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
-rm -r /tmp/gs-bin; t "and the next installation is a whole one" bash install.sh --yes
-t "with its state" test "$(content)" = "$had"; t "and on" $G check
-systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload
-t "the disk of before: the screen on again" $G on
+small=0; t "/etc is copied to a small disk (if not, the checks of the room are left out)" small_etc
+if [ $small = 1 ]; then
+  mkdir /tmp/gs-bin; systemctl daemon-reload; systemctl restart tidyhome; sleep 1
+  fill; leave 60000000; had="$(content)"
+  t "there is room for the state twice: an update" bash install.sh --yes
+  t "all of the state came along" test "$(content)" = "$had" -a "$(grep -c 'waiting time' /tmp/gs-out)" = 0
+  t "closed as before" kept
+  leave 54500000; had="$(content | grep -v seen-files)"
+  t "room only without the marks of the trash: an update" bash install.sh --yes
+  cp /tmp/gs-out /tmp/gs-on; t "it says that the waiting time starts anew" test "$(grep -c 'waiting time.* starts anew' /tmp/gs-on)" = 1
+  t "all the rest of the state came along" test "$(content)" = "$had" -a ! -e $marks
+  t "that is closed as before" kept
+  fill; leave 51500000; refused "no room for the state" "there is not enough free room"
+  leave 200000; refused "no room even for the program" "the new files could not be written"
+  fake df 'exit 1'; rm /etc/gs-ballast; refused "the room cannot be read" "how much room is free in /etc could not be read" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/df
+  # "df" says that there is room, and the copy fails all the same.
+  fake cp '[[ "$*" != */state* ]] || { echo "cp: error writing" >&2; exit 1; }'
+  refused "the state cannot be copied" "the new files could not be written" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/cp
+  # Broken off from outside: while it waits for the lock, that is with the new files laid and before the swap.
+  for i in TERM INT; do
+    was="$(screen)" had="$(content)"; hold
+    # Not simply with "&": a shell without a terminal lets such a program ignore Ctrl-C.
+    python3 -c 'import signal,os,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash", "install.sh", "--yes"])' >/tmp/gs-on 2>&1 & broken=$!
+    for _ in $(seq 50); do [ ! -e $DIR.new/tidy ] || break; sleep 0.2; done; sleep 0.5
+    t "$i before the swap: the new files are there" test -e $DIR.new/tidy
+    kill -$i $broken; wait $broken; rc=$?; kill $held 2>/dev/null; wait
+    t "$i before the swap: it ends" test $rc = $((128 + $(kill -l $i)))
+    t "$i before the swap: says so" grep -q '^Not installed: .*broken off.* Nothing was changed' /tmp/gs-on
+    same "$i before the swap"; t "$i before the swap: the state is the same to the byte" test "$(content)" = "$had"
+  done
+  # In the middle of the swap it is ended first; after it nothing of the new version is taken away.
+  had="$(content)"; fake mv "[ \"\$1\" != $DIR ] || kill -TERM \$PPID"
+  t "TERM during the swap: the update goes on" env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+  t "TERM during the swap: the state came along" test "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
+  rm /tmp/gs-bin/mv
+  # shellcheck disable=SC2016  # $PPID belongs to the fake command
+  fake install 'kill -TERM $PPID'
+  t "TERM after the swap: it ends" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+  t "TERM after the swap: the new version stays, with its state" test -f $DIR/tidyhome -a "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
+  rm -r /tmp/gs-bin; t "and the next installation is a whole one" bash install.sh --yes
+  t "with its state" test "$(content)" = "$had"; t "and on" $G check
+  systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload
+  t "the disk of before: the screen on again" $G on
+fi
 # Nothing may begin while the files go: the lock is held until they are gone.
 mkdir /tmp/gs-bin
 printf '#!/bin/bash\n[[ "$*" != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm
@@ -344,5 +354,5 @@ t "uninstall names the module that stays" bash -c "$G uninstall | grep -q 'zpkg 
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: nothing is left" test -z "$(left)"
 rm -r $M /run/systemd/system/tidyhome-module.service; systemctl daemon-reload
-umount /etc/os-release; rm -f /tmp/gs-out /tmp/gs-on /tmp/other.html /tmp/home.js /tmp/os-real
+umount /etc/os-release; rm -f /tmp/gs-out /tmp/gs-on /tmp/gs-cp /tmp/other.html /tmp/home.js /tmp/os-real
 exit $bad
