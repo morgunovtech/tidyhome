@@ -2364,7 +2364,7 @@ var GS = (function () {
       hush();
       return;
     }
-    if (unread && GS.now.told) {
+    if (unread && GS.known && GS.now.told) {
       if (!word) {
         word = el("gs-word", "", [el("", firstWord(t.since)), button("gs-got", "Got it", got)]);
         word.setAttribute("role", "status");

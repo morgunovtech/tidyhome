@@ -852,6 +852,21 @@ const MUTE = [
   ["settings that did not load", undefined, REFUSED("GET")],
   ["settings that cannot be saved", undefined, REFUSED("POST")],
 ];
+// An unread word waits for the settings: while they do not load, nobody knows if it was read on another device.
+const unloaded = async () => {
+  const what = "an unread word, the settings do not load";
+  const s = await server({}), t = await tab(s.url, { init: `window.plain = fetch; if (sessionStorage.getItem("cut")) ${REFUSED("GET")}` });
+  await t.until(DRAWN);
+  ok(await t.until(SAID, 5000), `${what}: the word was there before`);
+  await t.js(`sessionStorage.setItem("cut", "1")`);
+  await t.reload();
+  await t.until(DRAWN);
+  await wait(2500);
+  ok(await t.js(`!!${TIDY} && !GS.known && !(${SAID})`), `${what}: after a reload it is not shown`, await t.js(`[GS.known, ${WORD}]`));
+  await t.js(`window.fetch = plain; GS.load().then(() => 1)`);
+  ok(await t.until(SAID, 6000), `${what}, then they do: the word is there`);
+  t.close(), s.stop();
+};
 // A layout made before this widget was there: every widget stays where it was, the new one stands after them.
 const settled = async (screen) => {
   const s = await server({}), t = await tab(s.url, { ...screen, init: `${TWIST}; window.twist = (d) => { delete d.tidy }` });
@@ -900,7 +915,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), nights(), nights(PHONE), word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), ...MUTE.map(mute), settled(), settled(PHONE), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), nights(), nights(PHONE), word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute), settled(), settled(PHONE), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
