@@ -33,3 +33,5 @@ These are figures of 1.1.0; on the ZimaBoard 1.2.0 was not measured. What is new
 So on exFAT and FAT a file moved today can look years old. There, and on every file system that is not in the first three lines, the clean-up also waits until it has seen the file itself for as many days. Not measured: NTFS, the Samba of ZimaOS itself, a real USB disk pulled out and plugged in.
 
 **What `find` does at the border of a disk** (the same day). With `-xdev -delete` BusyBox 1.36.1 deleted files on another disk mounted inside the folder; with `-xdev -print` it did not show them. The `find` of ZimaOS is BusyBox too, so the clean-up asks the list of mounts first and leaves such a trash alone.
+
+**A file that cannot be deleted** (the same day, a file made immutable with `chattr +i`). `find -delete` of BusyBox 1.36.1 writes the error and still returns 0; GNU find returns 1. So on BusyBox such a file is counted as freed, though it stays.
