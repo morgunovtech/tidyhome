@@ -85,7 +85,7 @@ An update leaves it off if you switched it off. The home screen works without it
 | Docker's build cache | unused for 7 days | what was used since |
 | The log of a container, if it is over 100 MB (`json-file`, Docker's usual kind) | the same night | its last 10 MB, packed, for you to read: see below |
 | Files in the network trash: `.trash/smb` on `/DATA` and on the disks in `/media`, where ZimaOS puts what was deleted over the network | after 30 days in it, by the date of the file system and by what the clean-up has seen itself; and nothing in its first 30 days on your server, nor in the first 30 of a disk that is new to it | everything outside that folder |
-| Empty folders in the network trash | when they have been empty and unchanged for an hour: they do not wait 30 days themselves, but the first 30 days of the server and of a new disk count for them too | `.trash/smb` itself |
+| Empty folders in the network trash | when they have been empty and unchanged for an hour: they do not wait 30 days themselves, but the first 30 days of the server and of a new disk count for them too, or as many as `TRASH_DAYS` says if that is more | `.trash/smb` itself |
 
 **Never deleted:** containers, volumes, `/DATA/AppData`, your files outside the network trash, the trash of the Files app of ZimaOS, anything on a cloud drive.
 
@@ -121,7 +121,7 @@ The next copy of the same container takes its place; otherwise it stays until yo
 |---|---|
 | `TIDY=0` | the clean-up does nothing |
 | `TIDY_AT=04:30` | when it starts, and up to half an hour later. A change counts after `sudo /etc/tidyhome/tidyhome tidy on`, or after an update |
-| `TRASH_DAYS=30` | how long a file stays in the network trash. `0`: for ever, and empty folders stay too. A smaller number does not shorten the first 30 days, a larger one makes them longer for files, not for empty folders |
+| `TRASH_DAYS=30` | how long a file stays in the network trash. `0`: for ever, and empty folders stay too. A smaller number does not shorten the first 30 days, a larger one makes them longer, for files and for empty folders |
 | `TRASH_SKIP=/media/Archive` | disks whose trash is left alone, separated by commas; a folder stands for its whole disk. If a disk or a folder in it is not there, **no** trash is emptied that night, on any disk, and the widget says so |
 
 If you take a folder out of the trash at the very moment its files are being deleted, up to 100 files of it may still go. In our [measurement](docs/MEASUREMENTS.md) that moment lasted about a millisecond with small files; with large ones it is longer.

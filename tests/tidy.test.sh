@@ -623,6 +623,11 @@ for FIND in "$real" "busybox find"; do
   done
   place; echo TRASH_DAYS=60 >"$H/settings.conf"; file 59 /DATA/.trash/smb/s/a; file 61 /DATA/.trash/smb/s/b; nights 0 60
   is "trash ($n): TRASH_DAYS=60: after 60 days" "$(in_trash /DATA)" a
+  # A longer time in the trash makes the first month longer, for empty folders too, and that of a disk that came later.
+  place; echo TRASH_DAYS=60 >"$H/settings.conf"; hollow /DATA/.trash/smb/one; nights 0 15
+  disk b /media/New ext4; hollow /media/New/.trash/smb/one; tree >"$T/before"; nights 18 57
+  at $((59 * DAY)); night tidy_run >/dev/null; is "trash ($n): TRASH_DAYS=60: an empty folder is still there on day 59" "$(of state) $(says 'empty folder') $(gone)" "ok 0 "
+  at $((60 * DAY)); night tidy_run >/dev/null; is "trash ($n): TRASH_DAYS=60: and gone on day 60, but not from a disk that came on day 18" "$(of state) $(says '/DATA (1 empty folder)$') $(gone)" "ok 1 ./DATA/.trash/smb/one"
 
   # exFAT and the like forget the day of the move when they are plugged in anew: there the cleaner must have seen the file itself for a month.
   place; disk b /media/Stick exfat; file 400 /media/Stick/.trash/smb/s/early; file 400 $'/media/Stick/.trash/smb/s/-a\nb'; nights 0 9
