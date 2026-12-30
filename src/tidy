@@ -36,12 +36,12 @@ tidy_settings() {
   local k v
   [ -f "$HERE/settings.conf" ] || return 0
   while IFS='=' read -r k v || [ -n "$k" ]; do
-    v="${v%$'\r'}"
+    v="${v%$'\r'}" k="${k//[[:space:]]/}"
     case "$k" in
       # A word that cannot be read must not lead to deleting: anything but 1 is "no", days that are no number are "never".
       TIDY) [ "$v" = 1 ] && TIDY=1 || TIDY=0 ;;
       TRASH_DAYS) [[ "$v" =~ ^(0|[1-9][0-9]{0,3})$ ]] && TRASH_DAYS=$v || TRASH_DAYS=0 ;;
-      TRASH_SKIP) TRASH_SKIP=$v ;;
+      TRASH_SKIP) TRASH_SKIP="${TRASH_SKIP:+$TRASH_SKIP,}$v" ;;   # a second line adds to the first: a disk must not lose its protection
       TIDY_AT) [[ ! "$v" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || TIDY_AT=$v ;;
     esac
   done <"$HERE/settings.conf"
@@ -139,7 +139,7 @@ tidy_run() {
   # The state first: a night that cannot remember what it did does nothing. And it is "unknown" until the end is reached:
   # a night cut off by a power loss must not leave the good word of the one before it.
   # Marks of an age without the clock they were made by could be from before a jump: they begin anew.
-  { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
+  rm -f "${STATE:?}/trash" && { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
     { [ -n "$WHY" ] || [ -n "$(number since)" ] || now | keep since; } &&
     echo "${WHY:-it is still at work or was cut off}" | keep why && write_status unknown ||
     { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
@@ -207,7 +207,7 @@ tidy_line() { # one sentence for "check", which people paste into public issues:
   case "$(told state)" in
     unknown) read -r why 2>/dev/null < <(cat "$(state why)" 2>/dev/null); echo "on, the last night ($at) did not come to its end: ${why:-something could not be checked}" ;;
     off) echo "on, the last night ($at) did nothing" ;;
-    ok) echo "on, the last night ($at) went well" ;;
+    ok) read -r why 2>/dev/null < <(cat "$(state trash)" 2>/dev/null); echo "on, the last night ($at) went well${why:+, but the network trash was left alone: $why}" ;;
     *) echo "on, but how the last night ($at) went could not be told" ;;
   esac
 }

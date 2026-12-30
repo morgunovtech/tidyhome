@@ -188,6 +188,8 @@ is "written on Windows" "$(got 'TIDY_AT=23:59\r\nTRASH_DAYS=0\r')" "1 23:59 0 "
 for i in 24:00 4:30 04:60 04:30:00 '*' '04:30;reboot' ''; do is "TIDY_AT=$i: the usual hour" "$(got "TIDY_AT=$i")" "1 04:30 30 "; done
 is "days that cannot be read: the trash is left alone" "$(got 'TRASH_DAYS=90 days')" "1 04:30 0 "
 is "TIDY=no: does nothing" "$(got 'TIDY=no')" "0 04:30 30 "
+is "TRASH_SKIP in two lines, with blanks: both count" "$(got 'TRASH_SKIP=/media/a\n TRASH_SKIP =/media/b')" "1 04:30 30 /media/a,/media/b"
+is "days with a blank before them: never, not the usual 30" "$(got 'TRASH_DAYS = 60')" "1 04:30 0 "
 got 'TIDY=$(touch $T/ran)\nTRASH_SKIP=`touch $T/ran`\nPATH=/nowhere' >/dev/null
 is "the file is read, never run" "$(ls "$T/ran" 2>/dev/null)" ""
 
@@ -392,7 +394,7 @@ for FIND in "$real" "busybox find"; do
     /media/Cloud/.trash/smb/s/a /media/Unmounted/.trash/smb/s/a /.trash/smb/a; do file 400 "$i"; done
   mkdir "$R/media/Linked/.trash"; ln -s ../target "$R/media/Linked/.trash/smb"
   ln -s ../../../AppData "$R/DATA/.trash/smb/s/AppData"
-  echo 'TRASH_SKIP=/nowhere, /media/Skipped/' >"$H/settings.conf"
+  echo 'TRASH_SKIP= , /media/Skipped/' >"$H/settings.conf"
   tree >"$T/before"; nights 0 27; at $((29 * DAY)); night tidy_run >/dev/null
   is "trash ($n): 31 days in it, 29 since the first night: all stay" "$(of state) $(gone)" "ok "
   at $((30 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
@@ -424,9 +426,9 @@ for FIND in "$real" "busybox find"; do
   echo "$base" >"$S/since"; nights 31 31; is "trash ($n): installed 31 days ago: goes" "$(in_trash /DATA)" ""
 
   # Settings.
-  for i in TRASH_DAYS=0 TRASH_DAYS=60 TRASH_SKIP=/DATA TRASH_SKIP=/DATA/Documents TRASH_SKIP=/media/ZimaOS-HD "TRASH_SKIP=/media/x , /DATA/"; do
-    place; mkdir -p "$R/media"; ln -s ../DATA "$R/media/ZimaOS-HD"; file 31 /DATA/.trash/smb/s/a; echo "$i" >"$H/settings.conf"; nights 0 33
-    is "trash ($n): $i: stays" "$(of state) $(in_trash /DATA)" "ok a"
+  for i in TRASH_DAYS=0 TRASH_DAYS=60 TRASH_SKIP=/DATA TRASH_SKIP=/DATA/Documents TRASH_SKIP=/media/ZimaOS-HD TRASH_SKIP=/media/ZimaOS-HD/Documents "TRASH_SKIP= /DATA/ ,"; do
+    place; mkdir -p "$R/media" "$R/DATA/Documents"; ln -s ../DATA "$R/media/ZimaOS-HD"; file 31 /DATA/.trash/smb/s/a; echo "$i" >"$H/settings.conf"; nights 0 33
+    is "trash ($n): $i: stays, and that is no mistake" "$(of state) $(in_trash /DATA) $(line | grep -c 'left alone')" "ok a 0"
   done
   place; echo TRASH_DAYS=60 >"$H/settings.conf"; file 59 /DATA/.trash/smb/s/a; file 61 /DATA/.trash/smb/s/b; nights 0 60
   is "trash ($n): TRASH_DAYS=60: after 60 days" "$(in_trash /DATA)" a
@@ -457,6 +459,43 @@ for FIND in "$real" "busybox find"; do
   place; nights 0 30; file 400 /DATA/.trash/smb/s/a; : >"$T/ctime"; nights 31 31; rm "$T/ctime"
   is "trash ($n): an old file that was moved there today stays" "$(of state) $(in_trash /DATA)" "ok a"
 done
+# TRASH_SKIP names something that is not there: which disk was meant? Nobody knows, so no trash is emptied until it is corrected.
+export FIND="$real"; place; disk b /media/Films ext4; disk r / ext4; disk z /media/Asleep ext4
+printf '%s rw 0 0\n' "/dev/tidya1 /media ext4" "cloud: /media/Cloud fuse.rclone" >>"$T/proc/mounts"
+mkdir -p "$R/DATA/Documents" "$R/media/Films/Photos" "$R/media/Gone" "$R/media/Cloud"; ln -s ../../DATA "$R/media/Films/Link"; ln -s Gone "$R/media/Old"
+both() { file 31 /DATA/.trash/smb/s/a; file 31 /media/Films/.trash/smb/s/b; }
+: >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"   # the night service is on, or the status speaks of that only
+both; nights 0 27; at $((30 * DAY))
+wrong() { # NAME ENTRIES WORDS: all stays, and the dry run, the journal and the status say the same words
+  local dry
+  both; echo "TRASH_SKIP=$2" >"$H/settings.conf"; was="$(cat "$S"/*)"
+  night tidy_dry >/dev/null; dry="$(says 'network trash is left alone: .*'"$3") $(says ' trash  ')$([ "$was" = "$(cat "$S"/*)" ] && echo same)"
+  night tidy_run >/dev/null
+  is "TRASH_SKIP, $1: no trash is emptied, and why" "$dry $(says 'network trash is left alone: .*'"$3") $(of state) $(in_trash /DATA)$(in_trash /media/Films)" "1 0same 1 ok ab"
+  is "TRASH_SKIP, $1: the status says it without names" "$(line | grep -c "went well, but the network trash was left alone: .*$3") $(line | grep -cE '/media|/DATA|Films|Filmz|Gone|Photo')" "1 0"
+}
+lost="on no disk .*plug" away="does not exist" form="whole path"
+wrong "a typo in the name of a disk" /media/Filmz "$lost"
+wrong "a disk that is not plugged in" /media/Unplugged/Photos "$lost"
+wrong "a disk that is not plugged in, its empty folder is still there" /media/Gone "$lost"
+wrong "a link to a disk that is not plugged in" /media/Old "$lost"
+wrong "a typo in /DATA" /DATAA "$lost"
+wrong "a cloud, which is no disk" /media/Cloud "$lost"
+wrong "a folder that does not exist" /media/Films/Photoz "$away"
+wrong "a folder that does not exist on /DATA" /DATA/Documents/x "$away"
+wrong "a link that leads to another disk" /media/Films/Link/Documents "$away"
+wrong "not a whole path" Films "$form"
+wrong "in quotes" '"/media/Films"' "$form"
+wrong "one is right, one is not" "/media/Films, /media/Gone" "$lost"
+both; steps="one clean_trash two"; night tidy_run >/dev/null
+is "TRASH_SKIP: a mistake there: the other steps still run" "$(of state) $(called)" "ok one 0 two 0 "
+steps=clean_trash; echo TRASH_SKIP=/media/Films/Photos >"$H/settings.conf"; night tidy_run >/dev/null
+is "TRASH_SKIP: corrected: that disk stays, the other is done, and the word is gone" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+b 0"
+both; echo TRASH_SKIP=/media/Asleep/Photoz >"$H/settings.conf"; night tidy_run >/dev/null
+is "TRASH_SKIP: a disk that sleeps is not woken to look for the folder" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+ 0"
+both; echo TRASH_SKIP=/media >"$H/settings.conf"; night tidy_run >/dev/null
+is "TRASH_SKIP: /media stands for all that is in it" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "a+b 0"
+
 # A find that fails: said, and what is not sure stays.
 export FIND="$real"; place; file 31 /DATA/.trash/smb/s/a; nights 0 27; FIND=false; nights 30 30
 is "trash: it cannot be looked through: unknown" "$(of state) $(in_trash /DATA)" "unknown a"

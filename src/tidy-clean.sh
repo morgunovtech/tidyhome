@@ -204,7 +204,7 @@ uuid() { # DEVICE -> the number of what is on it: another disk in the same place
   done
 }
 declare -gA DEVICE=() FORMAT=() READONLY=() SKIP=()
-PLACES=()
+PLACES=() WRONG="" BAD=""
 mounts() { # what is mounted where -> PLACES and by place DEVICE, FORMAT, READONLY. Of two in one place the later one is seen
   local dev at format options _
   DEVICE=() FORMAT=() READONLY=() PLACES=()
@@ -218,25 +218,41 @@ mounts() { # what is mounted where -> PLACES and by place DEVICE, FORMAT, READON
     [[ ",$options," != *,ro,* ]] || READONLY[$at]=1
   done <"$PROC/mounts"
 }
-skips() { # TRASH_SKIP -> SKIP by device. A folder stands for its whole disk; 1: it cannot be understood
-  local s top at best list
-  SKIP=()
+skips() { # TRASH_SKIP -> SKIP by device; a folder stands for its whole disk. 1: one of the paths is a mistake, and WRONG says which
+  local s top at best list part found
+  SKIP=() WRONG=""
   IFS=, read -ra list <<<"$TRASH_SKIP"
   for s in ${list[@]+"${list[@]}"}; do
     s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"
     [ -n "$s" ] || continue
-    [[ "$s" = /* && "$s/" != */../* && "$s/" != */./* && "$s" != *//* ]] || return 1
-    s="${s%/}" best="" top=""
-    if [[ "$s" =~ ^/media/[^/]+ ]]; then   # /media/ZimaOS-HD is a link to /DATA. Not looked at any deeper: that could wake a disk
+    BAD="$s"
+    [[ "$s" = /* && "$s/" != */../* && "$s/" != */./* && "$s" != *//* ]] || {
+      WRONG="something in TRASH_SKIP is not a whole path. Write whole paths, without quotes, separated by commas"; return 1; }
+    s="${s%/}" best="" found=0
+    if [[ "$s" =~ ^/media/[^/]+ ]]; then   # /media/ZimaOS-HD is a link to /DATA
       top="${BASH_REMATCH[0]}"
       [ ! -L "$ROOT$top" ] || { at="$(readlink -f "$ROOT$top")"; s="${at#"$ROOT"}${s#"$top"}"; }
     fi
     for at in ${PLACES[@]+"${PLACES[@]}"}; do
-      [[ "${at%/}/" != "$s/"* ]] || SKIP[${DEVICE[$at]}]=1
-      [[ "$s/" != "${at%/}/"* ]] || [ "${#at}" -le "${#best}" ] || best="$at"
+      # Only the places where a trash is emptied: "/" is mounted too, and a name with a typo would be found on it.
+      [[ "${DEVICE[$at]}" = /dev/* ]] && [[ "$at" = /DATA || "$at" = /DATA/* || "$at" = /media || "$at" = /media/* ]] || continue
+      [[ "$at/" != "$s/"* ]] || SKIP[${DEVICE[$at]}]=1 found=1
+      [[ "$s/" != "$at/"* ]] || [ "${#at}" -le "${#best}" ] || best="$at"
     done
-    # ZimaOS shows /DATA as /media as well: the name of a disk that is not plugged in now does not mean /DATA.
-    [ -z "$best" ] || { [ "$best" = /media ] && [ ! -e "$ROOT$top" ]; } || SKIP[${DEVICE[$best]}]=1
+    [ "$found" = 0 ] || continue
+    # ZimaOS shows /DATA as /media as well: what is found only there is the name of a disk that is not plugged in.
+    [ -n "$best" ] && [ "$best" != /media ] || {
+      WRONG="a path in TRASH_SKIP is on no disk that is plugged in now. Correct it, plug the disk in, or take the path out"; return 1; }
+    SKIP[${DEVICE[$best]}]=1
+    ! asleep "${DEVICE[$best]}" || continue   # to look for the folder would wake it
+    # Step by step, and not through a link: it may lead to another disk, and then that one was meant.
+    at="$ROOT$best"
+    IFS=/ read -ra part <<<"${s#"$best/"}"
+    for top in ${part[@]+"${part[@]}"}; do
+      at+="/$top"
+      [ ! -L "$at" ] && [ -d "$at" ] || {
+        WRONG="a folder in TRASH_SKIP does not exist or is a link. Correct it, or name only its disk"; return 1; }
+    done
   done
 }
 counted() { LC_ALL=C awk '{ s += $1; n++ } END { printf "%.0f %d\n", s, n }'; }   # sizes, one a line -> sum and number
@@ -251,7 +267,12 @@ clean_trash() {
   [ "$TRASH_DAYS" != 0 ] || return 0
   stat="$(type -P stat)" || return 1   # with its path: by the bare name BusyBox may run a stat of its own, which has no --printf
   mounts || return 1
-  skips || { note "The network trash is left alone: TRASH_SKIP must be whole paths, separated by commas."; return 0; }
+  # Which disk was meant to be left alone? Nobody can tell, so all are. The other steps go on, and "check" repeats it without the path.
+  skips || {
+    note "The network trash is left alone: $WRONG. It is about: ${BAD//[[:cntrl:]]/?}"
+    [ "$DRY" = 1 ] || echo "$WRONG" | keep trash || return 1
+    return 0
+  }
   since="$(number since)" days="$(raised "$TRASH_DAYS")"
   limit="+$((TRASH_DAYS - 1 + days))"   # find counts whole days, and + is "more than"
   recall disks
