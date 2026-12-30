@@ -81,14 +81,17 @@ An update leaves it off if you switched it off. The home screen works without it
 
 | What goes | When | What stays |
 |---|---|---|
-| Docker images that nothing needs | after 7 days in a row in which no container, not even a stopped one, and no app of ZimaOS needed them | images you built yourself, and of every app the newest former image, for the way back |
+| Docker images that nothing needs | after 7 days in a row in which no container, not even a stopped one, and no app of ZimaOS needed them | images you built yourself and never pushed to a registry; and one former image for the way back, see below |
 | Docker's build cache | unused for 7 days | what was used since |
 | The log of a container, if it is over 100 MB (`json-file`, Docker's usual kind) | the same night | its last 10 MB, packed, for you to read: see below |
 | Files in the network trash: `.trash/smb` on `/DATA` and on the disks in `/media`, where ZimaOS puts what was deleted over the network | after 30 days in it, by the date of the file system and by what the clean-up has seen itself; and nothing in its first 30 days on your server, nor in the first 30 of a disk that is new to it | everything outside that folder |
+| Empty folders in the network trash | when they have been empty and unchanged for an hour: they do not wait 30 days themselves, but the first 30 days of the server and of a new disk count for them too | `.trash/smb` itself |
 
 **Never deleted:** containers, volumes, `/DATA/AppData`, your files outside the network trash, the trash of the Files app of ZimaOS, anything on a cloud drive.
 
 What went does not come back, except that Docker downloads an image again when an app needs it.
+
+**The way back after a bad update.** Of every repository (the name of an image without its version) that an app or a container uses, one former image stays: the one with the newest build date. That need not be the one you used last. Two apps on different versions of the same image, say `postgres`, have one former image between them.
 
 **See the list first.** This shows what would go now, and changes nothing:
 
@@ -96,13 +99,13 @@ What went does not come back, except that Docker downloads an image again when a
 sudo /etc/tidyhome/tidyhome tidy --dry-run
 ```
 
-It is there once TidyHome is installed. On the first day it can only name build cache and logs: images need 7 days, the trash 30. It makes no packed copies, so it can name a log that the night then leaves alone.
+It is there once TidyHome is installed. On the first day it can only name build cache and logs: images need 7 days, the trash 30. It makes no packed copies, so it can name a log that the night then leaves alone. It also makes its list when the clean-up is switched off, though no night will delete anything then.
 
 **When.** Between 04:30 and 05:00 by the clock of the server; if the server was off then, after its next start.
 
-**When in doubt it leaves things alone.** If Docker does not answer, or the clock of the server went back or far ahead, the whole night is left out. If something cannot be checked on the way, the night stops there. If it cannot tell which images your apps need, no image goes. A disk that sleeps or is read-only is left for another night, and the widget does not mention it: a disk that sleeps every night at that hour is never cleaned, so choose another hour for it.
+**When in doubt it leaves things alone.** If Docker does not answer, or the clock of the server went back or far ahead, the whole night is left out. After more than 3 days without a night, because the server or the clean-up was off, the first night deletes nothing either, and the days in between do not count as age. If something cannot be checked on the way, the night stops there. If it cannot tell which images your apps need, no image goes. A disk that sleeps or is read-only is left for another night, and the widget does not mention it: a disk that sleeps every night at that hour is never cleaned, so choose another hour for it.
 
-**What it did.** The widget **Tidy** says when the last night was, how much was freed so far, and why something was left alone. Freed is a little too much where images share layers: Docker does not tell the difference. `sudo /etc/tidyhome/tidyhome tidy` says the same in the terminal, and when the next night is. The images and logs by name, and the number of files from each trash, are in `sudo journalctl -u tidyhome-tidy`.
+**What it did.** The widget **Tidy** says when the last night was, how much was freed so far, and why something was left alone. Freed can be too much: every image counts with its full size, also the layers it shares with images that stay. Empty folders count as nothing. `sudo /etc/tidyhome/tidyhome tidy` says the same in the terminal, and when the next night is. The images and logs by name, and the number of files and of empty folders from each trash, are in `sudo journalctl -u tidyhome-tidy`.
 
 **The end of a log** that was emptied lies in `/etc/tidyhome/state/log-NAME.gz`, `NAME` being the container. Only root can read it:
 
@@ -118,7 +121,7 @@ The next copy of the same container takes its place; otherwise it stays until yo
 |---|---|
 | `TIDY=0` | the clean-up does nothing |
 | `TIDY_AT=04:30` | when it starts, and up to half an hour later. A change counts after `sudo /etc/tidyhome/tidyhome tidy on`, or after an update |
-| `TRASH_DAYS=30` | how long a file stays in the network trash. `0`: for ever. A smaller number does not shorten the first 30 days, a larger one makes them longer |
+| `TRASH_DAYS=30` | how long a file stays in the network trash. `0`: for ever, and empty folders stay too. A smaller number does not shorten the first 30 days, a larger one makes them longer for files, not for empty folders |
 | `TRASH_SKIP=/media/Archive` | disks whose trash is left alone, separated by commas; a folder stands for its whole disk. If a disk or a folder in it is not there, **no** trash is emptied that night, on any disk, and the widget says so |
 
 If you take a folder out of the trash at the very moment its files are being deleted, up to 100 files of it may still go. In our [measurement](docs/MEASUREMENTS.md) that moment lasted about a millisecond with small files; with large ones it is longer.
@@ -183,7 +186,7 @@ sudo zpkg remove tidyhome
 
 The second one alone gives the stock screen back too, within about a minute, but leaves both services, waiting, and their files; the night then deletes nothing. It does not if you ran `install.sh` over the module: then `uninstall` first.
 
-Both services, the files, the layouts saved on the server and the packed logs in `/etc/tidyhome/state` go. If the night is at work, `uninstall` waits for it, or says so and removes nothing. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it. What the night has deleted stays deleted.
+Both services, the files, the layouts saved on the server and the packed logs in `/etc/tidyhome/state` go. A night that the timer started is stopped, and `tidy off` stops it too. For one started by hand (`tidy run`) or an installation, `uninstall` waits up to a minute; if that is still at work then, it says so and removes nothing. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it. What the night has deleted stays deleted.
 
 **Back to 1.2.0.** Its installer drops `/etc/tidyhome/state`: what the clean-up remembers, and the packed logs. The two units of the night stay behind and do nothing, also after the `uninstall` of 1.2.0. This removes them:
 
@@ -240,7 +243,7 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue. It wo
 ## Privacy
 
 - Nothing is collected and nothing is sent to the author.
-- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night clean-up: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, and the reasons why images, logs or trash were left alone. Those reasons name no app, image, disk or path. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
+- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night clean-up: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, and the reasons why images, logs or trash were left alone. Those reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
 - If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
 
 ## How it works

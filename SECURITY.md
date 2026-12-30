@@ -4,7 +4,7 @@ TidyHome runs as root on your server, so a weakness in it matters. Please report
 
 ## What is known and meant
 
-- The figures (load, memory, traffic, disks and their health, the UPS, the time of the last backup, updates and Time Machine under way, apps that do not answer, the number of Jellyfin viewers, how the last night clean-up went and why something was left alone, without names) can be read by every user who is signed in to ZimaOS, whatever the role. It is ZimaOS that checks the sign-in, so its weaknesses count here too. Do not expose ZimaOS to the internet. Up to version 1.1 no sign-in was needed.
+- The figures (load, memory, traffic, disks and their health, the UPS, the time of the last backup, updates and Time Machine under way, apps that do not answer, the number of Jellyfin viewers, how the last night clean-up went and why something was left alone, without the names of apps, images or disks) can be read by every user who is signed in to ZimaOS, whatever the role. It is ZimaOS that checks the sign-in, so its weaknesses count here too. Do not expose ZimaOS to the internet. Up to version 1.1 no sign-in was needed.
 - For that the service puts a link, `tidyhome-now.json`, into the ZimaOS profile of each user. The profiles lie in `/DATA`, where an app that was given the whole of `/DATA` can write: such an app can show wrong figures. So can every user who is signed in to ZimaOS: its server writes through the link (tried on 1.8.1). While somebody looks, the service writes the right ones over them every 2 seconds, and while nobody does it clears them. The service never reads what lies there.
 - The program lies in `/etc/tidyhome`, where only root can write, and not in `/DATA`, where apps can. The service writes to `/run/tidyhome`; the page keeps the layout in the ZimaOS profile of the user and in the browser. The installer also writes `tidyhome.service`, `tidyhome-tidy.service` and `tidyhome-tidy.timer` to `/etc/systemd/system`.
 - `/etc/tidyhome/state` is open to root only (mode 700). There the night clean-up keeps the ids of images and the names of files in the network trash with the day it first saw them, and why something was left alone, and the last 10 MB of the logs it emptied. A log can hold secrets of an app: the copies stay until you delete them or uninstall.
@@ -45,14 +45,14 @@ It deletes. What and when: [README](README.md#the-night-clean-up). It is on afte
 | `docker ps`, `docker image ls`, `inspect` of both, `docker system df`, the compose files in `/var/lib/casaos/apps` | what is needed |
 | `docker rmi`, `docker builder prune` | old images, old build cache |
 | `tail`, `gzip`, `truncate` on the log file of a container | logs over 100 MB |
-| `find`, `rm`, `rmdir` in `.trash/smb` on `/DATA` and on the disks in `/media` | the network trash |
+| `find`, `rm`, `rmdir` in `.trash/smb` on `/DATA` and on the disks in `/media` | old files and empty folders in the network trash |
 | `smartctl -n standby`, the list of mounts, `/dev/disk/by-uuid` | does the disk sleep, is it the same one |
 | `systemctl` on its own timer and service | on, off |
 
 What guards the deletion:
 
 - **What could not be checked is not deleted.** If Docker does not answer or the clock is not to be trusted, the night deletes nothing. If a step cannot check something, the night ends there.
-- **Ages are counted twice.** An image must have been needless for seven days in a row, by the clean-up's own notes. A file in the trash must have been seen there for `TRASH_DAYS` days and have a ctime as old. A jump of the clock does not count as age.
+- **The age of a file in the trash is counted twice.** The clean-up must have seen it there for `TRASH_DAYS` days, and its ctime must be as old. The other ages are counted once: an image must have been needless for seven days in a row by the clean-up's own notes, build cache is unused for seven days by the dates of Docker, an empty folder is unchanged for an hour by its ctime. A jump of the clock does not count as age, except for that hour.
 - **Images** go without `-f`: Docker itself refuses what a container needs by then. Volumes and containers are never named in a command that deletes.
 - **Logs**: only a file with the very name Docker gives to a log, and not through a link. The packed copy is read back and written to the disk before the log is emptied.
 - **The trash**: everybody in the house may write to it, so nothing is deleted by its path. The clean-up steps into the folder, follows no link, and asks the kernel where it stands before every `rm`. Right before the deletion it looks again whether it is the same disk and whether something is mounted in the trash.

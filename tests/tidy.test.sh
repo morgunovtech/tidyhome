@@ -575,6 +575,29 @@ for FIND in "$real" "busybox find"; do
 
   is "trash ($n): every search stays on its disk" "$(($(everywhere /) - $(everywhere)))" 0
 
+  # Empty folders are named as files are: by disk and number, before they go and when they went. They weigh nothing.
+  hollow() { mkdir -p "$R$1"; touch -d "2 hours ago" "$R$1"; }
+  place; disk c /media/None ext4; file 31 /DATA/.trash/smb/s/a; file 1 /media/None/.trash/smb/s/a
+  for i in one "tw o" $'thr\nee'; do hollow "/DATA/.trash/smb/$i"; done; nights 0 15
+  disk b /media/New ext4; hollow /media/New/.trash/smb/one; tree >"$T/before"; nights 18 27
+  at $((29 * DAY)); night tidy_dry >/dev/null; is "trash ($n): empty folders before the month is over: not named by a dry run" "$(says 'empty folder') $(gone)" "0 "
+  night tidy_run >/dev/null; is "trash ($n): empty folders before the month is over: not by a night either, and all stay" "$(of state) $(says 'empty folder') $(gone)" "ok 0 "
+  at $((30 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
+  is "trash ($n): empty folders: a dry run names their number and adds no bytes" "$(says '  0 B  trash  /DATA (3 empty folders)$') $(says '^Together: 100 B\.')" "1 1"
+  is "trash ($n): empty folders: a dry run leaves them" "$(gone)$([ "$was" = "$(cat "$S"/*)" ] && echo same)" same
+  is "trash ($n): empty folders: no line for a disk that has none or still waits" "$(says 'empty folder')" 1
+  night tidy_run >/dev/null
+  is "trash ($n): empty folders: the night names what the dry run named" "$(of state) $(says '  0 B  trash  /DATA (3 empty folders)$') $(says 'empty folder') $(gone)" \
+    "ok 1 1 ./DATA/.trash/smb/one ./DATA/.trash/smb/s/a ./DATA/.trash/smb/thr?ee ./DATA/.trash/smb/tw o"
+  is "trash ($n): empty folders: only the file counts as freed" "$(of freed) $(says '^Done: 100 B freed')" "100 1"
+  hollow /DATA/.trash/smb/one; at $((31 * DAY)); night tidy_run >/dev/null
+  is "trash ($n): a night with one empty folder and nothing else: freed stays as it was" "$(of state) $(says '(1 empty folder)$') $(says '^Done: 0 B freed') $(of freed)" "ok 1 1 100"
+  # Somebody puts a file into one of them right before they go: that one stays and is not counted.
+  hollow /DATA/.trash/smb/hollow1; hollow /DATA/.trash/smb/hollow2
+  echo "[[ \"\$3 \$4\" = *./hollow* ]] || exec \"\$STAT\" \"\$@\"; : >'$R/DATA/.trash/smb/hollow2/late'" >"$T/batch"; at $((32 * DAY)); night tidy_run >/dev/null
+  is "trash ($n): empty folders: only those that are gone are counted" \
+    "$(of state) $(says '/DATA (1 empty folder)$') $(says 'empty folder') $(cd "$R/DATA/.trash/smb" && ls -d hollow* hollow2/late | xargs) $(ls "$T/batch" 2>/dev/null)" "unknown 1 1 hollow2 hollow2/late "
+
   # Folders with odd names too.
   place; for i in $'/two\nlines' "/[0]] \$(touch x)" "/'\"\\*" /-rf/@; do file 400 "/DATA/.trash/smb/s$i/a b"; done; nights 0 30
   is "trash ($n): odd names of folders" "$(of state) $(of freed) $("$real" "$R/DATA/.trash" -type f | wc -l)" "ok 400 0"
@@ -647,7 +670,7 @@ for FIND in "$real" "busybox find"; do
     is "trash ($n): $i: what was still in it stays, the others are done" \
       "$(of state) $(sums | cmp - "$T/sums" 2>&1) $(ls "$T/batch" 2>/dev/null) $(ls -d "$R"/DATA/.trash/smb/*/a "$R"/media/Next/.trash/smb/s/a 2>/dev/null)" "ok   "
     is "trash ($n): $i: freed is what the night deleted" "$(of freed) $([ "$left" -lt 1100 ] && echo some)" "$(((1105 - left) * 100)) some"
-    is "trash ($n): $i: its empty folders stay" "$("$real" "$R/DATA/moved" -name 'hollow?' | wc -l)" 2
+    is "trash ($n): $i: its empty folders stay, and none is named" "$("$real" "$R/DATA/moved" -name 'hollow?' | wc -l) $(says 'empty folder')" "2 0"
   done <<'X'
 a folder is taken out between two batches|.trash/smb/s|-e "$T/first"
 the whole trash is taken out between two batches|.trash|-e "$T/first"

@@ -12,10 +12,11 @@ To see first what would go, without deleting: `sudo /etc/tidyhome/tidyhome tidy 
 
 **What the night deletes**
 
-- Docker images that no container and no app has needed for 7 days in a row. Images you built yourself stay, and of every app the newest former image.
+- Docker images that no container and no app has needed for 7 days in a row. Images you built yourself and never pushed to a registry stay. So does one former image of every repository that an app or a container uses: the one with the newest build date, not always the one you used last.
 - Docker's build cache, unused for 7 days.
 - Container logs over 100 MB (`json-file`). The last 10 MB are kept, packed: `sudo gzip -dc /etc/tidyhome/state/log-NAME.gz`. Lines written between the copy and the emptying are lost.
 - Files that have lain 30 days in the network trash (`.trash/smb`). None in the first 30 days after the installation, nor in the first 30 of a disk that is new to the server. `TRASH_DAYS` changes the number, `0` is never; a smaller one does not shorten the first 30 days.
+- Empty folders in the network trash, once they have been empty and unchanged for an hour. They do not wait 30 days themselves, but none goes in those first 30 days.
 - Never: containers, volumes, `/DATA/AppData`, your files outside the network trash, the trash of the Files app of ZimaOS.
 - What it cannot check it leaves alone. A sleeping disk is not woken.
 - All of it, with the settings: [The night clean-up](https://github.com/morgunovtech/tidyhome#the-night-clean-up).
@@ -23,7 +24,7 @@ To see first what would go, without deleting: `sudo /etc/tidyhome/tidyhome tidy 
 **What you see**
 
 - A new widget, Tidy: when the last night was, how much was freed so far, and why something was left alone. A message tells of the clean-up until somebody presses "Got it".
-- Every user who is signed in to ZimaOS can see that. The reasons name no app, image, disk or path.
+- Every user who is signed in to ZimaOS can see that. The reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own.
 
 **For who looks after the server**
 

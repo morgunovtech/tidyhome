@@ -109,7 +109,7 @@ NF < 2 {
 }
 END {
   if (untold) { print "untold"; exit }
-  # The way back for every app: of its images that are not needed now the newest stays, and so does one without a date.
+  # The way back: of every repository in use the newest image (by its build date) that is not needed now stays, and so does one without a date.
   for (i = 1; i <= n; i++) if (free[i]) { k = split(from[i], a, " "); for (j = 1; j <= k; j++) if (a[j] in REPO) {
     if (made[i] == "-") free[i] = 0; else if (made[i] + 0 > best[a[j]] + 0) best[a[j]] = made[i] } }
   for (i = 1; i <= n; i++) if (free[i]) { k = split(from[i], a, " "); for (j = 1; j <= k; j++) if (a[j] in REPO && made[i] + 0 == best[a[j]] + 0) free[i] = 0 }
@@ -121,7 +121,7 @@ spare_images() { # WHY: none goes this night, and the other steps go on. The mar
   remember images && leave images "Old images are left alone: $1"
 }
 # Images that no container (a stopped one counts) and no app has needed for seven days in a row.
-# Left alone: what was built by hand, for nobody could bring it back, and the last former image of every app.
+# Left alone: what was built by hand and is in no registry, for nobody could bring it back, and one former image of every repository in use.
 clean_images() {
   local containers images words list id size tags name out rc go=()
   containers="$(described container)" && images="$(described image)" || return 1
@@ -418,11 +418,16 @@ clean_trash() {
       [ "$n" = 1 ] && file="file" || file="files"
       printf '%s\ttrash\t%s (%s %s)\n' "$sum" "${at//[[:cntrl:]]/?}" "$n" "$file"
     fi
-    [ "$DRY" != 1 ] && [ -d "$trash" ] || continue   # somebody may have taken the whole trash away meanwhile
+    [ -d "$trash" ] || continue   # somebody may have taken the whole trash away meanwhile
     old=()
     while IFS= read -r -d '' file; do old+=("${file#"$trash"}"); done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0)
     wait $! || rc=1
     out="$(sweep d "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || rc=1
+    read -r _ n <<<"$out"   # a folder has a size of its own, but that is no file of anybody: it counts as nothing
+    if [ "${n:-0}" != 0 ]; then
+      [ "$n" = 1 ] && file="folder" || file="folders"
+      printf '0\ttrash\t%s (%s empty %s)\n' "${at//[[:cntrl:]]/?}" "$n" "$file"
+    fi
   done
   return "$rc"
 }
