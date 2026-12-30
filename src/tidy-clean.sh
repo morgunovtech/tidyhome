@@ -2,7 +2,8 @@
 # What a night of TidyHome deletes: old images and build cache of Docker, large logs of containers, the network trash.
 # Read by src/tidy, which calls the four clean_… functions one after another and gives them its settings, clock and state.
 # Each prints "bytes<TAB>kind<TAB>name" for what it deleted (with DRY=1: would delete, and then nothing is changed) and
-# returns 1 when something could not be checked. Never touched: volumes, folders of apps, anything outside .trash/smb.
+# returns 1 when something could not be checked. It looks for nothing in volumes, folders of apps or anywhere outside .trash/smb;
+# what somebody moves out of there while it works is spoken of at "sweep".
 # On ZimaOS find is the one of BusyBox: no -printf, no -newermt. Its jq may be built without regular expressions.
 # shellcheck disable=SC2154  # NOW, CLOCK, SKIPPED, JUMPED, COUNTED: the clock of src/tidy
 ROOT="${TIDYHOME_ROOT:-}"   # another place only for a test
@@ -289,31 +290,35 @@ changed() { # PLACE DEVICE ID NUMBER: is this no longer the disk that was looked
   mounted_in "$1" || rc=$?
   return "$rc"
 }
-into() { # FOLDER NUMBER: go into it, and only if that is where one then stands, on the disk of this number. The kernel is asked too, not the shell alone
-  cd -P "$1" 2>/dev/null && [ "$PWD" = "$1" ] && [ "$(readlink -n /proc/self/cwd; echo .)" = "$1." ] && [ "$(stat -c %d .)" = "$2" ]
+here() { # FOLDER NUMBER: does one stand in this folder now, on the disk of this number? The kernel is asked, and not by the name of the folder:
+  # Bash only remembers where it went, and "cd" or "-ef" would follow a link that has the name by now.
+  [ "$(stat -c %d .; readlink -n /proc/self/cwd; echo .)" = "$2"$'\n'"$1." ]
 }
-# Everybody in the house may write to the trash, and while it is looked through a folder may become a link that leads elsewhere.
-# So nothing is deleted by its path: first into the folder, then a look at where that is, and only there the bare names are looked at
-# and deleted. Who stands in a folder stays in it, whatever its name leads to by then. One look for a folder, not for each file.
+# Everybody in the house may write to the trash. While it is looked through, a folder may become a link that leads elsewhere, or be taken out
+# of the trash, and who stands in it goes with it. So nothing is deleted by its path: first into the folder, then a look at the bare names, and
+# before every single rm the question where that is. If the folder has moved away, it is somebody's again: the night leaves it and goes on with the others.
+# What stays open: if a folder is moved at the very moment of an rm, the names given to this one rm may still go, so it gets few of them.
 sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths below HOME go -> sum and number of what is gone. Runs in a subshell
-  local kind="$1" home="$2" number="$3" key file i k all names found sizes tests remove sum=0 n=0 rc=0
+  local kind="$1" home="$2" number="$3" key file i k all mine names found sizes tests remove batch=100 sum=0 n=0 rc=0
   local -A in=()
   shift 3; all=("$@")
   # Not a folder made within the hour: a file may be on its way into it.
   if [ "$kind" = f ]; then tests=(-type f -ctime "$limit") remove=(rm -f); else tests=(-type d -empty -cmin +60) remove=(rmdir); fi
   for i in "${!all[@]}"; do key="$home${all[i]%/*}"; in[$key]+=" $i"; done
   for key in "${!in[@]}"; do
-    into "$key" "$number" || continue
-    names=()
-    for i in ${in[$key]}; do file="./${all[i]##*/}"; [ ! -e "$file" ] || names+=("$file"); done
-    for ((k = 0; k < ${#names[@]}; k += 500)); do   # a command takes only so many names
-      found=() sizes=()
+    cd -P "$key" 2>/dev/null && [ "$PWD" = "$key" ] || continue
+    read -ra mine <<<"${in[$key]}"
+    for ((k = 0; k < ${#mine[@]}; k += batch)); do
+      names=() found=() sizes=()
+      for i in "${mine[@]:k:batch}"; do file="./${all[i]##*/}"; [ ! -e "$file" ] || names+=("$file"); done
+      [ "${#names[@]}" != 0 ] || continue
       while IFS= read -r -d '' file; do sizes+=("${file%% *}") found+=("${file#* }")
-      done < <(find "${names[@]:k:500}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +)
+      done < <(find "${names[@]}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +)
       wait $! || rc=1
       [ "${#found[@]}" != 0 ] || continue
-      [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null || rc=1
-      for i in "${!found[@]}"; do   # freed is only what is gone
+      here "$key" "$number" || break
+      [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null
+      for i in "${!found[@]}"; do   # freed is only what is gone, and only what is still there is a failure
         if [ "$DRY" != 1 ] && { [ -e "${found[i]}" ] || [ -L "${found[i]}" ]; }; then rc=1; else sum=$((sum + sizes[i])) n=$((n + 1)); fi
       done
     done
@@ -386,7 +391,7 @@ clean_trash() {
       [ "$n" = 1 ] && file="file" || file="files"
       printf '%s\ttrash\t%s (%s %s)\n' "$sum" "${at//[[:cntrl:]]/?}" "$n" "$file"
     fi
-    [ "$DRY" != 1 ] || continue
+    [ "$DRY" != 1 ] && [ -d "$trash" ] || continue   # somebody may have taken the whole trash away meanwhile
     old=()
     while IFS= read -r -d '' file; do old+=("${file#"$trash"}"); done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0)
     wait $! || rc=1

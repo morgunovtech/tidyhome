@@ -506,12 +506,34 @@ for FIND in "$real" "busybox find"; do
     mkdir -p "$R/DATA/AppData/app"; cp -a "$R/DATA/.trash/smb" "$R/DATA/AppData/app/smb"; nights 0 27
   }
   outside() { ls "$R/DATA/AppData/app/smb/s" | xargs; }
+  moved() { ls "$R/DATA/moved$1" | xargs; }   # and what was moved out of the trash is somebody's again: nothing of it may go either
   for how in "ext4 asked-b" "ntfs3 asked-b" "ext4 walk" "ext4 batch"; do
     twins "${how% *}"; echo "mv '$R/DATA/.trash' '$R/DATA/moved'; ln -s AppData/app '$R/DATA/.trash'" >"$T/${how#* }"; nights 30 30
-    is "trash ($n): .trash turned into a link ($how): nothing outside goes" "$(of state) $(outside) $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow "
+    is "trash ($n): .trash turned into a link ($how): nothing outside goes" "$(of state) $(outside), $(moved /smb/s) $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow, a b c hollow "
     twins "${how% *}"; echo "mv '$R/DATA/.trash/smb/s' '$R/DATA/moved'; ln -s ../../AppData/app/smb/s '$R/DATA/.trash/smb/s'" >"$T/${how#* }"; nights 30 30
-    is "trash ($n): a folder in it turned into a link ($how): nothing outside goes" "$(of state) $(outside) $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow "
+    is "trash ($n): a folder in it turned into a link ($how): nothing outside goes" "$(of state) $(outside), $(moved "") $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow, a b c hollow "
   done
+
+  # A folder is taken out of the trash while the night is in it, between two batches of files, or when its empty folders are about to go.
+  # The trap writes down what was in it at that moment: all of that must be there after the night. How big a batch is does not matter here.
+  sums() { ( cd "$R/DATA/moved" && "$real" . -type d -print -o -type f -exec md5sum {} + | LC_ALL=C sort ); }
+  export R real; export -f sums
+  while IFS='|' read -r i what when; do
+    place; disk b /media/Next ext4; for d in r t u v; do file 400 "/DATA/.trash/smb/$d/a"; done; file 400 /media/Next/.trash/smb/s/a
+    mkdir -p "$R/DATA/.trash/smb/s"/hollow{1,2}; for ((k = 0; k < 1100; k++)); do printf %0100d "$k" >"$R/DATA/.trash/smb/s/$k"; done
+    "$real" "$R/DATA/.trash/smb/s" -mindepth 1 -exec touch -d "400 days ago" {} +; nights 0 27; rm -f "$T/first" "$T/sums"
+    echo "[[ \$PWD = */smb/s && ( $when ) ]] || { [[ \$PWD != */smb/s ]] || : >'$T/first'; exec \"\$STAT\" \"\$@\"; }; mv '$R/DATA/$what' '$R/DATA/moved'; sums >'$T/sums'" >"$T/batch"
+    nights 30 30; left="$("$real" "$R/DATA" -type f | wc -l)"
+    is "trash ($n): $i: what was still in it stays, the others are done" \
+      "$(of state) $(sums | cmp - "$T/sums" 2>&1) $(ls "$T/batch" 2>/dev/null) $(ls -d "$R"/DATA/.trash/smb/*/a "$R"/media/Next/.trash/smb/s/a 2>/dev/null)" "ok   "
+    is "trash ($n): $i: freed is what the night deleted" "$(of freed) $([ "$left" -lt 1100 ] && echo some)" "$(((1105 - left) * 100)) some"
+    is "trash ($n): $i: its empty folders stay" "$("$real" "$R/DATA/moved" -name 'hollow?' | wc -l)" 2
+  done <<'X'
+a folder is taken out between two batches|.trash/smb/s|-e "$T/first"
+the whole trash is taken out between two batches|.trash|-e "$T/first"
+a folder is taken out before its empty folders go|.trash/smb/s|"$3" = ./hollow* || "$4" = ./hollow*
+the whole trash is taken out before the empty folders go|.trash|"$3" = ./hollow* || "$4" = ./hollow*
+X
 
   # The disks change while the night is at work: that trash is left alone, and the next night looks anew.
   while IFS='|' read -r i when trap words; do
@@ -549,9 +571,11 @@ X
   nights 45 45; is "trash ($n): TRASH_DAYS=5: until its day 30" "$(in_trash /media/New)" ""
 
   # The clock ran ahead by twenty days, after which the files look older by as much.
-  place; echo TRASH_DAYS=5 >"$H/settings.conf"; mkdir -p "$R/DATA/.trash/smb/s"; nights 0 33; file 10 /DATA/.trash/smb/s/a; nights 36 36
-  nights 56 56; is "trash ($n): the clock ran ahead: unknown, stays" "$(of state) $(in_trash /DATA)" "unknown a"
-  nights 57 60; is "trash ($n): the jump does not count as days in the trash" "$(of state) $(in_trash /DATA)" "ok a"
+  place; echo TRASH_DAYS=5 >"$H/settings.conf"; mkdir -p "$R/DATA/.trash/smb/s"; nights 0 30
+  file 10 /DATA/.trash/smb/s/b; nights 33 33; file 10 /DATA/.trash/smb/s/a; nights 36 36
+  nights 56 56; is "trash ($n): the clock ran ahead: unknown, stays" "$(of state) $(in_trash /DATA)" "unknown a b"
+  # On day 60 the clean-up has seen b for long enough, and only the days added to its own date keep it.
+  nights 57 60; is "trash ($n): the jump does not count as days in the trash" "$(of state) $(in_trash /DATA)" "ok a b"
   nights 63 63; is "trash ($n): days without the jump do" "$(in_trash /DATA)" ""
 
   # The day of the move counts and not the age of the file.
