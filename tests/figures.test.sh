@@ -108,7 +108,7 @@ is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
 # "Files moving": every disk that holds data, each once. sda1 is a plain disk, sdb a part of md0, sdc1 a USB disk.
 mkdir -p "$T/sys/class/block" "$T/sys/devices"
 for i in sda/sda1 sdb/sdb1 sdc/sdc1 md0; do
-  mkdir -p "$T/sys/devices/$i"; ln -s "$T/sys/devices/$i" "$T/sys/class/block/${i##*/}"; [ "$i" = md0 ] || : >"$T/sys/devices/$i/partition"
+  mkdir -p "$T/sys/devices/$i"; ln -s "$T/sys/devices/$i" "$T/sys/class/block/${i##*/}"; [[ "$i" = md0 ]] || : >"$T/sys/devices/$i/partition"
 done
 printf '%s\n' "/dev/sda1 /DATA ext4 rw 0 0" "/dev/sda1 /media/HD ext4 rw 0 0" "/dev/md0 /media/Family btrfs rw 0 0" "/dev/sdc1 /media/Films exfat rw 0 0" "/dev/sda9 /boot vfat rw 0 0" >"$T/proc/mounts"
 stats() { printf '8 0 %s 1 0 %s 0 1 0 %s 0 0 0 0\n' sda 0 "$1" sda1 0 "$1" sdb 0 "$2" sdb1 0 "$2" md0 0 "$2" sdc 0 "$3" sdc1 0 "$3" >"$T/proc/diskstats"; }

@@ -55,7 +55,10 @@ async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = fals
   };
   const mouse = (type, x, y) => c("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const shot = async (name) => pictures && fs.writeFileSync(`${pictures}/${name}.png`, Buffer.from((await c("Page.captureScreenshot", { format: "png" })).data, "base64"));
-  const close = () => (ws.close(), fetch(`http://127.0.0.1:${debug}/json/close/${t.id}`).catch(() => 0));
+  const close = () => {
+    ws.close();
+    fetch(`http://127.0.0.1:${debug}/json/close/${t.id}`).catch(() => 0);
+  };
   return { c, js, until, mouse, shot, errors, close };
 }
 const TILES = `[...document.querySelectorAll("[data-gs-tile]")].map(e=>e.dataset.gsTile).sort().join()`;
