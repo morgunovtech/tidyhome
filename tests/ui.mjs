@@ -407,6 +407,8 @@ const many = () =>
     "many",
     async (t) => {
       await below(t, "many disks");
+      const names = await t.js(`[...document.querySelectorAll(".gs-name span")].map((e) => e.textContent)`);
+      ok(names.includes("😀архив") && names.every((x) => x.isWellFormed()), "many disks: a name in any script is cut between letters", names);
       await t.c("Page.reload");
       await t.until(DRAWN);
       await wait(1500);

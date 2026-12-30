@@ -807,7 +807,7 @@ var GS = (function () {
   }
   /* A name in two parts: the first gives way when there is no room, the last word (or six letters) stays. */
   function halves(name) {
-    var end = name.length > 12 ? (/ \S{1,7}$/.exec(name) || /.{6}$/.exec(name)).index : name.length;
+    var end = name.length > 12 ? (/ \S{1,7}$/.exec(name) || /.{6}$/u.exec(name)).index : name.length;
     return [name.slice(0, end), name.slice(end)].filter(Boolean).map(function (x) {
       return Object.assign(document.createElement("span"), { textContent: x });
     });

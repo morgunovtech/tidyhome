@@ -63,7 +63,7 @@ const SETS = {
     now: { macs: null, ota: "unknown", lost: true, usb: "unknown" },
   }),
   many: () => ({
-    disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok" }), ...[1, 2, 3, 4, 5, 6].map((i) => disk("disk", `Seagate Archive ${i}`, 10 * i, 1.5e12))],
+    disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok" }), ...[1, 2, 3, 4, 5].map((i) => disk("disk", `Seagate Archive ${i}`, 10 * i, 1.5e12)), disk("disk", "Фотографии_2025😀архив", 60, 1.5e12)],
   }),
 };
 const wish = process.env.DEMO || "{}";

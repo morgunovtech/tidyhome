@@ -122,4 +122,23 @@ is "written to a plain disk" "$(bytes 2 0 0)" "1024 0"
 is "written to an array: once, not for each of its disks" "$(bytes 0 2 0)" "1024 0"
 is "written to a USB disk: once" "$(bytes 0 0 2)" "1024 1024"
 is "a name cannot break the JSON" "$(quote 'Fi"l\\ms}' Disk)" Films
+# The service may run in any locale, or in none: the letters are the same.
+for l in C "$(locale -a | grep -im1 'utf-*8')"; do
+  LC_ALL=$l
+  is "$l: a name in any script comes whole" "$(quote 'Фото été 写真 💾' Disk)" 'Фото été 写真 💾'
+  is "$l: nor can one in another script break the JSON" "$(quote $'Ф"и\\134л\\042ь\x01\t\n\x7f\xc2\x85м' Disk)" Фильм
+  # A lone first byte, a stray one, a quote written too long, half of a pair of UTF-16, past the last letter, cut at the end.
+  is "$l: broken UTF-8 is left out" "$(quote $'\xd0"\xffД\xc0\xa2и\xed\xa0\x80с\xf4\x90\x80\x80к\xf0\x9f\x92' Disk)" Диск
+  is "$l: nothing but broken UTF-8 is no name" "$(quote $'\xc4\xe8\xf1\xea' Disk)" Disk
+  a="$(printf 'a%.0s' {1..99})"
+  is "$l: a long name is cut between letters" "$(quote "a${a//a/я}" Disk)" "$(b="$(quote "$a" Disk)"; echo "a${b//a/я}" | sed 's/я$//')"
+done
+unset LC_ALL
+is "a digit after a space, as /proc/mounts writes it" "$(quote 'Диск\0401' Disk)" "Диск 1"
+is "a label as lsblk writes it" "$(quote '\xd0\x94\xd0\xb8\xd1\x81\xd0\xba\x202' Disk)" "Диск 2"
+# The folder is asked by its real name: this stat knows no other.
+mkdir "$T/one"; printf '#!/bin/bash\n[ "${*: -1}" = "/media/Диск 1" ] && echo 100 50 1\n' >"$T/one/stat"; chmod +x "$T/one/stat"
+printf '%s\n' '/dev/sdz1 /media/Диск\0401 ext4 rw 0 0' >"$T/proc/mounts"
+is "a disk with a digit after a space answers" "$(PATH="$T/one:$PATH" PROC="$T/proc" usbs_dev=""; disks | grep -o '"name":"Д[^}]*"silent":[a-z]*')" \
+  '"name":"Диск 1","used":50,"free":50,"silent":false'
 exit $bad
