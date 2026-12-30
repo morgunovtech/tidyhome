@@ -7,14 +7,15 @@ body {
 }
 /* Two weights only: 500 for a name, a heading and the figure itself, 400 for all the rest. */
 /* Three colours: a warm black #14130f, a warm white #ece7dd and orange #ff6a2e for what is touched. */
+/* A card lets 15 % of the wallpaper through: with more, red and grey words cannot be read on a white one (tests/ui.mjs counts it). */
 .desktop-card-surface::before {
-  background-color: #14130fa6 !important;
+  background-color: #14130fd9 !important;
   border: 1px solid #ece7dd1f;
 }
 .apps-panel-app-card-item .desktop-card-surface:hover::before,
 .gs-go:hover::before,
 .gs-gear:hover::before {
-  background-color: #14130fd9 !important;
+  background-color: #14130ff2 !important;
   border-color: #ff6a2e;
 }
 /* No bar at the top: both its buttons open Settings, which has a tile (a hidden tile: the bar stays). On a phone (to 640px) it holds the menu and stays. */
@@ -587,6 +588,12 @@ html[data-gs-size="l"] {
   border-radius: 50%;
   background: currentColor;
 }
+/* A system with colours of its own (Windows high contrast) takes every background away, but not one of its own colours. */
+@media (forced-colors: active) {
+  .gs-dot {
+    background: CanvasText;
+  }
+}
 /* A time where others have a ring: in the same place, so names stand on one line. */
 .gs-when {
   position: relative;
@@ -839,5 +846,5 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   color: inherit;
 }
 .gs-window .gs-notsaved {
-  color: #ff5a4f;
+  color: #ff7a70;
 }

@@ -707,7 +707,7 @@ var GS = (function () {
     [
       ["#ffffff33", 75],
       [
-        { warn: "#ffb02e", bad: "#ff5a4f", grey: "#b9b4aa" }[level] || "#33f5a4",
+        { warn: "#ffb02e", bad: "#ff7a70", grey: "#b9b4aa" }[level] || "#33f5a4",
         Math.max(0, Math.min(100, value || 0)) * 0.75,
       ],
     ].forEach(function (p) {

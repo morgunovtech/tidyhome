@@ -154,14 +154,40 @@ async function set(name, checks, screen) {
   t.close(), s.stop();
 }
 const PHONE = { width: 390, height: 844, scale: 2, mobile: true };
+// The least contrast of our own words with their card, if the wallpaper behind it is white. ZimaOS lets everybody choose a picture.
+const CONTRAST = `(() => {
+  const rgba = (c) => { const n = c.match(/[\\d.]+/g).map(Number); return [n[0], n[1], n[2], n[3] ?? 1]; };
+  const over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3]));
+  const lum = (c) => c.map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+  let least = [99, ""];
+  const look = (e, style, text) => {
+    const card = e.closest(".desktop-card-surface");
+    const back = over(rgba(getComputedStyle(card, "::before").backgroundColor), [255, 255, 255]);
+    const ink = rgba(style.color);
+    for (let p = e; p !== card; p = p.parentElement) ink[3] *= getComputedStyle(p).opacity;
+    const [a, b] = [lum(over(ink, back)), lum(back)].sort((x, y) => y - x);
+    const c = (a + 0.05) / (b + 0.05);
+    if (c < least[0]) least = [Math.round(c * 100) / 100, text];
+  };
+  for (const e of document.querySelectorAll(".gs-box *")) if (!e.classList.contains("gs-grip") && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) look(e, getComputedStyle(e), e.textContent);
+  for (const e of document.querySelectorAll("[data-gs-mark] .desktop-card-surface")) look(e, getComputedStyle(e.closest("[data-gs-mark]"), "::after"), "the mark of an app");
+  return least;
+})()`;
+const readable = async (t, name) => {
+  const [least, text] = await t.js(CONTRAST);
+  ok(least >= 4.5, `${name}: every word can be read on a white wallpaper`, [least, text]);
+};
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
 const alarm = () =>
   set("alarm", async (t) => {
     ok(await t.js(`${ringOf("raid")} === ${ringOf("sys")}`), "alarm: the ring of a failing disk is as red as that of a full one", await t.js(ringOf("raid")));
     ok(await t.js(`/Replace a disk/.test(document.querySelector('[data-gs-tile="raid"]').title) && /Disk missing/.test(document.querySelector('[data-gs-tile="raid"]').title)`), "alarm: every fault of a disk is told, not only the worst", await t.js(`document.querySelector('[data-gs-tile="raid"]').title`));
+    await readable(t, "alarm");
+    await t.c("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+    ok(await t.js(`(() => { const d = getComputedStyle(document.querySelector(".gs-dot")).backgroundColor, p = document.createElement("p"); p.style.background = "Canvas"; document.body.append(p); return d !== getComputedStyle(p).backgroundColor })()`), "alarm: the dots stay when the system forces its own colours");
   });
 const alarmPhone = () => set("alarm", null, PHONE);
-const unknown = () => set("unknown");
+const unknown = () => set("unknown", (t) => readable(t, "unknown"));
 const many = () => set("many");
 await Promise.all([desktop(), copying(), phone(), fallback(), lacking(), alarm(), alarmPhone(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
