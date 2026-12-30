@@ -13,6 +13,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((f) => f && fs.existsSync(f));
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tidyhome-"));
 let bad = 0;
+process.setMaxListeners(0);
 setTimeout(() => (console.log("FAIL  it hangs"), browser.kill(), process.exit(1)), 80000).unref();
 const ok = (good, what, more = "") => (console.log(`${good ? "ok   " : "FAIL "} ${what}${good ? "" : ` ${JSON.stringify(more)}`}`), good || (bad = 1));
 
@@ -54,7 +55,9 @@ async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = fals
   };
   const mouse = (type, x, y) => c("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const shot = async (name) => pictures && fs.writeFileSync(`${pictures}/${name}.png`, Buffer.from((await c("Page.captureScreenshot", { format: "png" })).data, "base64"));
-  const close = () => (ws.close(), fetch(`http://127.0.0.1:${debug}/json/close/${t.id}`).catch(() => 0));
+  const close = () => {
+    void c("Page.close"); // the socket goes with it
+  };
   return { c, js, until, mouse, shot, errors, close };
 }
 const TILES = `[...document.querySelectorAll("[data-gs-tile]")].map(e=>e.dataset.gsTile).sort().join()`;
@@ -69,7 +72,7 @@ async function desktop() {
   ok(/backup.*cpu.*disk.*net.*now.*raid.*ram.*sys.*ups.*usb/.test(tiles), "a widget for each figure", tiles);
   // The first answers have no "now" yet: a word of safety needs two looks.
   const now = (n) => `document.querySelectorAll('[data-gs-tile="now"] .gs-line')[${n}]`;
-  ok(await t.until(`${now(0)}?.querySelector(".gs-ok") && ${now(1)}?.querySelector(".gs-ok")`), "says it is safe to restart and to unplug", await t.js(`document.querySelector('[data-gs-tile="now"]').outerHTML`));
+  ok(await t.until(`${now(0)}?.querySelector(".gs-ok") && ${now(1)}?.querySelector(".gs-ok")`), "nothing in the way of a restart, safe to unplug", await t.js(`document.querySelector('[data-gs-tile="now"]').outerHTML`));
   ok(await t.until(`/\\d:\\d\\d/.test(document.querySelector(".clock-state")?.textContent || document.body.textContent)`), "the clock is there");
   await wait(2500);
   await t.shot("after");
@@ -104,6 +107,42 @@ async function copying() {
   const s = await server({ DEMO: JSON.stringify({ backup: { at: Math.floor(Date.now() / 1000) - 86000, hours: 36, pct: 64 } }) });
   const t = await tab(s.url);
   ok(await t.until(`/64/.test(document.querySelector('[data-gs-tile="backup"] .gs-ring')?.textContent)`), "a backup under way: a ring with its progress");
+  t.close(), s.stop();
+}
+// "Restart": green only when all that was asked has answered and nothing speaks against it.
+const NOW = `(()=>{const t=document.querySelector('[data-gs-tile="now"]');const rows=[...t.querySelectorAll(".gs-line")].map(l=>[...l.children].map(c=>c.getAttribute("aria-label")||c.textContent).join(": "));return JSON.stringify({head:t.querySelector(".gs-side")?.textContent||"",rows,all:t.title,green:!![...t.querySelectorAll(".gs-line")].find(l=>/^Restart/.test(l.textContent))?.querySelector(".gs-ok")})})()`;
+const ago = (s) => Math.floor(Date.now() / 1000) - s;
+const RAID = { kind: "raid", name: "Family", used: 58, free: 3e12, silent: false, state: "ok", health: "ok", temp: 38 };
+const VERDICTS = [
+  ["a backup at 0 %", { backup: { at: ago(86000), hours: 36, pct: 0, stuck: null } }, "not now", ["Backup: 0 %"]],
+  ["a backup at 99 % that writes little", { backup: { at: ago(86000), hours: 36, pct: 99, stuck: null }, now: { moving: 1e6 } }, "not now", ["Backup: 99 %"]],
+  ["a backup that went silent", { backup: { at: ago(86000), hours: 36, pct: null, stuck: 64 } }, "Not checked", ["Backup: stuck at 64 %"]],
+  ["no backup set up", { backup: null }, "Nothing in the way", []],
+  ["files moving", { now: { moving: 2e7 } }, "not now", ["Files moving: 20.0 MB/s"]],
+  ["on battery, and somebody watches", { ups: { status: "OB DISCHRG", charge: 80, load: 12, volt: 0, since: ago(720) }, watching: 1 }, "not now", ["On battery: since", "Jellyfin: 1 watching"]],
+  ["a rebuild, and no answer about the update", { now: { jobs: [{ k: "rebuild", at: 0, pct: 40 }], ota: "unknown" } }, "not now", ["RAID rebuild: 40 %", "ZimaOS update: not checked"]],
+  ["Samba cannot be asked", { now: { macs: null } }, "Not checked", ["Time Machine: not checked"]],
+  ["an array cannot be asked", { now: { lost: true } }, "Not checked", ["RAID: not checked"]],
+  ["an array without a disk", { disks: [{ ...RAID, state: "degraded" }] }, "Take care", ["Family: disk missing"]],
+  ["a failing disk", { disks: [{ ...RAID, health: "failing" }] }, "Take care", ["Family: disk is failing"]],
+  ["the last look is old", { now: { at: (Date.now() - 60000) * 1000 } }, "checking", []],
+];
+async function verdicts() {
+  const left = [...VERDICTS];
+  const some = async () => {
+    for (let v; (v = left.shift()); ) await verdict(...v);
+  };
+  await Promise.all([some(), some(), some(), some()]);
+}
+async function verdict(what, demo, word, why) {
+  const s = await server({ DEMO: JSON.stringify(demo) });
+  const t = await tab(s.url);
+  await t.until(`document.querySelectorAll('[data-gs-tile="now"] .gs-line').length>0`);
+  const now = JSON.parse((await t.js(NOW)) || "{}");
+  const rows = now.rows || [];
+  const good = rows.includes(`Restart: ${word}`) && now.green === (word === "Nothing in the way") && why.every((w, i) => rows[i]?.startsWith(w)) && (word === "Nothing in the way") === (now.head === "nothing in the way");
+  ok(good, `restart, ${what}: ${word}`, now);
+  if (!demo.backup && demo.backup === null) ok(/no backup is set up/.test(now.all), "what was not looked at is told", now.all);
   t.close(), s.stop();
 }
 async function phone() {
@@ -142,7 +181,7 @@ async function lacking() {
   ok(!t.errors.length, "a plain server: no errors of ours", t.errors);
   t.close(), s.stop();
 }
-await Promise.all([desktop(), copying(), phone(), fallback(), lacking()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([desktop(), copying(), verdicts(), phone(), fallback(), lacking()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

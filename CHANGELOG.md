@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1 — 2026-12-30
+
+The word about a restart was green in cases where it should not have been.
+
+- Files being written to a plain disk (no RAID, no USB) were not seen at all. Now every disk that holds data counts.
+- A backup under way, by the progress it writes, is a reason not to restart. One that went silent halfway is told as stuck, on its own widget too.
+- An array without a disk and a failing disk give a warning: "Take care".
+- Time Machine and arrays: "could not be read" is no longer taken for "nothing is running".
+- "Safe to restart" is now "Restart", with every reason in words, also when it is the UPS. The tooltip says what was looked at. Nothing promises "safe" about apps it does not know.
+- README and installer say before the first command that the figures can be read without signing in, and that a module is removed with two commands.
+
 ## 1.1.0 — 2026-12-29
 
 - TidyHome is also a ZimaOS module: `tidyhome.raw` for `zpkg install`, attached to every release with its checksum. `zpkg remove` gives the stock screen back.

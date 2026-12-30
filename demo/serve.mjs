@@ -46,13 +46,15 @@ const wave = (a, b, k) => Math.round(a + (b - a) * (0.5 + 0.5 * Math.sin(turn / 
 function figures() {
   turn++;
   const t = Date.now() * 1000;
+  // DEMO: other figures, as JSON; of "now" only what differs, so that the look stays a fresh one.
+  const { now, ...other } = JSON.parse(process.env.DEMO || "{}");
   return {
     t,
     rx: wave(2e6, 9e6, 3),
     tx: wave(3e5, 2e6, 4),
     down: [],
     watching: 0,
-    backup: { at: Math.floor(Date.now() / 1000) - 5 * 3600, hours: 36, pct: null },
+    backup: { at: Math.floor(Date.now() / 1000) - 5 * 3600, hours: 36, pct: null, stuck: null },
     disks: [
       { kind: "sys", name: "Built-in", used: 31, free: 41e9, silent: false, state: "", health: "ok", temp: 0 },
       { kind: "raid", name: "Family", used: 58, free: 3.4e12, silent: false, state: "ok", health: "ok", temp: 38 },
@@ -62,10 +64,10 @@ function figures() {
     cpu: { busy: wave(6, 24, 5), temp: wave(44, 49, 9), watt: wave(5, 9, 6) },
     ram: { used: 47, free: 8.6e9 },
     net: { up: true, link: 2500, rx: 812e9, tx: 96e9 },
-    now: { at: t, jobs: [], macs: 0, ota: "idle", moving: 0, usb: "free" },
+    now: { at: t, jobs: [], macs: 0, ota: "idle", lost: false, moving: 0, usb: "free", ...now },
     ups: { status: "OL", charge: 100, load: 12, volt: 230, since: 0 },
     page: "",
-    ...JSON.parse(process.env.DEMO || "{}"),
+    ...other,
   };
 }
 /* The same figures for ZimaOS's own cards, so that "before" and "after" show one server. */
