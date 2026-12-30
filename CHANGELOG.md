@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — 2026-12-30
+## 1.3.0 — 2026-12-31
 
 **TidyHome now deletes.** Every night it clears old Docker images, build cache, very large container logs and what has lain long in the network trash. It is on after the update. To switch it off:
 
