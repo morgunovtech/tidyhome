@@ -107,7 +107,8 @@ function page() {
   const fonts = [400, 500].flatMap((w) =>
     ["latin", "cyr"].map((s) => `@font-face{font-family:"IBM Plex Sans";font-weight:${w};src:url(/demo/plex-sans-${s}-${w}.woff2);unicode-range:${s === "latin" ? "U+0000-00FF,U+2000-22FF" : "U+0400-045F"}}`),
   );
-  const sign = `<script>for (const k of ["access_token", "refresh_token"]) localStorage.setItem(k, "${TOKEN}")</script>`;
+  // The page of ZimaOS renews a sign-in that ran out when it is loaded; here it comes renewed.
+  const sign = `<script>for (const k of ["access_token", "refresh_token"]) localStorage.setItem(k, "${signedIn(TOKEN) ? TOKEN : RENEWED}")</script>`;
   const add = () => `${sign}<style id="tidyhome">${fonts.join("\n")}\n${read(`${src}/home.css`)}</style>\n<script>\n${js}\n</script>\n</head>`;
   return read(www ? `${www}/index.html` : `${here}/page.html`).replace("</head>", add);
 }

@@ -14,8 +14,7 @@ const chrome = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/Ma
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tidyhome-"));
 let bad = 0;
 process.setMaxListeners(0);
-// The longest check waits for a sign-in to run out and then for a sign-out to be seen: up to 85 seconds.
-setTimeout(() => (console.log("FAIL  it hangs"), browser.kill(), process.exit(1)), 120000).unref();
+setTimeout(() => (console.log("FAIL  it hangs"), browser.kill(), process.exit(1)), 80000).unref();
 const ok = (good, what, more = "") => (console.log(`${good ? "ok   " : "FAIL "} ${what}${good ? "" : ` ${JSON.stringify(more)}`}`), good || (bad = 1));
 
 async function server(env) {
@@ -174,22 +173,25 @@ async function stranger() {
   // Signed out in another tab, or the sign-in ran out: no figures, so the server's own page.
   const t = await tab(s.url);
   ok(await t.until(DRAWN), "signed in: widgets are drawn");
-  await t.js(`localStorage.removeItem("access_token")`);
+  await t.js(`window.loaded = "first"; localStorage.removeItem("access_token")`);
   ok(await t.until(NATIVE, 40000), "signed out: the figures go within half a minute");
+  ok((await t.js("window.loaded")) === "first", "signed out: not loaded again");
   t.close(), s.stop();
 }
 async function longOpen() {
-  const s = await server({ DEMO_SIGN_IN: 9000 });
+  const s = await server({ DEMO_SIGN_IN: 7000 });
   const t = await tab(s.url);
   ok(await t.until(DRAWN), "a page left open: widgets are drawn");
-  await t.js(`window.asked = 0; { const f = window.fetch; window.fetch = (u, o) => (String(u).endsWith("/refresh") && window.asked++, f(u, o)); }`);
-  const stored = `localStorage.getItem("access_token")`;
-  const before = await t.js(stored);
-  ok(!(await t.until(NATIVE, 45000)) && (await t.js(DRAWN)), "the sign-in ran out: the widgets stay");
-  ok((await t.js("window.asked")) === 1, "it was renewed once", await t.js("window.asked"));
-  ok((await t.js(stored)) === before, "what ZimaOS keeps about the sign-in is not touched");
-  await t.js(`localStorage.removeItem("access_token")`);
-  ok(await t.until(NATIVE, 40000), "signed out after that: the renewed one is not used any more");
+  // A window of ZimaOS is open when the sign-in runs out.
+  await t.js(`window.loaded = "first"; document.body.append(Object.assign(document.createElement("dialog"), { id: "theirs", open: true }))`);
+  await wait(16000);
+  ok((await t.js("window.loaded")) === "first", "the sign-in ran out: not loaded again under an open window");
+  await t.js(`document.getElementById("theirs").remove()`);
+  ok(await t.until(`window.loaded !== "first"`, 5000), "then loaded again, so that ZimaOS renews it");
+  ok(await t.until(DRAWN), "the widgets are there again");
+  await t.js(`window.loaded = "second"`);
+  await wait(6000);
+  ok((await t.js("window.loaded")) === "second", "and only once");
   t.close(), s.stop();
 }
 async function lacking() {

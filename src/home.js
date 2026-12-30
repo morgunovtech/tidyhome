@@ -176,52 +176,18 @@ var GS = (function () {
       f();
     });
   }
-  /* A sign-in of ZimaOS lasts three hours. Its page renews it when a request of its own is refused, but a page that only
-     lies open makes none. So we renew for ourselves, the way it does, and keep the new key in this page only: what ZimaOS
-     has stored is not touched, and who signs out in another tab is signed out here too. */
-  var fresh = { of: "", key: "", at: 0 },
-    renewing = null;
-  function renew(t) {
-    if (!renewing && (fresh.of !== t || Date.now() - fresh.at > 60000)) {
-      fresh = { of: t, key: "", at: Date.now() };
-      renewing = send("/v1/users/refresh", "", JSON.stringify({ refresh_token: localStorage.getItem("refresh_token") }))
-        .then(function (r) {
-          return r.ok ? r.json() : {};
-        })
-        .then(function (r) {
-          fresh.key = (r.data && r.data.access_token) || "";
-        })
-        .finally(function () {
-          renewing = null;
-        });
-    }
-    return renewing || Promise.resolve();
-  }
-  function send(url, key, body) {
-    return fetch(url, {
-      method: body ? "POST" : "GET",
-      cache: "no-store",
-      headers: Object.assign({ "Content-Type": "application/json" }, key && { Authorization: key }),
-      body: body,
-      signal: AbortSignal.timeout(10000),
-    });
-  }
   function call(body, what) {
-    var t = localStorage.getItem("access_token"),
-      key = (fresh.of === t && fresh.key) || t,
-      url = URL + (what || "");
+    var t = localStorage.getItem("access_token");
     if (!t) {
       return Promise.reject(new Error("signed out"));
     }
-    return send(url, key, body)
-      .then(function (r) {
-        if (r.status !== 401) {
-          return r;
-        }
-        return renew(t).then(function () {
-          return fresh.of === t && fresh.key && fresh.key !== key ? send(url, fresh.key, body) : r;
-        });
-      })
+    return fetch(URL + (what || ""), {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      headers: { Authorization: t, "Content-Type": "application/json" },
+      body: body,
+      signal: AbortSignal.timeout(10000),
+    })
       .then(function (r) {
         return r.ok ? r.json() : Promise.reject(new Error(String(r.status)));
       })
@@ -711,6 +677,7 @@ var GS = (function () {
     box = null,
     data = null,
     came = 0,
+    refused = { of: "", at: 0 },
     busy = false,
     first = 0,
     quick = 0,
@@ -1500,11 +1467,10 @@ var GS = (function () {
     }
     marks(data);
   }
-  /* The service was started with another page: this one is old. Loaded again once, not under an open window. */
-  function renew() {
+  /* The page is loaded again, once for each reason, and not under an open window. */
+  function reload(name, reason) {
     if (
-      !data.page ||
-      data.page === BUILD ||
+      !reason ||
       document.querySelector('[role="dialog"],dialog[open],.gs-install') ||
       root.contains("gs-system") ||
       root.contains("gs-drag")
@@ -1512,10 +1478,10 @@ var GS = (function () {
       return;
     }
     try {
-      if (sessionStorage.getItem("gs-page") === data.page) {
+      if (sessionStorage.getItem(name) === reason) {
         return;
       }
-      sessionStorage.setItem("gs-page", data.page);
+      sessionStorage.setItem(name, reason);
     } catch (e) {
       return;
     }
@@ -1544,7 +1510,19 @@ var GS = (function () {
           }
         }
       })
-      .catch(function () {})
+      .then(
+        function () {
+          refused.at = 0;
+        },
+        function (e) {
+          var t = localStorage.getItem("access_token") || "";
+          if (e.message !== "401" || !t) {
+            refused.at = 0;
+          } else if (!refused.at || refused.of !== t) {
+            refused = { of: t, at: Date.now() };
+          }
+        },
+      )
       .finally(function () {
         busy = false;
       });
@@ -1613,6 +1591,8 @@ var GS = (function () {
       clearInterval(quick);
       quick = 0;
     }
+    /* A sign-in of ZimaOS lasts three hours, and its page renews it only when a request of its own is refused; a page that only lies open makes none. Loaded again, it does. Not by our hand: a key to renew with is good for one time only. */
+    reload("gs-refused", refused.at && Date.now() - refused.at > 4000 && refused.of.slice(-16));
     if (data ? Date.now() - came > 30000 : Date.now() - first > 5000) {
       off();
       return;
@@ -1635,7 +1615,8 @@ var GS = (function () {
     /* Not under a finger: a tile filled again loses the touch that holds it. */
     if (data && !grab) {
       show();
-      renew();
+      /* The service was started with another page: this one is old. */
+      reload("gs-page", data.page !== BUILD && data.page);
     }
   }
   /* Back to this tab: the old figures stay for 5 seconds, until the new ones come. */
