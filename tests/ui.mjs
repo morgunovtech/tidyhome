@@ -788,6 +788,11 @@ const word = async () => {
   ok(await t.until(`(${PANEL}).includes("before ${date(since + MONTH)}")`, 4000), "after a reload: the panel still tells the day", await t.js(PANEL));
   ok(!t.errors.length, "the first word: no errors of ours", t.errors);
   t.close(), s.stop();
+  const later = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, since: ago(40 * 86400) } }) }), l = await tab(later.url);
+  await l.until(`!!document.querySelector(".gs-word")`, 5000);
+  const now = await l.js(WORD);
+  ok(/From the network trash it takes what has lain there long enough, and empty folders\./.test(now), "after the first 30 days: it tells what goes from the network trash, the empty folders too", now);
+  l.close(), later.stop();
 };
 // The first word stays until it is read: an outage and a page that loads itself again only put it off.
 const SAID = `!!document.querySelector(".gs-word")`;

@@ -2418,7 +2418,7 @@ var GS = (function () {
     return (
       "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps. From the network trash " +
       (since > 0 && !till
-        ? "it takes only what has lain there long enough"
+        ? "it takes what has lain there long enough, and empty folders"
         : "nothing goes " + (till ? "before " + till + ", 30 days after installation" : "in the first 30 days after installation")) +
       ". To switch it off: sudo /etc/tidyhome/tidyhome tidy off"
     );

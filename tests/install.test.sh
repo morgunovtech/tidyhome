@@ -38,7 +38,7 @@ t "the numbers are read from the code" test "$(mb LOG_MAX) $(mb LOG_KEPT)" = "10
 t "the plan: when" says "Every night, from 04:30 on:"
 t "the plan: images and build cache" says "Docker images that nothing here has needed for 7 days, and build cache as old"
 t "the plan: logs" says "container logs above $(mb LOG_MAX) MB: only the last $(mb LOG_KEPT) MB are kept"
-t "the plan: the network trash" says "files that lay 30 days in the network trash (.trash/smb), none before it has worked here for 30 days"
+t "the plan: the network trash" says "files that lay 30 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 30 days"
 t "the plan: what never goes" says "ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
 t "the plan: the old promise is gone" not says "your disks and your data. No container"
 t "the plan: how to look first, and how to switch it off" says "Once it is installed: what would go, without deleting: sudo $G tidy --dry-run to switch it off: sudo $G tidy off"
@@ -92,10 +92,10 @@ t "an update keeps the settings" grep -q TIDY_AT=03:15 $DIR/settings.conf
 rm $DIR/settings.conf
 t "the night service on again" $G tidy on
 printf 'TRASH_DAYS=45\n' >$DIR/settings.conf
-t "the plan: other days for the trash" says "files that lay 45 days in the network trash (.trash/smb), none before it has worked here for 45 days"
+t "the plan: other days for the trash" says "files that lay 45 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 45 days"
 printf 'TIDY_AT=05:15\nTRASH_DAYS=7\n' >$DIR/settings.conf
 t "the plan: another hour" says "Every night, from 05:15 on:"
-t "the plan: fewer days, and still a month before the first" says "files that lay 7 days in the network trash (.trash/smb), none before it has worked here for 30 days"
+t "the plan: fewer days, and still a month before the first" says "files that lay 7 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 30 days"
 for v in 0 week; do
   echo "TRASH_DAYS=$v" >$DIR/settings.conf
   t "the plan: TRASH_DAYS=$v, nothing from the trash" says "nothing from the network trash: TRASH_DAYS in settings.conf"
@@ -165,11 +165,16 @@ mv $DIR /tmp/gs-gone; systemctl stop tidyhome
 t "the folder is gone: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "the folder is gone: the night does nothing, and that is no error" systemctl start $N.service
 t "and the folder is not made anew" test ! -e $DIR
-mv /tmp/gs-gone $DIR
+mv /tmp/gs-gone $DIR; systemctl start tidyhome
 # An update that breaks off between the two moves.
 mkdir /tmp/gs-bin
 # shellcheck disable=SC2016
 printf '#!/bin/bash\n[ "$1" != %s ] || exit 1\nexec /bin/mv "$@"\n' $DIR.new >/tmp/gs-bin/mv; chmod +x /tmp/gs-bin/mv
+t "an update cannot put the new folder in place" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+t "the old version is back at once, with its state" test -f $DIR/tidyhome -a -f $S/mark -a ! -e $DIR.old -a ! -e $DIR.new
+t "and its screen runs on" $G check
+# shellcheck disable=SC2016  # $PPID belongs to the fake command
+sed -i 's/exit 1/{ kill -9 $PPID; exit 1; }/' /tmp/gs-bin/mv   # the power goes: nobody can clear up
 t "an update breaks off" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
 rm -r /tmp/gs-bin
 t "the old version lies beside" test ! -e $DIR -a -f $DIR.old/state/mark
@@ -243,6 +248,63 @@ if [ -f $G ]; then
   umount /run/tidyhome/held
   t "the screen on again" $G on
 fi
+# An update and the room in /etc: a disk as small as that of ZimaOS. Until the folders are swapped the state lies there twice.
+mkdir /tmp/gs-etc /tmp/gs-bin; mount -t tmpfs -o size=77m,mode=755 none /tmp/gs-etc; cp -a /etc/. /tmp/gs-etc/
+mount --bind /tmp/gs-etc /etc; umount /tmp/gs-etc; systemctl daemon-reload; systemctl restart tidyhome; sleep 1
+room() { echo $(($(stat -f -c '%a * %S' /etc))); }
+leave() { rm -f /etc/gs-ballast; head -c $(($(room) - $1)) /dev/zero >/etc/gs-ballast; }   # BYTES that stay free
+marks=$S/seen-files-0000-a.gz
+fill() { ( umask 077; head -c 4000000 /dev/urandom >$marks; head -c 2000000 /dev/urandom >$S/log-app.gz; echo 1 >$S/seen-disks ); }
+content() { ( cd $S && sha256sum -- * ); }
+fake() { printf '#!/bin/bash\n%s\nexec %s "$@"\n' "$2" "$(PATH=/usr/bin:/bin type -P "$1")" >"/tmp/gs-bin/$1"; chmod +x "/tmp/gs-bin/$1"; }   # PROGRAM WHAT IT DOES FIRST
+refused() { # WHAT SENTENCE [VARIABLE=VALUE…]: exit 1, one sentence, and all is as it was
+  local rc; was="$(screen)" had="$(content)"
+  env "${@:3}" bash install.sh --yes >/tmp/gs-on 2>&1; rc=$?
+  t "$1: refused" test $rc = 1
+  t "$1: says why in a sentence" grep -qE "^Not installed: $2.* Nothing was changed" /tmp/gs-on
+  t "$1: and nothing else" test "$(grep -cE '^[a-z/]+: |install.sh: line' /tmp/gs-on)" = 0
+  same "$1"; t "$1: the state is the same to the byte" test "$(content)" = "$had"
+}
+fill; leave 60000000; had="$(content)"
+t "there is room for the state twice: an update" bash install.sh --yes
+t "all of the state came along" test "$(content)" = "$had" -a "$(grep -c 'waiting time' /tmp/gs-out)" = 0
+t "closed as before" kept
+leave 54500000; had="$(content | grep -v seen-files)"
+t "room only without the marks of the trash: an update" bash install.sh --yes
+cp /tmp/gs-out /tmp/gs-on; t "it says that the waiting time starts anew" test "$(grep -c 'waiting time.* starts anew' /tmp/gs-on)" = 1
+t "all the rest of the state came along" test "$(content)" = "$had" -a ! -e $marks
+t "that is closed as before" kept
+fill; leave 51500000; refused "no room for the state" "there is not enough free room"
+leave 200000; refused "no room even for the program" "the new files could not be written"
+fake df 'exit 1'; rm /etc/gs-ballast; refused "the room cannot be read" "how much room is free in /etc could not be read" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/df
+# "df" says that there is room, and the copy fails all the same.
+fake cp '[[ "$*" != */state* ]] || { echo "cp: error writing" >&2; exit 1; }'
+refused "the state cannot be copied" "the new files could not be written" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/cp
+# Broken off from outside: while it waits for the lock, that is with the new files laid and before the swap.
+for i in TERM INT; do
+  was="$(screen)" had="$(content)"; hold
+  # Not simply with "&": a shell without a terminal lets such a program ignore Ctrl-C.
+  python3 -c 'import signal,os,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash", "install.sh", "--yes"])' >/tmp/gs-on 2>&1 & broken=$!
+  for _ in $(seq 50); do [ ! -e $DIR.new/tidy ] || break; sleep 0.2; done; sleep 0.5
+  t "$i before the swap: the new files are there" test -e $DIR.new/tidy
+  kill -$i $broken; wait $broken; rc=$?; kill $held 2>/dev/null; wait
+  t "$i before the swap: it ends" test $rc = $((128 + $(kill -l $i)))
+  t "$i before the swap: says so" grep -q '^Not installed: .*broken off.* Nothing was changed' /tmp/gs-on
+  same "$i before the swap"; t "$i before the swap: the state is the same to the byte" test "$(content)" = "$had"
+done
+# In the middle of the swap it is ended first; after it nothing of the new version is taken away.
+had="$(content)"; fake mv "[ \"\$1\" != $DIR ] || kill -TERM \$PPID"
+t "TERM during the swap: the update goes on" env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+t "TERM during the swap: the state came along" test "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
+rm /tmp/gs-bin/mv
+# shellcheck disable=SC2016  # $PPID belongs to the fake command
+fake install 'kill -TERM $PPID'
+t "TERM after the swap: it ends" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+t "TERM after the swap: the new version stays, with its state" test -f $DIR/tidyhome -a "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
+rm -r /tmp/gs-bin; t "and the next installation is a whole one" bash install.sh --yes
+t "with its state" test "$(content)" = "$had"; t "and on" $G check
+systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload
+t "the disk of before: the screen on again" $G on
 # Nothing may begin while the files go: the lock is held until they are gone.
 mkdir /tmp/gs-bin
 printf '#!/bin/bash\n[[ "$*" != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm

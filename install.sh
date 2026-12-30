@@ -32,7 +32,16 @@ if [ -e "$DIR" ] || [ -L "$DIR" ]; then
     stop "$DIR exists and is not an earlier TidyHome. Move it away first."
 fi
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# Whatever ends it before the new folder is in its place: that folder goes, and the installed version is there and runs as before.
+TMP="$(mktemp -d)" NEW="" stopped=0
+undo() {
+  rm -rf "$TMP" || true
+  [ -n "$NEW" ] || return 0
+  [ -e "$DIR" ] || [ ! -d "$DIR.old" ] || mv "$DIR.old" "$DIR" || true
+  rm -rf "$NEW" || true
+  [ "$stopped" = 0 ] || systemctl start tidyhome.service || true
+}
+trap undo EXIT
 if [ -n "$VERSION" ]; then
   say "Downloading tidyhome $VERSION from $REPO"
   curl -fsSL --proto '=https' -o "$TMP/tidyhome.tar.gz" "$REPO/releases/download/v$VERSION/tidyhome.tar.gz" || stop "the download failed."
@@ -101,7 +110,7 @@ else
   say "   - container logs above $LOG_MAX MB: only the last $LOG_KEPT MB are kept"
   if [ "$TRASH_DAYS" = 0 ]; then say "   - nothing from the network trash: TRASH_DAYS in settings.conf"
   else
-    say "   - files that lay $TRASH_DAYS days in the network trash (.trash/smb),"
+    say "   - files that lay $TRASH_DAYS days in the network trash (.trash/smb), and its empty folders,"
     say "     none before it has worked here for $((TRASH_DAYS > 30 ? TRASH_DAYS : 30)) days"
   fi
   say "   Once it is installed:"
@@ -124,21 +133,60 @@ if [ "${1:-}" != --yes ]; then
 fi
 
 # The whole folder at once; the old one stays beside it until the new one is in its place.
+broken() { trap '' HUP INT TERM; say "Not installed: it was broken off. Nothing was changed." >&2 || true; exit "$1"; }
+unwritten() { stop "the new files could not be written to $NEW; perhaps the disk is full. Nothing was changed."; }
+trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
-rm -rf "$NEW" "$DIR.old"; mkdir -m 755 "$NEW"
-cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidy-clean.sh" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"
-[ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/"
+{ rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidy-clean.sh" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"; } 2>/dev/null || unwritten
+[ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/" 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
-[ "$SRC" != "$MODULE/src" ] || : >"$NEW/from-module"
-chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/tidyhome" "$NEW/tidy"
+[ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
+{ chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten
 # What the night service remembers comes along, and stays closed to everybody but root. Copied, not moved: an installation
 # that breaks off here loses nothing. A night that is at work ends first, and none begins until the folders are swapped.
 exec 8>/run/tidyhome-tidy.lock
-flock -w "${TIDYHOME_WAIT:-300}" 8 || { rm -rf "$NEW"; stop "the night service is still at work. Try again later."; }
-if [ -d "$DIR/state" ]; then cp -a "$DIR/state" "$NEW/"; chown -R root:root "$NEW/state"; chmod -R u=rwX,go= "$NEW/state"; fi
+left="${TIDYHOME_WAIT:-300}"
+until flock -w 1 8; do   # second by second: Ctrl-C is heard in between
+  left=$((left - 1)); [ "$left" -gt 0 ] || stop "the night service is still at work. Try again later."
+done
+# It lies in /etc twice for a moment, and /etc is small. As much must stay free as the night service itself leaves (STATE_ROOM):
+# without room for all of it the marks of the network trash stay behind, that only makes its files wait longer.
+anew=0
+if [ -d "$DIR/state" ]; then
+  read -r spare whole rest < <(
+    set +e; shopt -s nullglob; to="$NEW/state"   # src/tidy has a NEW of its own
+    # shellcheck disable=SC1091  # its own file
+    . "$SRC/tidy"
+    # shellcheck disable=SC2034  # free_room reads it
+    STATE="$to"; room="$(free_room)" || exit
+    whole=0 rest=0
+    for f in "$DIR/state"/*; do
+      size="$(stat -c %s "$f")" || exit
+      size="$(blocks "$size")"; whole=$((whole + size)); [[ "$f" == */seen-files-* ]] || rest=$((rest + size))
+    done
+    echo "$((room - STATE_ROOM)) $whole $rest"
+  ) || stop "how much room is free in /etc could not be read. Nothing was changed."
+  [ "$rest" -le "$spare" ] ||
+    stop "there is not enough free room in /etc for a second copy of what the night service remembers. Nothing was changed. Free some room there and try again."
+  mkdir -m 700 "$NEW/state" 2>/dev/null || unwritten
+  for f in "$DIR/state"/*; do
+    [ -e "$f" ] || continue
+    [ "$whole" -le "$spare" ] || [[ "$f" != */seen-files-* ]] || continue
+    cp -a "$f" "$NEW/state/" 2>/dev/null || unwritten
+  done
+  { chown -R root:root "$NEW/state" && chmod -R u=rwX,go= "$NEW/state"; } 2>/dev/null || unwritten
+  [ "$whole" -le "$spare" ] || anew=1
+fi
+# The swap is short and is not broken off in the middle.
+trap '' HUP INT TERM
+! systemctl is-active --quiet tidyhome.service || stopped=1
 systemctl stop tidyhome.service 2>/dev/null || true
-[ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"
-mv "$NEW" "$DIR"; rm -rf "$DIR.old"
+[ ! -d "$DIR" ] || mv "$DIR" "$DIR.old" 2>/dev/null || stop "the installed version could not be moved aside. Nothing was changed."
+mv "$NEW" "$DIR" 2>/dev/null || stop "the new files could not be put in their place. Nothing was changed."
+NEW=""; rm -rf "$DIR.old"
+[ "$anew" = 0 ] || say "   There is little free room in /etc: the waiting time of the files in the network trash starts anew."
+trap - HUP INT TERM
 exec 8>&-
 install -m 644 "$SRC/tidyhome.service" "$UNIT"
 night=on; ! night_off || night=off   # asked before the new timer is laid
