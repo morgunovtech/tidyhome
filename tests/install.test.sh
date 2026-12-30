@@ -10,7 +10,15 @@ ok() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; bad=1; fi; }
 t() { local what="$1"; shift; "$@" >/tmp/gs-out 2>&1; local c=$?; ok $c "$what"; [ $c = 0 ] || sed 's/^/      /' /tmp/gs-out; }
 # shellcheck disable=SC2329
 not() { ! "$@"; }
-before="$(sum)"
+# The night service: its units, and what it remembers.
+N=tidyhome-tidy S=$DIR/state LOCK=/run/tidyhome-tidy.lock
+state() { grep -q "\"state\":\"$1\"" "$S/status.json"; }
+kept() { [ "$(cat "$S/mark")" = 7 ] && [ "$(stat -c '%a %u' "$S" "$S/mark" | xargs)" = "700 0 600 0" ]; }
+left() { # what must not be there after "uninstall"
+  ls -d $DIR $DIR.new $DIR.old /etc/systemd/system/tidyhome* /etc/systemd/system/*/tidyhome* /run/tidyhome* /var/lib/systemd/timers/stamp-tidyhome* /var/lib/casaos/*/tidyhome*.json 2>/dev/null
+  grep tidyhome /proc/self/mountinfo; systemctl list-units --all --plain --no-legend 'tidyhome*' | grep -v tidyhome-module
+}
+before="$(sum)" bench="$(left)"   # the bench puts one saved layout there
 
 cp /etc/os-release /tmp/os-real
 t "refuses on another system" not bash install.sh --yes
@@ -22,12 +30,36 @@ rmdir $DIR
 t "asks: without a terminal and --yes it does nothing" not bash install.sh </dev/null
 t "a dry run" bash install.sh --dry-run
 bash install.sh --dry-run >/tmp/gs-on; t "a dry run says who brings updates" grep -q 'Updates: they come with a new install.sh' /tmp/gs-on
-t "a dry run leaves nothing" test ! -e $DIR -a ! -e /etc/systemd/system/tidyhome.service
+# Who agrees reads first what goes, when, and what never does. The numbers are those of the code, not of this test.
+plan() { bash install.sh --dry-run 2>&1 | tr -s ' \n' ' '; }
+says() { [[ "$(plan)" == *"$1"* ]]; }
+mb() { echo $(($(grep -oE "\b$1=[0-9]+" src/tidy-clean.sh | head -1 | cut -d= -f2) / 1000000)); }
+t "the numbers are read from the code" test "$(mb LOG_MAX) $(mb LOG_KEPT)" = "100 10"
+t "the plan: when" says "Every night, from 04:30 on:"
+t "the plan: images and build cache" says "Docker images that nothing here has needed for 7 days, and build cache as old"
+t "the plan: logs" says "container logs above $(mb LOG_MAX) MB: only the last $(mb LOG_KEPT) MB are kept"
+t "the plan: the network trash" says "files that lay 30 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 30 days"
+t "the plan: what never goes" says "ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
+t "the plan: the old promise is gone" not says "your disks and your data. No container"
+t "the plan: how to look first, and how to switch it off" says "Once it is installed: what would go, without deleting: sudo $G tidy --dry-run to switch it off: sudo $G tidy off"
+t "a dry run leaves nothing" test "$(left)" = "$bench"
 t "refuses an unknown option" not bash install.sh --force
 t "installs" bash install.sh --yes
 t "check says it is on" $G check
 $G check >/tmp/gs-on; t "check: how it was installed, and that nobody looks" test "$(grep -cE 'Installed with install.sh|nobody is looking now' /tmp/gs-on)" = 2
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
+t "the night service starts with the server" systemctl is-enabled $N.timer
+t "and waits for the night" systemctl is-active $N.timer
+t "if memory runs out, the night is stopped first, and the screen like any other" test "$(systemctl show -p OOMScoreAdjust --value $N.service) $(systemctl show -p OOMScoreAdjust --value tidyhome.service)" = "1000 0"
+t "it did not run at once" test ! -e $S/status.json
+t "a night" systemctl start $N.service
+t "a night: went well" state ok
+$G check >/tmp/gs-on; t "check: how the night went" grep -q '^Night service: on, the last night (less than an hour ago) went well\.$' /tmp/gs-on
+bash install.sh --dry-run 2>&1 | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/gs-named
+t "the plan names commands" test "$(grep -cE ' (tidy --dry-run|tidy off|uninstall)$' /tmp/gs-named)" = 3
+t "a dry run of a night" $G tidy --dry-run
+t "only root sees the state" test "$(stat -c '%a %u' $S $S/status.json | xargs)" = "700 0 600 0"
+echo 7 >$S/mark; chmod 600 $S/mark
 t "files belong to root" test -z "$(find $DIR ! -user root -o -perm -002 ! -type l)"
 sleep 1
 F=/var/lib/casaos/1/tidyhome-now.json   # what ZimaOS gives to the user 1, signed in
@@ -42,12 +74,52 @@ t "the figures lie nowhere in the open" not grep -rqsF '"disks":[' $WWW
 t "only root can read them" test "$(stat -L -c '%a %u' $F)" = "600 0"
 mkdir -p /var/lib/casaos/2; sleep 8
 t "a new user has them within seconds" test /var/lib/casaos/2/tidyhome-now.json -ef $F
+( flock 8; sleep 4; : >/tmp/gs-night ) 8>$LOCK & sleep 1
 t "a second install updates" bash install.sh --yes
+t "it waited until the night was over" test -e /tmp/gs-night
+rm -f /tmp/gs-night
+t "an update keeps the state, closed" kept
+echo TIDY_AT=03:15 >$DIR/settings.conf
+t "the night service at another hour" $G tidy on
+t "systemd knows the hour" bash -c "systemctl show -p TimersCalendar $N.timer | grep -q '03:15:00'"
+t "the night service off" $G tidy off
+t "tidy off: the timer is gone" not systemctl is-active $N.timer
+t "tidy off: the screen stays" $G check
+t "the plan of an update: it stays off and deletes nothing" says "The night clean-up is off and stays off: it deletes nothing."
+t "the plan of an update: not a word that something goes" not says "for 7 days"
+t "an update" bash install.sh --yes
+t "an update does not switch it on again" not systemctl is-enabled $N.timer
+t "an update keeps the settings" grep -q TIDY_AT=03:15 $DIR/settings.conf
+rm $DIR/settings.conf
+t "the night service on again" $G tidy on
+printf 'TRASH_DAYS=45\n' >$DIR/settings.conf
+t "the plan: other days for the trash" says "files that lay 45 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 45 days"
+printf 'TIDY_AT=05:15\nTRASH_DAYS=7\n' >$DIR/settings.conf
+t "the plan: another hour" says "Every night, from 05:15 on:"
+t "the plan: fewer days, and still a month before the first" says "files that lay 7 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 30 days"
+for v in 0 week; do
+  echo "TRASH_DAYS=$v" >$DIR/settings.conf
+  t "the plan: TRASH_DAYS=$v, nothing from the trash" says "nothing from the network trash: TRASH_DAYS in settings.conf"
+  t "the plan: TRASH_DAYS=$v, not a word that it goes" not says "files that lay"
+done
+for v in no 0; do
+  echo "TIDY=$v" >$DIR/settings.conf
+  t "the plan: TIDY=$v, it deletes nothing" says "The night clean-up is off (TIDY in settings.conf) and stays off: it deletes nothing."
+  t "the plan: TIDY=$v, not a word that something goes" not says "for 7 days"
+done
+t "TIDY=0: an update" bash install.sh --yes
+t "TIDY=0: an update keeps it" grep -qx TIDY=0 $DIR/settings.conf
+rm -f $S/status.json; systemctl start $N.service
+t "TIDY=0: a night does nothing and says so" state off
+rm $DIR/settings.conf
+t "no night is made up for" not systemctl is-active $N.service
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "off" $G off
 t "off: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "off: no link is left in a profile" test -z "$(find /var/lib/casaos/ -name tidyhome-now.json)"
 t "off: not started at boot" not systemctl is-enabled tidyhome
+t "off: the night service stays" systemctl is-active $N.timer
+t "off: and starts with the server" systemctl is-enabled $N.timer
 $G check >/tmp/gs-on; t "off: check answers 1" test $? = 1
 t "off: check says that it was switched off" grep -q 'it was switched off' /tmp/gs-on
 t "on again" $G on
@@ -71,6 +143,8 @@ if [ "$(ls $WWW/assets/Home-*.js | wc -l)" = 1 ]; then
   mount --bind /tmp/home.js "$a"
   $G on >/tmp/gs-on 2>&1; t "an unknown page: not laid, and says why" grep -q 'apps-panel-app-card-item' /tmp/gs-on
   t "the service waits, does not fail" systemctl is-active tidyhome
+  t "an unknown page: an update installs all the same" bash install.sh --yes
+  $G check >/tmp/gs-on; t "an unknown page: the screen is off" test $? = 2
   umount "$a"
 fi
 # A version not tested: works, unless told otherwise.
@@ -90,17 +164,167 @@ rm -r /run/systemd/system/tidyhome.service.d
 # Somebody deletes the folder by hand: the way back is still there.
 mv $DIR /tmp/gs-gone; systemctl stop tidyhome
 t "the folder is gone: ZimaOS's own page to the byte" test "$(sum)" = "$before"
-# An update that broke off between the two moves.
-mv /tmp/gs-gone $DIR.old
+t "the folder is gone: the night does nothing, and that is no error" systemctl start $N.service
+t "and the folder is not made anew" test ! -e $DIR
+mv /tmp/gs-gone $DIR; systemctl start tidyhome
+# An update that breaks off between the two moves.
+mkdir /tmp/gs-bin
+# shellcheck disable=SC2016
+printf '#!/bin/bash\n[ "$1" != %s ] || exit 1\nexec /bin/mv "$@"\n' $DIR.new >/tmp/gs-bin/mv; chmod +x /tmp/gs-bin/mv
+t "an update cannot put the new folder in place" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+t "the old version is back at once, with its state" test -f $DIR/tidyhome -a -f $S/mark -a ! -e $DIR.old -a ! -e $DIR.new
+t "and its screen runs on" $G check
+# shellcheck disable=SC2016  # $PPID belongs to the fake command
+sed -i 's/exit 1/{ kill -9 $PPID; exit 1; }/' /tmp/gs-bin/mv   # the power goes: nobody can clear up
+t "an update breaks off" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+rm -r /tmp/gs-bin
+t "the old version lies beside" test ! -e $DIR -a -f $DIR.old/state/mark
 t "a broken update is healed" bash install.sh --yes
+t "the state came through" kept
 t "the settings are still there" test -f $DIR/settings.conf
 rm $DIR/settings.conf
 t "a page that is being read right now does not hold it" bash -c "exec 9<$WWW/index.html; $G off"
 t "ZimaOS's own page to the byte" test "$(sum)" = "$before"
 $G on >/dev/null
+echo "the end of a log" | gzip >$S/log-app.gz   # it goes with the rest
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
-t "uninstall: no files, no service, no layouts, no mounts" test -z "$(ls -d $DIR /etc/systemd/system/tidyhome.service /etc/systemd/system/*/tidyhome.service /var/lib/casaos/*/tidyhome*.json /run/tidyhome $DIR.new $DIR.old 2>/dev/null; grep tidyhome /proc/self/mountinfo)"
+t "uninstall: no files, no service, no layouts, no mounts, no night" test -z "$(left)"
+# An unknown page from the start: all is there, only the screen waits.
+a="$(find $WWW/assets -name 'Home-*.js' | head -1)"; mount --bind /tmp/home.js "$a"
+bash install.sh --yes >/tmp/gs-on 2>&1; t "an unknown page: installs, no error" test $? = 0
+t "an unknown page: says why the screen stays" grep -q 'stays ZimaOS.s own.*apps-panel-app-card-item' /tmp/gs-on
+$G check >/tmp/gs-on; t "an unknown page: the screen is off" test $? = 2
+t "an unknown page: ZimaOS's own page to the byte" test "$(sum)" = "$before"
+t "an unknown page: the night service is on" systemctl is-enabled $N.timer
+umount "$a"; $G uninstall >/dev/null
+# Over a version without the night service: its files, its one unit.
+mkdir $DIR; cp -R src/tidyhome src/home.js src/home.css src/fonts $DIR/; echo FULL_WARN=60 >$DIR/settings.conf
+cp src/tidyhome.service /etc/systemd/system/; systemctl daemon-reload; $G on >/dev/null
+t "over a version without it" bash install.sh --yes
+t "its settings are kept" grep -q FULL_WARN=60 $DIR/settings.conf
+t "and the night service is on" systemctl is-active $N.timer
+# Back to such a version: the units stay, and do nothing.
+mv $DIR/tidy /tmp/gs-tidy
+t "an older version put over it: the night is no error" systemctl start $N.service
+t "and starts nothing" test "$(systemctl show -p ConditionResult --value $N.service)" = no
+mv /tmp/gs-tidy $DIR/tidy
+# What cannot be done is refused, and then everything goes on as it was.
+mkdir -p $S; chmod 700 $S; echo 7 >$S/mark; chmod 600 $S/mark
+hold() { ( flock 8; exec sleep 20 ) 8>$LOCK & held=$!; sleep 1; }
+screen() { systemctl show -p MainPID,ActiveState,UnitFileState tidyhome; stat -c %i $DIR; }
+same() { # WHAT
+  t "$1: the screen runs on, and its folder is the same" test "$(screen)" = "$was"
+  t "$1: the page is ours" $G check
+  t "$1: the settings are there" grep -q FULL_WARN=60 $DIR/settings.conf
+  t "$1: the state is there, closed" kept
+  t "$1: nothing half done is left" test ! -e $DIR.new -a ! -e $DIR.old
+}
+timer() { systemctl is-enabled "$N.timer" && systemctl is-active "$N.timer"; }
+was="$(screen)"; hold
+t "an update while the lock is held: refused" not env TIDYHOME_WAIT=1 bash install.sh --yes
+cp /tmp/gs-out /tmp/gs-on; t "an update while the lock is held: says why" grep -q 'Not installed: the night service is still at work' /tmp/gs-on
+kill $held 2>/dev/null; wait
+same "a refused update"; t "a refused update: the night service is on" timer
+was="$(screen)"; hold
+t "uninstall while the lock is held: refused" not env TIDYHOME_WAIT=1 $G uninstall
+cp /tmp/gs-out /tmp/gs-on; t "uninstall while the lock is held: says why" grep -q 'nothing was removed' /tmp/gs-on
+kill $held 2>/dev/null; wait
+if [ -f $G ]; then
+  same "a refused uninstall"; t "a refused uninstall: the night service is on again" timer
+  $G tidy off >/dev/null; hold
+  t "uninstall while the lock is held, the night service off: refused" not env TIDYHOME_WAIT=1 $G uninstall
+  kill $held 2>/dev/null; wait
+  t "a refused uninstall: what was off stays off" not systemctl is-enabled $N.timer
+  $G tidy on >/dev/null
+  mkdir /run/tidyhome/held; mount -t tmpfs none /run/tidyhome/held   # "bare" cannot take its folder away
+  t "uninstall, and the page cannot be taken away: refused" not $G uninstall
+  cp /tmp/gs-out /tmp/gs-on; t "uninstall, and the page cannot be taken away: says why" grep -q 'Could not take the page away.*nothing was removed' /tmp/gs-on
+  t "the page cannot be taken away: the night service is on again" timer
+  t "the page cannot be taken away: the screen comes back with the server" systemctl is-enabled tidyhome
+  t "the page cannot be taken away: settings and state are there" bash -c "grep -q FULL_WARN=60 $DIR/settings.conf && [ -f $S/mark ]"
+  $G off >/dev/null 2>&1
+  t "the page cannot be taken away, the screen off before: refused" not $G uninstall
+  t "and what was off stays off" not systemctl is-enabled tidyhome
+  umount /run/tidyhome/held
+  t "the screen on again" $G on
+fi
+# An update and the room in /etc: a disk as small as that of ZimaOS. Until the folders are swapped the state lies there twice.
+# shellcheck disable=SC2329
+small_etc() { # /etc on a disk of its own: 77 MB, and what lies in /etc here, in the 4 KB pages of tmpfs. Only a whole copy covers /etc
+  local kb files
+  read -r kb files < <(find /etc -printf '%s\n' | awk '{ p += int(($1 + 4095) / 4096) } END { print p * 4 + 77 * 1024, NR + 1000 }')
+  mkdir /tmp/gs-etc; mount -t tmpfs -o "size=${kb}k,nr_inodes=$files,mode=755" none /tmp/gs-etc || { rmdir /tmp/gs-etc; return 1; }
+  if cp -a /etc/. /tmp/gs-etc/ 2>/tmp/gs-cp && mount --bind /tmp/gs-etc /etc; then small=1; umount /tmp/gs-etc; return; fi
+  echo "a disk of $kb KB for $files files:"; head -3 /tmp/gs-cp; umount /tmp/gs-etc; rmdir /tmp/gs-etc; return 1
+}
+room() { echo $(($(stat -f -c '%a * %S' /etc))); }
+leave() { rm -f /etc/gs-ballast; head -c $(($(room) - $1)) /dev/zero >/etc/gs-ballast; }   # BYTES that stay free
+marks=$S/seen-files-0000-a.gz
+fill() { ( umask 077; head -c 4000000 /dev/urandom >$marks; head -c 2000000 /dev/urandom >$S/log-app.gz; echo 1 >$S/seen-disks ); }
+content() { ( cd $S && sha256sum -- * ); }
+fake() { printf '#!/bin/bash\n%s\nexec %s "$@"\n' "$2" "$(PATH=/usr/bin:/bin type -P "$1")" >"/tmp/gs-bin/$1"; chmod +x "/tmp/gs-bin/$1"; }   # PROGRAM WHAT IT DOES FIRST
+refused() { # WHAT SENTENCE [VARIABLE=VALUE…]: exit 1, one sentence, and all is as it was
+  local rc; was="$(screen)" had="$(content)"
+  env "${@:3}" bash install.sh --yes >/tmp/gs-on 2>&1; rc=$?
+  t "$1: refused" test $rc = 1
+  t "$1: says why in a sentence" grep -qE "^Not installed: $2.* Nothing was changed" /tmp/gs-on
+  t "$1: and nothing else" test "$(grep -cE '^[a-z/]+: |install.sh: line' /tmp/gs-on)" = 0
+  same "$1"; t "$1: the state is the same to the byte" test "$(content)" = "$had"
+}
+small=0; t "/etc is copied to a small disk (if not, the checks of the room are left out)" small_etc
+if [ $small = 1 ]; then
+  mkdir /tmp/gs-bin; systemctl daemon-reload; systemctl restart tidyhome; sleep 1
+  fill; leave 60000000; had="$(content)"
+  t "there is room for the state twice: an update" bash install.sh --yes
+  t "all of the state came along" test "$(content)" = "$had" -a "$(grep -c 'waiting time' /tmp/gs-out)" = 0
+  t "closed as before" kept
+  leave 54500000; had="$(content | grep -v seen-files)"
+  t "room only without the marks of the trash: an update" bash install.sh --yes
+  cp /tmp/gs-out /tmp/gs-on; t "it says that the waiting time starts anew" test "$(grep -c 'waiting time.* starts anew' /tmp/gs-on)" = 1
+  t "all the rest of the state came along" test "$(content)" = "$had" -a ! -e $marks
+  t "that is closed as before" kept
+  fill; leave 51500000; refused "no room for the state" "there is not enough free room"
+  leave 200000; refused "no room even for the program" "the new files could not be written"
+  fake df 'exit 1'; rm /etc/gs-ballast; refused "the room cannot be read" "how much room is free in /etc could not be read" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/df
+  # "df" says that there is room, and the copy fails all the same.
+  fake cp '[[ "$*" != */state* ]] || { echo "cp: error writing" >&2; exit 1; }'
+  refused "the state cannot be copied" "the new files could not be written" PATH="/tmp/gs-bin:$PATH"; rm /tmp/gs-bin/cp
+  # Broken off from outside: while it waits for the lock, that is with the new files laid and before the swap.
+  for i in TERM INT; do
+    was="$(screen)" had="$(content)"; hold
+    # Not simply with "&": a shell without a terminal lets such a program ignore Ctrl-C.
+    python3 -c 'import signal,os,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash", "install.sh", "--yes"])' >/tmp/gs-on 2>&1 & broken=$!
+    for _ in $(seq 50); do [ ! -e $DIR.new/tidy ] || break; sleep 0.2; done; sleep 0.5
+    t "$i before the swap: the new files are there" test -e $DIR.new/tidy
+    kill -$i $broken; wait $broken; rc=$?; kill $held 2>/dev/null; wait
+    t "$i before the swap: it ends" test $rc = $((128 + $(kill -l $i)))
+    t "$i before the swap: says so" grep -q '^Not installed: .*broken off.* Nothing was changed' /tmp/gs-on
+    same "$i before the swap"; t "$i before the swap: the state is the same to the byte" test "$(content)" = "$had"
+  done
+  # In the middle of the swap it is ended first; after it nothing of the new version is taken away.
+  had="$(content)"; fake mv "[ \"\$1\" != $DIR ] || kill -TERM \$PPID"
+  t "TERM during the swap: the update goes on" env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+  t "TERM during the swap: the state came along" test "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
+  rm /tmp/gs-bin/mv
+  # shellcheck disable=SC2016  # $PPID belongs to the fake command
+  fake install 'kill -TERM $PPID'
+  t "TERM after the swap: it ends" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+  t "TERM after the swap: the new version stays, with its state" test -f $DIR/tidyhome -a "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
+  rm -r /tmp/gs-bin; t "and the next installation is a whole one" bash install.sh --yes
+  t "with its state" test "$(content)" = "$had"; t "and on" $G check
+  systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload
+  t "the disk of before: the screen on again" $G on
+fi
+# Nothing may begin while the files go: the lock is held until they are gone.
+mkdir /tmp/gs-bin
+printf '#!/bin/bash\n[[ "$*" != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm
+( flock 8; sleep 3; : >/tmp/gs-night ) 8>$LOCK & sleep 1
+t "uninstall in the middle of a night" env PATH="/tmp/gs-bin:$PATH" $G uninstall
+t "waited for its end" test -e /tmp/gs-night
+t "no night can begin while the files are removed" test -e /tmp/gs-locked
+/bin/rm -rf /tmp/gs-night /tmp/gs-locked /tmp/gs-bin
+t "and left nothing" test -z "$(left)"
 # As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
 M=/usr/share/tidyhome
 mkdir $M; cp -R src install.sh $M/; bash src/tidyhome version >$M/VERSION; cp module/tidyhome-module.service /run/systemd/system/; systemctl daemon-reload
@@ -117,15 +341,18 @@ t "and has changed nothing" test -e $DIR/from-module
 rm $M/VERSION; systemctl restart tidyhome; sleep 1
 t "module removed: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 $G check >/tmp/gs-on; t "module removed: check says so" grep -q 'module was removed' /tmp/gs-on
+systemctl start $N.service; t "module removed: the night starts nothing" state off
 sed -i 's/^VERSION=.*/VERSION=9.9.9/' $M/src/tidyhome; echo 9.9.9 >$M/VERSION   # it comes by itself: the service looks every 20 s
 for _ in $(seq 90); do sleep 1; [ "$($G version)" = 9.9.9 ] && $G check >/dev/null && break; done
 t "another version of the module: its files come by themselves" test "$($G version)" = 9.9.9
 t "another version of the module: on" $G check
+t "another version of the module: the night service too" systemctl is-active $N.timer
 t "installed by hand over the module" bash install.sh --yes
 t "then the module does not decide" test ! -e $DIR/from-module -a "$($G version)" != 9.9.9
 bash $M/install.sh --dry-run >/tmp/gs-on; t "the module over the script: says before what changes" grep -q 'until now they came with install.sh, from now on they come with the module' /tmp/gs-on
 t "uninstall names the module that stays" bash -c "$G uninstall | grep -q 'zpkg remove tidyhome'"
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
+t "uninstall: nothing is left" test -z "$(left)"
 rm -r $M /run/systemd/system/tidyhome-module.service; systemctl daemon-reload
-umount /etc/os-release; rm -f /tmp/gs-out /tmp/gs-on /tmp/other.html /tmp/home.js /tmp/os-real
+umount /etc/os-release; rm -f /tmp/gs-out /tmp/gs-on /tmp/gs-cp /tmp/other.html /tmp/home.js /tmp/os-real
 exit $bad

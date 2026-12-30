@@ -8,7 +8,7 @@ var GS = (function () {
   var NATIVE = /[?&]native\b/.test(location.search),
     URL = "/v1/users/current/custom/tidyhome",
     KEEP = "gs-screen",
-    IDS = ["clock", "cpu", "ram", "own", "disks", "ups", "backup", "now", "net"],
+    IDS = ["clock", "cpu", "ram", "own", "disks", "ups", "backup", "now", "net", "tidy"],
     JOIN = ["ram", "own", "disks", "backup", "net"],
     PHONE = matchMedia("(max-width:640px)");
   var root = document.documentElement,
@@ -76,6 +76,8 @@ var GS = (function () {
       }),
       at: slots(s.at),
       place: place(s.place),
+      /* The first word about the clean-up at night was shown. */
+      told: s.told === true,
     };
   }
   function first() {
@@ -209,9 +211,10 @@ var GS = (function () {
         return r.success === 200 ? r.data : Promise.reject(new Error(String(r.message)));
       });
   }
-  function read() {
+  /* As it lies in the profile: what nobody has set is not there. */
+  function raw() {
     return call().then(function (s) {
-      return s && s.v === 1 ? clean(s) : first();
+      return s && s.v === 1 ? s : { v: 1 };
     });
   }
   /* What the profile holds; the page shows it unless a newer change is on its way. An answer older than the last one is dropped. */
@@ -244,7 +247,7 @@ var GS = (function () {
       });
     },
     /* What this server has no figures for: such a widget is not offered anywhere. */
-    absent: ["ups", "backup"],
+    absent: ["ups", "backup", "tidy"],
     names: {
       clock: "Clock and weather",
       cpu: "CPU",
@@ -255,6 +258,7 @@ var GS = (function () {
       now: "Restart, safe to unplug",
       net: "Network",
       backup: "Backup",
+      tidy: "Tidy",
     },
     /* The figures of the server lie in the same profile, so ZimaOS gives them only to who is signed in. */
     figures: function () {
@@ -275,25 +279,25 @@ var GS = (function () {
         .catch(function () {})
         .then(function () {
           var n = sent;
-          return read().then(function (s) {
+          return raw().then(function (s) {
             Z.known = true;
-            take(n, s);
+            take(n, clean(s));
           });
         });
     },
-    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back. */
-    save: function (change) {
+    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back. "bare": only the change is added, so that the usual layout is not written down for a person who has set nothing and never gets a later one. */
+    save: function (change, bare) {
       var n = ++sent;
       Z.now = clean(Object.assign({}, Z.now, change));
       keep();
       apply();
       line = line
         .catch(function () {})
-        .then(read)
+        .then(raw)
         .then(function (s) {
-          s = clean(Object.assign({}, s, change));
-          return call(JSON.stringify(s)).then(function () {
-            take(n, s);
+          s = Object.assign({}, s, change);
+          return call(JSON.stringify(bare ? s : clean(s))).then(function () {
+            take(n, clean(s));
           });
         })
         .catch(function (e) {
@@ -1013,7 +1017,7 @@ var GS = (function () {
   function added(k) {
     return k.kind !== "sys";
   }
-  /* A verdict: words, level, what the line on a phone has room to add, and what to do about it. */
+  /* A verdict: words, level, what the line on a phone has room to add, what to do about it, and whether the words begin with a name. */
   function disks(list, n) {
     var count = {};
     list.forEach(function (k) {
@@ -1508,7 +1512,81 @@ var GS = (function () {
         return [when].concat(under("Backup", note, v));
       });
     },
+    /* The clean-up at night. A good night is a dot; what was left alone is said, or a quiet "OK" would hide that nothing is cleaned. */
+    tidy: function (d, n) {
+      if (d.tidy === undefined) {
+        return;
+      }
+      var t = d.tidy || {},
+        says = nights(t),
+        news = says[0] !== SILENT && t.state !== "off";
+      hear("tidy", {
+        name: "Tidy",
+        says: says,
+        rows: [
+          t.state === "busy" && ["Now", "at work"],
+          news && t.at > 0 && ["Last night", clock(t.at)],
+          news && ["Freed" + (t.since > 0 ? " since " + (day(new Date(t.since * 1000)) || "today") : ""), freed(t.freed)],
+        ],
+        about: [
+          (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps, and what has lain long enough in the network trash.",
+          news && untouched(t.since) && "Nothing leaves the network trash before " + untouched(t.since) + ".",
+          t.state !== "off" && "To switch it off: sudo /etc/tidyhome/tidyhome tidy off",
+        ],
+      });
+      tile("tidy", n, says, function () {
+        var when = el("gs-when gs-broom", "", [drawing(BROOM)]),
+          v = worst.apply(null, says);
+        when.append(dot(v));
+        label("tidy", ["Tidy"], says);
+        return [when].concat(under("Tidy", "", v));
+      });
+    },
   };
+  var SILENT = [
+      "No news",
+      "grey",
+      "",
+      "The night service had no night yet, or has told nothing for two days. To look at it: sudo /etc/tidyhome/tidyhome tidy",
+    ],
+    BROOM = "M20 4l-7.5 7.5M9.5 9l5.5 5.5M9.5 9c-3 1-5.5 4-5.5 9.5c0 .9.6 1.5 1.5 1.5c5.5 0 8.5-2.5 9.5-5.5M8 20l2.5-3.5M4.5 16l3.5-1.5";
+  function nights(t) {
+    var left = t.left || [],
+      say = {
+        ok: OK,
+        busy: OK,
+        off: ["Off", "grey", "", "To switch it on: sudo /etc/tidyhome/tidyhome tidy on"],
+        unknown: ["Not finished", "warn", "", t.why || "To look at it: sudo /etc/tidyhome/tidyhome tidy"],
+        down: about("down", "bad", t.down, " did not come back after the night. Look at the log in ZimaOS."),
+        stale: about("behind", "warn", t.stale, " runs an older version than it should. Look at it in ZimaOS."),
+      };
+    if (!Object.prototype.hasOwnProperty.call(say, t.state)) {
+      return [SILENT];
+    }
+    return [say[t.state], left.length > 0 && t.state !== "off" && [left.length + " left alone", "grey", "", left.join("\n")]].filter(
+      Boolean,
+    );
+  }
+  /* The network trash is left alone for 30 days after installation: the day when they end; "" when they are over. */
+  function untouched(since) {
+    var end = since + 30 * 86400;
+    return since > 0 && end > today() ? day(new Date(end * 1000)) || "tonight" : "";
+  }
+  /* One app by its name, which keeps its letters in the line above the grid; of several the number, and the names under it. */
+  function about(word, level, ids, what) {
+    var names = (ids || []).map(app);
+    return [
+      (names.length > 1 ? names.length + " apps are " : (names[0] || "An app") + " is ") + word,
+      level,
+      "",
+      (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
+      names.length === 1,
+    ];
+  }
+  /* A night may free little: megabytes are said here, too. */
+  function freed(b) {
+    return b >= 9.995e8 ? size(b) : b >= 5e5 ? Math.round(b / 1e6) + " MB" : b > 0 ? "under 1 MB" : "nothing";
+  }
   var JOBS = { check: "RAID check", rebuild: "RAID rebuild", system: "ZimaOS update" };
   /* The tiles: an app that does not answer; null: Docker was asked and kept silent. An attribute, drawn by home.css. */
   function marks(d) {
@@ -1573,7 +1651,7 @@ var GS = (function () {
       return;
     }
     function low(x) {
-      return x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
+      return x.v[4] ? x.v[0] : x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
     }
     function told(x) {
       return x.name + ": " + low(x);
@@ -2134,7 +2212,8 @@ var GS = (function () {
     for (i = have.length; i < left; i++) {
       f = el("gs-fill");
       f.setAttribute("aria-hidden", "true");
-      box.append(f);
+      /* Before the cards, after a reload as on the first visit. When a reload has ended, the browser looks for the element it showed before by its number among its neighbours: with another order it finds another one and scrolls to it. */
+      box.prepend(f);
     }
   }
   /* Before the figures come, the same cards as the last time stand empty: nothing jumps when they do. */
@@ -2192,6 +2271,7 @@ var GS = (function () {
           draw[id](data, i - 100);
         }
       });
+    tellNights(data.tidy);
     Object.keys(seen).forEach(function (k) {
       if (!seen[k].live) {
         seen[k].e.remove();
@@ -2253,6 +2333,10 @@ var GS = (function () {
           if (!d.disks.some(added)) {
             GS.absent.push("disks");
           }
+          /* null is an answer, too: no news. An older service has no such figure at all. */
+          if (d.tidy === undefined) {
+            GS.absent.push("tidy");
+          }
         }
       })
       .then(
@@ -2272,7 +2356,82 @@ var GS = (function () {
         busy = false;
       });
   }
+  /* The first word about the clean-up, once for all devices: it is shown only after the profile has kept that it was. From then on it is "unread" until "Got it": it leaves the page together with the widgets and comes back with them. The tab remembers that, too, or a page that loads itself again would lose it. */
+  var word = null,
+    worded = false,
+    unread = noted();
+  function tellNights(t) {
+    if (!t || ["ok", "busy", "unknown", "down", "stale"].indexOf(t.state) < 0) {
+      hush();
+      return;
+    }
+    if (unread && GS.known && GS.now.told) {
+      if (!word) {
+        word = el("gs-word", "", [el("", firstWord(t.since)), button("gs-got", "Got it", got)]);
+        word.setAttribute("role", "status");
+        document.body.append(word);
+      }
+      return;
+    }
+    if (worded || !GS.known || GS.now.told) {
+      return;
+    }
+    worded = true;
+    unread = false;
+    hush();
+    GS.load()
+      .then(function () {
+        if (GS.now.told) {
+          return;
+        }
+        /* Before the profile: the page may be loaded again while the answer is on its way. */
+        note(true);
+        return GS.save({ told: true }, true).then(function () {
+          unread = true;
+        });
+      })
+      .catch(function () {});
+  }
+  function got() {
+    unread = false;
+    note(false);
+    hush();
+  }
+  /* A browser may refuse the storage of the tab: then the word outlives an outage, but not a reload. */
+  function noted() {
+    try {
+      return sessionStorage.getItem("gs-word") === "unread";
+    } catch (e) {
+      return false;
+    }
+  }
+  function note(on) {
+    try {
+      if (on) {
+        sessionStorage.setItem("gs-word", "unread");
+      } else {
+        sessionStorage.removeItem("gs-word");
+      }
+    } catch (e) {}
+  }
+  function firstWord(since) {
+    var till = untouched(since);
+    return (
+      "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps. From the network trash " +
+      (since > 0 && !till
+        ? "it takes what has lain there long enough, and empty folders"
+        : "nothing goes " + (till ? "before " + till + ", 30 days after installation" : "in the first 30 days after installation")) +
+      ". To switch it off: sudo /etc/tidyhome/tidyhome tidy off"
+    );
+  }
+  function hush() {
+    if (word) {
+      word.remove();
+      word = null;
+    }
+  }
   function off() {
+    hush();
     drop(false);
     close();
     shut();
@@ -2293,19 +2452,24 @@ var GS = (function () {
     drawn = "";
     GS.show(false);
   }
-  function gear() {
+  /* A drawing of ours: one line in a square of 24. */
+  function drawing(d) {
     var n = "http://www.w3.org/2000/svg",
-      b = el("gs-tile gs-gear desktop-card-surface text-surface-0"),
       s = document.createElementNS(n, "svg"),
-      p = document.createElementNS(n, "path"),
-      i = el("gs-icon");
+      p = document.createElementNS(n, "path");
     s.setAttribute("viewBox", "0 0 24 24");
-    p.setAttribute(
-      "d",
-      "M4 7h9m5 0h2M4 17h2m5 0h9M13 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
-    );
+    s.setAttribute("aria-hidden", "true");
+    p.setAttribute("d", d);
     s.append(p);
-    i.append(s);
+    return s;
+  }
+  function gear() {
+    var b = el("gs-tile gs-gear desktop-card-surface text-surface-0"),
+      i = el("gs-icon", "", [
+        drawing(
+          "M4 7h9m5 0h2M4 17h2m5 0h9M13 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
+        ),
+      ]);
     b.append(i, Object.assign(document.createElement("span"), { textContent: "Home screen" }));
     b.tabIndex = 0;
     b.setAttribute("role", "button");
@@ -2336,6 +2500,8 @@ var GS = (function () {
     var grid = document.querySelector(".min-h-100vh>.relative>.py-4>.grid"),
       home = grid && grid.closest(".min-h-100vh");
     if (!home) {
+      /* The sign-in page or another screen of ZimaOS: the word lies over the whole page, and is not for them. */
+      hush();
       return;
     }
     if (!first) {

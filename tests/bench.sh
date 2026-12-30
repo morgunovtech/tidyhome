@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 if grep -q '^ID=zimaos' /etc/os-release; then echo "this is a real ZimaOS: no" >&2; exit 1; fi
 WWW=/usr/share/casaos/www
 [ ! -e /DATA ] && [ ! -e "$WWW" ] || { echo "/DATA or $WWW is there already" >&2; exit 1; }
-mkdir -p "$WWW" /var/lib/casaos/1 /run/bench /media/Films /DATA
+mkdir -p "$WWW" /var/lib/casaos/1 /var/lib/casaos/apps /run/bench /media/Films /DATA
 mount -t tmpfs tmpfs "$WWW"
 if [ -n "${1:-}" ]; then cp -R "$1/." "$WWW/"
 else

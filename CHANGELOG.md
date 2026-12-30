@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.3.0 — 2026-12-31
+
+**TidyHome now deletes.** Every night it clears old Docker images, build cache, very large container logs and what has lain long in the network trash. It is on after the update. To switch it off:
+
+```bash
+sudo /etc/tidyhome/tidyhome tidy off
+```
+
+To see first what would go, without deleting: `sudo /etc/tidyhome/tidyhome tidy --dry-run`.
+
+**What the night deletes**
+
+- Docker images that no container and no app has needed for 7 days in a row. Images you built yourself and never pushed to a registry stay. So does one former image of every repository that an app or a container uses: the one with the newest build date, not always the one you used last.
+- Docker's build cache, unused for 7 days.
+- Container logs over 100 MB (`json-file`). The last 10 MB are kept, packed: `sudo gzip -dc /etc/tidyhome/state/log-NAME.gz`. Lines written between the copy and the emptying are lost.
+- Files that have lain 30 days in the network trash (`.trash/smb`). None in the first 30 days after the installation, nor in the first 30 of a disk that is new to the server. `TRASH_DAYS` changes the number, `0` is never; a smaller one does not shorten the first 30 days, a larger one makes them longer.
+- Empty folders in the network trash, once they have been empty and unchanged for an hour. They do not wait 30 days themselves, but none goes in those first days either.
+- Never: containers, volumes, `/DATA/AppData`, your files outside the network trash, the trash of the Files app of ZimaOS.
+- What it cannot check it leaves alone. A sleeping disk is not woken.
+- All of it, with the settings: [The night clean-up](https://github.com/morgunovtech/tidyhome#the-night-clean-up).
+
+**What you see**
+
+- A new widget, Tidy: when the last night was, how much was freed so far, and why something was left alone. A message tells of the clean-up until somebody presses "Got it".
+- Every user who is signed in to ZimaOS can see that. The reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own.
+- The page no longer slides down by itself after a reload when the icons of the apps load slowly.
+
+**For who looks after the server**
+
+- There is a second service, `tidyhome-tidy.timer`. It starts between 04:30 and 05:00. A changed `TIDY_AT` counts after `sudo /etc/tidyhome/tidyhome tidy on` or after an update.
+- `tidyhome off` switches off only the screen, `tidyhome tidy off` only the night. `uninstall` takes both away, and the packed logs.
+- On a page of ZimaOS that TidyHome does not know, an update now replaces the old version all the same. The screen of ZimaOS stays until TidyHome knows the page; the night works.
+- Take a folder out of the network trash at the very moment it is being deleted, and up to 100 of its files may still go: about a millisecond with small files, longer with large ones ([measured](https://github.com/morgunovtech/tidyhome/blob/main/docs/MEASUREMENTS.md)).
+- Going back to 1.2.0 drops what the clean-up remembers and the packed logs. The `uninstall` of 1.2.0 leaves two units behind that do nothing. To remove them: `sudo systemctl disable --now tidyhome-tidy.timer; sudo rm -f /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer; sudo systemctl daemon-reload`.
+- With very many files in the network trash the clean-up needs memory: 525 MB for 100,000 with long names. If the server runs out of it, the clean-up is stopped first.
+- What runs as root at night and what guards the deletion: [SECURITY.md](https://github.com/morgunovtech/tidyhome/blob/main/SECURITY.md).
+
 ## 1.2.0 — 2026-12-30
 
 The screen says what is wrong at once, and does not call wrong what is not. The figures are no longer open to everybody on the network.

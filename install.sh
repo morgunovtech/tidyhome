@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installs tidyhome on ZimaOS, or updates it. https://github.com/morgunovtech/tidyhome
-# What it does: checks that this is ZimaOS and that its page is a known one; copies the files to /etc/tidyhome;
-# adds the service tidyhome.service; starts it. Nothing of ZimaOS is changed on the disk.
+# What it does: checks that this is ZimaOS and whether its page is a known one; copies the files to /etc/tidyhome;
+# adds the service tidyhome.service for the screen and the timer tidyhome-tidy.timer for the night; starts them.
+# Nothing of ZimaOS is changed on the disk.
 #   sudo bash install.sh             asks before it changes anything
 #   sudo bash install.sh --dry-run   says what it would do and stops
 #   sudo bash install.sh --yes       does not ask
@@ -13,7 +14,8 @@ SHA256=""
 REPO=https://github.com/morgunovtech/tidyhome
 DIR=/etc/tidyhome
 MODULE=/usr/share/tidyhome   # where "zpkg install" lays the same files
-UNIT=/etc/systemd/system/tidyhome.service
+UNITS=/etc/systemd/system
+UNIT=$UNITS/tidyhome.service
 
 say() { printf '%s\n' "$*"; }
 stop() { say "Not installed: $*" >&2; exit 1; }
@@ -30,7 +32,16 @@ if [ -e "$DIR" ] || [ -L "$DIR" ]; then
     stop "$DIR exists and is not an earlier TidyHome. Move it away first."
 fi
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# Whatever ends it before the new folder is in its place: that folder goes, and the installed version is there and runs as before.
+TMP="$(mktemp -d)" NEW="" stopped=0
+undo() {
+  rm -rf "$TMP" || true
+  [ -n "$NEW" ] || return 0
+  [ -e "$DIR" ] || [ ! -d "$DIR.old" ] || mv "$DIR.old" "$DIR" || true
+  rm -rf "$NEW" || true
+  [ "$stopped" = 0 ] || systemctl start tidyhome.service || true
+}
+trap undo EXIT
 if [ -n "$VERSION" ]; then
   say "Downloading tidyhome $VERSION from $REPO"
   curl -fsSL --proto '=https' -o "$TMP/tidyhome.tar.gz" "$REPO/releases/download/v$VERSION/tidyhome.tar.gz" || stop "the download failed."
@@ -40,15 +51,13 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+for f in tidyhome tidyhome.service tidy tidy-clean.sh tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
-# As a module, for the first time: installed all the same, and TidyHome itself stays off, says why in "check" and looks
-# again at every start. The module's own service would not: ZimaOS does not start it with the server.
-if [ -n "$why" ]; then
-  [ "$SRC" = "$MODULE/src" ] && [ ! -e "$DIR" ] && [ "$why" != "this is not ZimaOS" ] || stop "$why. ZimaOS is left as it is."
-fi
+# A page that TidyHome does not know is no reason to stop: the night service does not need it. The screen stays off, says
+# why in "check" and looks again at every start.
+[ "$why" != "this is not ZimaOS" ] || stop "$why. Nothing was changed."
 
 had=""; [ ! -d "$DIR" ] || had="$(bash "$DIR/tidyhome" version)"
 new="$(bash "$SRC/tidyhome" version)"
@@ -63,6 +72,18 @@ elif [ -d "$MODULE" ]; then
   [ -f "$DIR/from-module" ] || updates="they come with install.sh. The ZimaOS module is there too and does not decide:
    \"zpkg remove\" alone does not take TidyHome away."
 else updates="they come with a new install.sh; nothing updates by itself."; fi
+# What a night deletes, and whether it does: asked of the night service itself, with the settings that stay. So nobody reads
+# here a number that is not the one in the code.
+read -r TIDY TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT < <(
+  set +e
+  # shellcheck disable=SC1091  # its own file
+  . "$SRC/tidy"
+  # shellcheck disable=SC2034  # its functions read it
+  HERE="$DIR"; tidy_settings
+  echo "$TIDY $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000))"
+) || stop "the night service does not say what it deletes. Nothing was changed."
+# Whoever switched the night service off keeps it off: its timer is there, and not enabled.
+night_off() { [ -f "$UNITS/tidyhome-tidy.timer" ] && ! systemctl is-enabled --quiet tidyhome-tidy.timer; }
 say "TidyHome $new for ZimaOS (unofficial, not made by IceWhale)"
 say ""
 say "Before you agree: it runs as root, and every user of this ZimaOS sees its figures"
@@ -71,15 +92,35 @@ say ""
 say "1. This server"
 say "   $(bash "$SRC/tidyhome" system)"
 say "   ${why:-The home screen is one that TidyHome knows}."
+[ -z "$why" ] || say "   The rest is installed all the same; the home screen stays ZimaOS's own until TidyHome knows it."
 say ""
 say "2. What will be done"
 say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
-say "   Your home screen is shown through TidyHome. Your apps and their order stay."
+say "   A second one tidies up at night, apart from the screen: tidyhome-tidy.timer"
+[ -n "$why" ] || say "   Your home screen is shown through TidyHome. Your apps and their order stay."
 say "   Updates: $updates"
 say ""
-say "3. What will not be touched"
-say "   ZimaOS's own files, your apps, your disks and your data. No container, no open port."
+say "3. What the night service will delete"
+if [ "$TIDY" != 1 ]; then say "   The night clean-up is off (TIDY in settings.conf) and stays off: it deletes nothing."
+elif night_off; then say "   The night clean-up is off and stays off: it deletes nothing."
+else
+  say "   Every night, from $TIDY_AT on:"
+  say "   - Docker images that nothing here has needed for $WEEK days, and build cache as old"
+  say "   - container logs above $LOG_MAX MB: only the last $LOG_KEPT MB are kept"
+  if [ "$TRASH_DAYS" = 0 ]; then say "   - nothing from the network trash: TRASH_DAYS in settings.conf"
+  else
+    say "   - files that lay $TRASH_DAYS days in the network trash (.trash/smb), and its empty folders,"
+    say "     none before it has worked here for $((TRASH_DAYS > 30 ? TRASH_DAYS : 30)) days"
+  fi
+  say "   Once it is installed:"
+  say "     what would go, without deleting: sudo $DIR/tidyhome tidy --dry-run"
+  say "     to switch it off:                sudo $DIR/tidyhome tidy off"
+fi
+say ""
+say "4. What will not be touched"
+say "   ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
+say "   No container is added, no port is opened."
 say ""
 say "To undo it all, at any time: sudo $DIR/tidyhome uninstall"
 say ""
@@ -92,19 +133,77 @@ if [ "${1:-}" != --yes ]; then
 fi
 
 # The whole folder at once; the old one stays beside it until the new one is in its place.
+broken() { trap '' HUP INT TERM; say "Not installed: it was broken off. Nothing was changed." >&2 || true; exit "$1"; }
+unwritten() { stop "the new files could not be written to $NEW; perhaps the disk is full. Nothing was changed."; }
+trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
-rm -rf "$NEW" "$DIR.old"; mkdir -m 755 "$NEW"
-cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$NEW/"
-[ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/"
+{ rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidy-clean.sh" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"; } 2>/dev/null || unwritten
+[ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/" 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
-[ "$SRC" != "$MODULE/src" ] || : >"$NEW/from-module"
-chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/tidyhome"
+[ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
+{ chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten
+# What the night service remembers comes along, and stays closed to everybody but root. Copied, not moved: an installation
+# that breaks off here loses nothing. A night that is at work ends first, and none begins until the folders are swapped.
+exec 8>/run/tidyhome-tidy.lock
+left="${TIDYHOME_WAIT:-300}"
+until flock -w 1 8; do   # second by second: Ctrl-C is heard in between
+  left=$((left - 1)); [ "$left" -gt 0 ] || stop "the night service is still at work. Try again later."
+done
+# It lies in /etc twice for a moment, and /etc is small. As much must stay free as the night service itself leaves (STATE_ROOM):
+# without room for all of it the marks of the network trash stay behind, that only makes its files wait longer.
+anew=0
+if [ -d "$DIR/state" ]; then
+  read -r spare whole rest < <(
+    set +e; shopt -s nullglob; to="$NEW/state"   # src/tidy has a NEW of its own
+    # shellcheck disable=SC1091  # its own file
+    . "$SRC/tidy"
+    # shellcheck disable=SC2034  # free_room reads it
+    STATE="$to"; room="$(free_room)" || exit
+    whole=0 rest=0
+    for f in "$DIR/state"/*; do
+      size="$(stat -c %s "$f")" || exit
+      size="$(blocks "$size")"; whole=$((whole + size)); [[ "$f" == */seen-files-* ]] || rest=$((rest + size))
+    done
+    echo "$((room - STATE_ROOM)) $whole $rest"
+  ) || stop "how much room is free in /etc could not be read. Nothing was changed."
+  [ "$rest" -le "$spare" ] ||
+    stop "there is not enough free room in /etc for a second copy of what the night service remembers. Nothing was changed. Free some room there and try again."
+  mkdir -m 700 "$NEW/state" 2>/dev/null || unwritten
+  for f in "$DIR/state"/*; do
+    [ -e "$f" ] || continue
+    [ "$whole" -le "$spare" ] || [[ "$f" != */seen-files-* ]] || continue
+    cp -a "$f" "$NEW/state/" 2>/dev/null || unwritten
+  done
+  { chown -R root:root "$NEW/state" && chmod -R u=rwX,go= "$NEW/state"; } 2>/dev/null || unwritten
+  [ "$whole" -le "$spare" ] || anew=1
+fi
+# The swap is short and is not broken off in the middle.
+trap '' HUP INT TERM
+! systemctl is-active --quiet tidyhome.service || stopped=1
 systemctl stop tidyhome.service 2>/dev/null || true
-[ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"
-mv "$NEW" "$DIR"; rm -rf "$DIR.old"
+[ ! -d "$DIR" ] || mv "$DIR" "$DIR.old" 2>/dev/null || stop "the installed version could not be moved aside. Nothing was changed."
+mv "$NEW" "$DIR" 2>/dev/null || stop "the new files could not be put in their place. Nothing was changed."
+NEW=""; rm -rf "$DIR.old"
+[ "$anew" = 0 ] || say "   There is little free room in /etc: the waiting time of the files in the network trash starts anew."
+trap - HUP INT TERM
+exec 8>&-
 install -m 644 "$SRC/tidyhome.service" "$UNIT"
+night=on; ! night_off || night=off   # asked before the new timer is laid
+install -m 644 "$SRC/tidyhome-tidy.service" "$UNITS/"
 systemctl daemon-reload
-bash "$DIR/tidyhome" on || { say "The files are in place, but TidyHome is not on: see above. Try again: sudo $DIR/tidyhome on"; say "Or remove it: sudo $DIR/tidyhome uninstall"; exit 1; }
+if [ "$night" = off ]; then say "   The night service stays off, as you left it. To switch it on: sudo $DIR/tidyhome tidy on"
+else bash "$DIR/tidyhome" tidy on || say "   The screen does not need it, the installation goes on. Try again: sudo $DIR/tidyhome tidy on"; fi
+screen=0; bash "$DIR/tidyhome" on || screen=$?
+if [ "$screen" = 2 ]; then
+  say ""
+  say "Installed, but the home screen stays ZimaOS's own: ${why:-see above}."
+  say "   TidyHome looks again at every start of the server. The night service works without the screen."
+  say "   How it is: sudo $DIR/tidyhome check"
+  say "   Remove:    sudo $DIR/tidyhome uninstall"
+  exit 0
+fi
+[ "$screen" = 0 ] || { say "The files are in place, but TidyHome is not on: see above. Try again: sudo $DIR/tidyhome on"; say "Or remove it: sudo $DIR/tidyhome uninstall"; exit 1; }
 say ""
 say "Done. Next:"
 say "   Open your server in the browser and reload the page (Ctrl+Shift+R the first time)."

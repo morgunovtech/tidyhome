@@ -1,0 +1,16 @@
+[Unit]
+Description=tidyhome: puts Docker and the recycle bins in order at night (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+# An older TidyHome put over this one leaves this unit behind: without its program it does nothing, and that is no error.
+ConditionPathExists=/etc/tidyhome/tidy
+# Only the order. Without Docker the night deletes nothing and says so.
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /etc/tidyhome/tidy run
+# Everything else on the server goes first.
+Nice=10
+IOSchedulingClass=idle
+# If memory runs out, the clean-up is stopped first, and not somebody's app.
+OOMScoreAdjust=1000

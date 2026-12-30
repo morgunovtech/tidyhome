@@ -8,12 +8,13 @@ concurrency: { group: "ci-${{ github.workflow }}-${{ github.ref }}", cancel-in-p
 jobs:
   lint:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck install.sh src/tidyhome tests/*.sh scripts/*.sh
+      - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-clean.sh tests/*.sh scripts/*.sh
       - run: node --check src/home.js && node --check demo/serve.mjs && node --check tests/ui.mjs
       - run: bash tests/figures.test.sh
+      - run: sudo bash tests/tidy.test.sh
       - name: No minified code, no addresses but the known ones
         run: bash tests/rules.sh
   screen:
@@ -48,6 +49,13 @@ jobs:
           test "$(unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/VERSION)" = "$v"
           unsquashfs -cat dist/tidyhome.raw usr/share/casaos/modules/tidyhome.json | jq -e --arg v "v$v" '.name == "tidyhome" and .version == $v'
           unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
+          mkdir from-tar && tar -xzf dist/tidyhome.tar.gz -C from-tar
+          sudo unsquashfs -q -d from-module dist/tidyhome.raw
+          for f in tidyhome tidy tidy-clean.sh tidyhome-tidy.service tidyhome-tidy.timer; do   # root runs these at night
+            cmp "src/$f" "from-tar/$f"; cmp "src/$f" "from-module/usr/share/tidyhome/src/$f"
+          done
+          test -x from-tar/tidyhome
+          test -z "$(find from-module ! -type l \( ! -user root -o -perm /022 \))"   # nobody but root can change it
   secrets:
     # The scanner asks GitHub for the commits of the pull request.
     permissions: { contents: read, pull-requests: read }

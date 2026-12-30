@@ -28,8 +28,10 @@ async function server(env) {
 const browser = spawn(chrome, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 const debug = await new Promise((r) => browser.stderr.on("data", (d) => /ws:\/\/127\.0\.0\.1:(\d+)/.test(d) && r(RegExp.$1)));
 
+// One after another: Chrome resets the connection when dozens of tabs are asked for at once.
+let opened = Promise.resolve();
 async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = false, init = "", locale = "" } = {}) {
-  const t = await (await fetch(`http://127.0.0.1:${debug}/json/new?about:blank`, { method: "PUT" })).json();
+  const t = await (opened = opened.then(async () => (await fetch(`http://127.0.0.1:${debug}/json/new?about:blank`, { method: "PUT" })).json()));
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
   const waiting = {};
@@ -222,7 +224,8 @@ async function phone() {
   const tops = `["now", "cpu", "net"].map((id) => { const r = document.querySelector('[data-gs-tile="' + id + '"]').getBoundingClientRect(); return [r.top + scrollY, r.width] })`;
   const usual = await t.js(tops);
   ok(usual[0][0] < usual[1][0] && usual[0][1] > 340, "phone: the answer about a restart comes first, over the whole row", usual);
-  ok(await t.js(`${PROFILE}.then((d) => d === null)`), "phone: and nothing is written into the profile for that");
+  const written = await t.js(`${PROFILE}.then((d) => Object.keys(d || {}).filter((k) => k !== "v" && k !== "told").join())`);
+  ok(written === "", "phone: and nothing of the layout is written into the profile for that", written);
   await t.shot("phone");
   ok(!t.errors.length, "phone: no errors of ours", t.errors);
   // A layout that somebody made is the same everywhere.
@@ -649,7 +652,7 @@ const tabs = async () => {
     return stops.filter((x) => !/BUTTON|INPUT/.test(x)).join();
   };
   const first = await walk();
-  ok(first === "alarm,alarm,alarm,alarm,cpu,ram,sys,raid,disk,usb,usb1,ups,backup,now,net,gear", "the Tab key goes as the eye does", first);
+  ok(first === "alarm,alarm,alarm,alarm,cpu,ram,sys,raid,disk,usb,usb1,ups,backup,now,net,tidy,gear", "the Tab key goes as the eye does", first);
   // Moved while it has the focus: the order follows, the focus stays.
   await t.js(`document.querySelector('[data-gs-tile="net"]').focus()`);
   await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, order: ["clock", "net", "cpu", "ram", "own", "disks", "ups", "backup", "now"], join: ["ram"] }) }).then(() => 1)`);
@@ -682,13 +685,234 @@ const many = () =>
       await below(t, "many disks");
       const names = await t.js(`[...document.querySelectorAll(".gs-name span")].map((e) => e.textContent)`);
       ok(names.includes("😀архив") && names.every((x) => x.isWellFormed()), "many disks: a name in any script is cut between letters", names);
+      // The icons come last, as on a slow machine: only when all is loaded does the browser look for the place on the page where it was, and it may scroll.
+      await t.c("Fetch.enable", { patterns: [{ resourceType: "Image" }] });
       await t.reload();
       await t.until(DRAWN);
+      await t.c("Fetch.disable");
+      await t.until(`document.readyState === "complete"`);
       await wait(1500);
       ok(await t.js(`tops.size === 1`), "many disks: the apps do not jump when the figures come", await t.js(`[...tops]`));
     },
     { init: JUMPS },
   );
+// The night clean-up. One tab, whose figures change on their way as on a server from night to night.
+const NIGHT = { at: ago(3 * 3600), state: "ok", moving: null, down: [], stale: [], skipped: [], freed: 1.2e9, since: ago(40 * 86400), left: [], why: "" };
+const date = (s) => `${new Date(s * 1000).getDate()} ${new Date(s * 1000).toLocaleString("en", { month: "short" })}`;
+const MONTH = 30 * 86400, YOUNG = ago(2 * 86400);
+const twist = (t, tidy) => t.js(`window.twist = (d) => { ${tidy === undefined ? "delete d.tidy" : `d.tidy = ${JSON.stringify(tidy)}`} }`);
+const TIDY = `document.querySelector('[data-gs-tile="tidy"]')`;
+const LEVEL = `${TIDY}?.querySelector(".gs-dot")?.className.replace(/.*gs-(ok|grey|warn|bad).*/, "$1")`;
+const WORD = `document.querySelector(".gs-word")?.innerText || ""`;
+const HTML = `<img src=x onerror="window.hurt=1">`;
+// The command is long and has no spaces to break at in its path: how much of the panel or the word sticks out of it, or of the screen.
+const WIDER = (e) => `[...document.querySelectorAll("${e}, ${e} *")].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth || x.getBoundingClientRect().right > innerWidth).map((x) => x.className + " " + x.scrollWidth + ">" + x.clientWidth)`;
+const NIGHTS = [
+  ["a good night", {}, /^Tidy$/, "ok", /^$/, new RegExp(`Last night[\\s\\S]*\\d\\d:\\d\\d[\\s\\S]*Freed since ${date(NIGHT.since)}[\\s\\S]*1\\.2 GB[\\s\\S]*sudo /etc/tidyhome/tidyhome tidy off`)],
+  ["a good night that freed little", { freed: 34.4e6 }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+34 MB/],
+  ["a good night with nothing to free, an hour after the 30 days", { freed: 0, since: ago(MONTH + 3600) }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
+  ["the trash still waits", { since: YOUNG }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
+  ["something was left alone", { left: ["Old images are left alone: a list is not clear", "The network trash is left alone"] }, /^Tidy ?2 left alone$/, "grey", /^$/, /Old images are left alone: a list is not clear\s*\n\s*The network trash is left alone/],
+  ["no news", null, /^Tidy ?No news$/, "grey", /^$/, /two days\. To look at it: sudo \/etc\/tidyhome\/tidyhome tidy$/m],
+  ["a word of a later version", { state: "dancing" }, /^Tidy ?No news$/, "grey", /^$/, /two days/],
+  ["switched off", { state: "off", since: YOUNG }, /^Tidy ?Off$/, "grey", /^$/, /sudo \/etc\/tidyhome\/tidyhome tidy on[\s\S]*When it is on, it clears/],
+  ["a night cut off", { state: "unknown", why: "The disk did not answer" }, /^Tidy ?Not finished$/, "warn", /^Tidy: not finished$/, /The disk did not answer/],
+  ["a night cut off without a reason", { state: "unknown" }, /^Tidy ?Not finished$/, "warn", /^Tidy: not finished$/, /To look at it: sudo \/etc\/tidyhome\/tidyhome tidy$/m],
+  ["an app that did not come back", { state: "down", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*log in ZimaOS/],
+  ["an app that stays behind", { state: "stale", stale: ["demo5"] }, /^Tidy ?Music is behind$/, "warn", /^Tidy: Music is behind$/, /Music is behind/],
+  ["two apps that did not come back", { state: "down", down: ["demo3", "demo5"] }, /^Tidy ?2 apps are down$/, "bad", /^Tidy: 2 apps are down$/, /Photos, Music: each did not come back/],
+  ["at work, an hour before the 30 days", { state: "busy", since: ago(MONTH - 3600) }, /^Tidy$/, "ok", /^$/, /at work[\s\S]*Nothing leaves the network trash before (tonight|\d)/],
+  ["HTML in a name", { state: "down", down: [HTML] }, /<img src=x.* is down$/, "bad", /<img src=x/, /<img src=x onerror="window\.hurt=1">/],
+  ["HTML in a reason", { state: "unknown", why: HTML, left: [HTML] }, /Not finished$/, "warn", /not finished/, /<img src=x onerror="window\.hurt=1">[\s\S]*<img src=x onerror="window\.hurt=1">/],
+];
+const nights = async (screen) => {
+  const on = screen ? `${screen.width} pixels, ` : "";
+  const s = await server({}), t = await tab(s.url, { ...screen, init: TWIST });
+  await t.until(DRAWN);
+  for (const [what, tidy, tile, level, alerts, panel] of NIGHTS) {
+    await twist(t, tidy && { ...NIGHT, ...tidy });
+    await t.until(`${tile}.test(${TILE("tidy")}) && ${LEVEL} === "${level}" && ${alerts}.test(${ALERTS})`, 6000);
+    const said = [await t.js(TILE("tidy")), await t.js(LEVEL), await t.js(ALERTS)];
+    await t.js(`${TIDY}?.click()`);
+    const opened = await t.until(`${panel}.test(${PANEL})`, 4000), words = await t.js(PANEL);
+    ok(tile.test(said[0]) && said[1] === level && alerts.test(said[2]) && opened, `${on}Tidy, ${what}: a ${level} dot, its words, its panel`, [...said, words]);
+    const wider = await t.js(WIDER("dialog.gs-details[open]"));
+    ok(words && !wider.length, `${on}Tidy, ${what}: the panel holds its words`, wider);
+    if (screen === SMALL && what === "a good night") await t.shot("tidy-panel-320");
+    ok(words && !/\bupdate/i.test(said.join() + words), `${on}Tidy, ${what}: nothing about updates`, words);
+    ok((said[2].match(/:/g) || []).length <= 1, `${on}Tidy, ${what}: one colon at most in the alarm`, said[2]);
+    const waits = !!tidy && tidy.state !== "off" && tidy.since > ago(MONTH);
+    ok(/Nothing leaves/.test(words) === waits, `${on}Tidy, ${what}: ${waits ? "the panel tells from which day the trash goes" : "no day of the trash in the panel"}`, words);
+    await t.js(`document.querySelector("dialog.gs-details")?.close()`);
+    if (screen) await sound(t, `${on}Tidy, ${what}`);
+  }
+  ok(await t.js(`window.hurt === undefined && !document.querySelector('.gs-box img[src="x"], .gs-details img')`), `${on}Tidy: HTML stays text`);
+  // An older service under this page tells nothing of the nights.
+  await twist(t, undefined);
+  ok(await t.until(`!${TIDY} && !!document.querySelector('[data-gs-tile="net"]')`, 6000), `${on}no figures of the nights: no widget`);
+  await t.js(`document.querySelector(".gs-gear").click()`);
+  await t.until(`!!document.querySelector(".gs-window .gs-about")`);
+  ok(await t.js(`![...document.querySelectorAll(".gs-window li")].some((e) => /Tidy/.test(e.textContent))`), `${on}no figures of the nights: not offered in the settings`);
+  ok(!t.errors.length, `${on}Tidy: no errors of ours`, t.errors);
+  t.close(), s.stop();
+};
+// What it does at night is told once: not after a reload, not on another device.
+const EMPTY = `GS.known && GS.now.told && GS.usual() && GS.now.names && GS.now.size === "m" && !GS.now.hide.length && !GS.now.off.length && !GS.now.place`;
+const word = async () => {
+  const since = ago(2 * 86400);
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, since } }) }), t = await tab(s.url);
+  await t.until(DRAWN);
+  ok(await t.until(`!!document.querySelector(".gs-word")`, 5000), "the first word about the clean-up is there");
+  const said = await t.js(WORD);
+  ok(/night/.test(said) && said.includes(`before ${date(since + 30 * 86400)}`) && /sudo \/etc\/tidyhome\/tidyhome tidy off$/m.test(said) && !/\bupdate/i.test(said), "it tells what is done, from which day the network trash is, how to switch it off", said);
+  const noted = await t.js(`${PROFILE}.then((d) => JSON.stringify(d))`);
+  ok(noted === '{"v":1,"told":true}', "the profile knows that it was told, and nothing else is written", noted);
+  await t.shot("tidy-word");
+  const metrics = (on) => t.c(`Emulation.${on ? "set" : "clear"}DeviceMetricsOverride`, on ? { ...SMALL, deviceScaleFactor: SMALL.scale } : {});
+  await metrics(true);
+  await wait(500);
+  const wider = await t.js(WIDER(".gs-word"));
+  ok(!wider.length, "320 pixels: the first word holds its words", wider);
+  await t.shot("tidy-word-320");
+  await metrics(false);
+  const other = await tab(s.url, PHONE);
+  await other.until(DRAWN);
+  await wait(2500);
+  ok(await other.js(`!!${TIDY} && !document.querySelector(".gs-word")`), "another device: it is not told again");
+  ok(await other.js(EMPTY), "another device: a profile that holds only that loads like an empty one", await other.js(`JSON.stringify(GS.now)`));
+  other.close();
+  await t.js(`document.querySelector(".gs-word button")?.click()`);
+  ok(said && (await t.js(`!document.querySelector(".gs-word")`)), "Got it: the word goes");
+  await t.reload();
+  await t.until(DRAWN);
+  await wait(2500);
+  ok(await t.js(`!!${TIDY} && !document.querySelector(".gs-word")`), "after a reload: it is not told again");
+  ok(await t.js(EMPTY), "after a reload: a profile that holds only that loads like an empty one", await t.js(`JSON.stringify(GS.now)`));
+  await t.js(`${TIDY}?.click()`);
+  ok(await t.until(`(${PANEL}).includes("before ${date(since + MONTH)}")`, 4000), "after a reload: the panel still tells the day", await t.js(PANEL));
+  ok(!t.errors.length, "the first word: no errors of ours", t.errors);
+  t.close(), s.stop();
+  const later = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, since: ago(40 * 86400) } }) }), l = await tab(later.url);
+  await l.until(`!!document.querySelector(".gs-word")`, 5000);
+  const now = await l.js(WORD);
+  ok(/From the network trash it takes what has lain there long enough, and empty folders\./.test(now), "after the first 30 days: it tells what goes from the network trash, the empty folders too", now);
+  l.close(), later.stop();
+};
+// The first word stays until it is read: an outage and a page that loads itself again only put it off.
+const SAID = `!!document.querySelector(".gs-word")`;
+const unread = async (what, init = "") => {
+  const s = await server({}), t = await tab(s.url, { init: `${TWIST}; ${init}` });
+  let ahead = 0;
+  // The server is away for longer than the 30 seconds that old figures are shown; the clock jumps, nobody waits.
+  const outage = async (meanwhile = async () => {}) => {
+    const cut = (offline) => t.c("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await cut(true);
+    await t.js(`window.ahead = ${(ahead += 31000)}`);
+    const gone = await t.until(NATIVE, 8000), over = await t.js(SAID);
+    await meanwhile();
+    await cut(false);
+    return gone && !over && (await t.until(DRAWN, 8000));
+  };
+  // The service was started with another page: ours loads itself again, once for each.
+  const renewed = async (page) => {
+    ahead = 0;
+    await t.js(`window.old = 1; window.twist = (d) => { d.page = "${page}" }`);
+    return (await t.until("!window.old", 8000)) && t.until(DRAWN);
+  };
+  const silent = async () => (await wait(2500), t.js(`!!${TIDY} && !(${SAID})`));
+  await t.c("Network.enable");
+  await t.until(DRAWN);
+  ok(await t.until(SAID, 5000), `${what}: the first word is there`);
+  const said = await t.js(WORD);
+  ok(await outage(), `${what}, an outage: the word is not left over ZimaOS's own page`);
+  ok((await t.until(SAID, 5000)) && (await t.js(WORD)) === said, `${what}, an outage: the word is there again with the widgets`, await t.js(WORD));
+  if (!init) {
+    // The sign-in page and the other screens of ZimaOS have no home screen in them.
+    await t.js(`window.home = document.querySelector(".min-h-100vh"); home.classList.remove("min-h-100vh")`);
+    ok(await t.until(`!(${SAID})`, 5000), `${what}, another screen: the word is not over it`);
+    await t.js(`home.classList.add("min-h-100vh")`);
+    ok(await t.until(SAID, 5000), `${what}, the home screen again: so is the word`);
+    for (const [name, tidy] of [["switched off", { ...NIGHT, state: "off" }], ["without news", null]]) {
+      ok((await outage(() => twist(t, tidy))) && (await silent()), `${what}, an outage, then the clean-up is ${name}: the word stays away`, await t.js(WORD));
+      await twist(t, NIGHT);
+      ok(await t.until(SAID, 6000), `${what}, the clean-up works again: the word is there`);
+      await twist(t, tidy);
+      ok(await t.until(`!(${SAID})`, 6000), `${what}, the clean-up is ${name} under the word: it goes`);
+      await twist(t, NIGHT);
+      await t.until(SAID, 6000);
+    }
+    ok((await renewed("second")) && (await t.until(SAID, 5000)), `${what}, the page loaded itself again: the word is there`);
+    await t.reload();
+    ahead = 0;
+    await t.until(DRAWN);
+    ok(await t.until(SAID, 5000), `${what}, a reload by hand: the word is there`);
+  }
+  await t.js(`document.querySelector(".gs-word button")?.click()`);
+  ok(await t.js(`!(${SAID})`), `${what}, Got it: the word goes`);
+  ok((await outage()) && (await silent()), `${what}, Got it, then an outage: it stays away`);
+  if (!init) {
+    ok((await renewed("third")) && (await silent()), `${what}, Got it, then the page loaded itself again: it stays away`);
+    await t.reload();
+    await t.until(DRAWN);
+    ok(await silent(), `${what}, Got it, then a reload by hand: it stays away`);
+  }
+  ok(!t.errors.length, `${what}: no errors of ours`, t.errors);
+  t.close(), s.stop();
+};
+const mute = async ([what, tidy, init]) => {
+  const s = await server({ DEMO: JSON.stringify(tidy === undefined ? {} : { tidy }) }), t = await tab(s.url, { init: `window.plain = fetch; ${init}` });
+  await t.until(DRAWN);
+  await wait(3000);
+  ok(await t.js(`!!${TIDY} && !document.querySelector(".gs-word")`), `${what}: no first word`, await t.js(WORD));
+  ok(await t.js(`${PROFILE.replace("fetch(", "plain(")}.then((d) => !d?.told)`), `${what}: and it is not noted as told`);
+  t.close(), s.stop();
+};
+const REFUSED = (method) => `(() => { const ask = plain; window.fetch = (u, o) => (/custom\\/tidyhome$/.test(u) && (o?.method || "GET") === "${method}" ? Promise.resolve(new Response("{}", { status: 500 })) : ask(u, o)); })()`;
+const MUTE = [
+  ["the clean-up is off", { ...NIGHT, state: "off" }, ""],
+  ["no news of the clean-up", null, ""],
+  ["settings that did not load", undefined, REFUSED("GET")],
+  ["settings that cannot be saved", undefined, REFUSED("POST")],
+];
+// An unread word waits for the settings: while they do not load, nobody knows if it was read on another device.
+const unloaded = async () => {
+  const what = "an unread word, the settings do not load";
+  const s = await server({}), t = await tab(s.url, { init: `window.plain = fetch; if (sessionStorage.getItem("cut")) ${REFUSED("GET")}` });
+  await t.until(DRAWN);
+  ok(await t.until(SAID, 5000), `${what}: the word was there before`);
+  await t.js(`sessionStorage.setItem("cut", "1")`);
+  await t.reload();
+  await t.until(DRAWN);
+  await wait(2500);
+  ok(await t.js(`!!${TIDY} && !GS.known && !(${SAID})`), `${what}: after a reload it is not shown`, await t.js(`[GS.known, ${WORD}]`));
+  await t.js(`window.fetch = plain; GS.load().then(() => 1)`);
+  ok(await t.until(SAID, 6000), `${what}, then they do: the word is there`);
+  t.close(), s.stop();
+};
+// A layout made before this widget was there: every widget stays where it was, the new one stands after them.
+const settled = async (screen) => {
+  const s = await server({}), t = await tab(s.url, { ...screen, init: `${TWIST}; window.twist = (d) => { delete d.tidy }` });
+  const name = screen ? "phone, a saved layout" : "a saved layout";
+  const places = `JSON.stringify([...document.querySelectorAll(".gs-box [data-gs-tile]")].filter((e) => e.dataset.gsTile !== "tidy").map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.gsTile, Math.round(r.left), Math.round(r.top + scrollY)] }))`;
+  await t.until(DRAWN);
+  const saved = { v: 1, order: ["clock", "net", "cpu", "ram", "own", "disks", "ups", "backup", "now"], join: ["ram", "own", "backup"], off: ["ups"] };
+  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: ${JSON.stringify(JSON.stringify(saved))} }).then(() => 1)`);
+  await t.reload();
+  await t.until(DRAWN.replace("5", "4"));
+  await wait(1500);
+  const before = await t.js(places);
+  await twist(t, NIGHT);
+  ok(await t.until(`!!${TIDY}`, 6000), `${name}: the new widget is there`);
+  await wait(500);
+  ok((await t.js(places)) === before, `${name}: nobody's widget moved`, [before, await t.js(places)]);
+  const last = `[...document.querySelectorAll(".gs-box [data-gs-tile]")].pop().dataset.gsTile`;
+  ok((await t.js(last)) === "tidy", `${name}: the new one is the last`, await t.js(last));
+  await t.until(`!!document.querySelector(".gs-word")`, 5000);
+  const kept = await t.js(`${PROFILE}.then((d) => JSON.stringify(d))`);
+  ok(kept === JSON.stringify({ ...saved, told: true }), `${name}: the profile keeps it as it was, and that the clean-up was told`, kept);
+  await sound(t, name);
+  t.close(), s.stop();
+};
 // The weather stands beside the date in every language ZimaOS writes it in: neither runs into the other.
 // The weekday is whole or short, as the width of the letters on this computer allows.
 const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
@@ -713,7 +937,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), nights(), nights(PHONE), nights(SMALL), word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute), settled(), settled(PHONE), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

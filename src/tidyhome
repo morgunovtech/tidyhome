@@ -10,20 +10,22 @@
 #   tidyhome check       what is on the screen now, why, and what to do next (0 fine, 1 not on, 2 cannot be on)
 #   tidyhome off | on    ZimaOS's own page | tidyhome again
 #   tidyhome figures     the figures the page would get now, as JSON
-#   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
+#   tidyhome tidy        the night service, a program of its own beside this one: tidyhome tidy run|--dry-run|on|off|status
+#   tidyhome uninstall   takes everything away: both services, the files, the saved layouts
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.2.0
+VERSION=1.3.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UNIT=tidyhome.service
-WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these six: another place only for a test
+WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these seven: another place only for a test
 MODULE="${TIDYHOME_MODULE:-/usr/share/tidyhome}"  # where the module of ZimaOS (tidyhome.raw, installed with zpkg) lies
 RUN="${TIDYHOME_RUN:-/run/tidyhome}"
 SYS="${TIDYHOME_SYS:-/sys}"
 PROC="${TIDYHOME_PROC:-/proc}"
+STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"  # what the night service (src/tidy) leaves there is only read here
 PAGE=$WWW/index.html
 # The figures reach the page through the ZimaOS profile of each user (/v1/users/current/custom/tidyhome-now), which ZimaOS
 # gives only to who is signed in. What lies there is a link to one file in memory that only root can read.
@@ -365,6 +367,34 @@ viewers() { # start of Jellyfin, database
     SELECT COALESCE(SUM(l.n - (SELECT MIN(0, MIN(n)) FROM e WHERE k = l.k)), 0)
       FROM e AS l WHERE l.Id IN (SELECT MAX(Id) FROM e GROUP BY k)" 2>/dev/null
 }
+last_night() { # sets "night": what the night service wrote last, and why it left something alone. null: not known how the last night went
+  # Every 10 seconds, so without the start of a program. The line goes into the figures as it is: only the very line that
+  # "write_status" of src/tidy writes may pass, whole, or one bad letter in it would take all the figures from the page.
+  local LC_ALL=C s="" name names num line state age kind text left="" why="" k=0
+  night=null
+  { IFS= read -r -d '' -n 8192 s <"$STATE/status.json"; } 2>/dev/null
+  s="${s%$'\n'}"
+  name='"([^"\\[:cntrl:]]|\\(["\\/bfnrt]|u[0-9a-fA-F]{4}))*"' num='(0|[1-9][0-9]{0,15})'
+  names="\[($name(,$name)*)?\]"
+  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num\}$"
+  [[ "$s" =~ $line ]] || return 0
+  state="${BASH_REMATCH[2]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
+  # Switched off stays so, however long ago. Any other word is about one night: after two days without a new one, or if it
+  # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now.
+  [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || return 0
+  while [ $k -lt 8 ] && { IFS=$'\t' read -r kind text || [ -n "$kind" ]; }; do
+    case "$kind" in images|logs|trash) [ -n "$text" ] || continue ;; *) continue ;; esac
+    sentence; left+="${left:+,}\"$text\"" k=$((k + 1))
+  done 2>/dev/null <"$STATE/left-alone"
+  # The file stays after a good night too: only an unknown one has this reason.
+  text=""; [ "$state" != unknown ] || { IFS= read -r text <"$STATE/why"; } 2>/dev/null
+  sentence; why="$text"
+  night="${s%\}},\"left\":[$left],\"why\":\"$why\"}"
+}
+sentence() { # makes "text" fit for the JSON: plain English letters, no more than 300, cut before a quote gets its backslash
+  text="${text:0:300}"; text="${text//[^ -~]/?}"
+  text="${text//\\/"\\\\"}"; text="${text//\"/"\\\""}"
+}
 ups() { # on battery since, the last answer. null: no UPS is set up here; an empty status: it does not answer
   local name
   name="$(timeout 3 upsc -l 127.0.0.1 2>/dev/null | head -1)"
@@ -554,6 +584,7 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
   [ $((n % 60)) != 0 ] && [ "$n" != "$fresh" ] && [ "$n" != $((fresh + 5)) ] || slow="\"disks\":[$(disks)]"
   [ $((n % 10)) != 0 ] || gateway
   [ $((n % 5)) != 0 ] || copy="\"backup\":$(backup)"
+  [ $((n % 5)) != 0 ] || last_night
   # The second turn too: two looks at the disks tell whether they are busy. Every 10 seconds, because
   # "Restart" and "Safe to unplug" stand on it: the page gives no such word from an older look.
   [ $((n % 5)) != 0 ] && [ "$n" != 1 ] || {
@@ -592,8 +623,8 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
   { read -r rx <"$SYS/class/net/$dev/statistics/rx_bytes" && read -r tx <"$SYS/class/net/$dev/statistics/tx_bytes"; } 2>/dev/null || rx=0 tx=0
   # The first turn, a changed line or a counter begun anew: no speed yet.
   if [ "$dev" != "$dev0" ] || [ "$t0" = 0 ] || [ "$rx0" = 0 ] || [ "$rx" -lt "$rx0" ] || [ "$tx" -lt "$tx0" ] || [ "$t" -le "$t0" ]; then rx0=$rx tx0=$tx t0=$((t - 1)) dev0=$dev; fi
-  figures="$(printf '{"t":%s,"rx":%d,"tx":%d,%s,%s,%s,"net":%s,"now":%s,"ups":%s,"page":"%s"}' "$t" $(((rx - rx0) * 1000000 / (t - t0))) $(((tx - tx0) * 1000000 / (t - t0))) \
-    "$apps,\"watching\":$views" "$slow,$copy" "$engine" "$(internet)" "$now" "$power" "$page")"
+  figures="$(printf '{"t":%s,"rx":%d,"tx":%d,%s,%s,%s,"net":%s,"now":%s,"ups":%s,"tidy":%s,"page":"%s"}' "$t" $(((rx - rx0) * 1000000 / (t - t0))) $(((tx - tx0) * 1000000 / (t - t0))) \
+    "$apps,\"watching\":$views" "$slow,$copy" "$engine" "$(internet)" "$now" "$power" "$night" "$page")"
   t0=$t
 }
 rest() { echo '{}' >"$RUN/figures" && : >"$RUN/rest"; } # no figures; the second file keeps when that was written
@@ -602,7 +633,7 @@ rest() { echo '{}' >"$RUN/figures" && : >"$RUN/rest"; } # no figures; the second
 # for 10 seconds: "{}" is laid there and the service does nothing but look, twice a second, whether a page came.
 live() { # $1 "once": print the figures instead (after a few seconds, for what is a speed)
   local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 seen=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" jelly="" views=null slow="" copy="" now=null figures=""
-  local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mounts0="" plugged0="" fresh mac=0 ota="" all=0 usb=0 put=0 kept=0 all0 usb0 put0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
+  local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mounts0="" plugged0="" fresh mac=0 ota="" all=0 usb=0 put=0 kept=0 all0 usb0 put0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() night=null page=""
   # Only root reads what this service writes.
   umask 077
   begin; mapfile -t heat < <(chip)
@@ -657,6 +688,12 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
   if [ -f "$HERE/from-module" ]; then echo "Installed as a ZimaOS module: a new version comes with \"zpkg install --force\"."
   elif [ -f "/etc/systemd/system/$UNIT" ]; then echo "Installed with install.sh: a new version comes with a new install.sh."
   else echo "Not installed."; fi
+  if [ -f "$HERE/tidy" ]; then
+    late="$(bash "$HERE/tidy" line 2>/dev/null)"
+    # Without the full stop behind a command: it is there to be copied.
+    case "$late" in "") late="does not answer." ;; *"tidy on"|*"tidy status"|*.service) ;; *) late="$late." ;; esac
+    echo "Night service: $late"
+  fi
   if page_is_ours && ours "$PAGE"; then
     echo "The home screen is TidyHome's."
     # Only its size and time: to read the file would look as if somebody opened the screen.
@@ -712,14 +749,29 @@ off() {
   bare || { echo "Could not take the page away; a restart of the server does." >&2; return 1; }
   echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
 }
+# Nothing was removed, so the nights go on. Left off, the next update would take that for the user's own "tidy off".
+night_back() { [ "$night" != enabled ] || systemctl enable --quiet --now tidyhome-tidy.timer; }
 uninstall() {
+  local night screen
+  # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
+  # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
+  night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)"
+  systemctl disable --now tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
+  { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
+    night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
+  screen="$(systemctl is-enabled "$UNIT" 2>/dev/null)"
   systemctl disable --now "$UNIT" 2>/dev/null
-  bare || { echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
-  rm -f "/etc/systemd/system/$UNIT"
+  # Nothing was removed: after the restart that is asked for, the screen is there again too.
+  bare || {
+    [ "$screen" != enabled ] || systemctl enable --quiet "$UNIT"
+    night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
+  rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer
+  rm -f /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
   systemctl daemon-reload
   # The saved layouts (the link went with "bare"): one small file in the ZimaOS profile of each user.
   rm -f /var/lib/casaos/*/tidyhome.json
   rm -rf /etc/tidyhome /etc/tidyhome.new /etc/tidyhome.old
+  rm -f /run/tidyhome-tidy.lock
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
   [ ! -d "$MODULE" ] || echo "The module it came in is still there. To remove it too: sudo zpkg remove tidyhome"
 }
@@ -731,8 +783,9 @@ case "${1:-}" in
   on|off|uninstall) root "$1"; "$1" ;;
   figures) root figures; RUN="$(mktemp -d)"; trap 'rm -rf "$RUN"' EXIT; live once ;;
   lay|live|bare) "$1" ;;
+  tidy) shift; exec bash "$HERE/tidy" "$@" ;;
   system) v="$(zimaos)"; echo "ZimaOS ${v:-(version not found)}$(tested "$v" && echo ", the version TidyHome is made for" || echo ", not tested yet with this version")" ;;
   why) refusal ;;   # for install.sh: why the page would not be laid
   version) echo "$VERSION" ;;
-  *) echo "usage: $0 check|on|off|figures|uninstall"; exit 2 ;;
+  *) echo "usage: $0 check|on|off|tidy|figures|uninstall"; exit 2 ;;
 esac

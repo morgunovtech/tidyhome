@@ -10,7 +10,13 @@ native() { [ "$(sum)" = "$(cat $S/before)" ]; }
 served() { curl -s -m 5 http://127.0.0.1/ | grep -q '<style id="tidyhome">'; }
 on() { $G check >/dev/null 2>&1 && served; }
 version() { [ "$($G version)" = "$1" ] && on; }
-clean() { [ -z "$(ls -d /etc/tidyhome* /etc/systemd/system/tidyhome.service /usr/share/tidyhome /var/lib/casaos/*/tidyhome*.json /run/tidyhome 2>/dev/null; grep tidyhome /proc/self/mountinfo)" ]; }
+left() {
+  ls -d /etc/tidyhome* /etc/systemd/system/tidyhome* /etc/systemd/system/*.wants/tidyhome* /var/lib/systemd/timers/stamp-tidyhome* \
+    /usr/share/tidyhome /var/lib/casaos/*/tidyhome*.json /run/tidyhome* 2>/dev/null
+  grep tidyhome /proc/self/mountinfo
+}
+clean() { [ -z "$(left)" ]; }
+clean_but_night() { ! left | grep -v 'tidyhome-tidy\.[a-z]*$'; }   # what is left is shown
 within() { # $1 seconds, $2 what, the rest: what must become true
   local s=$1 what="$2" t0=$SECONDS; shift 2
   while [ $((SECONDS - t0)) -lt "$s" ]; do if "$@"; then ok 0 "$what (after $((SECONDS - t0)) s)"; return; fi; sleep 1; done
@@ -36,6 +42,99 @@ browser() { # tests/vm-page.mjs looks at the page from outside; when it says so,
 layout() { grep -q '"kept":"by the test"' /var/lib/casaos/*/tidyhome.json; }
 # Asked by its address in the network: ZimaOS may take a question from 127.0.0.1 for its own.
 guest() { [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$(ip -4 route get 10.0.2.2 | sed -n 's/.* src \([0-9.]*\).*/\1/p')/v1/users/current/custom/tidyhome-now")" = 401 ]; }
+
+# --- the night service. It deletes on people's servers. So here lies, beside the one thing it may delete in a first night,
+# what it must never touch; and what was not looked at is said in words, never with an "ok".
+DUMB="NOT LOOKED AT: a volume, images, a log. Docker does not answer in this ZimaOS"
+T=tidyhome-test N=tidyhome-tidy STATE=/etc/tidyhome/state LOG=""
+says() { sed 's/^/      # /'; }
+tools() { # BusyBox or GNU: the night service has to stand what is here
+  local t
+  for t in find stat tar bash docker gzip tail truncate df sync; do
+    echo "$t: $(readlink -f "$(command -v $t)"), $($t --version 2>&1 | grep -m1 -E 'BusyBox|[0-9]\.[0-9]')"
+  done | says
+  df -h /etc /DATA | says
+}
+night_on() { [ "$(systemctl is-enabled $N.timer)" = enabled ] && [ "$(systemctl is-active $N.timer)" = active ]; }
+settings() { cmp /etc/tidyhome/settings.conf $S/settings; }
+failed() { systemctl list-units --all --state=failed --no-legend --plain 'tidyhome*'; }
+image() { # TAG. Nothing can be fetched here: the bash of this system with its libraries is the image
+  local libs dirs; mapfile -t libs < <(LD_TRACE_LOADED_OBJECTS=1 /bin/bash | grep -oE '/[^ ]+' | sort -u)
+  # On ZimaOS /lib64 is a link to /lib, and its loader looks in /lib64 only. In the image they are two folders: so it is told where.
+  dirs="$(printf '%s\n' "${libs[@]%/*}" | sort -u | paste -sd:)"
+  tar -chf - -C / bin/bash "${libs[@]#/}" | docker import -c "LABEL test=$1" -c "ENV LD_LIBRARY_PATH=$dirs" - "$T:$1" >/dev/null
+}
+runs() { # still, a moment later: a program that does not find its libraries is started, and ends at once
+  sleep 3; [ "$(docker inspect -f '{{.State.Running}}' $T 2>&1)" != true ] || return 0
+  echo "It ended, exit code $(docker inspect -f '{{.State.ExitCode}}' $T 2>&1). The end of its log:"; docker logs --tail 5 $T 2>&1; return 1
+}
+# shellcheck disable=SC2016  # for the bash in the container. It writes 115 MB, waits for the file "go" and writes one line more
+FLOOD='echo "a file in a volume" >/keep/file; printf -v l %01000d 0; for ((i = 0; i < 115000; i++)); do echo "$l"; done; echo "the last line"
+  until [ -e /keep/go ]; do read -r -t 1; done; echo "after the cut"; read -r'
+plant() { # sets LOG, if there is a log to cut
+  local volume="" said="" files=("/DATA/AppData/$T/file" "/DATA/$T/file" "/DATA/.trash/smb/$T/fresh" "/DATA/.trash/smb/$T/old")
+  mkdir -p /DATA/AppData/$T /DATA/$T /DATA/.trash/smb/$T
+  echo "the data of an app" >"${files[0]}"; echo "a file of the user" >"${files[1]}"
+  echo "deleted over the network today" >"${files[2]}"
+  echo "deleted long ago, but the night sees it for the first time" >"${files[3]}"; touch -d '2025-01-01 00:00' "${files[3]}"
+  for _ in $(seq 45); do ! timeout 20 docker ps -q >/dev/null 2>&1 || break; sleep 2; done
+  if ! timeout 20 docker ps -q >/dev/null; then echo "$DUMB" | tee $S/dumb | says
+  else
+    # The size of a log is set here, in case this ZimaOS limits it by itself.
+    image used && image unused && docker run -di --name $T --network none --log-driver json-file --log-opt max-size=1g \
+      -v $T:/keep $T:used /bin/bash -c "$FLOOD" >/dev/null && said="$(runs)"; ok $? "a container of the test runs"
+    [ -z "$said" ] || says <<<"$said"
+    LOG="$(docker inspect -f '{{.LogPath}}' $T)" volume="$(docker volume inspect -f '{{.Mountpoint}}' $T)"
+    files+=("$volume/file")
+    within 150 "it has written its log" flooded
+    [ "$(stat -c %s "$LOG")" -gt 100000000 ]; ok $? "the log is over 100 MB: $(stat -c %s "$LOG")"
+  fi
+  sha256sum "${files[@]}" >$S/planted; ok $? "${#files[@]} files are planted that must stay"
+}
+flooded() { tail -c 300 "$LOG" | grep -q 'the last line'; }
+goes_on() { grep -q 'after the cut' "$LOG"; }
+planted() { sha256sum -c $S/planted >$S/said 2>&1; local rc=$?; ok $rc "$1: $(wc -l <$S/planted) planted files are there to the byte"; [ $rc = 0 ] || says <$S/said; }
+night() {
+  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room need=58594   # KB: LOG_KEPT and STATE_ROOM of tidy-clean.sh
+  [ -z "$LOG" ] || { size="$(stat -c %s "$LOG")"; end="$(tail -c 10000000 "$LOG" | sha256sum)"; }
+  # The last 10 MB of a log are kept only where 50 MB stay free after that. ZimaOS has 77 MB free there. If one has less, no log
+  # is ever emptied on it, and that must be known: a failure.
+  room="$(df -P -k /etc/tidyhome | sed -nE '2s/.* ([0-9]+) +[0-9]+% .*/\1/p')"
+  [ "${room:-0}" -ge $need ]; ok $? "room for the end of a log in /etc/tidyhome: ${room:-not known} KB are free, $need are needed"
+  out="$($G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
+  [ ! -e $STATE/status.json ] && { [ -z "$LOG" ] || [ "$(stat -c %s "$LOG")" = "$size" ]; }; ok $? "it changes nothing"
+  [ -z "$LOG" ] || { grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"; }
+  out="$($G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
+  says <$STATE/status.json
+  # "tidy run" ends with 0 also when it did nothing: only the state tells whether it came to its end.
+  at="$(sed -n 's/^{"at":\([0-9]*\),.*/\1/p' $STATE/status.json)" state="$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' $STATE/status.json)"
+  [ "${at:-0}" -ge "$t0" ]; ok $? "status.json is of this night"
+  if [ -z "$LOG" ]; then [ "$state" = unknown ]; ok $? "without Docker the night does not say that all is well"
+  else
+    [ "$state" = ok ]; ok $? "the night came to its end"
+    [ "$(stat -c %s "$LOG")" = 0 ]; ok $? "the log over 100 MB is emptied"
+    [ "$(gzip -dc $STATE/log-$T.gz | wc -c)" = 10000000 ] && [ "$(gzip -dc $STATE/log-$T.gz | sha256sum)" = "$end" ]; ok $? "its last 10 MB are kept to the byte"
+    : >"$(docker volume inspect -f '{{.Mountpoint}}' $T)/go"
+    within 20 "Docker writes on into the log" goes_on
+    [ "$(docker inspect -f '{{.State.Running}}' $T)" = true ]; ok $? "the container still runs"
+    docker image inspect $T:used $T:unused >/dev/null; ok $? "the images are there, also the one nobody uses: they are of today"
+    docker rm -f $T >/dev/null; ok $? "the container of the test is taken away, its volume stays"
+  fi
+  planted "after the night"
+  echo "NOT LOOKED AT: whether old images, old build cache and old files of the trash go. That needs days, here is one night" | says
+}
+idle() { # $1: a release from before the night service. The way back to it leaves the two units, and they must start nothing
+  local major minor; IFS=. read -r major minor _ <<<"$1"
+  if [ "$major" -gt 1 ] || { [ "$major" = 1 ] && [ "$minor" -ge 3 ]; }; then echo "NOT LOOKED AT: idle units. $1 has a night service itself" | says; return; fi
+  [ ! -e /etc/tidyhome/tidy ]; ok $? "$2: the program of the night service is gone, $1 has none"
+  if [ ! -e /etc/systemd/system/$N.service ]; then echo "$2: no unit of the night service lies there" | says; return; fi
+  systemctl start $N.service
+  # The time too: a condition nobody asked for says "no" as well.
+  [ "$(systemctl show -p ConditionTimestampMonotonic --value $N.service)" != 0 ] && [ "$(systemctl show -p ConditionResult --value $N.service)" = no ]
+  ok $? "$2: the unit of the night service finds nothing to start"
+  planted "$2"
+}
+
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 
 echo; echo "== $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release), start $(cat $S/start 2>/dev/null || echo 1), $(cut -d' ' -f1 /proc/uptime) s after the kernel"
@@ -46,9 +145,21 @@ if [ ! -f $S/start ]; then
   curl -s $FROM/versions >$S/versions; read -r this last <$S/versions
   z install $FROM/last/tidyhome.raw; ok $? "zpkg install of the last release, $last"
   within 100 "$last is on" version "$last"
+  # Twelve hours from now: no night begins by itself while this test runs, and four hours pass in it.
+  printf 'FULL_WARN=77\nTIDY_AT=%(%H:%M)T\n' $((EPOCHSECONDS + 43200)) >/etc/tidyhome/settings.conf; cp /etc/tidyhome/settings.conf $S/settings
+  mkdir /var/lib/casaos/$T; echo '{"kept":"over the update"}' >/var/lib/casaos/$T/tidyhome.json   # nobody has signed in yet
   z install --force $FROM/tidyhome.raw; ok $? "zpkg install --force of this version, $this"
   within 130 "$this is on" version "$this"
   ls /etc/tidyhome/from-module >/dev/null; ok $? "it knows that it came as a module"
+  settings; ok $? "the settings are as before"
+  grep -q '"kept":"over the update"' /var/lib/casaos/$T/tidyhome.json; ok $? "a saved layout is as before"
+  rm -rf /var/lib/casaos/$T
+  within 10 "the timer of the night service is on" night_on
+  grep -qx "OnCalendar=\*-\*-\* $(sed -n 's/^TIDY_AT=//p' $S/settings):00" /etc/systemd/system/$N.timer; ok $? "at the hour of the settings"
+  tools
+  plant
+  night
+  $G check | says
   browser
   z install --force $FROM/next/tidyhome.raw; ok $? "zpkg install --force of a newer version"
   within 130 "the newer version is on" version 9.9.9
@@ -59,6 +170,11 @@ fi
 within 200 "after a restart it is on" on
 within 60 "after a restart ZimaOS refuses the figures to who is not signed in" guest
 journalctl --no-pager -b -u tidyhome -o short-monotonic | tail -8
+within 30 "after a restart the timer of the night service is on" night_on
+settings; ok $? "the settings outlived the updates and the restart"
+planted "after a restart"
+out="$($G check)"; ok $? "check finds nothing wrong"; says <<<"$out"
+[ -z "$(failed)" ]; ok $? "no unit of ours has failed"; failed | says
 z remove tidyhome; ok $? "zpkg remove"
 within 130 "ZimaOS's own page is back to the byte" native
 within 60 "check says that the module is gone" bash -c "$G check | grep -q 'module was removed'"
@@ -68,8 +184,18 @@ read -r this last <$S/versions
 z install --force $FROM/last/tidyhome.raw; ok $? "the way back: zpkg install --force of $last over $this"
 within 130 "$last is on" version "$last"
 layout; ok $? "the layout of the user outlived all of it"
+idle "$last" "after the way back to $last"
+$G uninstall; z remove tidyhome; ok $? "uninstall of $last, then zpkg remove"
+within 20 "ZimaOS's own page to the byte" native
+within 5 "nothing is left, except units of the night service that $last does not know" clean_but_night
+idle "$last" "after the uninstall of $last"
+z install $FROM/tidyhome.raw; ok $? "zpkg install of this version, to take it away by its own means"
+within 130 "$this is on" version "$this"
+within 10 "its night service too" night_on
 $G uninstall; z remove tidyhome; ok $? "uninstall, then zpkg remove"
 within 20 "ZimaOS's own page to the byte" native
-within 5 "nothing is left" clean
+within 5 "nothing is left" clean; left | says
+planted "after the uninstall"
+[ ! -e $S/dumb ] || cat $S/dumb
 echo "THE END: $bad"
 sync; systemctl poweroff

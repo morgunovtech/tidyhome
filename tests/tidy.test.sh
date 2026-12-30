@@ -1,0 +1,975 @@
+#!/bin/bash
+# The night service, on made-up answers of Docker and systemd: bash tests/tidy.test.sh
+# Needs no Docker and no ZimaOS, and root for one part only (real mounts in the trash; without root it says "skip"); Bash 5, flock and GNU tools. Its life under a real systemd: tests/install.test.sh.
+# shellcheck disable=SC2016,SC2034,SC1091,SC2030,SC2031,SC2011
+set -u
+cd "$(dirname "$0")/.." || exit 1
+{ [ -n "${EPOCHREALTIME:-}" ] && command -v flock >/dev/null; } || { echo "skip  the night service: it needs Bash 5 and flock"; exit 0; }
+T="$(mktemp -d)"; mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; chattr -Rf -i "$T" 2>/dev/null; rm -rf "$T"' EXIT
+H="$T/home" S="$T/home/state" DAY=86400
+mkdir -p "$T/bin" "$T/units" "$T/module" "$H"
+cp src/tidyhome src/tidy src/tidy-clean.sh src/tidyhome-tidy.service src/tidyhome-tidy.timer "$H/"
+R="$T/root" D="$T/docker.has"
+export TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
+# Docker: at first it only answers or does not; for the cleaners it has images and containers in two files.
+cat >"$T/bin/docker" <<'X'
+#!/bin/bash
+echo "$*" >>"$T/docker.asked"; D="$T/docker.has"
+cat /proc/self/oom_score_adj >"$T/docker.oom"
+[ ! -e "$T/docker.silent" ] && [ ! -e "$D/$1.fails" ] || exit 1
+[ -d "$D" ] || exit 0
+have() { jq -ce --arg n "$1" '[.[] | select(.Id == $n or ((.RepoTags // []) + (.RepoDigests // []) | index($n)))][0] // empty' "$D/image.json"; }
+case "$1 $2" in
+  "ps -aq") jq -r '.[].Id' "$D/container.json" ;;
+  "image ls") jq -r '.[] | .Id, .Id' "$D/image.json" ;;   # one line for every name, as the real one
+  "container inspect"|"image inspect")   # an entry for every name asked for, as the real one: two names of one image are two entries
+    kind=$1; shift 2
+    if [ -e "$D/gone" ]; then rm "$D/gone"; echo '[]'; exit 1; fi
+    # half: an answer that ends too early and is no error. moved: the names went over to another image a moment ago.
+    if [ -e "$D/half" ]; then jq -c '.[1:]' "$D/$kind.json"; exit 0; fi
+    if [ -e "$D/moved" ] && [[ "$1" != sha256:* ]] && [ "$kind" = image ]; then mv "$D/moved" "$D/image.json"; fi
+    jq '[$ARGS.positional[] as $n | .[] | select((.RepoTags // []) + [.Id] | index($n))]' "$D/$kind.json" --args "$@" ;;
+  rmi\ *)
+    shift; [ "$1" != -f ] || shift
+    for n; do
+      i="$(have "$n")" || exit 1
+      id="$(jq -r .Id <<<"$i")"
+      if [ "$n" = "$id" ] && [ "$(jq '.RepoTags | length' <<<"$i")" -gt 1 ]; then echo "must be forced" >&2; exit 1; fi
+      if jq -e --arg i "$id" 'any(.Image == $i)' "$D/container.json" >/dev/null; then echo "in use" >&2; exit 1; fi
+      jq --arg i "$id" --arg n "$n" 'map(if .Id == $i and $n != $i then .RepoTags -= [$n] else . end)
+        | map(select(.Id != $i or ($n != $i and (.RepoTags | length) > 0)))' "$D/image.json" >"$D/new" && mv "$D/new" "$D/image.json"
+      have "$id" >/dev/null || echo "Deleted: $id"
+    done ;;
+  "builder prune") printf 'ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t%s\n' "$(cat "$D/cache")" ;;
+  "system df") cat "$D/df.json" ;;
+esac
+X
+cat >"$T/bin/systemctl" <<'X'
+#!/bin/bash
+echo "$*" >>"$T/systemctl.asked"
+case "$1" in
+  enable) [ ! -e "$T/systemctl.fails" ] && : >"$T/enabled" ;;
+  disable) rm -f "$T/enabled" ;;
+  is-enabled) [ -e "$T/enabled" ] && echo enabled ;;
+  is-active) [ -e "$T/enabled" ] && [[ "$*" = *timer* ]] && echo active ;;
+esac
+X
+chmod +x "$T"/bin/*
+bad=0
+is() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: \"$2\", not \"$3\""; bad=1; sed 's/^/      /' "$T/said"; fi; }
+# Two steps in the place of the cleaners. Each writes down that it was called, and whether only to look.
+one() { echo "one $DRY" >>"$T/steps"; printf '1000\timage\tan old picture\n24\tlog\tbell\a\n'; }
+two() { echo "two $DRY" >>"$T/steps"; printf '500\timage\tanother\n'; }
+torn() { echo "torn $DRY" >>"$T/steps"; printf '7\timage\thalf of it\n'; return 1; }
+steps="one two"
+night() { # the script anew, as at every start; prints the exit code
+  rm -f "$T/steps" "$T/docker.asked" "$T/systemctl.asked"
+  # shellcheck disable=SC2206
+  ( . "$H/tidy"; STEPS=($steps); tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
+}
+of() { grep -oE "\"$1\":(\"[a-z]*\"|[0-9]+|null)" "$S/status.json" | head -1 | cut -d: -f2 | tr -d '"'; }
+called() { [ ! -e "$T/steps" ] || tr '\n' ' ' <"$T/steps"; }
+says() { grep -c -- "$1" "$T/said"; }
+line() { night tidy_line >/dev/null; cat "$T/said"; }
+base="$(( $(sed -n 's/^RELEASED=\([0-9]*\).*/\1/p' src/tidy) + 10 * DAY ))"
+at() { export TIDYHOME_NOW=$((base + $1)); }
+
+# --- a night that goes well
+at 0
+is "a night: ends well" "$(night tidy_run)" 0
+is "a night: every step once, for real" "$(called)" "one 0 two 0 "
+is "a night: said to be fine" "$(of state)" ok
+is "a night: when" "$(of at)" "$base"
+is "a night: what was freed" "$(of freed)" 1524
+is "a night: since when" "$(of since)" "$base"
+is "a night: no app is being moved" "$(of moving)" null
+is "only root can read the state" "$(stat -c %a "$S" "$S"/* | sort -u | xargs)" "600 700"
+is "nothing half written is left" "$(find "$S" -name '*.new')" ""
+is "a control character in a name does not reach the terminal" "$(grep -c $'\a' "$T/said")" 0
+if command -v jq >/dev/null; then
+  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since"
+  is "status.json: three lists" "$(jq -c '[.down,.stale,.skipped]' "$S/status.json")" "[[],[],[]]"
+else echo "skip  the form of status.json: it needs jq"; fi
+at $DAY
+night tidy_run >/dev/null
+is "the next night: the sum grows" "$(of freed)" 3048
+is "the next night: counted since the first one" "$(of since)" "$base"
+
+# --- what cannot be checked is left alone
+at $((2 * DAY)); : >"$T/docker.silent"
+is "Docker does not answer: ends without an error" "$(night tidy_run)" 0
+is "Docker does not answer: unknown" "$(of state)" unknown
+is "Docker does not answer: no step was called" "$(called)" ""
+is "Docker does not answer: the sum stays" "$(of freed)" 3048
+is "Docker does not answer: said in words" "$(line | grep -c 'Docker does not answer')" 0
+: >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"
+is "and once it is on, said in words" "$(line | grep -c 'Docker does not answer')" 1
+rm "$T/docker.silent"
+at $((DAY - 60))
+is "the clock went back before the last night: no error" "$(night tidy_run)" 0
+is "the clock went back: unknown, and nothing called" "$(of state) $(called)" "unknown "
+night tidy_run >/dev/null; is "the clock is still behind: still nothing" "$(of state) $(called)" "unknown "
+at $((-11 * DAY)); rm "$S/last"
+night tidy_run >/dev/null; is "the clock is before the release: unknown, and nothing called" "$(of state) $(called)" "unknown "
+mv "$S" "$T/was"; night tidy_run >/dev/null; is "and so it is on a server that has had no night yet" "$(of state) $(called)$(says 'the clock of the server is wrong')" "unknown 1"
+rm -r "${S:?}"; mv "$T/was" "$S"
+at $((3 * DAY))
+night tidy_run >/dev/null; is "the clock is right again: the night goes on" "$(of state) $(called)" "ok one 0 two 0 "
+echo "not a number" >"$S/freed"
+night tidy_run >/dev/null; is "a spoilt sum begins anew" "$(of state) $(of freed)" "ok 1524"
+steps="one torn two"
+is "a step that could not check: no error" "$(night tidy_run)" 0
+is "a step that could not check: unknown, the ones after it wait" "$(of state) $(called)" "unknown one 0 torn 0 "
+is "what was freed until then is counted" "$(of freed)" 2555
+
+# --- if memory runs out, the kernel stops the night first, and no app. The whole program, as a hand starts it: without its unit
+own="$(cat /proc/$$/oom_score_adj)"; : >"$T/docker.silent"
+mkdir "$T/hand"; printf '#!/bin/bash\necho 0\n' >"$T/hand/id"; chmod +x "$T/hand/id"   # it asks for root
+for i in run --dry-run; do
+  rm -f "$T/docker.oom"
+  PATH="$T/hand:$PATH" TIDYHOME_STATE="$T/hand/state" bash "$H/tidy" "$i" >"$T/said" 2>&1
+  is "memory: what \"tidy $i\" starts is stopped before any app" "$(cat "$T/docker.oom" 2>&1)" 1000
+done
+is "memory: the shell that started it stays as it was" "$(cat /proc/$$/oom_score_adj)" "$own"
+rm -r "$T/docker.silent" "${T:?}/hand"
+
+# --- cut off in the middle, by a power loss or by "systemctl stop": never reads as a good night
+steps="one two"; night tidy_run >/dev/null; was="$(of state) $(of freed) $(of since)"
+is "before the cut: a good night" "$was $(line | grep -c 'went well')" "ok 4079 $base 1"
+severed() { cp "$S/status.json" "$T/midway"; read -r _ _ _ p _ <"/proc/$BASHPID/stat"; kill -9 "$p"; }   # the shell of the night itself
+steps="one severed two"
+is "cut off: really cut off" "$(night tidy_run 2>/dev/null) $(called)" "137 one 0 "
+is "cut off: not a good night" "$(of state)" unknown
+is "cut off: what the earlier nights freed stays" "$(of freed) $(of since)" "4079 $base"
+is "cut off: it was written before the first step" "$(cmp "$T/midway" "$S/status.json" 2>&1)" ""
+is "cut off: said in words" "$(line)" "on, the last night (less than an hour ago) did not come to its end: it is still at work or was cut off"
+steps="one two"
+night tidy_run >/dev/null; is "the night after it: counts what the cut one did" "$(of state) $(of freed)" "ok 6627"
+# Only the word "ok" is a good night.
+for i in busy down stale other; do
+  sed "s/\"state\":\"ok\"/\"state\":\"$i\"/" "$S/status.json" >"$T/word"; mv "$S/status.json" "$T/good"; mv "$T/word" "$S/status.json"
+  is "the word $i: not called a good night" "$(line)" "on, but how the last night (less than an hour ago) went could not be told"
+  mv "$T/good" "$S/status.json"
+done
+cp "$S/status.json" "$T/good"; echo '{"at":' >"$S/status.json"
+is "a status that cannot be read: said so" "$(line)" "on, but how the last night went could not be told"
+mv "$T/good" "$S/status.json"
+mkdir "$S/status.json.new"
+is "the status cannot be written: a failure" "$(night tidy_run)" 1
+is "the status cannot be written: no step was called" "$(called)" ""
+rmdir "$S/status.json.new"
+
+# --- switched off, no module, already at work
+echo TIDY=0 >"$H/settings.conf"
+is "TIDY=0: ends well" "$(night tidy_run)" 0
+is "TIDY=0: off, nothing called, Docker not asked" "$(of state) $(called)$(cat "$T/docker.asked" 2>/dev/null)" "off "
+is "TIDY=0: a dry run still shows what would go" "$(night tidy_dry)$(called)" "0one 1 two 1 "
+rm "$H/settings.conf"; : >"$H/from-module"
+is "the module was removed: ends well" "$(night tidy_run)" 0
+is "the module was removed: starts nothing" "$(of state) $(called)" "off "
+is "the module was removed: said in words" "$(line | grep -c 'module was removed')" 1
+is "the module was removed: not switched on" "$(night tidy_on)" 1
+rm "$H/from-module"
+was="$(cat "$S/status.json")"
+flock "$T/lock" sleep 3 & sleep 0.5
+is "the lock is held for too long: ends well" "$(TIDYHOME_WAIT=1 night tidy_run)" 0
+is "the lock is held for too long: does nothing" "$(called)$(cat "$S/status.json")" "$was"
+is "the lock is held for too long: says so, whoever holds it" "$(says 'Another night or an installation is still at work: nothing was done')" 1
+wait
+is "the lock is held: whoever starts a night by hand is told that it waits" "$(says 'is at work: waiting for it')" 1
+flock "$T/lock" sleep 1 & sleep 0.5
+is "the lock is let go in time: the night goes on" "$(night tidy_run) $(called)" "0 one 0 two 0 "
+wait
+night tidy_run >/dev/null; is "nobody holds the lock: nothing is said about waiting" "$(says waiting)" 0
+
+# --- a dry run
+mv "$S" "$T/state.away"; rm -f "$T/lock"
+is "a dry run: ends well" "$(night tidy_dry)" 0
+is "a dry run: the steps only look" "$(called)" "one 1 two 1 "
+is "a dry run: what would go, and how much" "$(says 'an old picture')$(says '1.5 kB')" 11
+is "a dry run: says that nothing was changed" "$(says 'Nothing was changed')" 1
+is "a dry run: leaves nothing behind" "$(ls -d "$S" "$T/lock" 2>/dev/null)" ""
+: >"$T/docker.silent"; night tidy_dry >/dev/null
+is "a dry run without Docker: says so, looks at nothing" "$(says 'Docker does not answer')$(called)" 1
+rm "$T/docker.silent"; mv "$T/state.away" "$S"
+mv "$H" "$T/away"; mkdir "$T/copy"; cp "$T"/away/tidy* "$T/copy/"
+is "the folder was removed under it: not made anew" "$(H="$T/copy"; night tidy_run)$(ls -d "$H" 2>/dev/null)" 1
+is "the folder was removed under it: and nothing was deleted" "$(called)" ""
+mv "$T/away" "$H"
+
+# --- settings
+got() { printf '%b\n' "$1" >"$H/settings.conf"; night eval 'echo "$TIDY $TIDY_AT $TRASH_DAYS $TRASH_SKIP"' >/dev/null; cat "$T/said"; rm "$H/settings.conf"; }
+is "no settings" "$(got '# nothing')" "1 04:30 30 "
+is "all of them" "$(got 'TIDY=0\nTIDY_AT=03:15\nTRASH_DAYS=90\nTRASH_SKIP=/media/a b,/DATA')" "0 03:15 90 /media/a b,/DATA"
+is "written on Windows" "$(got 'TIDY_AT=23:59\r\nTRASH_DAYS=0\r')" "1 23:59 0 "
+for i in 24:00 4:30 04:60 04:30:00 '*' '04:30;reboot' ''; do is "TIDY_AT=$i: the usual hour" "$(got "TIDY_AT=$i")" "1 04:30 30 "; done
+is "days that cannot be read: the trash is left alone" "$(got 'TRASH_DAYS=90 days')" "1 04:30 0 "
+is "TIDY=no: does nothing" "$(got 'TIDY=no')" "0 04:30 30 "
+is "TRASH_SKIP in two lines, with blanks: both count" "$(got 'TRASH_SKIP=/media/a\n TRASH_SKIP =/media/b')" "1 04:30 30 /media/a,/media/b"
+is "days with a blank before them: never, not the usual 30" "$(got 'TRASH_DAYS = 60')" "1 04:30 0 "
+got 'TIDY=$(touch $T/ran)\nTRASH_SKIP=`touch $T/ran`\nPATH=/nowhere' >/dev/null
+is "the file is read, never run" "$(ls "$T/ran" 2>/dev/null)" ""
+
+# --- on and off
+rm -f "$T/enabled" "$T/units"/*
+is "never installed: says so" "$(line)" "not installed"
+echo TIDY_AT=03:15 >"$H/settings.conf"
+is "on" "$(night tidy_on)" 0
+is "on: at the hour of the settings" "$(grep ^OnCalendar= "$T/units/tidyhome-tidy.timer")" 'OnCalendar=*-*-* 03:15:00'
+is "on: the rest of the timer is as it was" "$(diff "$H/tidyhome-tidy.timer" "$T/units/tidyhome-tidy.timer" | grep -c '^[<>]')" 2
+is "on: starts with the server" "$(ls "$T/enabled")" "$T/enabled"
+rm "$H/settings.conf"; : >"$T/stamp"
+is "off" "$(night tidy_off)" 0
+is "off: told to the screen" "$(of state)" off
+is "off: only the night service was spoken to" "$(grep -vcE '^(disable --now|stop|is-enabled) tidyhome-tidy\.(timer|service)$' "$T/systemctl.asked")" 0
+is "off: the missed nights are not made up for later" "$(ls "$T/stamp" 2>/dev/null)" ""
+is "off: said in words, with the way back" "$(line | grep -c 'switched off. Back: sudo /etc/tidyhome/tidyhome tidy on')" 1
+night tidy_on >/dev/null; is "on again: the word off is gone" "$(ls "$S/status.json" 2>/dev/null)" ""
+is "on again: no night yet" "$(line)" "on, no night yet"
+night tidy_run >/dev/null; is "after a night" "$(line)" "on, the last night (less than an hour ago) went well"
+at $((3 * DAY + 5 * 3600)); is "five hours later" "$(line)" "on, the last night (5 h ago) went well"
+is "no name of what was deleted" "$(line | grep -cE 'picture|another|bell')" 0
+rm "$T/enabled" "$T/units"/*; : >"$T/systemctl.fails"
+is "systemd refuses: told as a failure" "$(night tidy_on)" 1
+is "systemd refuses: no timer is left behind" "$(ls "$T/units")" ""
+# --- the clock ran ahead: a server that was off for long, or a clock that is wrong. Either way one night deletes nothing
+steps="one two"
+fresh() { rm -rf "${T:?}/home/state" "${T:?}/docker.has" "${T:?}/root"; mkdir -p "$R"; }
+fresh; at 0; night tidy_run >/dev/null; at $((3 * DAY)); night tidy_run >/dev/null
+is "three days without a night: goes on" "$(of state) $(called)" "ok one 0 two 0 "
+at $((13 * DAY)); is "ten days ahead: no error" "$(night tidy_run)" 0
+is "ten days ahead: unknown, and nothing called" "$(of state) $(called)" "unknown "
+is "ten days ahead: said in words" "$(says 'Nothing was deleted: the clock of the server went far ahead')" 1
+at $((13 * DAY + 600)); night tidy_run >/dev/null; is "a second try by hand right away: still nothing" "$(of state) $(called)" "unknown "
+was="$(cat "$S"/*)"; at $((14 * DAY)); night tidy_dry >/dev/null
+is "a dry run the day after: shows, and writes nothing" "$(called) $([ "$was" = "$(cat "$S"/*)" ] && echo same)" "one 1 two 1  same"
+night tidy_run >/dev/null; is "the next night: goes on" "$(of state) $(called)" "ok one 0 two 0 "
+at $((15 * DAY)); night tidy_run >/dev/null; is "and the one after it" "$(of state) $(called)" "ok one 0 two 0 "
+at $((40 * DAY)); night tidy_run >/dev/null; at $((60 * DAY)); night tidy_run >/dev/null
+is "ahead twice in a row: still nothing" "$(of state) $(called)" "unknown "
+at $((16 * DAY)); night tidy_run >/dev/null; is "a clock that was ahead for a night is put right: goes on" "$(of state) $(called)" "ok one 0 two 0 "
+mkdir "$S/clock.new"; is "the clock cannot be written down: a failure, and nothing called" "$(night tidy_run)$(called)" 1; rmdir "$S/clock.new"
+
+# --- the cleaners themselves
+is "what a night does, and in which order" "$( . "$H/tidy"; echo "${STEPS[*]}")" "clean_images clean_builds clean_logs clean_trash"
+if ! command -v jq >/dev/null; then echo "skip  images, build cache, logs: they need jq"; else
+
+id() { printf 'sha256:%064d' "$1"; }
+image() { # NUMBER "TAG TAG" "REPOSITORY …" CREATED [more fields as JSON]
+  jq -n --arg i "$(id "$1")" --arg t "$2" --arg d "$3" --arg c "$4" --argjson more "${5:-null}" --arg s "$(printf %064d "9$1")" \
+    '{Id: $i, RepoTags: ($t / " " - [""]), RepoDigests: ($d / " " - [""] | map(. + "@sha256:" + $s)), Created: $c, Size: 1000} + $more'
+}
+container() { # NUMBER IMAGE-NUMBER IMAGE-NAME [more fields as JSON]
+  jq -n --arg i "$(printf %064d "7$1")" --arg n "/c$1" --arg m "$(id "$2")" --arg c "$3" --argjson more "${4:-null}" \
+    '{Id: $i, Name: $n, Image: $m, State: {Running: false}, Config: {Image: $c, Labels: {}}, LogPath: "", HostConfig: {LogConfig: {Type: "json-file"}}} + $more'
+}
+app() { mkdir -p "$R/var/lib/casaos/apps/$1"; cat >"$R/var/lib/casaos/apps/$1/${2:-docker-compose.yml}"; }
+left() { jq -r '.[].Id' "$D/image.json" | sed 's/^sha256:0*//' | xargs; }
+runs() { local d; for d; do at $((d * DAY)); night tidy_run >/dev/null; done; }
+docks() { fresh; mkdir -p "$D" "$R/var/lib/casaos/apps"; echo '[]' | tee "$D/container.json" "$D/image.json" >"$D/df.json"; echo 0B >"$D/cache"; }
+stock() {
+  docks
+  printf 'services:\n  a:\n    image: named/app:2\n    volumes: [/DATA/AppData/a:/config]\n' | app a
+  printf 'services:\n  b:\n    image: "docker.io/library/plain"\n' | app b
+  printf 'services:\n  c:\n    image: old/copy:1\n' | app c docker-compose.yml.bak
+  printf 'services:\n  c:\n    image: pinned/one@sha256:%064d\n' 916 | app c
+  printf 'services:\n  d:\n    image: open/ver:${TAG:-3}\n' | app d
+  {
+    image 1 "stopped/x:1" "stopped/x" 2026-01-01T00:00:00Z          # a stopped container has it
+    image 2 "named/app:2" "named/app" 2026-06-01T00:00:00Z          # an app names it, no container
+    image 3 "mine:1" "" 2020-01-01T00:00:00Z                        # built by hand
+    image 4 "mine:2" "" 2020-01-01T00:00:00Z '{"RepoDigests": ["mine@'"$(id 4)"'"], "Identity": {"Build": [{}]}}'  # the same in a newer Docker
+    image 5 "nobody/x:1" "nobody/x" 2026-01-01T00:00:00Z            # nobody's
+    image 6 "" "named/app" 2026-05-01T00:00:00.5Z                   # former ones of an app
+    image 7 "" "named/app" 2026-04-01T00:00:00Z
+    image 8 "plain:latest" "plain" 2026-01-01T00:00:00Z             # named with the words Docker leaves out
+    image 9 "old/copy:1" "old/copy" 2026-01-01T00:00:00Z            # named in a copy beside the compose file
+    image 10 "two/tags:1 two/tags:latest" "two/tags" 2026-01-01T00:00:00Z   # nobody's, with two names
+    image 11 "" "" 2026-05-02T00:00:00+05:00 '{"Identity": {"Pull": [{"Repository": "docker.io/named/app"}]}}'  # the newest former one, in a newer Docker
+    image 12 "" "named/app" ""                                      # a former one that does not tell its date
+    image 13 "" "pinned/one" 2026-05-01T00:00:00Z                   # the newest former one of its app: so the next one stays for its digest only
+    image 14 "open/ver:10" "open/ver" 2026-05-01T00:00:00Z          # the same for the variable
+    image 16 "" "pinned/one" 2026-01-01T00:00:00Z                   # named by its digest
+    image 17 "open/ver:9" "open/ver" 2026-01-01T00:00:00Z           # the tag is a variable: any of them may be meant
+    image 18 "from/c:1" "from/c" 2026-01-01T00:00:00Z               # by the name, in a container that still has the one before
+  } | jq -s . >"$D/image.json"
+  { container 1 1 stopped/x:1; container 2 77 from/c:1; } | jq -s . >"$D/container.json"
+}
+steps=clean_images; stock; all="$(left)" rest="1 2 3 4 8 9 11 12 13 14 16 17 18"
+runs 0 3 6; is "images: six days nobody's: all of them stay" "$(of state) $(left)" "ok $all"
+runs 7; is "images: seven days: nobody's go, everything else stays" "$(of state) $(left)" "ok $rest"
+is "images: four of them, and what they took" "$(of freed) $(says '1.0 kB  image')" "4000 4"
+is "images: never by force" "$(grep -c '^rmi' "$T/docker.asked") $(grep '^rmi' "$T/docker.asked" | grep -cE -- ' (-f|--force)')" "4 0"
+is "images: Docker is told nothing else that deletes" "$(grep -vcE '^(ps|image ls|image inspect|container inspect|rmi) ' "$T/docker.asked")" 0
+stock; runs 0 3; cp "$D/container.json" "$T/c.old"; jq --arg i "$(id 5)" '.[0].Image = $i' "$T/c.old" >"$D/container.json"
+runs 5; mv "$T/c.old" "$D/container.json"; runs 7 10 13; is "images: needed again for a night: the seven days begin anew" "$(left | grep -cw 5)" 1
+runs 14; is "images: and run out" "$(left | grep -cw 5)" 0
+stock; runs 0 3 6; at $((7 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
+is "images: a dry run shows the four and touches nothing" "$(says '1.0 kB  image') $(left) $([ "$was" = "$(cat "$S"/*)" ] && echo same)" "4 $all same"
+stock; for i in 0 3 6 9; do at $((i * DAY)); night tidy_dry >/dev/null; done
+is "images: dry runs are not remembered as nights" "$(says '  image') $(ls "$S" 2>/dev/null)" "0 "
+stock; runs 0 3 23; is "images: the clock ran ahead: unknown, all stay" "$(of state) $(left)" "unknown $all"
+runs 24 25 27; is "images: the jump does not count as days" "$(of state) $(left)" "ok $all"
+runs 28; is "images: seven days without the jump" "$(left)" "$rest"
+stock; runs 0; printf 'x\n1\t%s\n\t%s\n' "$(id 5)" "$(id 5)" >"$S/seen-images"; runs 1 4 7
+is "images: marks that cannot be right do not make an image old" "$(left)" "$all"
+stock; runs 0; printf '99999999999\t%s\n' "$(id 5)" >"$S/seen-images"; runs 1 4 7 8
+is "images: a mark from the future does not keep an image forever" "$(left)" "$rest"
+stock; runs 0 3 23 24; rm "$S/clock"; : >"$D/image.fails"; runs 25; rm "$D/image.fails"; runs 26
+is "images: marks from before a jump are worth nothing when the jump is forgotten" "$(of state) $(left)" "ok $all"
+runs 29 32 33; is "images: seven days later they go" "$(left)" "$rest"
+stock; cp -r "$R/var/lib/casaos/apps" "$T/apps"; runs 0 3 6; rm -r "${T:?}/root/var/lib/casaos/apps"; runs 7
+is "images: the folder of the apps is missing: all stay, and that ends no night" "$(of state) $(left)" "ok $all"
+is "images: and why is kept, for root only" "$(cat "$S/left-alone") $(stat -c %a "$S/left-alone")" "images	Old images are left alone: the folder of the apps, /var/lib/casaos/apps, could not be checked 600"
+mkdir -p "$R/var/lib/casaos"; cp -r "$T/apps" "$R/var/lib/casaos/apps"; runs 8 11 14
+is "images: the folder is back: what was seen before proves nothing, the seven days begin anew" "$(of state) $(left) $(ls "$S/left-alone" 2>/dev/null)" "ok $all "
+runs 15; is "images: and run out after a week that could be judged" "$(left)" "$rest"
+stock; runs 0 3 6; rm -r "${T:?}/root/var/lib/casaos/apps"; at $((7 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
+is "images: a dry run without the folder: says why, shows none, writes nothing" "$(says 'images are left alone: .*could not be checked') $(says '  image') $([ "$was" = "$(cat "$S"/*)" ] && echo same) $(ls "$S/left-alone" 2>/dev/null)" "1 0 same "
+stock; rm -r "${T:?}/root/var/lib/casaos/apps"; : >"$D/image.fails"; runs 0
+is "images: no folder, and Docker does not tell its images: unknown" "$(of state) $(ls "$S/left-alone" 2>/dev/null)" "unknown "
+stock; runs 0 3 6; : >"$D/image.fails"; runs 7; is "images: Docker does not tell its images: unknown" "$(of state) $(left)" "unknown $all"
+stock; runs 0 3 6; : >"$D/half"; runs 7; is "images: Docker tells less than it was asked for: unknown, all stay" "$(of state) $(left)" "unknown $all"
+stock; runs 0 3 6; jq --argjson new "$(image 19 "two/tags:1 two/tags:latest" "two/tags" 2026-06-01T00:00:00Z)" --arg i "$(id 10)" \
+  'map(if .Id == $i then .RepoTags = [] else . end) + [$new]' "$D/image.json" >"$D/moved"; runs 7
+is "images: names that went over to a new image: it stays, and so does the old one until the next night" "$(of state) $(left | grep -ow -e 10 -e 19 | xargs) $(ls "$D/moved" 2>/dev/null)" "ok 10 19 "
+stock; runs 0 3 6; echo '[{"Id":' >"$D/container.json"; runs 7; is "images: an answer that cannot be read: unknown, all stay" "$(of state) $(left)" "unknown $all"
+stock; runs 0 3 6; : >"$D/gone"; runs 7; is "images: something went away in between: asked once more" "$(of state) $(left)" "ok $rest"
+stock; rm "${T:?}"/root/var/lib/casaos/apps/*/*; runs 0 3 6
+container 1 1 stopped/x:1 '{"Config": {"Image": "stopped/x:1", "Labels": {"com.docker.compose.project.working_dir": "/var/lib/casaos/apps/a"}}}' | jq -s . >"$D/container.json"
+runs 7; is "images: apps run but their files are not there: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: .*could not be checked')" "ok $all 1"
+stock; printf 'services:\n  e:\n    image: ${WHAT}\n' | app e; runs 0 3 6 7
+is "images: an app that does not tell its image: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: an app names its image only by a variable')" "ok $all 1"
+stock; runs 0 3 6; printf 'services:\n  e:\n    image: ${WHAT}\n' | app e; runs 7; rm -r "$R/var/lib/casaos/apps/e"; runs 8 11 14
+is "images: it tells its image again: the seven days begin anew" "$(left)" "$all"
+runs 15; is "images: and run out too" "$(left)" "$rest"
+stock; rm "$R/var/lib/casaos/apps/a/docker-compose.yml"; mkdir "$R/var/lib/casaos/apps/a/docker-compose.yml"; runs 0 3 6 7
+is "images: a compose file that cannot be read: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: .*could not be checked')" "ok $all 1"
+
+# --- the build cache
+steps=clean_builds; docks; echo 1.5MB >"$D/cache"; at 0
+night tidy_run >/dev/null; is "build cache: older than seven days, and what it took" "$(of freed) $(grep '^builder' "$T/docker.asked")" "1500000 builder prune -af --filter until=168h"
+is "build cache: nothing else is asked for" "$(grep -vcE '^(ps -q|builder prune .*)$' "$T/docker.asked")" 0
+runs 3 23 24; is "build cache: the clock ran ahead by 21 days: only what is older by as much" "$(grep '^builder' "$T/docker.asked")" "builder prune -af --filter until=672h"
+runs 27 30; is "build cache: seven days later: seven days again" "$(runs 31; grep '^builder' "$T/docker.asked")" "builder prune -af --filter until=168h"
+docks; at 0; night tidy_run >/dev/null; is "build cache: none: no line" "$(of state) $(says 'build')" "ok 0"
+: >"$D/builder.fails"; night tidy_run >/dev/null; is "build cache: Docker refuses: unknown" "$(of state)" unknown
+ago() { date -u -d "@$((base - $1 * DAY))" '+%F %T.123456789 +0000 UTC'; }
+jq -n --arg o "$(ago 8)" --arg n "$(ago 6)" '[{Size: "2MB", InUse: "false", CreatedAt: $o, LastUsedAt: $o}, {Size: "4MB", InUse: "false", CreatedAt: $o, LastUsedAt: $n},
+  {Size: "8MB", InUse: "true", CreatedAt: $o, LastUsedAt: $o}]' >"$D/df.json"
+night tidy_dry >/dev/null; is "build cache: a dry run counts the old and unused, deletes nothing" "$(says '2.0 MB  build cache') $(grep -c '^builder' "$T/docker.asked")" "1 0"
+
+# --- logs
+steps=clean_logs
+log() { # NUMBER BYTES [FORMAT]: a container with a log of that size, which ends in "the end"
+  local i f; i="$(printf %064d "7$1")"; f="$T/logs/$i/$i-json.log"
+  mkdir -p "${f%/*}"; truncate -s "$(($2 - 8))" "$f"; echo "the end" >>"$f"
+  container "$1" 1 x '{"LogPath": "'"$f"'", "HostConfig": {"LogConfig": {"Type": "'"${3:-json-file}"'"}}}' >>"$T/c"
+}
+logs() { docks; rm -rf "${T:?}/logs" "$T/c"; }
+listed() { jq -s . "$T/c" >"$D/container.json"; }
+noise() { head -c 10000000 /dev/urandom >>"$(ls "$T"/logs/*"7$1"/*.log)"; }   # NUMBER: the end of its log cannot be packed any smaller
+packed() { local f; for f in "$S"/log-*.gz; do echo "${f##*/} $(gzip -dc "$f" | wc -c)"; done | xargs; }
+logged() { stat -c %s "$T"/logs/*/*-json.log | xargs; }
+logs; log 1 99000000; log 2 101000000; log 3 101000000 local; listed; at 0
+night tidy_dry >/dev/null; is "logs: a dry run shows one, changes none" "$(says '  log  c2') $(logged) $(ls "$S" 2>/dev/null)" "1 99000000 101000000 101000000 "
+dry="$(cat "$T/said")"
+night tidy_run >/dev/null; is "logs: only the one over 100 MB is emptied" "$(of state) $(logged)" "ok 99000000 0 101000000"
+is "logs: its last 10 MB are kept, packed, for root only" "$(stat -c '%a %u' "$S/log-c2.gz") $(gzip -dc "$S/log-c2.gz" | wc -c) $(gzip -dc "$S/log-c2.gz" | tail -c 8)" "600 0 10000000 the end"
+is "logs: what was freed: the log without what its copy takes" "$(of freed)" $((101000000 - $(stat -c %s "$S/log-c2.gz" || echo 0)))
+is "logs: a dry run told the same" "$(grep '  log  ' <<<"$dry")" "$(grep '  log  ' "$T/said")"
+logs; log 2 101000000; noise 2; listed; end="$(tail -c 10000000 "$T"/logs/*/* | sha256sum)"; night tidy_run >/dev/null
+is "logs: the copy is the end of the log to the byte, and nothing else is written" "$(gzip -dc "$S/log-c2.gz" | sha256sum) $(logged) $(cd "$S" && ls -d log-*)" "$end 0 log-c2.gz"
+logs; log 2 101000000; listed; f="$(ls "$T"/logs/*/*)"; mv "$f" "$T/elsewhere"; ln -s "$T/elsewhere" "$f"; night tidy_run >/dev/null
+is "logs: a link in its place is left alone" "$(stat -c %s "$T/elsewhere")" 101000000
+logs; log 2 101000000; listed; jq --arg f "$T/elsewhere" '.[0].LogPath = $f' "$D/container.json" >"$T/c"; mv "$T/c" "$D/container.json"; night tidy_run >/dev/null
+is "logs: a file that is not a log of Docker is left alone" "$(stat -c %s "$T/elsewhere")" 101000000
+
+# A copy of 10 MB must not fill the disk the settings lie on: there must be room for it, and 50 MB must stay free after it.
+# What df says to this: the file $T/df, run in its place. Without it df is the real one, or that of BusyBox.
+cat >"$T/bin/df" <<X
+#!/bin/bash
+echo "\$*" >>"$T/df.asked"
+if [ -e "$T/df" ]; then . "$T/df"; else exec \$(cat "$T/df.real") "\$@"; fi
+X
+chmod +x "$T/bin/df"; real="$(PATH=/usr/bin:/bin type -P df)"
+room() { printf 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/a disk 99999999 88888888 %s 90%% /etc/a place"\n' "$1" >"$T/df"; }
+pair() { logs; log 2 101000000; log 4 102000000; listed; sha="$(sha256sum "$T"/logs/*/*)"; }
+same() { [ "$sha" != "$(sha256sum "$T"/logs/*/*)" ] || echo same; }
+few="Large container logs are left alone: there is not enough free room in /etc/tidyhome/state to keep their last 10 MB"
+unread="Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"
+for i in "$real" "busybox df"; do
+  echo "$i" >"$T/df.real"; pair; night tidy_dry >/dev/null; night tidy_run >/dev/null
+  is "logs ($i): the real one tells of enough room: both are emptied" "$(of state) $(logged) $(packed)" "ok 0 0 log-c2.gz 10000000 log-c4.gz 10000000"
+done
+is "logs: df is asked in the one form that both know, about the folder that is there" "$(sort -u "$T/df.asked")" "-P -k ${S%/*}
+-P -k $S"
+steps="clean_logs clean_builds"; : >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"
+pair; echo 5MB >"$D/cache"; room 58594; night tidy_run >/dev/null
+is "logs: just enough room: emptied" "$(of state) $(logged) $(line)" "ok 0 0 on, the last night (less than an hour ago) went well"
+refused() { # WHAT SENTENCE
+  local was dry
+  pair; echo 5MB >"$D/cache"; night tidy_dry >/dev/null; dry="$(says '  log  ') $(says "^$2\.\$") $(ls "$S" 2>/dev/null)"
+  is "logs, $1: a dry run shows none, says why and writes nothing" "$dry" "0 1 "
+  is "logs, $1: the night ends without an error" "$(night tidy_run)" 0
+  is "logs, $1: they stay to the byte, no copy is there" "$(same) $(find "$S" -name 'log-*' -o -name '*.new')" "same "
+  is "logs, $1: the rest of the night is done" "$(of state) $(says 'build cache') $(of freed)" "ok 1 5000000"
+  is "logs, $1: the reason is told once, without names" "$(cat "$S/left-alone")|$(line)" "logs	$2|on, the last night (less than an hour ago) went well.
+$2"
+  echo old | gzip >"$S/log-c4.gz"; was="$(sha256sum "$S/log-c4.gz")"; night tidy_run >/dev/null
+  is "logs, $1: the copy of an earlier night stays" "$(same) $([ "$was" = "$(sha256sum "$S/log-c4.gz")" ] && echo same)" "same same"
+}
+room 58593; refused "1 KB too little" "$few"
+room 0; refused "a full disk" "$few"
+room -5; refused "less than nothing" "$unread"
+room -; refused "no number" "$unread"
+echo 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"' >"$T/df"; refused "no line" "$unread"
+: >"$T/df"; refused "no answer" "$unread"
+room 9999999; echo 'exit 1' >>"$T/df"; refused "df fails" "$unread"
+# Before a log there must be room for a copy that cannot be packed at all. After it only what the copy really takes is gone.
+cat >"$T/df" <<X
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/a 9 9 \$((60000 - \$(cat "$S"/log-*.gz 2>/dev/null | wc -c) / 1024)) 9% /"
+X
+noisy() { pair; noise 2; noise 4; }
+noisy; night tidy_dry >/dev/null; is "logs, room for one: a dry run shows one and says why not the other" "$(says '  log  ') $(says '  log  c2$') $(says "^$few\.\$")" "1 1 1"
+night tidy_run >/dev/null; is "logs, room for one: and so it goes" "$(of state) $(logged) $(cut -f2 "$S/left-alone")" "ok 0 112000000 $few"
+pair; night tidy_dry >/dev/null; is "logs, room for one, but the copies are small: a dry run shows both" "$(says '  log  ') $(says "^$few\.\$")" "2 0"
+night tidy_run >/dev/null; is "logs, room for one, but the copies are small: and so it goes" "$(of state) $(logged) $(cat "$S/left-alone" 2>/dev/null)" "ok 0 0 "
+noisy; mkdir "$S"; tail -c 10000000 "$T"/logs/*2/* | gzip >"$S/log-c2.gz"; room 58594
+night tidy_dry >/dev/null; is "logs: a copy that replaces the one of an earlier night takes no more room" "$(says '  log  ') $(says "^$few\.\$")" "2 0"
+rm "$T/df" "$T/bin/df"
+
+# A log is emptied only after its copy was read back and lies on the disk. The file $T/gzip, $T/tail and so on runs in place of the real one.
+# In what order they were called: $T/order.
+lost="Large container logs are left alone: a packed copy of their last 10 MB could not be made"
+for i in gzip tail sync mv truncate; do
+  type -P "$i" >"$T/$i.real"
+  printf '#!/bin/bash\necho "%s $*" >>"%s"; real="$(cat "%s")"\nif [ -e "%s" ]; then . "%s"; else exec $real "$@"; fi\n' "$i" "$T/order" "$T/$i.real" "$T/$i" "$T/$i" >"$T/bin/$i"; chmod +x "$T/bin/$i"
+done; hash -r
+real="$(cat "$T/gzip.real")"; echo "busybox gzip" >"$T/gzip.real"; pair; night tidy_run >/dev/null
+is "logs: gzip of BusyBox does it too" "$(of state) $(logged) $(packed)" "ok 0 0 log-c2.gz 10000000 log-c4.gz 10000000"
+echo "$real" >"$T/gzip.real"
+for i in "$(cat "$T/sync.real")" "busybox sync"; do   # a power cut may come at any moment: first the data, then the name, then the log
+  echo "$i" >"$T/sync.real"; logs; log 2 101000000; listed; rm "$T/order"; night tidy_run >/dev/null
+  is "logs ($i): the copy and its name are on the disk before the log is emptied" "$(of state) $(grep -E 'log-c2|json.log' "$T/order" | grep -vE '^(tail|gzip) ')" "ok sync $S/log-c2.gz.new
+mv -f $S/log-c2.gz.new $S/log-c2.gz
+sync $S/log-c2.gz $S $H
+truncate -s 0 $(ls "$T"/logs/*/*)"
+done
+unproved() { # WHAT [A STEP BEFORE IT]: neither the logs nor the copy of an earlier night may change
+  local was; pair; echo 5MB >"$D/cache"; mkdir "$S"; echo old | "$real" >"$S/log-c2.gz"; was="$(sha256sum "$S/log-c2.gz")"
+  steps="${2:-} clean_logs clean_builds"
+  is "logs, $1: the night ends without an error" "$(night tidy_run)" 0
+  steps="clean_logs clean_builds"
+  is "logs, $1: they stay to the byte" "$(same)" same
+  is "logs, $1: the copy of an earlier night stays, nothing half done does" "$([ "$was" = "$(sha256sum "$S/log-c2.gz")" ] && echo same) $(cd "$S" && ls -d log-*)" "same log-c2.gz"
+  is "logs, $1: the rest of the night is done, the reason is told" "$(of state) $(of freed) $(cat "$S/left-alone")|$(line)" "ok 5000000 logs	$lost|on, the last night (less than an hour ago) went well.
+$lost"
+}
+unlisted() { pair; night tidy_dry >/dev/null; is "logs, $1: a dry run shows none and says why" "$(same) $(says '  log  ') $(says "^$lost\.\$") $(ls "$S" 2>/dev/null)" "same 0 1 "; }
+echo 'exit 1' >"$T/gzip"; unproved "gzip fails"; unlisted "gzip fails"
+echo 'case "$*" in -c) $real "$@" | head -c 3000; exit 1 ;; esac; exec $real "$@"' >"$T/gzip"; unproved "gzip breaks off"; unlisted "gzip breaks off"
+echo 'case "$*" in -c) $real "$@" | head -c 3000; exit 0 ;; esac; exec $real "$@"' >"$T/gzip"; unproved "the copy is cut short and nobody says so"
+echo 'case "$*" in -c) head -c 9999999 | $real "$@"; exit ;; esac; exec $real "$@"' >"$T/gzip"; unproved "a sound copy that lacks a byte"
+echo 'case "$*" in -t) exit 1 ;; esac; exec $real "$@"' >"$T/gzip"; unproved "the copy does not pass its test"
+rm "$T/gzip"
+echo 'exit 1' >"$T/sync"; unproved "the copy does not get to the disk"
+echo '[ $# = 1 ] || exit 1' >"$T/sync"; pair; night tidy_run >/dev/null; rm "$T/sync"
+is "logs, the name of the copy does not get to the disk: they stay to the byte" "$(same) $(of state) $(packed) $(cat "$S/left-alone")" "same ok log-c2.gz 10000000 log-c4.gz 10000000 logs	$lost"
+echo '$real "$@"; exit 1' >"$T/tail"; unproved "the log could not be read to its end"; unlisted "the log could not be read to its end"; rm "$T/tail"
+full() { ln -s /dev/full "$S/log-c2.gz.new"; ln -s /dev/full "$S/log-c4.gz.new"; }; unproved "the disk is full" full
+mkdir "$T/without"; cp -s /usr/bin/* "$T/without/"; was="$PATH"
+for i in gzip sync; do
+  rm "$T/without/$i"; mv "$T/bin/$i" "$T/kept"; PATH="$T/bin:$T/without"
+  is "without $i: it is really gone" "$(type -P "$i")" ""
+  unproved "no $i"; unlisted "no $i"; PATH="$was"; mv "$T/kept" "$T/bin/$i"; cp -s "/usr/bin/$i" "$T/without/"
+done
+# What is wrong with one log is not wrong with the next: else the same one would keep all the others from being emptied, every night.
+others() { # WHAT: c2 stays, c4 goes
+  local two; two="$(sha256sum "$T"/logs/*2/*)"; night tidy_run >/dev/null
+  is "logs, $1: it stays, the next one is emptied, the reason is told once" "$([ "$two" = "$(sha256sum "$T"/logs/*2/*)" ] && echo same) $(of state) $(logged) $(says "^$lost\.\$") $(cat "$S/left-alone")" "same ok 101000000 0 1 logs	$lost"
+}
+pair; mkdir -p "$S/log-c2.gz.new"; others "a folder where the copy of one goes"
+echo 'case "$*" in *2-json.log) head -c 5000000 /dev/zero; exit 1 ;; esac; exec $real "$@"' >"$T/tail"
+pair; night tidy_dry >/dev/null
+is "logs, one cannot be read: a dry run shows only the next one, and says why" "$(same) $(says '  log  ') $(says '  log  c4$') $(says "^$lost\.\$")" "same 1 1 1"
+others "one cannot be read"
+echo 'case "$*" in *json.log) exit 1 ;; esac; exec $real "$@"' >"$T/tail"; pair; night tidy_run >/dev/null
+is "logs, none can be read: the reason is told once" "$(same) $(says "^$lost\.\$") $(grep -c . "$S/left-alone")" "same 1 1"
+echo 'case "$*" in *2-json.log) exit 1 ;; esac; exec $real "$@"' >"$T/tail"; pair; mkdir -p "$S/left-alone.new"; night tidy_run >/dev/null
+is "logs, one cannot be read and the reason cannot be written down: unknown, nothing more is emptied" "$(same) $(of state) $(says 'build cache')" "same unknown 0"
+rm -r "$T/without" "$T/tail"; for i in gzip tail sync mv truncate; do rm "$T/bin/$i"; done; hash -r
+rm "$T/enabled" "$T/units"/*; steps=clean_logs
+fi
+
+# --- the network trash, with the find of ZimaOS (BusyBox) and with the usual one
+# The age of a file is its ctime, which nobody can set. So find is asked for mtime instead here, and one test below asks for the real one.
+# What is in $T/then happens right after the files were listed, before any is deleted.
+cat >"$T/bin/find" <<'X'
+#!/bin/bash
+echo "$*" >>"$T/find.asked"
+a=()
+for i; do
+  case "$i" in
+    -ctime) [ -e "$T/ctime" ] || i=-mtime ;;
+    -cmin) [ -e "$T/ctime" ] || i=-mmin ;;
+  esac
+  a+=("$i")
+done
+$FIND "${a[@]}"; rc=$?
+[ ! -e "$T/then" ] || [[ "$*" = *-ctime* ]] || { . "$T/then"; rm "$T/then"; }
+exit $rc
+X
+# Traps in the middle of a night, each once: $T/asked-b when the disk tidyb is asked whether it sleeps, so after /DATA was looked at;
+# $T/walk when the first files are looked at by their whole path, $T/batch when by their bare names.
+cat >"$T/bin/stat" <<'X'
+#!/bin/bash
+if [[ "$1 $3" = --printf\ * ]]; then
+  i="$T/walk"; [[ "$3" != ./* ]] || i="$T/batch"
+  [ ! -e "$i" ] || { . "$i"; rm "$i"; }
+fi
+exec "$STAT" "$@"
+X
+cat >"$T/bin/smartctl" <<'X'
+#!/bin/bash
+i="$*"; i="$T/asked-${i##*tidy}"; [ ! -e "$i" ] || { . "$i"; rm "$i"; }
+[[ "$*" != *tidyz* ]] || { echo '{"power_mode": "STANDBY"}'; exit 2; }
+X
+STAT="$(type -P stat)"; export STAT
+chmod +x "$T/bin/find" "$T/bin/stat" "$T/bin/smartctl"
+real="$(PATH="${PATH#*:}"; command -v find)"
+steps=clean_trash
+disk() { # LETTER MOUNT-POINT FORMAT [OPTIONS]
+  mkdir -p "$(printf %b "$R$2")" "$T/sys/devices/tidy$1/tidy${1}1" "$T/sys/class/block" "$R/dev/disk/by-uuid"
+  : >"$T/sys/devices/tidy$1/tidy${1}1/partition"
+  ln -sfn "$T/sys/devices/tidy$1/tidy${1}1" "$T/sys/class/block/tidy${1}1"
+  ln -sfn "/dev/tidy${1}1" "$R/dev/disk/by-uuid/0000-$1"
+  echo "/dev/tidy${1}1 $2 $3 ${4:-rw,relatime} 0 0" >>"$T/proc/mounts"
+}
+file() { mkdir -p "$(dirname "$R$2")"; printf 'x%.0s' {1..100} >"$R$2"; touch -d "$1 days ago" "$R$2"; }   # AGE PATH
+in_trash() { ls "$R$1/.trash/smb/s" | xargs -d '\n'; }
+tree() { ( cd "$R" && "$real" . -print0 | LC_ALL=C sort -z | tr '\n\0' '?\n' ); }
+gone() { tree >"$T/after"; diff "$T/before" "$T/after" | sed -n 's/^[<>] //p' | xargs -d '\n'; }   # everything that is not as it was
+nights() { local d; for ((d = $1; d <= $2; d += 3)); do at $((d * DAY)); night tidy_run >/dev/null; done; }
+place() { fresh; rm -rf "${T:?}/proc" "${T:?}/sys" "$T"/{asked-*,walk,batch,find.asked} "$H/settings.conf"; mkdir -p "$T/proc"; disk a /DATA ext4; }
+everywhere() { grep '^/' "$T/find.asked" | grep -c -- "${1:--xdev}"; }   # how often a whole folder was searched
+: >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"   # the night service is on, or the status speaks of that only
+for FIND in "$real" "busybox find"; do
+  export FIND; n="${FIND##*/}"
+  $FIND "$T/bin" -name none >/dev/null 2>&1 || { echo "skip  the trash with $FIND: not here"; continue; }
+  place; disk b '/media/My\040Films' btrfs; disk c /media/Skipped ext4; disk d /media/ReadOnly ext4 ro,relatime; disk e /media/Linked ext4; disk z /media/Asleep ext4
+  disk f /mnt/Other ext4; disk g /media/Through ext4
+  printf '%s rw 0 0\n' "/dev/tidya1 /media ext4" "/dev/tidya1 /media/Again ext4" "cloud: /media/Cloud fuse.rclone" >>"$T/proc/mounts"
+  ln -s ../DATA "$R/media/ZimaOS-HD"
+  for i in "/DATA/.trash/smb/s/-rf" "/DATA/.trash/smb/s/two words" $'/DATA/.trash/smb/s/two\nlines' "/DATA/.trash/smb/Общая/Отпуск.jpg" '/media/My Films/.trash/smb/f/$(touch x);*'; do file 31 "$i"; done
+  for i in rf two words lines; do file 29 "/DATA/.trash/smb/s/$i"; done; file 29 "/DATA/.trash/smb/Общая/Отпуск2.jpg"
+  for i in /DATA/AppData/app/db /DATA/Documents/a /DATA/.trash/files/a /DATA/.trash/a /DATA/smb/a /DATA/docker/volumes/v/_data/a \
+    /media/Skipped/.trash/smb/s/a /media/ReadOnly/.trash/smb/s/a /media/Linked/target/a /media/Asleep/.trash/smb/s/a /media/Again/.trash/smb/s/a \
+    /media/Cloud/.trash/smb/s/a /media/Unmounted/.trash/smb/s/a /.trash/smb/a /mnt/Other/.trash/smb/s/a /media/Through/kept/smb/s/a; do file 400 "$i"; done
+  mkdir "$R/media/Linked/.trash"; ln -s ../target "$R/media/Linked/.trash/smb"; ln -s kept "$R/media/Through/.trash"
+  ln -s ../../../AppData "$R/DATA/.trash/smb/s/AppData"; touch -h -d "400 days ago" "$R/DATA/.trash/smb/s/AppData"
+  echo 'TRASH_SKIP= , /media/Skipped/' >"$H/settings.conf"
+  tree >"$T/before"; nights 0 27; at $((29 * DAY)); night tidy_run >/dev/null
+  is "trash ($n): 31 days in it, 29 since the first night: all stay" "$(of state) $(gone)" "ok "
+  at $((30 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
+  is "trash ($n): a dry run shows two disks and touches nothing" "$(says ' B  trash  /') $(gone)$([ "$was" = "$(cat "$S"/*)" ] && echo same)" "2 same"
+  night tidy_run >/dev/null
+  is "trash ($n): 30 days since the first night: exactly the old files go" "$(of state) $(gone)" \
+    'ok ./DATA/.trash/smb/s/-rf ./DATA/.trash/smb/s/two?lines ./DATA/.trash/smb/s/two words ./DATA/.trash/smb/Общая/Отпуск.jpg ./media/My Films/.trash/smb/f/$(touch x);*'
+  is "trash ($n): what was freed, and no name of a file" "$(of freed) $(says 'trash  /DATA (4 files)') $(says 'trash  /media/My Films (1 file)') $(grep -c Отпуск "$T/said")" "500 1 1 0"
+  is "trash ($n): a sleeping disk is not touched, clouds are not looked at" "$(grep -cE 'Asleep|Cloud|Skipped|ReadOnly|Linked|Again|Other|Through' "$T/find.asked")" 0
+  # Empty folders go; the trash itself stays.
+  "$real" "$R/media/My Films/.trash" -type d -exec touch -d "2 hours ago" {} +
+  mkdir "$R/DATA/.trash/smb/new"; tree >"$T/before"; at $((31 * DAY)); night tidy_run >/dev/null
+  is "trash ($n): an empty folder goes, one made just now stays" "$(of state) $(gone)" "ok ./media/My Films/.trash/smb/f"
+  "$real" "$R/media/My Films/.trash" -type d -exec touch -d "2 hours ago" {} +
+  tree >"$T/before"; at $((32 * DAY)); night tidy_run >/dev/null; is "trash ($n): .trash/smb stays when it is empty" "$(of state) $(gone)" "ok "
+
+  is "trash ($n): every search stays on its disk" "$(($(everywhere /) - $(everywhere)))" 0
+
+  # Empty folders are named as files are: by disk and number, before they go and when they went. They weigh nothing.
+  hollow() { mkdir -p "$R$1"; touch -d "2 hours ago" "$R$1"; }
+  place; disk c /media/None ext4; file 31 /DATA/.trash/smb/s/a; file 1 /media/None/.trash/smb/s/a
+  for i in one "tw o" $'thr\nee'; do hollow "/DATA/.trash/smb/$i"; done; nights 0 15
+  disk b /media/New ext4; hollow /media/New/.trash/smb/one; tree >"$T/before"; nights 18 27
+  at $((29 * DAY)); night tidy_dry >/dev/null; is "trash ($n): empty folders before the month is over: not named by a dry run" "$(says 'empty folder') $(gone)" "0 "
+  night tidy_run >/dev/null; is "trash ($n): empty folders before the month is over: not by a night either, and all stay" "$(of state) $(says 'empty folder') $(gone)" "ok 0 "
+  at $((30 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
+  is "trash ($n): empty folders: a dry run names their number and adds no bytes" "$(says '  0 B  trash  /DATA (3 empty folders)$') $(says '^Together: 100 B\.')" "1 1"
+  is "trash ($n): empty folders: a dry run leaves them" "$(gone)$([ "$was" = "$(cat "$S"/*)" ] && echo same)" same
+  is "trash ($n): empty folders: no line for a disk that has none or still waits" "$(says 'empty folder')" 1
+  night tidy_run >/dev/null
+  is "trash ($n): empty folders: the night names what the dry run named" "$(of state) $(says '  0 B  trash  /DATA (3 empty folders)$') $(says 'empty folder') $(gone)" \
+    "ok 1 1 ./DATA/.trash/smb/one ./DATA/.trash/smb/s/a ./DATA/.trash/smb/thr?ee ./DATA/.trash/smb/tw o"
+  is "trash ($n): empty folders: only the file counts as freed" "$(of freed) $(says '^Done: 100 B freed')" "100 1"
+  hollow /DATA/.trash/smb/one; at $((31 * DAY)); night tidy_run >/dev/null
+  is "trash ($n): a night with one empty folder and nothing else: freed stays as it was" "$(of state) $(says '(1 empty folder)$') $(says '^Done: 0 B freed') $(of freed)" "ok 1 1 100"
+  # Somebody puts a file into one of them right before they go: that one stays and is not counted.
+  hollow /DATA/.trash/smb/hollow1; hollow /DATA/.trash/smb/hollow2
+  echo "[[ \"\$3 \$4\" = *./hollow* ]] || exec \"\$STAT\" \"\$@\"; : >'$R/DATA/.trash/smb/hollow2/late'" >"$T/batch"; at $((32 * DAY)); night tidy_run >/dev/null
+  is "trash ($n): empty folders: only those that are gone are counted" \
+    "$(of state) $(says '/DATA (1 empty folder)$') $(says 'empty folder') $(cd "$R/DATA/.trash/smb" && ls -d hollow* hollow2/late | xargs) $(ls "$T/batch" 2>/dev/null)" "unknown 1 1 hollow2 hollow2/late "
+
+  # Folders with odd names too.
+  place; for i in $'/two\nlines' "/[0]] \$(touch x)" "/'\"\\*" /-rf/@; do file 400 "/DATA/.trash/smb/s$i/a b"; done; nights 0 30
+  is "trash ($n): odd names of folders" "$(of state) $(of freed) $("$real" "$R/DATA/.trash" -type f | wc -l)" "ok 400 0"
+
+  # A disk that came later has a month of its own.
+  place; file 31 /DATA/.trash/smb/s/a; nights 0 15; disk b /media/New xfs; file 400 /media/New/.trash/smb/s/a; tree >"$T/before"
+  nights 18 45; is "trash ($n): a disk that came on day 18 keeps its files on day 45" "$(gone)" "./DATA/.trash/smb/s/a"
+  nights 48 48; is "trash ($n): and not on day 48" "$(gone)" "./DATA/.trash/smb/s/a ./media/New/.trash/smb/s/a"
+  file 400 /media/New/.trash/smb/s/a; mv "$R/dev/disk/by-uuid/0000-b" "$R/dev/disk/by-uuid/0000-x"
+  nights 49 49; is "trash ($n): another disk in the same place is a new one" "$(of state) $(in_trash /media/New)" "ok a"
+  file 31 /DATA/.trash/smb/s/a; nights 49 49; rm "$R/dev/disk/by-uuid/0000-x"; nights 52 79
+  is "trash ($n): a disk without a number of its own: unknown, left alone; the others are done" "$(of state) $(in_trash /media/New) $(in_trash /DATA)" "unknown a "
+
+  # Never before the installation, whatever the marks say.
+  place; file 31 /DATA/.trash/smb/s/a; nights 0 27; echo $((base + 25 * DAY)) >"$S/since"; nights 30 30
+  is "trash ($n): 31 days in it, installed 5 days ago: stays" "$(in_trash /DATA)" a
+  echo "$base" >"$S/since"; nights 31 31; is "trash ($n): installed 31 days ago: goes" "$(in_trash /DATA)" ""
+
+  # Settings.
+  for i in TRASH_DAYS=0 TRASH_DAYS=60 TRASH_SKIP=/DATA TRASH_SKIP=/DATA/Documents TRASH_SKIP=/media/ZimaOS-HD TRASH_SKIP=/media/ZimaOS-HD/Documents "TRASH_SKIP= /DATA/ ,"; do
+    place; mkdir -p "$R/media" "$R/DATA/Documents"; ln -s ../DATA "$R/media/ZimaOS-HD"; file 31 /DATA/.trash/smb/s/a; echo "$i" >"$H/settings.conf"; nights 0 33
+    is "trash ($n): $i: stays, and that is no mistake" "$(of state) $(in_trash /DATA) $(line | grep -c 'left alone')" "ok a 0"
+  done
+  place; echo TRASH_DAYS=60 >"$H/settings.conf"; file 59 /DATA/.trash/smb/s/a; file 61 /DATA/.trash/smb/s/b; nights 0 60
+  is "trash ($n): TRASH_DAYS=60: after 60 days" "$(in_trash /DATA)" a
+  # A longer time in the trash makes the first month longer, for empty folders too, and that of a disk that came later.
+  place; echo TRASH_DAYS=60 >"$H/settings.conf"; hollow /DATA/.trash/smb/one; nights 0 15
+  disk b /media/New ext4; hollow /media/New/.trash/smb/one; tree >"$T/before"; nights 18 57
+  at $((59 * DAY)); night tidy_run >/dev/null; is "trash ($n): TRASH_DAYS=60: an empty folder is still there on day 59" "$(of state) $(says 'empty folder') $(gone)" "ok 0 "
+  at $((60 * DAY)); night tidy_run >/dev/null; is "trash ($n): TRASH_DAYS=60: and gone on day 60, but not from a disk that came on day 18" "$(of state) $(says '/DATA (1 empty folder)$') $(gone)" "ok 1 ./DATA/.trash/smb/one"
+
+  # exFAT and the like forget the day of the move when they are plugged in anew: there the cleaner must have seen the file itself for a month.
+  place; disk b /media/Stick exfat; file 400 /media/Stick/.trash/smb/s/early; file 400 $'/media/Stick/.trash/smb/s/-a\nb'; nights 0 9
+  file 400 /media/Stick/.trash/smb/s/late; nights 12 27; file 1 /media/Stick/.trash/smb/s/today
+  is "trash ($n): exFAT: before the month all stay" "$(in_trash /media/Stick)" "-a b early late today"
+  tree >"$T/before"; at $((30 * DAY)); night tidy_dry >/dev/null; is "trash ($n): exFAT: a dry run" "$(says 'trash  /media/Stick (2 files)') $(gone)" "1 "
+  night tidy_run >/dev/null
+  is "trash ($n): exFAT: what was seen for a month goes, what came later stays" "$(of state) $(gone)" "ok ./media/Stick/.trash/smb/s/-a?b ./media/Stick/.trash/smb/s/early"
+  is "trash ($n): exFAT: every search stays on its disk" "$(($(everywhere /) - $(everywhere)))" 0
+  rm "$S"/seen-files-*; nights 33 39; is "trash ($n): exFAT: the marks are lost: the month begins anew" "$(in_trash /media/Stick)" "late today"
+  nights 42 63; is "trash ($n): exFAT: and what is fresh by its own date stays" "$(in_trash /media/Stick)" "today"
+
+  # Such a disk can have links too. A folder that became one after the files were listed must not lead out of the trash.
+  place; disk b /media/Stick ntfs3; for i in .trash/smb/s/a .trash/smb/t/a kept/a; do file 400 "/media/Stick/$i"; done; nights 0 27
+  echo "mv '$R/media/Stick/.trash/smb/s' '$R/media/Stick/moved'; ln -s ../../kept '$R/media/Stick/.trash/smb/s'" >"$T/then"; nights 30 30
+  is "trash ($n): a folder turned into a link: nothing outside the trash goes" \
+    "$(of state) $(cd "$R/media/Stick" && ls -d "$T/then" kept/a moved/a .trash/smb/t/a 2>/dev/null | xargs)" "ok kept/a moved/a"
+
+  # And no other way out of it, on any file system. What lies outside is a twin of what lies in the trash, so only the place tells them apart.
+  # A process may be allowed to write to the trash and not to the folder that the link names.
+  twins() { # FORMAT: a file and an old empty folder in the trash, the same in the folder of an app
+    place; disk a /DATA "$1"; disk b /media/Next ext4
+    for i in a b c; do file 400 "/DATA/.trash/smb/s/$i"; done; mkdir "$R/DATA/.trash/smb/s/hollow"; touch -d "400 days ago" "$R/DATA/.trash/smb/s/hollow"
+    mkdir -p "$R/DATA/AppData/app"; cp -a "$R/DATA/.trash/smb" "$R/DATA/AppData/app/smb"; nights 0 27
+  }
+  outside() { ls "$R/DATA/AppData/app/smb/s" | xargs; }
+  moved() { ls "$R/DATA/moved$1" | xargs; }   # and what was moved out of the trash is somebody's again: nothing of it may go either
+  for how in "ext4 asked-b" "ntfs3 asked-b" "ext4 walk" "ext4 batch"; do
+    twins "${how% *}"; echo "mv '$R/DATA/.trash' '$R/DATA/moved'; ln -s AppData/app '$R/DATA/.trash'" >"$T/${how#* }"; nights 30 30
+    is "trash ($n): .trash turned into a link ($how): nothing outside goes" "$(of state) $(outside), $(moved /smb/s) $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow, a b c hollow "
+    twins "${how% *}"; echo "mv '$R/DATA/.trash/smb/s' '$R/DATA/moved'; ln -s ../../AppData/app/smb/s '$R/DATA/.trash/smb/s'" >"$T/${how#* }"; nights 30 30
+    is "trash ($n): a folder in it turned into a link ($how): nothing outside goes" "$(of state) $(outside), $(moved "") $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow, a b c hollow "
+  done
+
+  # A folder is taken out of the trash while the night is in it, between two batches of files, or when its empty folders are about to go.
+  # The trap writes down what was in it at that moment: all of that must be there after the night. How big a batch is does not matter here.
+  sums() { ( cd "$R/DATA/moved" && "$real" . -type d -print -o -type f -exec md5sum {} + | LC_ALL=C sort ); }
+  export R real; export -f sums
+  while IFS='|' read -r i what when; do
+    place; disk b /media/Next ext4; for d in r t u v; do file 400 "/DATA/.trash/smb/$d/a"; done; file 400 /media/Next/.trash/smb/s/a
+    mkdir -p "$R/DATA/.trash/smb/s"/hollow{1,2}; for ((k = 0; k < 1100; k++)); do printf %0100d "$k" >"$R/DATA/.trash/smb/s/$k"; done
+    "$real" "$R/DATA/.trash/smb/s" -mindepth 1 -exec touch -d "400 days ago" {} +; nights 0 27; rm -f "$T/first" "$T/sums"
+    echo "[[ \$PWD = */smb/s && ( $when ) ]] || { [[ \$PWD != */smb/s ]] || : >'$T/first'; exec \"\$STAT\" \"\$@\"; }; mv '$R/DATA/$what' '$R/DATA/moved'; sums >'$T/sums'" >"$T/batch"
+    nights 30 30; left="$("$real" "$R/DATA" -type f | wc -l)"
+    is "trash ($n): $i: what was still in it stays, the others are done" \
+      "$(of state) $(sums | cmp - "$T/sums" 2>&1) $(ls "$T/batch" 2>/dev/null) $(ls -d "$R"/DATA/.trash/smb/*/a "$R"/media/Next/.trash/smb/s/a 2>/dev/null)" "ok   "
+    is "trash ($n): $i: freed is what the night deleted" "$(of freed) $([ "$left" -lt 1100 ] && echo some)" "$(((1105 - left) * 100)) some"
+    is "trash ($n): $i: its empty folders stay, and none is named" "$("$real" "$R/DATA/moved" -name 'hollow?' | wc -l) $(says 'empty folder')" "2 0"
+  done <<'X'
+a folder is taken out between two batches|.trash/smb/s|-e "$T/first"
+the whole trash is taken out between two batches|.trash|-e "$T/first"
+a folder is taken out before its empty folders go|.trash/smb/s|"$3" = ./hollow* || "$4" = ./hollow*
+the whole trash is taken out before the empty folders go|.trash|"$3" = ./hollow* || "$4" = ./hollow*
+X
+
+  # The disks change while the night is at work: that trash is left alone, and the next night looks anew.
+  while IFS='|' read -r i when trap words; do
+    place; disk b /media/Stick ext4; disk c /media/Next ext4; file 400 /media/Stick/.trash/smb/s/a; nights 0 27; echo "$trap" >"$T/$when"; nights 30 30
+    is "trash ($n): $i ($when): left alone, and said" "$(of state) $(in_trash /media/Stick) $(says "is left alone: $words") $(ls "$T/$when" 2>/dev/null)" "ok a 1 "
+  done <<X
+another disk in the same place|asked-c|sed -i s/tidyb1/tidyx1/ "$T/proc/mounts"|it is not the same disk any more
+another disk in the same place|walk|sed -i s/tidyb1/tidyx1/ "$T/proc/mounts"|it is not the same disk any more
+another disk with the same device name|asked-c|mv "$R/dev/disk/by-uuid/0000-b" "$R/dev/disk/by-uuid/0000-y"|it is not the same disk any more
+a disk is taken out|asked-c|sed -i /tidyb1/d "$T/proc/mounts"|it is not the same disk any more
+something is mounted in the trash|asked-c|echo "/dev/tidyx1 /media/Stick/.trash/smb/in ext4 rw 0 0" >>"$T/proc/mounts"|something is mounted in it
+something is mounted in the trash|walk|echo "/dev/tidyx1 /media/Stick/.trash/smb/in ext4 rw 0 0" >>"$T/proc/mounts"|something is mounted in it
+X
+
+  # Freed is only what is gone.
+  place; file 400 /DATA/.trash/smb/s/a; file 400 /DATA/.trash/smb/s/firm
+  if chattr +i "$R/DATA/.trash/smb/s/firm" 2>/dev/null; then
+    nights 0 30; chattr -i "$R/DATA/.trash/smb/s/firm"
+    is "trash ($n): a file that cannot be deleted: not counted, unknown, and no name of it" \
+      "$(of state) $(in_trash /DATA) $(of freed) $(says 'trash  /DATA (1 file)') $(says firm)" "unknown firm 100 1 0"
+  else echo "skip  a file that cannot be deleted: this needs root and chattr"; fi
+
+  # Both dates count on every file system: how long the clean-up knows the file, and how long it has been there by its own date.
+  place; file 1 /DATA/.trash/smb/s/fresh; nights 0 30; file 400 /DATA/.trash/smb/s/late; nights 33 60
+  is "trash ($n): ext4: 27 days seen, or fresh by its own date: stay" "$(of state) $(in_trash /DATA)" "ok fresh late"
+  nights 63 63; is "trash ($n): ext4: 30 days seen and old: goes" "$(of state) $(in_trash /DATA)" "ok fresh"
+
+  # A shorter time in the trash does not shorten the month after the installation, and the month of a disk that came later.
+  place; echo TRASH_DAYS=5 >"$H/settings.conf"; file 400 /DATA/.trash/smb/s/a; nights 0 12
+  disk b /media/New ext4; file 400 /media/New/.trash/smb/s/a; nights 15 27; nights 29 29
+  is "trash ($n): TRASH_DAYS=5: 29 days after the installation: stays" "$(of state) $(in_trash /DATA)" "ok a"
+  nights 30 30; is "trash ($n): TRASH_DAYS=5: 30 days after it: goes" "$(of state) $(in_trash /DATA)" "ok "
+  file 6 /DATA/.trash/smb/s/b; nights 33 36; is "trash ($n): TRASH_DAYS=5: after that a file stays for 5 days" "$(in_trash /DATA)" "b"
+  nights 39 42; is "trash ($n): TRASH_DAYS=5: and no longer; a disk that came on day 15 still has its month" "$(in_trash /DATA)+$(in_trash /media/New)" "+a"
+  nights 45 45; is "trash ($n): TRASH_DAYS=5: until its day 30" "$(in_trash /media/New)" ""
+
+  # The clock ran ahead by twenty days, after which the files look older by as much.
+  place; echo TRASH_DAYS=5 >"$H/settings.conf"; mkdir -p "$R/DATA/.trash/smb/s"; nights 0 30
+  file 10 /DATA/.trash/smb/s/b; nights 33 33; file 10 /DATA/.trash/smb/s/a; nights 36 36
+  nights 56 56; is "trash ($n): the clock ran ahead: unknown, stays" "$(of state) $(in_trash /DATA)" "unknown a b"
+  # On day 60 the clean-up has seen b for long enough, and only the days added to its own date keep it.
+  nights 57 60; is "trash ($n): the jump does not count as days in the trash" "$(of state) $(in_trash /DATA)" "ok a b"
+  nights 63 63; is "trash ($n): days without the jump do" "$(in_trash /DATA)" ""
+
+  # The day of the move counts and not the age of the file.
+  place; disk b /media/Stick exfat; file 400 /DATA/.trash/smb/s/a; file 400 /media/Stick/.trash/smb/s/a; : >"$T/ctime"; nights 0 33; rm "$T/ctime"
+  is "trash ($n): an old file that was moved there today stays" "$(of state) $(in_trash /DATA)" "ok a"
+  is "trash ($n): exFAT: and there too, however long it was seen" "$(in_trash /media/Stick)" "a"
+
+  # Something is mounted inside the trash, or in place of it: that trash is left alone. Even a folder of the same disk, which no find can tell.
+  place; disk b /media/Stick exfat; disk c /media/Top ext4; disk d /media/Near btrfs
+  printf '%s rw 0 0\n' "tmpfs /DATA/.trash/smb/s/in\\040it tmpfs" "/dev/tidyx1 /media/Stick/.trash/smb/in ext4" "/dev/tidyc1 /media/Top/.trash/smb ext4" \
+    "/dev/tidyx1 /media/Near/.trash-2 ext4" >>"$T/proc/mounts"
+  for i in "/DATA/.trash/smb/s/in it/a" /DATA/.trash/smb/s/a /media/Stick/.trash/smb/in/a /media/Top/.trash/smb/s/a /media/Near/.trash/smb/s/a; do file 400 "$i"; done
+  tree >"$T/before"; nights 0 30
+  is "trash ($n): something mounted in the trash: left alone, and the journal says so" "$(of state) $(gone) $(says 'is left alone: something is mounted in it')" "ok ./media/Near/.trash/smb/s/a 3"
+  # Mounted after the list was read: the number of the disk tells it, folder by folder.
+  place; disk b /media/Stick exfat; disk c /media/Top ext4
+  for i in /DATA/.trash/smb/in /media/Stick/.trash/smb/in /media/Top/.trash/smb; do
+    mkdir -p "$R$i"; mount -t tmpfs none "$R$i" 2>/dev/null && mounted+=("$R$i") && file 400 "$i/s/a" && mkdir "$R$i/empty" && touch -d "2 hours ago" "$R$i/empty"
+  done
+  if [ "${#mounted[@]}" = 3 ]; then
+    file 400 /DATA/.trash/smb/s/a; file 400 /media/Stick/.trash/smb/s/a; nights 0 27; tree >"$T/before"; nights 30 30
+    is "trash ($n): really mounted and not in the list: left alone too" "$(gone)" "./DATA/.trash/smb/s/a ./media/Stick/.trash/smb/s/a"
+  else
+    echo "skip  the trash with another disk really mounted in it: this needs root"
+  fi
+  for i in "${mounted[@]}"; do umount "$i"; done; mounted=()
+  # Mounted over a folder of the trash when the first files are about to go, so after the last look at the list.
+  for how in ext4 ntfs3; do
+    place; disk a /DATA "$how"; rm -rf "$T/other"; mkdir "$T/other"
+    if mount -t tmpfs none "$T/other" 2>/dev/null; then
+      mounted=("$T/other"); file 400 /DATA/.trash/smb/s/a; file 400 /DATA/.trash/smb/t/a; cp -p "$R/DATA/.trash/smb/s/a" "$T/other/a"; nights 0 27
+      echo "for d in s t; do [ \"\${PWD##*/}\" = \$d ] || mount --bind '$T/other' '$R/DATA/.trash/smb/'\$d; done" >"$T/batch"; nights 30 30
+      is "trash ($n): another disk mounted over a folder at the last moment ($how): stays" "$(of state) $(of freed) $(ls "$T/other") $(ls "$T/batch" 2>/dev/null)" "ok 100 a "
+      for i in "$R/DATA/.trash/smb/s" "$R/DATA/.trash/smb/t" "$T/other"; do umount "$i" 2>/dev/null; done; mounted=()
+    else echo "skip  a disk mounted over a folder of the trash: this needs root"; fi
+  done
+done
+# TRASH_SKIP names something that is not there: which disk was meant? Nobody knows, so no trash is emptied until it is corrected.
+export FIND="$real"; place; disk b /media/Films ext4; disk r / ext4; disk z /media/Asleep ext4
+printf '%s rw 0 0\n' "/dev/tidya1 /media ext4" "cloud: /media/Cloud fuse.rclone" >>"$T/proc/mounts"
+mkdir -p "$R/DATA/Documents" "$R/media/Films/Photos" "$R/media/Gone" "$R/media/Cloud"; ln -s ../../DATA "$R/media/Films/Link"; ln -s Gone "$R/media/Old"
+born="$(date -d "31 days ago" +%s)"; both() { local i; for i in /DATA/.trash/smb/s/a /media/Films/.trash/smb/s/b; do file 31 "$i"; touch -d "@$born" "$R$i"; done; }   # always the same files
+both; nights 0 27; at $((30 * DAY))
+wrong() { # NAME ENTRIES WORDS: all stays, and the dry run, the journal and the status say the same words
+  local dry
+  both; echo "TRASH_SKIP=$2" >"$H/settings.conf"; was="$(cat "$S"/*)"
+  night tidy_dry >/dev/null; dry="$(says 'network trash is left alone: .*'"$3") $(says ' trash  ')$([ "$was" = "$(cat "$S"/*)" ] && echo same)"
+  night tidy_run >/dev/null
+  is "TRASH_SKIP, $1: no trash is emptied, and why" "$dry $(says 'network trash is left alone: .*'"$3") $(of state) $(in_trash /DATA)$(in_trash /media/Films)" "1 0same 1 ok ab"
+  is "TRASH_SKIP, $1: the status says it without names" "$(line | grep -c "^The network trash is left alone: .*$3") $(line | grep -cE '/media|/DATA|Films|Filmz|Gone|Photo')" "1 0"
+}
+lost="on no disk .*plug" away="does not exist" form="whole path"
+wrong "a typo in the name of a disk" /media/Filmz "$lost"
+wrong "a disk that is not plugged in" /media/Unplugged/Photos "$lost"
+wrong "a disk that is not plugged in, its empty folder is still there" /media/Gone "$lost"
+wrong "a link to a disk that is not plugged in" /media/Old "$lost"
+wrong "a typo in /DATA" /DATAA "$lost"
+wrong "a cloud, which is no disk" /media/Cloud "$lost"
+wrong "a folder that does not exist" /media/Films/Photoz "$away"
+wrong "a folder that does not exist on /DATA" /DATA/Documents/x "$away"
+wrong "a link that leads to another disk" /media/Films/Link/Documents "$away"
+wrong "not a whole path" Films "$form"
+wrong "in quotes" '"/media/Films"' "$form"
+wrong "one is right, one is not" "/media/Films, /media/Gone" "$lost"
+both; steps="one clean_trash two"; night tidy_run >/dev/null
+is "TRASH_SKIP: a mistake there: the other steps still run" "$(of state) $(called)" "ok one 0 two 0 "
+steps=clean_trash; echo TRASH_SKIP=/media/Films/Photos >"$H/settings.conf"; night tidy_run >/dev/null
+is "TRASH_SKIP: corrected: that disk stays, the other is done, and the word is gone" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+b 0"
+both; echo TRASH_SKIP=/media/Asleep/Photoz >"$H/settings.conf"; night tidy_run >/dev/null
+is "TRASH_SKIP: a disk that sleeps is not woken to look for the folder" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+ 0"
+both; echo TRASH_SKIP=/media >"$H/settings.conf"; night tidy_run >/dev/null
+is "TRASH_SKIP: /media stands for all that is in it" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "a+b 0"
+
+
+# --- what was left alone is told: by the status and by "check", a line for each reason, without names
+whole() { place; stock; disk a /DATA ext4; disk b /media/Stick exfat; file 31 /DATA/.trash/smb/s/a; echo 5MB >"$D/cache"; }
+apps="Old images are left alone: the folder of the apps, /var/lib/casaos/apps, could not be checked"
+inside="The network trash of a disk is left alone: something is mounted in it"
+steps="clean_images clean_builds clean_logs clean_trash"
+whole; rm -r "${T:?}/root/var/lib/casaos/apps"; nights 0 27; at $((30 * DAY))
+is "no folder of the apps: the night ends without an error" "$(night tidy_run)" 0
+is "no folder of the apps: images stay, build cache and trash go" "$(of state) $(left) $(says 'build cache') $(in_trash /DATA)" "ok $all 1 "
+is "status.json: no other shape for it" "$(jq -c '[keys_unsorted, .skipped]' "$S/status.json")" '[["at","state","moving","down","stale","skipped","freed","since"],[]]'
+is "one reason: a line of its own" "$(line)" "on, the last night (less than an hour ago) went well.
+$apps"
+is "the status shows it" "$(night tidy_status) $(says "^$apps\$")" "0 1"
+printf '%s rw 0 0\n' "/dev/tidyx1 /DATA/.trash/smb/in ext4" "/dev/tidyx1 /media/Stick/.trash/smb/in ext4" >>"$T/proc/mounts"; night tidy_run >/dev/null
+is "two reasons, one of them on two disks: a line for each" "$(line)" "on, the last night (less than an hour ago) went well.
+$apps.
+$inside"
+bash "$H/tidyhome" check >"$T/said" 2>&1; rc=$?
+is "check: every reason is a sentence, and none has a name" "$(says "^$apps\.\$") $(says "^$inside\.\$") $(grep -cE '/media|/DATA|Stick|named|stopped' "$T/said")" "1 1 0"
+: >"$D/builder.fails"; night tidy_run >/dev/null; rm "$D/builder.fails"
+is "Docker fails after it: unknown, and the reason is told too" "$(of state) $(line | tail -n +2)" "unknown $apps"
+night tidy_run >/dev/null; : >"$T/docker.silent"; night tidy_run >/dev/null; rm "$T/docker.silent"
+is "a night that did not begin: no reasons of the one before" "$(of state) $(line | wc -l)" "unknown 1"
+night tidy_run >/dev/null; echo TIDY=0 >"$H/settings.conf"; night tidy_run >/dev/null; rm "$H/settings.conf"
+is "a night that is switched off has none either" "$(of state) $(ls "$S/left-alone" 2>/dev/null)" "off "
+night tidy_run >/dev/null; sed -i /tidyx1/d "$T/proc/mounts"; cp -r "$T/apps" "$R/var/lib/casaos/apps"; night tidy_run >/dev/null
+is "a good night: the reasons are gone" "$(of state) $(line) $(ls "$S/left-alone" 2>/dev/null)" "ok on, the last night (less than an hour ago) went well "
+bash "$H/tidyhome" check >"$T/said" 2>&1; is "check: a reason does not change its exit code" "$?" "$rc"
+night tidy_run >/dev/null; mkdir "$S/left-alone.new"; rm -r "${T:?}/root/var/lib/casaos/apps"; night tidy_run >/dev/null
+is "a reason that cannot be written down: unknown, nothing more is deleted" "$(of state) $(left) $(says 'build cache')" "unknown $all 0"
+steps=clean_trash
+
+# --- the marks of the trash: a line for each file, so they are packed, and they never take the room the settings of the whole system need
+cat >"$T/bin/df" <<'X'
+#!/bin/bash
+if [ -e "$T/df" ]; then . "$T/df"; else exec "$DF" "$@"; fi
+X
+DF="$(PATH="${PATH#*:}"; command -v df)" MV="$(PATH="${PATH#*:}"; command -v mv)"; export DF MV
+chmod +x "$T/bin/df"; hash -r
+free() { printf 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/a disk 99999999 88888888 %s 90%% /etc/a place"\n' "$1" >"$T/df"; }   # KB
+marks="$S/seen-files-0000-a.gz" alone="The network trash of a disk is left alone"
+few="$alone: there is not enough free room in /etc/tidyhome/state to remember since when its files lie there"
+unread="$alone: how much room is free in /etc/tidyhome/state could not be read"
+lost="$alone: since when its files lie there could not be written down"
+halves() { find "$S" -name '*.new' -exec echo {} +; }
+month() { # a trash with the marks of 27 days, a file and an empty folder that are due on day 30, and another file that nobody saw yet
+  place; file 31 /DATA/.trash/smb/s/a; mkdir "$R/DATA/.trash/smb/empty"; touch -d "2 hours ago" "$R/DATA/.trash/smb/empty"
+  nights 0 27; file 31 /DATA/.trash/smb/s/b; at $((30 * DAY))
+}
+there() { ( cd "$R/DATA/.trash/smb" && for i in empty s/a s/b; do [ ! -e "$i" ] || echo "${i#s/}"; done | xargs ); }
+month; night tidy_run >/dev/null
+is "marks: packed, for root only, a line for each file" "$(stat -c '%a %u' "$marks") $(gzip -dc "$marks" | grep -cE '^[0-9]+'$'\t''.100/[0-9]+ /') $(find "$S" -name 'seen-files*' | wc -l)" "600 0 2 1"
+is "marks: what is due goes, what is new stays" "$(there) $(of state)" "b ok"
+stays() { # WHAT SENTENCE: the night and a dry run leave this trash alone and say why; all the rest goes on. After it the next night works by itself
+  local was dry
+  was="$(sha256sum "$S"/*)"; steps="one clean_trash two"
+  night tidy_dry >/dev/null; dry="$(says "^$2\.\$") $(says ' trash  ') $(says 'could not be checked')"; [ "$was" = "$(sha256sum "$S"/*)" ] || dry+=" written"
+  is "marks, $1: a dry run says why, shows nothing and writes nothing" "$dry" "${3:-1 0 0}"
+  was="$(sha256sum "$marks")"
+  is "marks, $1: the night ends without an error" "$(night tidy_run)" 0
+  is "marks, $1: files and empty folders stay, the other steps go on" "$(there) $(of state) $(called)" "empty a b ok one 0 two 0 "
+  is "marks, $1: the old ones are as they were, nothing half written is left" "$([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "same "
+  is "marks, $1: the reason is told" "$(says "^$2\.\$") $(cat "$S/left-alone")" "1 trash"$'\t'"$2"
+  steps=clean_trash
+}
+again() { at $((31 * DAY)); night tidy_run >/dev/null; is "marks, $1: the night after it works by itself" "$(there) $(of state) $(ls "$S/left-alone" 2>/dev/null)" "b ok "; }
+# The list is one block of 4 KB here, and 50,000,000 bytes must stay free.
+month; free 48832; stays "1 KB too little" "$few"; rm "$T/df"; again "1 KB too little"
+month; free 48833; night tidy_run >/dev/null; is "marks, just enough room: the night works" "$(there) $(of state)" "b ok"
+month; free 0; stays "a full disk" "$few"; rm "$T/df"; again "a full disk"
+month; : >"$T/df"; stays "no answer about the room" "$unread"; rm "$T/df"; again "no answer about the room"
+# There is room, and still it cannot be written.
+month; mkdir "$marks.new"; steps="one clean_trash two"; night tidy_run >/dev/null; steps=clean_trash
+is "marks, their file cannot be written: nothing goes, the night goes on, and why" "$(there) $(of state) $(called)$(cat "$S/left-alone")" "empty a b ok one 0 two 0 trash"$'\t'"$lost"
+rmdir "$marks.new"; again "their file could not be written"
+month; printf '#!/bin/bash\nexit 1\n' >"$T/bin/sync"; chmod +x "$T/bin/sync"; hash -r
+was="$(sha256sum "$marks")"; night tidy_run >/dev/null
+is "marks, they do not reach the disk: nothing goes, the old ones stay" "$(there) $(of state) $(cat "$S/left-alone") $([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "empty a b ok trash"$'\t'"$lost same "
+rm "$T/bin/sync"; hash -r; again "they did not reach the disk"
+# Two disks: what stops one does not stop the other.
+month; disk b /media/Films ext4; file 31 /media/Films/.trash/smb/s/c; mkdir "$marks.new"; night tidy_run >/dev/null
+is "marks, one disk of two: the marks of the other are written" "$(there) $(of state) $(find "$S" -name seen-files-0000-b.gz | wc -l)" "empty a b ok 1"
+
+# A list that is not whole is no list, not even its good lines: every file is new again, and that only delays.
+gz="$(PATH="${PATH#*:}"; command -v gzip)"
+for how in "$gz" "busybox gzip"; do
+  $how -c </dev/null >/dev/null 2>&1 || { echo "skip  damaged marks with $how: not here"; continue; }
+  printf '#!/bin/bash\nexec %s "$@"\n' "$how" >"$T/bin/gzip"; chmod +x "$T/bin/gzip"; hash -r; n="${how##*/}"
+  spoilt() { # WHAT, the new list on stdin
+    cat >"$T/spoilt"; cat "$T/spoilt" >"$marks"; night tidy_run >/dev/null
+    is "marks ($n), $1: nothing goes early" "$(there | sed 's/empty //') $(of state) $(gzip -dc "$marks" | cut -f1 | sort -u)" "a b ok $((base + 30 * DAY))"
+  }
+  month; spoilt "cut short by a byte" < <(head -c -1 "$marks")
+  gzip -dc "$marks" | wc -l >/dev/null; nights 33 57; is "marks ($n), cut short: still nothing" "$(there)" "a b"
+  nights 60 60; is "marks ($n), cut short: gone when the time has passed anew" "$(there)" ""
+  month; spoilt "without their end" < <(head -c -8 "$marks")
+  month; spoilt "half of them" < <(head -c $(($(stat -c %s "$marks") / 2)) "$marks")
+  month; spoilt "a wrong sum at the end" < <(head -c -8 "$marks"; printf '\1\2\3\4'; tail -c 4 "$marks")
+  month; spoilt "not packed" < <(gzip -dc "$marks")
+  month; spoilt "empty" </dev/null
+done
+rm "$T/bin/gzip"; hash -r
+
+# What a power cut left half written.
+month; echo half | tee "$marks.new" "$S/clock.new" >"$S/log-x.gz.new"; was="$(sha256sum "$S"/*)"; night tidy_dry >/dev/null
+is "half written files: a dry run touches nothing" "$([ "$was" = "$(sha256sum "$S"/*)" ] && echo same)" same
+night tidy_run >/dev/null; is "half written files: a night takes them away" "$(of state) $(there) $(halves)" "ok b "
+echo half >"$S/log-x.gz.new"; night tidy_line >/dev/null; is "half written files: a look at the status does not" "$(halves)" "$S/log-x.gz.new"
+exec 7>"$T/lock"; flock 7; TIDYHOME_WAIT=0 night tidy_run >/dev/null; exec 7>&-
+is "half written files: not while another night or an installation is at work" "$(halves)" "$S/log-x.gz.new"
+
+# The real thing: as much room as ZimaOS has there, and very many files with long names.
+place; mkdir -p "$S"
+if mount -t tmpfs -o size=77m none "$S" 2>/dev/null; then
+  mounted=("$S"); chmod 700 "$S"
+  room() { echo $(($(stat -f -c '%a * %S' "$S"))); }
+  # Before a new file takes the place of the old one both are there: then the room is the smallest.
+  printf '#!/bin/bash\n[[ "$*" != *.new* ]] || echo $(($(stat -f -c "%%a * %%S" "%s"))) >>"$T/rooms"\nexec "$MV" "$@"\n' "$S" >"$T/bin/mv"; chmod +x "$T/bin/mv"; hash -r
+  least() { sort -n "$T/rooms" | head -1; }
+  many="$R/DATA/.trash/smb/Общая папка"
+  lots() { ( mkdir -p "$many"; cd "$many" && seq -f 'Фотографии из отпуска на море, лето две тысячи двадцать шестого года %.0f.jpg' "$1" | tr '\n' '\0' | xargs -0 touch -d "5 days ago" ); }
+  # The nights between are left out: the state says that the last one was yesterday.
+  later() { echo "$((base + $1 * DAY - DAY)) 0 0 0" >"$S/clock"; echo "$((base + $1 * DAY - DAY))" >"$S/last"; at $(($1 * DAY)); }
+  lots 20000; file 31 /DATA/.trash/smb/s/a; at 0; night tidy_run >/dev/null; file 31 /DATA/.trash/smb/s/b
+  # df says that there is room, and there is none: the write itself fails.
+  later 30; was="$(sha256sum "$marks")"; head -c $(($(room) - 100000)) /dev/zero >"$S/ballast"; free 9999999; night tidy_run >/dev/null
+  is "the disk is full in spite of df: nothing goes" "$(there) $(of state) $(cat "$S/left-alone" 2>/dev/null) $([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "a b ok trash"$'\t'"$lost same "
+  rm "$T/df"; head -c 2000000 /dev/zero >"$T/big"
+  # shellcheck disable=SC2329  # called by night
+  keeps() { keep big <"$T/big"; }
+  is "a text that does not fit is not kept, and leaves nothing half written" "$(night keeps) $(find "$S" -name 'big*')" "1 "
+  # No room, told by the real df.
+  rm "$S/ballast"; head -c $(($(room) - 50100000)) /dev/zero >"$S/ballast"; night tidy_run >/dev/null
+  is "too little room: nothing goes, and why" "$(there) $(of state) $(cat "$S/left-alone" 2>/dev/null) $([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "a b ok trash"$'\t'"$few same "
+  rm "$S/ballast"; later 31; night tidy_run >/dev/null
+  is "room again: what is due goes, the rest stays" "$(there) $(of state) $("$real" "$many" -type f | wc -l)" "b ok 20000"
+  # And as many as a big trash has.
+  rm -rf "${S:?}"/* "$T/rooms"; lots 100000; file 31 /DATA/.trash/smb/s/a; rm "$R/DATA/.trash/smb/s/b"
+  at 0; night tidy_run >/dev/null; file 31 /DATA/.trash/smb/s/b
+  is "100,000 files: a night remembers them all" "$(of state) $(gzip -dc "$marks" 2>/dev/null | wc -l) $(cat "$S/left-alone" 2>/dev/null)" "ok 100001 "
+  later 31; night tidy_run >/dev/null
+  is "100,000 files: what is due goes, the rest stays" "$(there) $(of state) $("$real" "$many" -type f | wc -l)" "b ok 100000"
+  is "100,000 files: at no moment less than 50 MB were free" "$([ "$(least)" -ge 50000000 ] && echo yes || least)" yes
+  rm "$T/bin/mv"; hash -r
+  if command -v jq >/dev/null; then
+    # The copy of a log takes the room of the marks. A dry run writes no copy and says it all the same.
+    rm -rf "${S:?}"/* "${T:?}/proc"; mkdir "$T/proc"; logs; disk a /DATA ext4; file 31 /DATA/.trash/smb/s/a
+    nights 0 27; log 2 101000000; noise 2; listed; at $((30 * DAY)); steps="clean_logs clean_trash"
+    head -c $(($(room) - 60010000)) /dev/zero >"$S/ballast"
+    night tidy_dry >/dev/null; dry="$(grep -E '^  |^The' "$T/said")"; night tidy_run >/dev/null
+    is "a log takes the last room: the marks are not written, and a dry run told the same" "$(there) $(logged) $(says "^$few\.\$") $([ "$dry" = "$(grep -E '^  |^The' "$T/said")" ] && echo same)" "a 0 1 same"
+    steps=clean_trash
+  fi
+  cd / && umount "$S"; cd - >/dev/null || exit 1; mounted=()
+else echo "skip  very many files on a small disk: this needs root"; fi
+rm -f "$T/bin/df" "$T/df"; hash -r
+
+# A find that fails: said, and what is not sure stays.
+export FIND="$real"; place; file 31 /DATA/.trash/smb/s/a; nights 0 27; FIND=false; nights 30 30
+is "trash: it cannot be looked through: unknown" "$(of state) $(in_trash /DATA)" "unknown a"
+FIND="$real"; rm "$T/proc/mounts"; nights 31 31
+is "trash: no list of the disks: unknown" "$(of state) $(in_trash /DATA)" "unknown a"
+exit $bad

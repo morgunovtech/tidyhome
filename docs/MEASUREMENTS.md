@@ -19,3 +19,23 @@ Not measured: the work of the graphics chip, other browsers, a phone. The page i
 These are figures of 1.1.0; on the ZimaBoard 1.2.0 was not measured. What is new in it while the screen is open: Jellyfin's viewers are asked every 10 seconds and not every minute, 6 ms of processor time each on a made-up database of 20 000 lines (a Linux container on a Mac, 30 December 2026); in return `lsblk`, 3 ms there, is started only when another disk is mounted.
 
 **The trial on a real server** (the same day). Installed on a ZimaBoard 2 with a RAID 1, a USB disk and a UPS; the figures of the disks, the RAID and the UPS compared with the system's own tools; a widget moved; the server restarted once: the screen, the layout and all the containers came back. After `uninstall` the page of ZimaOS was the same to the byte. Not tried on a ZimaCube, a ZimaBlade or another machine with ZimaOS.
+
+**The date of a move to the network trash** (30 December 2026). The night clean-up of 1.3.0 counts the days a file has been in the trash. Samba keeps the date of the content, so only the ctime can tell the day of the move. Files with a content of 2 January 2020 were deleted today over the network, through the recycle bin of Samba 4.19.5 on Ubuntu (Linux 6.8, a virtual machine, disks made of files), two on each file system. Then the disk was unmounted, the memory of the system emptied, and the disk mounted again.
+
+| File system | ctime after the move | ctime after mounting again |
+|---|---|---|
+| ext4 | the second of the move | the second of the move |
+| btrfs | the second of the move | the second of the move |
+| xfs | the second of the move | the second of the move |
+| exFAT | the second of the move | 2 January 2020 |
+| FAT | 2 January 2020 | 2 January 2020 |
+
+So on exFAT and FAT a file moved today can look years old. That is why the clean-up, on every file system, also waits until it has seen the file itself for as many days. Not measured: NTFS, the Samba of ZimaOS itself, a real USB disk pulled out and plugged in.
+
+**What `find` does at the border of a disk** (the same day). With `-xdev -delete` BusyBox 1.36.1 deleted files on another disk mounted inside the folder; with `-xdev -print` it did not show them. The `find` of ZimaOS is BusyBox too, so the clean-up does not use `-delete`: it asks the list of mounts, leaves such a trash alone, and checks the number of the disk in every folder before it deletes there.
+
+**A file that cannot be deleted** (the same day, a file made immutable with `chattr +i`). `find -delete` of BusyBox 1.36.1 writes the error and still returns 0; GNU find returns 1. So the clean-up does not go by that answer: it looks whether the file is gone, and counts only what is.
+
+**How long one `rm` in the network trash lasts** (the same day). The clean-up asks where a folder is, then deletes up to 100 of its files with one `rm`. If somebody moves the folder in between, these may still go. In a Linux virtual machine on a Mac, 20 000 files of 2 bytes, one run each: 0.7 ms for an `rm` of 100 files, 2.5 ms for 500, 0.4 ms for 25. Large files take longer to delete; that was not measured, nor was a hard disk.
+
+**The memory of the night clean-up** (31 December 2026). It keeps a mark for every file in the network trash in memory; on the second night, with long Cyrillic names, it took at its peak 108 MB for 20 000 files, 265 MB for 50 000 and 525 MB for 100 000 (a Linux virtual machine on a Mac), so the kernel is told to stop the clean-up first if the server runs out of memory.
