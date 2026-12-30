@@ -9,7 +9,8 @@ var GS = (function () {
     URL = "/v1/users/current/custom/tidyhome",
     KEEP = "gs-screen",
     IDS = ["clock", "cpu", "ram", "own", "disks", "ups", "backup", "now", "net"],
-    JOIN = ["ram", "own", "disks", "backup", "net"];
+    JOIN = ["ram", "own", "disks", "backup", "net"],
+    PHONE = matchMedia("(max-width:640px)");
   var root = document.documentElement,
     sheet = null,
     told = [],
@@ -93,13 +94,26 @@ var GS = (function () {
       localStorage.setItem(KEEP, JSON.stringify(Z.now));
     } catch (e) {}
   }
+  /* Nobody has moved a widget yet, or the layout was reset. */
+  function usual() {
+    var s = Z.now;
+    return s.order.join() === IDS.join() && s.join.join() === JOIN.join() && !Object.keys(s.at).length;
+  }
   /* The widgets by blocks: a joined one stands in the block of the one before it. The clock is ZimaOS's own card and always stands alone. */
+  /* On a phone the usual layout begins with the answer about a restart, a card of its own; a layout that you made is the same everywhere. */
   function blocks() {
     var all = [],
       cur = null,
-      s = Z.now;
-    s.order.forEach(function (id) {
-      if (cur && cur.ids[0] !== "clock" && id !== "clock" && s.join.indexOf(id) >= 0) {
+      s = Z.now,
+      first = PHONE.matches && usual() ? ["clock", "now"] : [],
+      order = first.concat(
+        s.order.filter(function (x) {
+          return first.indexOf(x) < 0;
+        }),
+      );
+    order.forEach(function (id) {
+      var joined = s.join.indexOf(id) >= 0 && !(first.length && id === "net");
+      if (cur && cur.ids[0] !== "clock" && id !== "clock" && joined) {
         cur.ids.push(id);
       } else {
         all.push((cur = { ids: [id], at: s.at[id] || 0 }));
@@ -249,6 +263,8 @@ var GS = (function () {
     known: false,
     rule: rule,
     blocks: blocks,
+    usual: usual,
+    phone: PHONE,
     arrange: arrange,
     listen: function (f) {
       told.push(f);
@@ -292,6 +308,8 @@ var GS = (function () {
     Z.show(false);
   } else {
     apply();
+    /* The usual layout is another one on a phone: a narrower window, a page made larger. */
+    PHONE.addEventListener("change", apply);
     /* The key of the session may be an old one while the page opens: ZimaOS gets a new one, and we ask again. */
     (function again(left) {
       Z.load().catch(function () {
@@ -663,7 +681,9 @@ var GS = (function () {
       sky =
         icon(last.current.weather_code, last.current.is_day) + " " + deg(last.current.temperature_2m) + " °C",
       range = deg(last.daily.temperature_2m_min[0]) + " … " + deg(last.daily.temperature_2m_max[0]) + " °C",
-      key = [sky, text, range, card.offsetWidth].join("|"),
+      /* ZimaOS writes its date a second or two after the page: until then its place is kept free. */
+      dateless = !text && performance.now() > 8000,
+      key = [sky, text, range, dateless, card.offsetWidth].join("|"),
       dates;
     if (box.dataset.now === key) {
       return;
@@ -683,7 +703,7 @@ var GS = (function () {
       return put([sky, d, range]);
     });
     if (!fits) {
-      put(text ? [sky] : [sky, range]);
+      put(dateless ? [sky, range] : [sky]);
     }
     card.classList.toggle("gs-dated", fits);
   }
@@ -700,6 +720,7 @@ var GS = (function () {
   var BUILD = "@BUILD@",
     root = document.documentElement.classList,
     box = null,
+    foot = null,
     data = null,
     came = 0,
     refused = { of: "", at: 0 },
@@ -761,22 +782,26 @@ var GS = (function () {
     }
     return el("gs-ring", "", [svg, num]);
   }
-  function size(b) {
-    return b >= 1e12
-      ? (b / 1e12).toFixed(1) + " TB"
-      : b >= 1e10
-        ? Math.round(b / 1e9) + " GB"
-        : (b / 1e9).toFixed(1) + " GB";
+  /* Every figure in one style: one decimal below 10, none from there on; "58%" together, "3.4 TB" and "38 °C" apart. */
+  function short(n) {
+    return n >= 9.95 ? String(Math.round(n)) : n >= 0.05 ? n.toFixed(1) : "0";
   }
+  function size(b) {
+    return b >= 9.995e11 ? short(b / 1e12) + " TB" : short(b / 1e9) + " GB";
+  }
+  /* Files in bytes, the network in bits, as everybody writes them; the word beside the figure says which it is. */
   function rate(b) {
-    return b >= 1e6 ? (b / 1e6).toFixed(1) + " MB/s" : Math.round(b / 1e3) + " kB/s";
+    return b >= 1e6 ? short(b / 1e6) + " MB/s" : Math.round(b / 1e3) + " kB/s";
   }
   function mbit(b) {
-    var m = (b * 8) / 1e6;
-    return m >= 10 ? String(Math.round(m)) : m >= 0.05 ? m.toFixed(1) : "0";
+    return short((b * 8) / 1e6);
   }
   function hour(d) {
     return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+  function stamp(ms) {
+    var d = new Date(ms);
+    return hour(d) + ":" + ("0" + d.getSeconds()).slice(-2);
   }
   function day(d) {
     return d.toDateString() === new Date().toDateString()
@@ -787,6 +812,11 @@ var GS = (function () {
     var d = new Date(t * 1000),
       w = day(d);
     return hour(d) + (w ? " on " + w : "");
+  }
+  /* How long ago: hours up to three days, then days. */
+  function age(t) {
+    var h = Math.max(0, Math.floor((Date.now() / 1000 - t) / 3600));
+    return h < 72 ? h + " h" : Math.floor(h / 24) + " days";
   }
   /* A verdict: its words, its level ("ok", "warn", "bad", "grey"). "OK" is a dot, all the rest is said in words. */
   function dot(v) {
@@ -801,10 +831,10 @@ var GS = (function () {
   function badge(v) {
     return v && (v[1] === "ok" ? dot(v) : el("gs-badge gs-" + v[1], v[0]));
   }
-  /* An answer to a question: always a word, with a dot if it has a colour. */
-  function answer(v) {
-    var e = el("gs-answer", v[0]),
-      d = v[1] && el("gs-badge gs-dot gs-" + v[1]);
+  /* An answer to a question: always a word, with a dot if it is green or asks for care; "Not checked" is a grey word. */
+  function answer(v, tight) {
+    var e = el("gs-answer" + (tight && v[0].length > 8 ? " gs-long" : "") + (v[1] === "grey" ? " gs-dim" : ""), v[0]),
+      d = v[1] && v[1] !== "grey" && el("gs-badge gs-dot gs-" + v[1]);
     if (d) {
       e.prepend(d);
     }
@@ -817,12 +847,12 @@ var GS = (function () {
       return Object.assign(document.createElement("span"), { textContent: x });
     });
   }
-  /* Under a ring there are two lines. The dot stands in its gap; a fault takes the place of the note, or colours it when the note itself says it (a third element of the verdict). */
+  /* Under a ring there are two lines. The dot stands in its gap; a fault takes the place of the note, in words: a colour alone says nothing to who does not see it. */
   function under(name, note, v) {
     var bad = v && v[1] !== "ok";
     return [
       el("gs-name", "", halves(name)),
-      el("gs-note" + (bad ? " gs-badge gs-" + v[1] : ""), bad && !(v[2] && note) ? v[0] : note),
+      el("gs-note" + (bad ? " gs-badge gs-" + v[1] : ""), bad ? v[0] : note),
     ];
   }
   function line(a, b) {
@@ -830,7 +860,7 @@ var GS = (function () {
   }
   var FULL = "@FULL@".split(",").map(Number),
     OK = ["OK", "ok"],
-    CLEAR = ["Nothing in the way", "ok"],
+    CLEAR = ["Yes", "ok"],
     GREY = ["Not checked", "grey"],
     RANK = { ok: 0, grey: 1, warn: 2, bad: 3 };
   function worst() {
@@ -883,7 +913,7 @@ var GS = (function () {
     t.e.replaceChildren.apply(t.e, fill().filter(Boolean));
   }
   /* What a widget has to say, also one taken off the screen: from this come the line above the grid and the panel of the tile. */
-  /* "says": its verdicts, "rows": its figures, "act": the way to ZimaOS's own window, [the words of the button, what it does], "about": a word under them. */
+  /* "says": its verdicts, "rows": its figures, "act": the way to ZimaOS's own window, [the words of the button, what it does], "about": paragraphs under them. */
   function hear(id, o) {
     heard[id] = {
       name: o.name,
@@ -891,8 +921,19 @@ var GS = (function () {
       says: (o.says || []).filter(Boolean),
       rows: (o.rows || []).filter(Boolean),
       act: o.act,
-      about: o.about || "",
+      about: (o.about || []).filter(Boolean),
     };
+  }
+  /* What a tile says to who does not see it, and under the pointer. */
+  function label(id, parts, says) {
+    var e = seen[id].e,
+      words = function (list) {
+        return list.map(function (x) {
+          return x[0];
+        });
+      };
+    e.setAttribute("aria-label", parts.concat(words(says)).filter(Boolean).join(", "));
+    e.title = parts.slice(1, 2).concat(words(faults(says))).filter(Boolean).join(". ");
   }
   /* A ring. The worst verdict is written under it and colours all of it: a green ring over a failing disk would be read as "fine". */
   function round(id, place, o) {
@@ -904,11 +945,7 @@ var GS = (function () {
       if (v) {
         r.append(dot(v));
       }
-      seen[id].e.title = faults(says)
-        .map(function (x) {
-          return x[0];
-        })
-        .join(". ");
+      label(id, [o.name, o.value === null ? "" : o.value + "% " + o.what, o.note], says);
       return [r].concat(under(o.name, o.note, v));
     });
   }
@@ -970,6 +1007,7 @@ var GS = (function () {
   function added(k) {
     return k.kind !== "sys";
   }
+  /* A verdict: words, level, what the line on a phone has room to add, and what to do about it. */
   function disks(list, n) {
     var count = {};
     list.forEach(function (k) {
@@ -979,29 +1017,29 @@ var GS = (function () {
         /* 82 % of a large disk may leave 700 GB: with that much free it is one step calmer. */
         tight = k.free < FULL[2] * 1e9;
       count[k.kind] = (count[k.kind] || 0) + 1;
-      /* A verdict: words, level, whether the note under the ring says it already, and what to do about it. */
       /* What the disk says of itself (SMART), for an array the worst of its disks. Many USB boxes do not pass it on: then nothing is claimed. */
+      /* A disk that never told is not "ok", whatever stands there. */
       var health = {
-        ok: OK,
+        ok: k.asked === 0 ? null : OK,
         hot: [
           "Hot, " + k.temp + " °C",
           "warn",
-          0,
+          "",
           "Look at the fan and the dust, and give the disk some air.",
         ],
         sectors: [
           "Bad sectors",
           "warn",
-          0,
+          "",
           "Some places on the disk cannot be read. Copy what you cannot lose, and plan to replace it.",
         ],
-        worn: ["Worn out", "warn", 0, "It has written as much as it was made for. Plan to replace it."],
+        worn: ["Worn out", "warn", "", "It has written as much as it was made for. Plan to replace it."],
         /* No spare copy and a failing disk: whoever pulls a disk out now loses everything. */
         failing: raid
           ? [
               "Replace a disk",
               "bad",
-              0,
+              "",
               k.state === "degraded"
                 ? "A disk that is left fails its own test. Copy what you cannot lose now, before you take any disk out."
                 : "A disk of the array fails its own test. Replace it while the others are well.",
@@ -1009,7 +1047,7 @@ var GS = (function () {
           : [
               "Disk is failing",
               "bad",
-              0,
+              "",
               "Its own test says so. Copy what you cannot lose now, then replace it.",
             ],
       }[k.health];
@@ -1019,56 +1057,112 @@ var GS = (function () {
             ? [
                 "No answer",
                 raid ? "bad" : "warn",
-                0,
+                "",
                 "It is connected but does not reply. Look at its cable and its power.",
               ]
             : [
                 "Not mounted",
                 raid ? "bad" : "warn",
-                0,
+                "",
                 "ZimaOS does not have it open, so its files cannot be reached.",
               ]
           : v >= FULL[1] && tight
             ? [
                 "Almost full",
                 "bad",
-                1,
+                size(k.free) + " left",
                 k.kind === "sys"
                   ? "The apps live here, and they stop when it is full. Delete or move something now."
                   : "Delete or move something now.",
               ]
             : v >= FULL[tight ? 0 : 1]
-              ? ["Filling up", "warn", 1, "There is time, but think of what to delete or to move."]
+              ? ["Filling up", "warn", size(k.free) + " left", "There is time, but think of what to delete or to move."]
               : null;
       var mirror = {
         degraded: [
           "Disk missing",
           "bad",
-          0,
+          "",
           "The array has no spare copy now. If one more disk goes, the files go with it.",
         ],
         rebuild: [
           "Rebuilding",
           "warn",
-          0,
+          "",
           "The array is making its spare copy again. Until it is done, do not take a disk out.",
         ],
-        unknown: ["Not checked", "grey", 0, "The array gave no answer."],
+        unknown: ["Not checked", "grey", "", "The array gave no answer."],
         ok: OK,
       }[k.state];
+      /* An array is fine when both have answered: the array itself and its disks. */
+      if (raid && (!health || !mirror)) {
+        health = health === OK ? null : health;
+        mirror = mirror === OK ? null : mirror;
+      }
+      var told = k.asked > 0 && Date.now() / 1000 - k.asked > 3600;
       round(id, n, {
         name: k.name,
         value: v,
+        what: "used",
         note: v === null ? "" : size(k.free) + " free",
         says: [health, mirror, room],
         rows: [
-          v !== null && ["Free", size(k.free) + ", " + v + " % used"],
+          v !== null && ["Free", size(k.free) + ", " + v + "% used"],
           k.temp > 0 && [raid ? "Warmest disk" : "Temperature", k.temp + " °C"],
-          !health && ["Health", "The disk does not tell"],
+          (k.asked === 0 || !k.health || k.health === "unknown") && [
+            "Health unknown",
+            raid ? "its disks do not tell" : "the disk does not tell",
+          ],
+          told && ["Health asked", age(k.asked) + " ago"],
         ],
+        about: [told && "A disk that sleeps is not woken to be asked."],
         act: native(3) && ["Open storage", storage],
       });
     });
+  }
+  /* Your own backup: its verdicts, the weightiest first. A copy that is too old is told while a new one runs, too. */
+  function copies(b) {
+    var t = b.at * 1000,
+      runs = b.pct !== null,
+      late = b.at > 0 && Date.now() / 1000 - b.at > b.hours * 3600;
+    return b.at === null
+      ? [["Not checked", "grey", "", "The file that your backup touches could not be read in time."]]
+      : [
+          late && [
+            age(b.at) + " old",
+            "bad",
+            "limit is " + b.hours + " h",
+            "The last good copy ended at " +
+              clock(t / 1000) +
+              ", the limit is " +
+              b.hours +
+              " h. Look at why " +
+              (runs ? "it was late." : "it does not run."),
+          ],
+          b.lost &&
+            !runs && [
+              "Broke off",
+              "warn",
+              b.was ? "at " + clock(b.was) : "",
+              "The last run" +
+                (b.was ? " at " + clock(b.was) : "") +
+                " ended without the sign of success. Look at its log.",
+            ],
+          b.stuck !== null && [
+            "Stuck at " + b.stuck + "%",
+            "warn",
+            "",
+            "It has not said for 10 minutes or longer how far it is, and has not ended well since. Look at its log.",
+          ],
+          !b.at &&
+            !runs && [
+              "No backup yet",
+              "warn",
+              "",
+              "The file that your backup touches when it has ended well is not there.",
+            ],
+          b.at > 0 && !late && !runs && !b.lost && b.stuck === null && OK,
+        ].filter(Boolean);
   }
   /* May the server be restarted: the word, and every reason for it, the weightiest first. Green only when all that was asked has answered and nothing speaks against it. */
   function restart(d, wait) {
@@ -1085,10 +1179,10 @@ var GS = (function () {
       stop.push(["On battery", d.ups.since ? "since " + clock(d.ups.since) : "no mains"]);
     }
     w.jobs.forEach(function (j) {
-      stop.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : "running"]);
+      stop.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + "%" : "running"]);
     });
     if (d.backup && d.backup.pct !== null) {
-      stop.push(["Backup", d.backup.pct + " %"]);
+      stop.push(["Backup", d.backup.pct + "%"]);
     }
     if (w.macs) {
       stop.push(["Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs")]);
@@ -1100,8 +1194,11 @@ var GS = (function () {
       stop.push(["Files moving", rate(w.moving)]);
     }
     if (d.backup && d.backup.stuck !== null) {
-      dark.push(["Backup", "stuck at " + d.backup.stuck + " %"]);
+      dark.push(["Backup", "stuck at " + d.backup.stuck + "%"]);
+    } else if (d.backup && d.backup.lost && d.backup.pct === null) {
+      dark.push(["Backup", "broke off"]);
     }
+    asked("Backup", d.backup && d.backup.at === null && d.backup.pct === null);
     asked("RAID", w.lost);
     asked("ZimaOS update", w.ota === "unknown");
     asked("Time Machine", w.macs === null);
@@ -1109,9 +1206,11 @@ var GS = (function () {
     asked("UPS", d.ups && !d.ups.status);
     /* Such a disk may not come back after a restart, but it cannot be replaced without one: a warning, no ban. */
     d.disks.forEach(function (k) {
+      asked(k.name, k.silent || (k.state === "unknown" && !w.lost));
       if (k.health === "failing") {
         care.push([k.name, "disk is failing"]);
-      } else if (k.state === "degraded") {
+      }
+      if (k.state === "degraded") {
         care.push([k.name, "disk missing"]);
       }
     });
@@ -1141,22 +1240,23 @@ var GS = (function () {
       round("cpu", n, {
         name: "CPU",
         value: v,
+        what: "busy",
         note: c.temp
           ? (c.watt !== null && c.watt !== undefined ? c.watt + " W · " : "") + c.temp + " °C"
           : "",
         says: [
           c.temp >= 90
-            ? ["Too hot", "bad", 1, "It may slow down to save itself. Look at the fan and the dust."]
+            ? ["Too hot, " + c.temp + " °C", "bad", "", "It may slow down to save itself. Look at the fan and the dust."]
             : c.temp >= 80
-              ? ["Hot", "warn", 1, "Look at the fan and the dust."]
+              ? ["Hot, " + c.temp + " °C", "warn", "", "Look at the fan and the dust."]
               : long
-                ? ["Busy", "warn", 0, "Something has kept it at work for more than a minute."]
+                ? ["Busy", "warn", "", "Something has kept it at work for more than a minute."]
                 : v === null
                   ? null
                   : OK,
         ],
         rows: [
-          v !== null && ["Load", v + " %"],
+          v !== null && ["Load", v + "%"],
           c.temp && ["Temperature", c.temp + " °C"],
           c.watt !== null && c.watt !== undefined && ["Power", c.watt + " W"],
         ],
@@ -1169,15 +1269,16 @@ var GS = (function () {
       round("ram", n, {
         name: "RAM",
         value: v,
+        what: "used",
         note: v === null ? "" : size(r.free) + " free",
         says: [
           v === null
             ? null
             : v >= 90
-              ? ["Almost full", "warn", 1, "If apps begin to stop by themselves, this is why."]
+              ? ["Almost full", "warn", "", "If apps begin to stop by themselves, this is why."]
               : OK,
         ],
-        rows: [v !== null && ["Free", size(r.free) + ", " + v + " % used"]],
+        rows: [v !== null && ["Free", size(r.free) + ", " + v + "% used"]],
         act: native(1) && ["Which apps use it", system],
       });
     },
@@ -1205,26 +1306,27 @@ var GS = (function () {
         out = is("OB"),
         low = is("LB") || is("FSD") || (out && u.charge <= 30);
       var v = !u.status
-        ? ["No answer", "grey", 0, "The program that asks the UPS got no reply. Look at its cable."]
+        ? ["No answer", "grey", "", "The program that asks the UPS got no reply. Look at its cable."]
         : low
-          ? ["Almost empty", "bad", 0, "Shut the server down now: soon it will go off by itself."]
+          ? ["Almost empty", "bad", "", "Shut the server down now: soon it will go off by itself."]
           : out
             ? [
                 "On battery" + (u.since ? " " + hour(new Date(u.since * 1000)) : ""),
                 "warn",
-                0,
+                "",
                 "There is no mains. The server runs until the battery is empty.",
               ]
             : is("RB")
-              ? ["Replace battery", "warn", 0, "The UPS says that its battery is worn out."]
+              ? ["Replace battery", "warn", "", "The UPS says that its battery is worn out."]
               : is("OVER")
-                ? ["Overloaded", "warn", 0, "More hangs on it than it can carry."]
+                ? ["Overloaded", "warn", "", "More hangs on it than it can carry."]
                 : is("OL") && !is("BYPASS") && !is("OFF") && !is("ALARM")
                   ? OK
-                  : [u.status.slice(0, 16), "warn", 0, "The UPS gives this state itself."];
+                  : [u.status.slice(0, 16), "warn", "", "The UPS gives this state itself."];
       round("ups", n, {
         name: "UPS",
         value: u.status ? u.charge : null,
+        what: "charged",
         note: !u.status
           ? ""
           : out
@@ -1233,34 +1335,57 @@ var GS = (function () {
               : "no mains"
             : u.charge < 100
               ? "charging"
-              : "load " + u.load + " %",
+              : "load " + u.load + "%",
         says: [v],
         rows: u.status
           ? [
-              ["Battery", u.charge + " %"],
-              ["Load", u.load + " %"],
+              ["Battery", u.charge + "%"],
+              ["Load", u.load + "%"],
               u.volt > 0 && ["Mains", u.volt + " V"],
               out && u.since > 0 && ["On battery since", clock(u.since)],
             ]
           : [],
       });
     },
-    /* May the server be restarted, may the USB disk be taken out: the answers, and under the first one its reasons. */
+    /* May the server be restarted, may the USB disk be taken out: two answers side by side, each with its reasons under it. */
     now: function (d, n) {
       var w = d.now,
-        ask = "Restart",
+        ask = "Safe to restart",
         out = "Safe to unplug USB";
-      if (!w) {
-        hear("now", { name: ask, rows: [[ask, GREY[0]]] });
+      /* Where there is no room for "Safe to unplug USB" it is "Unplug USB" (home.css). */
+      function question(name) {
+        var cut = name === out ? [out, "Unplug USB"] : [name];
+        return el(
+          "gs-note",
+          "",
+          cut.map(function (x, i) {
+            return Object.assign(document.createElement("span"), { textContent: x, className: i ? "gs-brief" : "" });
+          }),
+        );
+      }
+      function half(name, v, why, two) {
+        return el("gs-ask", "", [question(name), answer(v, two), why && el("gs-why", why)]);
+      }
+      function put(may, short, usb) {
         tile(
           "now",
           n,
-          ["none"],
+          [may, short, usb],
           function () {
-            return [el("gs-head", "", [el("", ask), answer(GREY)])];
+            label("now", ["Restart", "", ask + ": " + may[0], short, usb && out + ": " + usb[0], usb && usb[2]], []);
+            return [
+              el("gs-asks" + (usb ? " gs-both" : ""), "", [
+                half(ask, may, short, usb),
+                usb && half(out, usb, usb[2], usb),
+              ]),
+            ];
           },
           2,
         );
+      }
+      if (!w) {
+        hear("now", { name: "Restart", rows: [[ask, GREY[0]]] });
+        put(GREY, "", null);
         return;
       }
       /* A look at the server older than 15 seconds (it looks every 10) gives no go-ahead. */
@@ -1270,46 +1395,41 @@ var GS = (function () {
       var usb = !w.usb
         ? null
         : w.usb === "busy" || d.watching > 0
-          ? ["No: in use", ""]
+          ? ["No", "", w.usb === "busy" ? "USB disk in use" : "Jellyfin: " + d.watching + " watching"]
           : wait
-            ? ["Checking", ""]
+            ? ["Checking", "", ""]
             : w.usb === "free"
               ? d.watching === null
-                ? GREY
-                : ["Yes", "ok"]
+                ? GREY.concat("Jellyfin gave no answer")
+                : ["Yes", "ok", "Nothing uses the USB disk"]
               : w.usb === "unknown"
-                ? GREY
-                : ["Checking", ""];
-      /* So many reasons fit; all of them are in the panel. */
-      var room = usb ? 3 : 4,
-        few = why.length > room ? room - 1 : room;
+                ? GREY.concat("USB disk gave no answer")
+                : ["Checking", "", ""];
+      /* On the tile as much as there is room for (home.css cuts it with dots); all of it is in the panel. */
+      var short = why.length
+        ? why
+            .map(function (x) {
+              return may.say === GREY && x[1] === "not checked"
+                ? x[0]
+                : x[0] + (x[1].indexOf("since ") === 0 ? " " : ": ") + x[1];
+            })
+            .join("; ")
+        : may.say === CLEAR
+          ? "Nothing in the way"
+          : "Looking at the server";
       hear("now", {
-        name: ask,
+        name: "Restart",
         rows: [[ask, may.say[0]]].concat(why, usb ? [[out, usb[0]]] : []),
-        about:
-          "Looked at: arrays and disks, ZimaOS updates, Time Machine, Jellyfin, files moving, the UPS" +
-          (d.backup ? ", your backup." : "; no backup is set up.") +
-          " Other apps are not asked.",
+        about: [
+          "Looked at " +
+            stamp(w.at / 1000) +
+            ": arrays and disks, ZimaOS updates, Time Machine, Jellyfin, files moving, the UPS" +
+            (d.backup ? ", your backup." : "; no backup is set up.") +
+            " Other apps are not asked.",
+          usb && "USB: eject the disk in ZimaOS before you pull it out. “Yes” only says that nothing uses it now.",
+        ],
       });
-      tile(
-        "now",
-        n,
-        [why, may.say, usb],
-        function () {
-          return [el("gs-head", "", [el("", ask), answer(may.say)])].concat(
-            why.length
-              ? why.slice(0, few).map(function (x) {
-                  return line(x[0], x[1]);
-                })
-              : el("gs-line", "", [
-                  el("", may.say === CLEAR ? "Looked at disks, copies, updates" : "Looking at the disks"),
-                ]),
-            why.length > few && line("and " + (why.length - few) + " more", ""),
-            usb && el("gs-line gs-next", "", [el("", out), answer(usb)]),
-          );
-        },
-        2,
-      );
+      put(may.say, short, usb);
     },
     net: function (d, n) {
       var x = d.net,
@@ -1318,7 +1438,7 @@ var GS = (function () {
           : [
               "No connection",
               "warn",
-              0,
+              "",
               "The server knows no way out of its network. Look at the cable and the router.",
             ],
         rows = [
@@ -1346,50 +1466,36 @@ var GS = (function () {
       if (!d.backup) {
         return;
       }
-      var at = d.backup.at,
-        t = new Date(at * 1000),
-        old = at && Date.now() / 1000 - at > d.backup.hours * 3600,
-        v = !at
-          ? [
-              "No backup yet",
-              "warn",
-              0,
-              "The file that your backup touches when it has ended well is not there.",
-            ]
-          : old
-            ? [
-                "No fresh copy",
-                "bad",
-                0,
-                "The last one ended " +
-                  Math.floor((Date.now() / 1000 - at) / 3600) +
-                  " hours ago, the limit is " +
-                  d.backup.hours +
-                  ". Look at why it does not run.",
-              ]
-            : d.backup.stuck !== null
-              ? [
-                  "Stuck at " + d.backup.stuck + " %",
-                  "warn",
-                  0,
-                  "It has not said for 10 minutes or longer how far it is, and has not ended well since. Look at its log.",
-                ]
-              : OK,
+      var b = d.backup,
+        t = new Date(b.at * 1000),
+        says = copies(b),
+        v = worst.apply(null, says),
         rows = [
-          at > 0 && ["The last copy", clock(at)],
-          d.backup.pct !== null && ["Copying now", d.backup.pct + " %"],
-          ["Red after", d.backup.hours + " hours"],
+          b.at > 0 && ["The last good copy", clock(b.at)],
+          b.pct !== null && ["Copying now", b.pct + "%"],
+          ["Limit", b.hours + " h"],
         ];
       /* A ring only while it copies: then it has something to measure. */
-      if (d.backup.pct !== null) {
-        round("backup", n, { name: "Backup", value: d.backup.pct, note: "copying now", rows: rows });
+      if (b.pct !== null) {
+        round("backup", n, {
+          name: "Backup",
+          value: b.pct,
+          what: "copied",
+          note: "copying now",
+          says: says,
+          rows: rows,
+        });
         return;
       }
-      hear("backup", { name: "Backup", says: [v], rows: rows });
-      tile("backup", n, [at, v[0], day(t)], function () {
-        var when = el("gs-when", at ? hour(t) : "never");
+      hear("backup", { name: "Backup", says: says, rows: rows });
+      tile("backup", n, [b.at, says, day(t)], function () {
+        /* A fault takes the place of the day under the name: then the day stands above, or an hour of last week would be read as today's. */
+        var bare = v && v[1] !== "ok" && day(t),
+          when = el("gs-when", b.at ? bare || hour(t) : b.at === null ? "—" : "never"),
+          note = b.at ? day(t) || "today" : "";
         when.append(dot(v));
-        return [when].concat(under("Backup", at ? day(t) || "today" : "", v));
+        label("backup", ["Backup", "", b.at ? "last good copy " + clock(b.at) : ""], says);
+        return [when].concat(under("Backup", note, v));
       });
     },
   };
@@ -1429,7 +1535,7 @@ var GS = (function () {
           [
             "No answer",
             "warn",
-            0,
+            "",
             "It starts again and again, reports that it is not well, or a part of it has stopped. Look at its log in ZimaOS.",
           ],
         ],
@@ -1454,18 +1560,46 @@ var GS = (function () {
       }
       return;
     }
-    function told(x) {
-      return x.name + ": " + x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
+    function low(x) {
+      return x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
     }
-    function chip(text, v, id) {
-      return button("gs-alert gs-" + v[1], text, function () {
+    function told(x) {
+      return x.name + ": " + low(x);
+    }
+    /* "more" is for the wide row of a phone only (home.css). */
+    function chip(name, text, more, v, id) {
+      var b = button("gs-alert gs-" + v[1], "", function () {
         panel(id);
       });
+      [name, text, more].forEach(function (x, i) {
+        if (x) {
+          b.append(Object.assign(document.createElement("span"), { textContent: x, className: i > 1 ? "gs-extra" : "" }));
+        }
+      });
+      if (id === "all") {
+        b.dataset.gsAll = "";
+      }
+      b.title = name + text + more;
+      return b;
+    }
+    /* What the last row holds: the widgets by name, the apps by their number. */
+    function rest(list) {
+      var apps = list.filter(function (x) {
+          return x.id.indexOf("app:") === 0;
+        }),
+        names = list
+          .filter(function (x) {
+            return apps.length < 2 || apps.indexOf(x) < 0;
+          })
+          .map(function (x) {
+            return x.name;
+          });
+      return names.concat(apps.length > 1 ? apps.length + " apps" : []).join(", ");
     }
     heard.all = {
       name: "Needs attention",
       says: all.map(function (x) {
-        return [told(x), x.v[1], 0, x.v[3]];
+        return [told(x), x.v[1], "", x.v[3]];
       }),
       rows: [],
     };
@@ -1484,10 +1618,18 @@ var GS = (function () {
       e,
       few
         .map(function (x) {
-          return chip(told(x), x.v, x.id);
+          return chip(x.name + ":", " " + low(x), x.v[2] ? ", " + x.v[2] : "", x.v, x.id);
         })
         .concat(
-          all.length > few.length ? chip(all.length - few.length + " more", all[few.length].v, "all") : [],
+          all.length > few.length
+            ? chip(
+                all.length - few.length + " more",
+                "",
+                ": " + rest(all.slice(few.length)),
+                all[few.length].v,
+                "all",
+              )
+            : [],
         ),
     );
   }
@@ -1557,7 +1699,9 @@ var GS = (function () {
             f.rows.map(function (r) {
               return el("gs-row", "", [el("", r[0]), el("", r[1])]);
             }),
-            f.about ? el("gs-hint", f.about) : [],
+            (f.about || []).map(function (x) {
+              return el("gs-hint gs-small", x);
+            }),
           ),
       );
     }
@@ -1569,14 +1713,12 @@ var GS = (function () {
         return seen[k].part === f.part;
       }).length,
       all = [];
+    var main = function () {
+      shut();
+      f.act[1](id);
+    };
     if (f.act && (here || f.act[1] === storage)) {
-      all.push([
-        f.act[0],
-        function () {
-          shut();
-          f.act[1](id);
-        },
-      ]);
+      all.push([f.act[0], main]);
     }
     if (f.part && !here) {
       all.push([
@@ -1588,6 +1730,8 @@ var GS = (function () {
       ]);
     }
     if (here && block) {
+      var joined = live(block).length > 1,
+        next = !joined && beside(block);
       all.push(
         [
           "Move back",
@@ -1602,7 +1746,15 @@ var GS = (function () {
           }),
         ],
       );
-      if (live(block).length > 1) {
+      if (next) {
+        all.push([
+          "Join with " + title(next),
+          mine(function () {
+            join(f.part);
+          }),
+        ]);
+      }
+      if (joined) {
         all.push([
           "Separate",
           mine(function () {
@@ -1626,15 +1778,24 @@ var GS = (function () {
       .join();
     if (open && open.acts !== acts) {
       open.acts = acts;
-      var held = e.contains(document.activeElement);
-      e.querySelector(".gs-acts").replaceChildren.apply(
-        e.querySelector(".gs-acts"),
+      /* The focus stays on the button with the same words, or else in the same place. */
+      var row = e.querySelector(".gs-acts"),
+        held = [].indexOf.call(row.children, document.activeElement),
+        word = held >= 0 && document.activeElement.textContent;
+      row.replaceChildren.apply(
+        row,
         all.map(function (a) {
-          return button("", a[0], a[1]);
+          return button(a[1] === main ? "gs-main" : "", a[0], a[1]);
         }),
       );
-      if (held && !e.contains(document.activeElement)) {
-        (e.querySelector(".gs-acts button") || e.querySelector("button")).focus();
+      if (held >= 0) {
+        (
+          [].filter.call(row.children, function (x) {
+            return x.textContent === word;
+          })[0] ||
+          row.children[Math.min(held, row.children.length - 1)] ||
+          e.querySelector("button")
+        ).focus();
       }
     }
   }
@@ -1654,20 +1815,59 @@ var GS = (function () {
       }
     };
   }
-  /* The block of a widget one place back or forward: past the next block, or else past the next app that is seen. */
+  /* The blocks that can be seen. */
+  function shown(all) {
+    var clock = native(0);
+    return all.filter(function (b) {
+      return b.ids[0] === "clock" ? clock && clock.offsetWidth : live(b).length;
+    });
+  }
+  function holds(all, id) {
+    return all.filter(function (b) {
+      return b.ids.indexOf(id) >= 0;
+    })[0];
+  }
+  /* The card that a widget can be joined with: the one before it, or else the one after it. Never the clock. */
+  function beside(b, all) {
+    var list = shown(all || GS.blocks()).filter(function (x) {
+        return x.ids[0] !== "clock";
+      }),
+      i = list.indexOf(holds(list, b.ids[0]));
+    return list[i - 1] || list[i + 1];
+  }
+  /* A card by the names of its widgets. */
+  function title(b) {
+    var n = live(b).map(function (id) {
+      return GS.names[id].split(",")[0];
+    });
+    return n.length > 3
+      ? n.slice(0, 2).join(", ") + " and " + (n.length - 2) + " more"
+      : n.join(", ").replace(/, ([^,]*)$/, " and $1");
+  }
+  function join(id) {
+    var all = GS.blocks(),
+      b = holds(all, id),
+      n = beside(b, all);
+    if (n) {
+      n.ids = all.indexOf(n) < all.indexOf(b) ? n.ids.concat(b.ids) : b.ids.concat(n.ids);
+      all.splice(all.indexOf(b), 1);
+      GS.arrange(all).catch(lost);
+    }
+  }
+  /* A widget one place back or forward: first inside its card, from the edge of it the whole card, past the next one or else past the next app that is seen. */
   function step(id, by) {
     var all = GS.blocks(),
       apps = document.querySelectorAll(".grid>.apps-panel-app-card-item"),
-      clock = native(0),
-      shown = all.filter(function (b) {
-        return b.ids[0] === "clock" ? clock && clock.offsetWidth : live(b).length;
-      }),
-      b = shown.filter(function (b) {
-        return b.ids.indexOf(id) >= 0;
-      })[0],
-      n = shown[shown.indexOf(b) + by],
+      view = shown(all),
+      b = holds(view, id),
+      n = view[view.indexOf(b) + by],
+      inside = live(b),
+      peer = inside[inside.indexOf(id) + by],
       at;
-    if (n && n.at === b.at) {
+    if (peer) {
+      b.ids.splice(b.ids.indexOf(id), 1);
+      b.ids.splice(b.ids.indexOf(peer) + (by > 0 ? 1 : 0), 0, id);
+    } else if (n && n.at === b.at) {
       all.splice(all.indexOf(b), 1);
       all.splice(all.indexOf(n) + (by > 0 ? 1 : 0), 0, b);
     } else {
@@ -1685,9 +1885,7 @@ var GS = (function () {
   /* Out of its block: a card of its own beside it. */
   function apart(id) {
     var all = GS.blocks(),
-      b = all.filter(function (b) {
-        return b.ids.indexOf(id) >= 0;
-      })[0];
+      b = holds(all, id);
     b.ids = b.ids.filter(function (x) {
       return x !== id;
     });
@@ -1771,10 +1969,27 @@ var GS = (function () {
     g.title = "Move the whole block";
     return el("gs-pack desktop-card-surface text-surface-0", "", [g]);
   }
+  /* The Tab key goes in the order of the page, so our own cards stand there as they are seen. ZimaOS's own elements are never moved. */
+  function queue(parent, kids) {
+    var same = [].filter
+      .call(parent.children, function (e) {
+        return kids.indexOf(e) >= 0;
+      })
+      .every(function (e, i) {
+        return e === kids[i];
+      });
+    if (!same && !grab) {
+      parent.append.apply(parent, kids);
+    }
+  }
   function arrange() {
     var most = columns(),
       left = {},
-      all = [];
+      all = [],
+      cards = [],
+      focus = document.activeElement,
+      ringed = focus && focus.matches(":focus-visible"),
+      wide = GS.phone.matches && GS.usual();
     GS.blocks().forEach(function (b) {
       var ids = b.ids,
         list = [];
@@ -1791,6 +2006,10 @@ var GS = (function () {
       var alone = list.length < 2,
         s = shape(list, most),
         card = box;
+      /* On a phone nothing stands beside a list, so it takes the whole row. */
+      if (alone && wide && list[0].cells > 1) {
+        s.w = most;
+      }
       if (!alone) {
         card = packs[ids[0]] || (packs[ids[0]] = pack());
         left[ids[0]] = true;
@@ -1810,19 +2029,34 @@ var GS = (function () {
       }
       list.forEach(function (t) {
         t.e.style.order = alone ? b.order : t.place;
+        t.e.style.gridColumn = alone && s.w > t.cells ? "span " + s.w : "";
         t.e.classList.toggle("desktop-card-surface", alone);
         if (t.e.parentElement !== card) {
           card.append(t.e);
         }
       });
+      if (!alone) {
+        queue(
+          card,
+          list.map(function (t) {
+            return t.e;
+          }),
+        );
+      }
+      cards.push(alone ? list[0].e : card);
       all.push([b.order, s.w, s.h]);
     });
+    queue(box, cards);
     Object.keys(packs).forEach(function (k) {
       if (!left[k]) {
         packs[k].remove();
         delete packs[k];
       }
     });
+    /* An element that is moved in the page loses the focus. */
+    if (focus && focus !== document.activeElement && box.contains(focus)) {
+      focus.focus({ preventScroll: true, focusVisible: ringed });
+    }
     return all;
   }
   /* The apps begin a row of their own: a widget more or less moves no app to another column. The cells left over by the widgets are taken by empty ones, or the grid would put apps there. */
@@ -1921,13 +2155,20 @@ var GS = (function () {
       seen[k].live = false;
     });
     heard = {};
-    s.order.forEach(function (id, i) {
-      if (draw[id]) {
-        part = id;
-        quiet = s.off.indexOf(id) >= 0;
-        draw[id](data, i - 100);
-      }
-    });
+    [].concat
+      .apply(
+        [],
+        GS.blocks().map(function (b) {
+          return b.ids;
+        }),
+      )
+      .forEach(function (id, i) {
+        if (draw[id]) {
+          part = id;
+          quiet = s.off.indexOf(id) >= 0;
+          draw[id](data, i - 100);
+        }
+      });
     Object.keys(seen).forEach(function (k) {
       if (!seen[k].live) {
         seen[k].e.remove();
@@ -1985,6 +2226,7 @@ var GS = (function () {
           GS.absent = ["ups", "backup"].filter(function (x) {
             return !d[x];
           });
+          GS.nobackup = d.backup === null;
           if (!d.disks.some(added)) {
             GS.absent.push("disks");
           }
@@ -2019,6 +2261,7 @@ var GS = (function () {
     root.remove("gs-grid", "gs-system");
     if (box) {
       box.remove();
+      foot.remove();
       box = null;
     }
     seen = {};
@@ -2039,10 +2282,10 @@ var GS = (function () {
     );
     s.append(p);
     i.append(s);
-    b.append(i, Object.assign(document.createElement("span"), { textContent: "Screen" }));
+    b.append(i, Object.assign(document.createElement("span"), { textContent: "Home screen" }));
     b.tabIndex = 0;
     b.setAttribute("role", "button");
-    b.setAttribute("aria-label", "Screen settings");
+    b.setAttribute("aria-label", "Home screen settings");
     b.addEventListener("click", function () {
       GS.open();
     });
@@ -2068,7 +2311,7 @@ var GS = (function () {
       first = Date.now();
       tries = 0;
     }
-    if (quick && (data || Date.now() - first > 5000)) {
+    if (quick && ((data && box) || Date.now() - first > 5000)) {
       clearInterval(quick);
       quick = 0;
     }
@@ -2078,16 +2321,23 @@ var GS = (function () {
       off();
       return;
     }
-    if (!box || box.parentElement !== home) {
+    /* ZimaOS draws its clock a moment after the apps. Without it we would count one card too few, and the apps would jump. */
+    if (!box && !native(0) && !GS.phone.matches && Date.now() - first < 300) {
+      return;
+    }
+    if (!box || box.parentElement !== home || foot.parentElement !== home) {
       if (box) {
         box.remove();
+        foot.remove();
       }
       seen = {};
       packs = {};
       drawn = "";
       box = el("gs-box gs-empty");
-      box.append(gear());
-      home.append(box);
+      foot = el("gs-box", "", [gear()]);
+      /* The Tab key: the alarms, the widgets, ZimaOS's own apps, and the tile of the settings last, as they are seen. */
+      home.prepend(box);
+      home.append(foot);
       root.add("gs-grid");
       empty();
     }
@@ -2245,7 +2495,7 @@ var GS = (function () {
     document.querySelectorAll(".grid>.apps-panel-app-card-item").forEach(function (t) {
       out.push({ e: t, app: [].indexOf.call(t.parentElement.children, t) });
     });
-    out.push({ e: box.querySelector(".gs-gear"), app: 999 });
+    out.push({ e: foot.querySelector(".gs-gear"), app: 999 });
     return out;
   }
   /* Where it would land: {away} for the tray, {join: a widget, after} or {beside: a card, after}; null: where it is now. */
@@ -2693,9 +2943,8 @@ var GS = (function () {
   function offered(id) {
     return GS.absent.indexOf(id) < 0;
   }
-  function widgets() {
-    var ul = el("ul", "gs-two"),
-      back = el("button", "", "Reset layout");
+  function layout() {
+    var back = el("button", "", "Reset layout");
     back.type = "button";
     back.addEventListener("click", function () {
       var was = { order: GS.now.order, join: GS.now.join, at: GS.now.at };
@@ -2703,6 +2952,30 @@ var GS = (function () {
         save(was);
       });
     });
+    return [
+      el(
+        "p",
+        "",
+        "Puts every widget back in its first place, on all your devices. Hidden apps and the city stay as they are.",
+      ),
+      back,
+    ];
+  }
+  /* Shown while no backup is set up: the widget is not offered then, and nobody would know of it. */
+  function backup() {
+    var a = el("a", "", "How to set it up");
+    a.href = "https://github.com/morgunovtech/tidyhome#optional-backup-limits";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return [
+      el("p", "", "Your own backup can have a widget. Name two files in the settings on the server:"),
+      el("p", "", "BACKUP_STAMP: a file that your script touches after a success."),
+      el("p", "", "BACKUP_PROGRESS: a file where it writes the percentage while it runs."),
+      el("p", "", "", [a]),
+    ];
+  }
+  function widgets() {
+    var ul = el("ul", "gs-two");
     ul.append.apply(
       ul,
       Object.keys(NAMES)
@@ -2721,7 +2994,7 @@ var GS = (function () {
           ]);
         }),
     );
-    return [ul, back];
+    return [ul];
   }
   function apps() {
     /* A tile is known by its key, a link by its name: it gets another number each time ZimaOS makes it again. */
@@ -2859,7 +3132,7 @@ var GS = (function () {
     });
     note = el("p", "gs-status");
     note.setAttribute("role", "status");
-    win.replaceChildren(el("header", "", "", [el("h2", "", "Screen"), x]));
+    win.replaceChildren(el("header", "", "", [el("h2", "", "Home screen"), x]));
     if (!GS.known) {
       win.append(
         el(
@@ -2884,7 +3157,8 @@ var GS = (function () {
       part(
         "Widgets",
         widgets(),
-        "Drag widgets on the screen: onto another one to join them in a block, out of the block to separate them. The dots at the top of a block move all of it. While you hold a widget, a tray is open at the bottom: drop it there to remove it, or take an unused one from it. With a finger, press and wait a moment first. Without dragging: click a widget, its panel has the same.",
+        "Drag widgets on the screen: onto another one to join them in a block, out of the block to separate them. The dots at the top of a block move all of it. While you hold a widget, a tray is open at the bottom: drop it there to remove it, or take an unused one from it. With a finger, press and wait a moment first. " +
+          "Without dragging: click a widget, its panel moves, joins, separates and removes it.",
       ),
       part("Weather", city()),
       part(
@@ -2892,6 +3166,8 @@ var GS = (function () {
         [apps()],
         "A hidden app keeps working. To change the order of apps, drag them on the screen.",
       ),
+      GS.nobackup ? part("Backup", backup()) : "",
+      part("Layout", layout()),
       about(),
       note,
     );
@@ -2913,7 +3189,7 @@ var GS = (function () {
       return;
     }
     win = el("dialog", "gs-window");
-    win.setAttribute("aria-label", "Screen settings");
+    win.setAttribute("aria-label", "Home screen");
     win.addEventListener("close", shut);
     win.addEventListener("click", function (e) {
       if (e.target === win) {

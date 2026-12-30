@@ -34,6 +34,8 @@ browser() { # tests/vm-page.mjs looks at the page from outside; when it says so,
   timedatectl set-ntp true
 }
 layout() { grep -q '"kept":"by the test"' /var/lib/casaos/*/tidyhome.json; }
+# Asked by its address in the network: ZimaOS may take a question from 127.0.0.1 for its own.
+guest() { [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$(ip -4 route get 10.0.2.2 | sed -n 's/.* src \([0-9.]*\).*/\1/p')/v1/users/current/custom/tidyhome-now")" = 401 ]; }
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 
 echo; echo "== $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release), start $(cat $S/start 2>/dev/null || echo 1), $(cut -d' ' -f1 /proc/uptime) s after the kernel"
@@ -55,6 +57,7 @@ if [ ! -f $S/start ]; then
   exit
 fi
 within 200 "after a restart it is on" on
+within 60 "after a restart ZimaOS refuses the figures to who is not signed in" guest
 journalctl --no-pager -b -u tidyhome -o short-monotonic | tail -8
 z remove tidyhome; ok $? "zpkg remove"
 within 130 "ZimaOS's own page is back to the byte" native

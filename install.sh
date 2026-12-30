@@ -52,6 +52,17 @@ fi
 
 had=""; [ ! -d "$DIR" ] || had="$(bash "$DIR/tidyhome" version)"
 new="$(bash "$SRC/tidyhome" version)"
+# Who brings the next version, and what changes in that now.
+if [ "$SRC" = "$MODULE/src" ]; then
+  updates="from now on they come with the module: \"zpkg install --force\"."
+  [ -z "$had" ] || [ -f "$DIR/from-module" ] || updates="until now they came with install.sh, $updates
+   \"zpkg remove\" alone then gives the stock screen back too."
+elif [ -d "$MODULE" ]; then
+  updates="until now they came with the ZimaOS module, from now on with install.sh.
+   The module stays, but \"zpkg remove\" alone does not take TidyHome away any more. \"zpkg install --force\" gives it back to the module."
+  [ -f "$DIR/from-module" ] || updates="they come with install.sh. The ZimaOS module is there too and does not decide:
+   \"zpkg remove\" alone does not take TidyHome away."
+else updates="they come with a new install.sh; nothing updates by itself."; fi
 say "TidyHome $new for ZimaOS (unofficial, not made by IceWhale)"
 say ""
 say "Before you agree: it runs as root, and every user of this ZimaOS sees its figures"
@@ -65,6 +76,7 @@ say "2. What will be done"
 say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
 say "   Your home screen is shown through TidyHome. Your apps and their order stay."
+say "   Updates: $updates"
 say ""
 say "3. What will not be touched"
 say "   ZimaOS's own files, your apps, your disks and your data. No container, no open port."
@@ -96,8 +108,7 @@ bash "$DIR/tidyhome" on || { say "The files are in place, but TidyHome is not on
 say ""
 say "Done. Next:"
 say "   Open your server in the browser and reload the page (Ctrl+Shift+R the first time)."
-say "   Drag what you want to move. The tile Screen holds the settings."
+say "   Drag what you want to move. The tile Home screen holds the settings."
 say "   ZimaOS's own screen for a moment: add ?native to the address."
 say "   Is all well: sudo $DIR/tidyhome check"
 say "   Remove:      sudo $DIR/tidyhome uninstall"
-[ "$SRC" = "$MODULE/src" ] || [ ! -d "$MODULE" ] || say "   The module of ZimaOS is there too, and no longer decides: \"zpkg remove\" alone does not take TidyHome away now."

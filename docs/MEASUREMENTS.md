@@ -16,4 +16,6 @@ Not measured: the work of the graphics chip, other browsers, a phone. The page i
 
 **The work of the server** (29 December 2026). Processor time of the service on a ZimaBoard 2 with ZimaOS 1.8.1 and nine containers, from the counter of its systemd unit: 1.17 % of one core with the screen open (45 seconds, the server otherwise quiet), up to 1.7 % during a Time Machine copy, 0.07 % with nobody looking (30 seconds). The process itself takes 5 MB of memory. This is work on top of what ZimaOS does itself.
 
+These are figures of 1.1.0; on the ZimaBoard 1.2.0 was not measured. What is new in it while the screen is open: Jellyfin's viewers are asked every 10 seconds and not every minute, 6 ms of processor time each on a made-up database of 20 000 lines (a Linux container on a Mac, 30 December 2026); in return `lsblk`, 3 ms there, is started only when another disk is mounted.
+
 **The trial on a real server** (the same day). Installed on a ZimaBoard 2 with a RAID 1, a USB disk and a UPS; the figures of the disks, the RAID and the UPS compared with the system's own tools; a widget moved; the server restarted once: the screen, the layout and all the containers came back. After `uninstall` the page of ZimaOS was the same to the byte. Not tried on a ZimaCube, a ZimaBlade or another machine with ZimaOS.

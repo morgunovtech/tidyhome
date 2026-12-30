@@ -2,6 +2,7 @@
 # Makes the files of a release in dist/. On Linux, with squashfs-tools.
 #   install.sh, tidyhome.tar.gz   the installer with its version and SHA-256 filled in, and the folder src it downloads
 #   tidyhome.raw, .raw.sha256     the module of ZimaOS for "zpkg install": the same files as a systemd-sysext image
+#   SHA256SUMS                    the sums of all three
 #   notes.md                      this version's part of CHANGELOG.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,7 +27,7 @@ printf 'ID=_any\nSYSEXT_VERSION_ID=%s\n' "$version" >"$stage/usr/lib/extension-r
 chmod -R u=rwX,go=rX "$stage"
 # gzip: the kernel of ZimaOS reads no xz or zstd here.
 mksquashfs "$stage" dist/tidyhome.raw -all-root -comp gzip -noappend -no-progress -no-xattrs >/dev/null
-(cd dist && sha256sum tidyhome.raw >tidyhome.raw.sha256)
+(cd dist && sha256sum tidyhome.raw >tidyhome.raw.sha256 && sha256sum tidyhome.raw tidyhome.tar.gz install.sh >SHA256SUMS)
 
 awk -v v="## $version " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md >dist/notes.md
 echo "dist/ is ready: $version"

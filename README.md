@@ -19,11 +19,11 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 - **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
 - **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
 - **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
-- **"Restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps: Plex, or a copy that writes less than 5 MB/s and has not been [set up](#optional-backup-limits).
+- **"Restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
 - **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
-- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs.
+- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs. "Backup 64 %" also makes "Restart" say "Not now".
 - **Network:** speed now, traffic since the start, the speed of the link.
 - **Apps that do not answer** are marked on their tile.
 - **CPU** with heat and watts, **RAM** with what is free. Weather beside the clock, if you choose a city.
@@ -80,7 +80,7 @@ You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-ba
 sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
 ```
 
-Its checksum is beside it in [the release](https://github.com/morgunovtech/tidyhome/releases/latest), as `tidyhome.raw.sha256`. A checksum tells that the download is whole; that the file was made from this code, on GitHub, is told from 1.2 on by `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome` on a computer with [GitHub's CLI](https://cli.github.com). If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
+If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
 
 **With the script**, which first tells you everything:
 
@@ -92,16 +92,24 @@ sudo bash install.sh
 
 It says what it found, what it will do and what it will not touch, then asks. To see all that and change nothing: `sudo bash install.sh --dry-run`.
 
-Either way, reload the page of your server, the first time with Ctrl+Shift+R. The tile **Screen** holds the settings.
+Either way, reload the page of your server, the first time with Ctrl+Shift+R. The tile **Home screen** holds the settings.
 
 | Command | What it does |
 |---|---|
-| `sudo /etc/tidyhome/tidyhome check` | is it on, and if not, why |
+| `sudo /etc/tidyhome/tidyhome check` | is it on, if not why, and what to do next |
 | `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again |
 | `… tidyhome figures` | the figures the page gets, as JSON |
 | `… tidyhome uninstall` | takes everything away |
 
-To update, do the same again, for the module with `zpkg install --force`. Your layout and settings stay.
+To update, do the same again, for the module with `zpkg install --force`. Nothing updates by itself. Your layout and settings stay. If you change from one way to the other, the installer says first who brings the updates from then on (for the module: in `journalctl -u tidyhome-module`).
+
+**To check a download** (from 1.2 on), take `SHA256SUMS` from [the same release](https://github.com/morgunovtech/tidyhome/releases/latest) into the folder of the file:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+That tells that `tidyhome.raw`, `install.sh` or `tidyhome.tar.gz` came whole. That it was made from this code, on GitHub, is told by `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome`, on a computer with [GitHub's CLI](https://cli.github.com).
 
 ### Remove
 
@@ -121,7 +129,36 @@ The service, the files and the layouts saved on the server go. The page of ZimaO
 
 ### Optional: backup, limits
 
-ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress: then a copy under way is also a reason not to restart, and one that went silent halfway is told. That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
+ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress: then a copy under way is a reason not to restart, and one that went silent halfway or ended without success is told.
+
+<details><summary>A whole example</summary>
+
+`/etc/tidyhome/settings.conf`, then `sudo /etc/tidyhome/tidyhome on`:
+
+```
+BACKUP_STAMP=/DATA/backup/ok
+BACKUP_PROGRESS=/run/backup.progress
+```
+
+The script, run as root. The folder `/DATA/backup` must be there, and the two folders of `rsync` are yours to change:
+
+```bash
+#!/bin/bash
+set -eo pipefail
+ok=/DATA/backup/ok progress=/run/backup.progress   # BACKUP_STAMP and BACKUP_PROGRESS in settings.conf
+trap '[ $? = 0 ] || echo failed >"$progress"' EXIT  # broke off: told within a minute
+echo 0 >"$progress"
+rsync -a --info=progress2 /media/RAID/Photos/ /media/Backup/Photos/ |
+  while read -rd $'\r' _ percent _; do echo "$percent" >"$progress"; done
+touch "$ok"                                         # only here: all of it is copied
+echo 100 >"$progress"
+```
+
+Touch the stamp only after success: it is what "ended well" means here. Tried on Debian with rsync 3.5, a good run and one that broke off; not on ZimaOS itself.
+
+</details>
+
+That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
 
 ## Compatibility
 
@@ -132,7 +169,7 @@ ZimaOS does not know about a backup you made yourself. Give TidyHome a file that
 | 2.0 | announced with a new home screen; expect TidyHome to stay off until it is adapted |
 | CasaOS | not supported |
 
-A weekly job in this repository looks for a new ZimaOS and opens an issue.
+A weekly job in this repository looks for a new ZimaOS and opens an issue. It works on your device, or does not? [Tell it](https://github.com/morgunovtech/tidyhome/issues/new?template=works.yml): one machine is all it was tried on.
 
 ## Privacy
 

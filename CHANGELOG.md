@@ -2,37 +2,40 @@
 
 ## 1.2.0 — 2026-12-30
 
-The screen says what is wrong at once, and does not call wrong what is not.
+The screen says what is wrong at once, and does not call wrong what is not. The figures are no longer open to everybody on the network.
+
+**What you see**
 
 - What must be done stands in one line above the grid, the red first, also for a widget you took off the screen. When all is well there is no line and no coloured ring.
-- "Restart" has its answer beside it and the reasons under it. Its panel tells what was looked at, on a phone too.
+- A click on a widget opens its panel: every fault with what to do, all the figures, and Move, Join, Separate, Remove without dragging. It works on a phone and with the keyboard. The System card and the Storage window of ZimaOS open from there, so they are one click further.
 - A ring has the colour of the worst that is known of a disk. Before, a failing disk with free space had a green ring.
-- A click on a widget opens its panel: every fault with what to do, all the figures, and Move, Separate, Remove without dragging. It works on a phone and with the keyboard. The System card and the Storage window of ZimaOS open from there, so they are one click further.
 - A disk with more than 200 GB free is one step calmer: 82 % with 700 GB left is not amber, 92 % is amber and not red. The limit is `FULL_FREE` in the settings.
 - The apps have rows of their own under the widgets, so another disk no longer moves them to other columns. If you put a widget among the apps, the grid is as before.
 - Words can be read on any wallpaper and are never smaller than 12 pixels. The date beside the weather is right in every language of ZimaOS we know of.
-- Names of disks come whole; a long one is cut in the middle.
-- "Usual layout" is "Reset layout", and can be undone.
+- Names of disks come whole and in any script; a long one is cut in the middle. One named in Cyrillic was shown as "Disk", "Backup 1" as "Backup" with "No answer".
+- The tile of the settings is called "Home screen". "Usual layout" is "Reset layout", and can be undone.
 
-The figures are no longer open to everybody on the network.
+**The word about a restart** was green in cases where it should not have been.
 
-- They are given only to who is signed in to ZimaOS. ZimaOS itself checks that: they lie in the profile of each user, where the layout lies too. Before, anyone who could open the address of the server could read them.
+- "Safe to restart" is now "Restart", with the answer beside it and every reason in words. Nothing promises "safe" about apps it does not know.
+- Files being written to a plain disk (no RAID, no USB) were not seen at all. Now every disk that holds data counts, from 1 MB/s written or 5 MB/s read.
+- A backup under way, by the progress it writes, is a reason not to restart. One that went silent halfway, or ended without success, is told.
+- An array without a disk and a failing disk give a warning: "Take care".
+- "Could not be read" is no longer taken for "nothing is running" (Time Machine, arrays, Jellyfin, UPS), and an array with a disk that does not tell its health is not called sound.
+
+**Who can read the figures**
+
+- Only who is signed in to ZimaOS. ZimaOS itself checks that: they lie in the profile of each user, where the layout lies too. Before, anyone who could open the address of the server could read them.
 - A page that lies open is loaded again when the sign-in of ZimaOS runs out, every three hours: that is how ZimaOS renews it. Not under an open window.
 - A tab that was open during the update shows the stock screen until it is reloaded.
-- The files of a release are signed by GitHub: `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome` tells that they were made from this code.
-- The test on a virtual ZimaOS now also covers the update from the last release, the way back to it, and the screen after the sign-in has run out.
 
-## 1.1.1 — 2026-12-30
+**For who looks after the server**
 
-The word about a restart was green in cases where it should not have been.
-
-- Files being written to a plain disk (no RAID, no USB) were not seen at all. Now every disk that holds data counts.
-- A backup under way, by the progress it writes, is a reason not to restart. One that went silent halfway is told as stuck, on its own widget too.
-- An array without a disk and a failing disk give a warning: "Take care".
-- Time Machine and arrays: "could not be read" is no longer taken for "nothing is running".
-- "Safe to restart" is now "Restart", with every reason in words, also when it is the UPS. The tooltip says what was looked at. Nothing promises "safe" about apps it does not know.
-- A disk keeps its name in any script: one named in Cyrillic was shown as "Disk". One with a digit after a space, "Backup 1", was shown as "Backup" with "No answer".
-- README and installer say before the first command that the figures can be read without signing in, and that a module is removed with two commands.
+- `tidyhome check` says why, how fresh the figures are, who can read them and what to do next, without a name in it.
+- A USB disk just plugged in is there within 10 seconds, and is asked for its health at once.
+- A disk, Docker or a UPS that does not answer cannot hold the rest for more than a few seconds.
+- The files of a release are signed by GitHub, and their sums are in `SHA256SUMS`. How to check both: README.
+- What runs as root and why: [SECURITY.md](https://github.com/morgunovtech/tidyhome/blob/main/SECURITY.md).
 
 ## 1.1.0 — 2026-12-29
 

@@ -41,10 +41,14 @@
       if (innerWidth <= 640) document.querySelector(".sticky").remove();
       // The clock of ZimaOS writes the whole date in the language of its page; here that is the language of the browser.
       for (const e of document.querySelectorAll(".text-sm > span")) e.textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+      // On a wider screen the column comes a moment after the apps.
+      const column = document.querySelector(".sticky > div");
+      column?.remove();
+      setTimeout(() => column && document.querySelector(".sticky").append(column), 150);
       fetch("/v2/dashboard/list").then((r) => r.json()).then((d) => {
         for (const a of d.data.items) {
           const t = document.createElement("div"), c = document.createElement("div"), i = new Image(), s = document.createElement("span");
-          t.className = "apps-panel-app-card-item"; t.dataset.appKey = a.id.replace("module/", "v2app/");
+          t.className = "apps-panel-app-card-item"; t.dataset.appKey = a.id;
           c.className = "desktop-card-surface"; i.src = a.icon; i.alt = a.name; s.className = "truncate"; s.textContent = a.name;
           c.append(i, s); t.append(c); document.getElementById("apps").append(t);
         }

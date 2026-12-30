@@ -21,10 +21,12 @@ t "refuses a folder somebody else made" not bash install.sh --yes
 rmdir $DIR
 t "asks: without a terminal and --yes it does nothing" not bash install.sh </dev/null
 t "a dry run" bash install.sh --dry-run
+bash install.sh --dry-run >/tmp/gs-on; t "a dry run says who brings updates" grep -q 'Updates: they come with a new install.sh' /tmp/gs-on
 t "a dry run leaves nothing" test ! -e $DIR -a ! -e /etc/systemd/system/tidyhome.service
 t "refuses an unknown option" not bash install.sh --force
 t "installs" bash install.sh --yes
 t "check says it is on" $G check
+$G check >/tmp/gs-on; t "check: how it was installed, and that nobody looks" test "$(grep -cE 'Installed with install.sh|nobody is looking now' /tmp/gs-on)" = 2
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "files belong to root" test -z "$(find $DIR ! -user root -o -perm -002 ! -type l)"
 sleep 1
@@ -33,6 +35,7 @@ read_figures() { cat $F >/dev/null; sleep 3; cat $F; }
 f="$(read_figures)"; sleep 11; f="$(read_figures)"
 t "figures are JSON with disks, net and cpu" python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["disks"] and "up" in d["net"] and "cpu" in d; assert d["ups"] is None and d["backup"] is None' "$f"
 echo "      $f" | cut -c1-900
+cat $F >/dev/null; $G check >/tmp/gs-on; t "check: somebody looks, and the figures are fresh" grep -q 'fresh, somebody is looking' /tmp/gs-on
 sleep 14
 t "nobody reads: it sleeps" test "$(cat $F)" = '{}'
 t "the figures lie nowhere in the open" not grep -rqsF '"disks":[' $WWW
@@ -45,7 +48,8 @@ t "off" $G off
 t "off: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "off: no link is left in a profile" test -z "$(find /var/lib/casaos/ -name tidyhome-now.json)"
 t "off: not started at boot" not systemctl is-enabled tidyhome
-$G check >/dev/null; t "off: check answers 1" test $? = 1
+$G check >/tmp/gs-on; t "off: check answers 1" test $? = 1
+t "off: check says that it was switched off" grep -q 'it was switched off' /tmp/gs-on
 t "on again" $G on
 kill -9 "$(systemctl show -p MainPID --value tidyhome)"; sleep 2
 t "killed: ZimaOS's own page to the byte" test "$(sum)" = "$before"
@@ -107,6 +111,9 @@ t "module, an unknown page: ZimaOS's own page to the byte" test "$(sum)" = "$bef
 umount "$a"; $G uninstall >/dev/null
 t "module: its service installs" systemctl start tidyhome-module
 t "module: check says it is on" $G check
+$G check >/tmp/gs-on; t "module: check says who brings updates" grep -q 'zpkg install --force' /tmp/gs-on
+bash install.sh --dry-run >/tmp/gs-on; t "the script over the module: says before what changes" grep -q 'until now they came with the ZimaOS module, from now on with install.sh' /tmp/gs-on
+t "and has changed nothing" test -e $DIR/from-module
 rm $M/VERSION; systemctl restart tidyhome; sleep 1
 t "module removed: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 $G check >/tmp/gs-on; t "module removed: check says so" grep -q 'module was removed' /tmp/gs-on
@@ -116,6 +123,7 @@ t "another version of the module: its files come by themselves" test "$($G versi
 t "another version of the module: on" $G check
 t "installed by hand over the module" bash install.sh --yes
 t "then the module does not decide" test ! -e $DIR/from-module -a "$($G version)" != 9.9.9
+bash $M/install.sh --dry-run >/tmp/gs-on; t "the module over the script: says before what changes" grep -q 'until now they came with install.sh, from now on they come with the module' /tmp/gs-on
 t "uninstall names the module that stays" bash -c "$G uninstall | grep -q 'zpkg remove tidyhome'"
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 rm -r $M /run/systemd/system/tidyhome-module.service; systemctl daemon-reload

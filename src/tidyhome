@@ -7,7 +7,7 @@
 # ZimaOS is changed on the disk: take the mount away, or restart without the service, and the page is ZimaOS's own.
 # The copy is made anew from the page of the running system at every start, so an update of ZimaOS never meets an old page.
 #
-#   tidyhome check       what is on the screen now, and whether this version of ZimaOS is known (0 fine, 1 not on, 2 cannot be on)
+#   tidyhome check       what is on the screen now, why, and what to do next (0 fine, 1 not on, 2 cannot be on)
 #   tidyhome off | on    ZimaOS's own page | tidyhome again
 #   tidyhome figures     the figures the page would get now, as JSON
 #   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
@@ -73,7 +73,7 @@ orphan() { [ -f "$HERE/from-module" ] && [ ! -f "$MODULE/VERSION" ]; }
 other_module() { [ -f "$HERE/from-module" ] && [ -f "$MODULE/VERSION" ] && [ "$(cat "$MODULE/VERSION")" != "$VERSION" ]; }
 refusal() { # why the page stays as it is; nothing if there is no reason
   local v; v="$(zimaos)"
-  ! orphan || { echo "its module was removed with zpkg. What is left goes with: sudo $HERE/tidyhome uninstall"; return; }
+  ! orphan || { echo "its module was removed with zpkg"; return; }
   [ -n "$v" ] || { echo "this is not ZimaOS"; return; }
   [ "$ONLY_TESTED" = 0 ] || tested "$v" || { echo "ZimaOS $v is not tested yet, and ONLY_TESTED=1"; return; }
   if mounted "$PAGE" && ! ours "$PAGE"; then echo "another add-on is already laid over index.html"; return; fi
@@ -177,17 +177,19 @@ members() { # the physical disks under a block device: of an array all of them, 
     real="$(readlink -f "$SYS/class/block/$d")"; real="${real%/*}"; echo "${real##*/}"
   else echo "$d"; fi
 }
-examine() { # what each disk says of itself, into $RUN/health: "sda ok 38". A sleeping disk is not woken: its last answer stays.
-  local path d out line old new="" hot
+examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000".
+  # A sleeping disk is not woken: its last answer stays, with its time.
+  local path d out line old new="" hot asked file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first
   for path in "$SYS"/block/{sd,nvme,mmcblk}*; do
     [ -e "$path" ] || continue
     d="${path##*/}"; old="$(grep "^$d " "$RUN/health" 2>/dev/null)"
+    asked="${old##* }"; [[ "$asked" =~ ^[0-9]+$ ]] || asked=0
     case "$d" in
       *boot[0-9]|*rpmb) continue ;;
       mmcblk*) # eMMC has no SMART: a step of 10 % of its life at a time, 0x0b is past the end
         line=unknown
-        { read -r out _ <"$path/device/life_time"; } 2>/dev/null && [[ "$out" =~ ^0x[0-9a-f]+$ ]] && { [ $((out)) -ge 11 ] && line=worn || line=ok; }
-        new+="$d $line 0"$'\n'; continue ;;
+        { read -r out _ <"$path/device/life_time"; } 2>/dev/null && [[ "$out" =~ ^0x[0-9a-f]+$ ]] && { asked=$EPOCHSECONDS; [ $((out)) -ge 11 ] && line=worn || line=ok; }
+        new+="$d $line 0 $asked"$'\n'; continue ;;
     esac
     hot=70; [ "$(cat "$path/queue/rotational" 2>/dev/null)" != 1 ] || hot=55
     out="$(timeout 20 smartctl -n standby -H -A -j "/dev/$d" 2>/dev/null)"
@@ -198,18 +200,21 @@ examine() { # what each disk says of itself, into $RUN/health: "sda ok 38". A sl
        elif any(.ata_smart_attributes.table[]?; (.id == 197 or .id == 198) and .raw.value > 0) then "sectors"
        elif (.nvme_smart_health_information_log.percentage_used // 0) >= 100 then "worn"
        elif $t >= $hot then "hot" else "ok" end) + " \($t)"' <<<"$out" 2>/dev/null)"
-    if [[ "$out" = *STANDBY* || "$out" = *SLEEP* ]] && [ -n "$old" ]; then line="${old#* }"; fi
     [[ "$line" =~ ^[a-z]+\ [0-9]+$ ]] || line="unknown 0"
-    new+="$d $line"$'\n'
+    if [[ "$out" = *STANDBY* || "$out" = *SLEEP* ]] && [ -n "$old" ]; then line="${old#* }" line="${line% *}"
+    elif [[ "$line" != unknown* ]]; then asked=$EPOCHSECONDS; fi
+    new+="$d $line $asked"$'\n'
   done
-  printf '%s' "$new" >"$RUN/health.new" && mv "$RUN/health.new" "$RUN/health"
+  printf '%s' "$new" >"$file" && mv "$file" "$RUN/health"
 }
-health() { # the worst of the disks given: "ok 38", or nothing
+health() { # of the disks given the worst word, the highest heat and the oldest answer: "ok 38 1767000000", or nothing
+  # One disk of an array that does not tell: then the array is not called sound.
   local d list=" "
   for d in "$@"; do list+="$d "; done
-  awk -v list="$list" 'BEGIN { split("unknown ok hot worn sectors failing", o); for (i in o) r[o[i]] = i }
-    index(list, " " $1 " ") && ($2 in r) { if (!w || r[$2] + 0 > r[w] + 0) w = $2; if ($3 + 0 > t) t = $3 + 0 }
-    END { if (w) print w, t + 0 }' "$RUN/health" 2>/dev/null
+  awk -v list="$list" 'BEGIN { split("ok unknown hot worn sectors failing", o); for (i in o) r[o[i]] = i }
+    index(list, " " $1 " ") && ($2 in r) { if (!w || r[$2] + 0 > r[w] + 0) w = $2; if ($3 + 0 > t) t = $3 + 0
+      if ($4 + 0 > 0 && (!a || $4 + 0 < a)) a = $4 + 0 }
+    END { if (w) print w, t + 0, a + 0 }' "$RUN/health" 2>/dev/null
 }
 array() { # ok, degraded, rebuild or unknown (no answer); nothing if it is not an array with a spare copy
   local md="$SYS/block/$1/md" sync="" lost=""
@@ -218,15 +223,15 @@ array() { # ok, degraded, rebuild or unknown (no answer); nothing if it is not a
   case "$sync" in recover|resync|reshape) echo rebuild ;; *) [ "$lost" = 0 ] && echo ok || echo degraded ;; esac
 }
 disk() { # device, folder, kind, name
-  local all free bs used=null room=0 silent=true word="" temp=0 list
+  local all free bs used=null room=0 silent=true word="" temp=0 asked=0 list
   # A disk that does not answer (a cable, a sleeping box) must not hold the rest.
   if read -r all free bs < <(timeout 3 stat -f -c '%b %a %S' "$2" 2>/dev/null) && [ "${all:-0}" -gt 0 ]; then
     used=$(((all - free) * 100 / all)) room=$((free * bs)) silent=false
   fi
   mapfile -t list < <(members "$1")
-  read -r word temp < <(health "${list[@]}")
-  printf '{"kind":"%s","name":"%s","used":%s,"free":%d,"silent":%s,"state":"%s","health":"%s","temp":%d}' \
-    "$3" "$(quote "$4" Disk)" "$used" "$room" "$silent" "$(array "$1")" "$word" "${temp:-0}"
+  read -r word temp asked < <(health "${list[@]}")
+  printf '{"kind":"%s","name":"%s","used":%s,"free":%d,"silent":%s,"state":"%s","health":"%s","temp":%d,"asked":%d}' \
+    "$3" "$(quote "$4" Disk)" "$used" "$room" "$silent" "$(array "$1")" "$word" "${temp:-0}" "${asked:-0}"
 }
 disks() { # the system's own disk and everything mounted under /media, once each; an array that is not mounted is named too
   local dev at type _ d out="" seen=" " kind name label n=0 md
@@ -243,39 +248,61 @@ disks() { # the system's own disk and everything mounted under /media, once each
       if [ -d "$SYS/block/$d/md" ]; then kind=raid
       elif [[ " $usbs_dev " = *" $(members "$d" | head -1) "* ]]; then kind=usb; fi
       # ZimaOS calls a disk without a name by its device: then its label, else what it is.
-      if [ "$name" = "$d" ]; then label="$(lsblk -dnro LABEL "/dev/$d" 2>/dev/null)"; name="${label:-$([ $kind = usb ] && echo USB || echo Disk)}"; fi
+      if [ "$name" = "$d" ]; then label="$(timeout 3 lsblk -dnro LABEL "/dev/$d" 2>/dev/null)"; name="${label:-$([ $kind = usb ] && echo USB || echo Disk)}"; fi
     fi
     out+="${out:+,}$(disk "$d" "$(plain "$at")" "$kind" "$name")"
   # The system first, then the arrays, then the rest.
   done < <(awk '{ print ($2 == "/DATA" ? 0 : $1 ~ /\/md/ ? 1 : 2), $0 }' "$PROC/mounts" | sort -s -n -k1,1 | cut -d' ' -f2-)
   for md in "$SYS"/block/md*; do
     [ -d "$md/md" ] && [[ "$seen" != *" ${md##*/} "* ]] && [ -n "$(array "${md##*/}")" ] || continue
-    out+="${out:+,}{\"kind\":\"raid\",\"name\":\"RAID\",\"used\":null,\"free\":0,\"silent\":false,\"state\":\"$(array "${md##*/}")\",\"health\":\"\",\"temp\":0}"
+    out+="${out:+,}{\"kind\":\"raid\",\"name\":\"RAID\",\"used\":null,\"free\":0,\"silent\":false,\"state\":\"$(array "${md##*/}")\",\"health\":\"\",\"temp\":0,\"asked\":0}"
   done
   echo "$out"
 }
-backup() { # null without BACKUP_STAMP; else when that file was last changed (0: it is not there yet)
-  local at pct=null stuck=null wrote
-  [ -n "$BACKUP_STAMP" ] || { echo null; return; }
-  at="$(stat -c %Y "$BACKUP_STAMP" 2>/dev/null)" || at=0
-  # How far a copy is, 0 to 100, as the backup itself writes it. Full: nothing is being copied.
-  if [ -f "$BACKUP_PROGRESS" ]; then
-    read -r pct _ < <(timeout 1 head -c 16 "$BACKUP_PROGRESS" 2>/dev/null)
-    pct="${pct%%[.%]*}"
-    [[ "$pct" =~ ^[0-9]{1,2}$ ]] && pct=$((10#$pct)) || pct=null
-    wrote="$(stat -c %Y "$BACKUP_PROGRESS" 2>/dev/null)" || wrote=0
-    # Not touched for 10 minutes: it broke off or is very slow. Unless a good end came after it (a script may tidy up a little later).
-    if [ $((EPOCHSECONDS - wrote)) -ge 600 ]; then
-      [ "$wrote" -le $((at + 60)) ] || stuck=$pct
-      pct=null
-    elif [ "$at" -gt "$wrote" ]; then pct=null; fi
-  fi
-  printf '{"at":%d,"hours":%d,"pct":%s,"stuck":%s}' "$at" "$BACKUP_HOURS" "$pct" "$stuck"
+age() { # when a file was last changed; 0: it is not there; null: no answer in time (a hung disk), or no right to look
+  local said
+  said="$(LC_ALL=C timeout 3 stat -L -c %Y "$1" 2>&1)"
+  case "$said" in *": No such file or directory"|*": Not a directory") said=0 ;; esac
+  [[ "$said" =~ ^[0-9]+$ ]] && echo "$said" || echo null
 }
-tiles() { # the apps that do not answer, by the name of their tile, and how many videos Jellyfin plays now.
+backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age") and how the copy goes
+  local at wrote said now pct=null stuck=null lost=false was=0 run=0 seen=0 good=""
+  [ -n "$BACKUP_STAMP" ] || { echo null; return; }
+  now=$EPOCHSECONDS at="$(age "$BACKUP_STAMP")"
+  if [ -n "$BACKUP_PROGRESS" ]; then
+    # The run without a good end so far, kept in memory, because its file may be deleted: when it last wrote, and when it was last seen going on.
+    { read -r run seen <"$RUN/backup"; } 2>/dev/null
+    wrote="$(age "$BACKUP_PROGRESS")"
+    if [[ "$wrote" = [1-9]* ]]; then
+      # How far it is, 0 to 99, as the backup itself writes it. 100 or anything else: it is over.
+      if { said="$(timeout 1 head -c 16 "$BACKUP_PROGRESS")"; } 2>/dev/null; then
+        read -r said _ <<<"$said"; said="${said%%[.%]*}"
+        if [[ "$said" =~ ^[0-9]{1,2}$ ]]; then pct=$((10#$said)) seen=$now; else seen=$wrote; fi
+      elif [ "$run" = 0 ]; then seen=$wrote; fi
+      run=$wrote
+    fi
+    # A good end counts for what was written up to a minute after it too: a script may tidy up.
+    [ "$at" = null ] || [ "$run" -gt $((at + 60)) ] || good=1
+    if [ $pct != null ]; then
+      # Not touched for 10 minutes: it broke off or is very slow.
+      if [ $((now - run)) -ge 600 ]; then
+        [ -n "$good" ] || [ "$at" = null ] || stuck=$pct
+        pct=null
+      elif [ "$at" != null ] && [ "$at" -gt "$run" ]; then pct=null; fi
+    elif [ "$run" != 0 ] && [ -z "$good" ]; then
+      # It is over, or its file is gone or cannot be read. The good end may come a little later: a minute's grace.
+      if [ $((now - seen)) -lt 60 ]; then pct=99
+      elif [ "$at" != null ]; then lost=true was=$run; fi
+    fi
+    [ -z "$good" ] || [ $pct != null ] || run=0 seen=0
+    echo "$run $seen" >"$RUN/backup"
+  fi
+  printf '{"at":%s,"hours":%d,"pct":%s,"stuck":%s,"lost":%s,"was":%d}' "$at" "$BACKUP_HOURS" "$pct" "$stuck" "$lost" "$was"
+}
+tiles() { # two lines: the apps that do not answer, by the name of their tile, and where to ask Jellyfin (see "jellyfin").
   # null: could not be asked, which is not the same as "all is well".
-  local now project name state status image policy jf="" down="" lost="" n=0
-  now="$(timeout 5 docker ps -a --format '{{.Label "com.docker.compose.project"}}|{{.Names}}|{{.State}}|{{.Status}}|{{.Image}}' 2>/dev/null)" || { echo '"down":null,"watching":null'; return; }
+  local now project name state status image policy jf="" down="" lost=""
+  now="$(timeout 5 docker ps -a --format '{{.Label "com.docker.compose.project"}}|{{.Names}}|{{.State}}|{{.Status}}|{{.Image}}' 2>/dev/null)" || { echo '"down":null'; [ "$JELLYFIN" = 0 ] || echo "?"; return; }
   while IFS='|' read -r project name state status image; do
     [[ "$project" =~ ^[A-Za-z0-9_.-]+$ ]] || continue
     [[ "$image" != jellyfin/jellyfin* && "$image" != */jellyfin:* || "$state" != running ]] || jf=$name
@@ -286,30 +313,49 @@ tiles() { # the apps that do not answer, by the name of their tile, and how many
       [[ "$down" = *"\"$project\""* ]] || down="$down${down:+,}\"$project\""
     fi
   done <<<"$now"
-  [ -z "$jf" ] || [ "$JELLYFIN" = 0 ] || n="$(watching "$jf")"
-  [[ "$n" =~ ^[0-9]+$ ]] || n=null
-  [ -z "$lost" ] || { printf '"down":null,"watching":%s' "$n"; return; }
-  printf '"down":[%s],"watching":%s' "$down" "$n"
+  if [ -n "$lost" ]; then echo '"down":null'; else printf '"down":[%s]\n' "$down"; fi
+  [ -z "$jf" ] || [ "$JELLYFIN" = 0 ] || jellyfin "$jf"
 }
-watching() { # container. From Jellyfin's own log of activity, only read: the videos begun and not ended, by user and video.
+jellyfin() { # container. "its process|its start|its folder"; "?": no answer; nothing: it has just stopped
+  local since pid dir
+  IFS='|' read -r since pid dir < <(timeout 5 docker inspect -f '{{.State.StartedAt}}|{{.State.Pid}}|{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' "$1" 2>/dev/null)
+  [ "$pid" != 0 ] || return 0
+  if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ -n "$since" ] && since="$(date -u -d "$since" '+%F %T' 2>/dev/null)"; then printf '%s\n' "$pid|$since|$dir"; else echo "?"; fi
+}
+look_at_apps() { # sets "apps" and "jelly"
+  { read -r apps; IFS= read -r jelly; } <<<"$(tiles)"
+}
+watching() { # $1: the answer of "jellyfin". How many videos it plays now; null: could not be asked.
+  # From its own log of activity, only read: the videos begun and not ended, by user and video.
   # Not older than 12 hours, nor than the start of Jellyfin: a crash leaves a beginning without an end. Only the number leaves here.
-  local dir since day
-  IFS='|' read -r since dir < <(timeout 5 docker inspect -f '{{.State.StartedAt}}|{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' "$1" 2>/dev/null)
+  local pid since dir n=""
+  [ -n "$1" ] || { echo 0; return; }
+  IFS='|' read -r pid since dir <<<"$1"
   # The folder belongs to the container: no way out of it by a link, and nothing in the database is trusted.
-  [ -n "$since" ] && [ -f "$dir/data/jellyfin.db" ] && [ ! -L "$dir/data" ] && [ ! -L "$dir/data/jellyfin.db" ] || return 1
-  since="$(date -u -d "$since" '+%F %T')" day="$(date -u -d '12 hours ago' '+%F %T')"
-  [[ "$since" > "$day" ]] || since=$day
-  timeout 5 sqlite3 -readonly "$dir/data/jellyfin.db" "PRAGMA trusted_schema=OFF;
+  if [ -n "$dir" ] && [ "$(LC_ALL=C timeout 3 stat -c %F "$dir/data" "$dir/data/jellyfin.db" 2>/dev/null)" = $'directory\nregular file' ]; then
+    n="$(viewers "$since" "$dir/data/jellyfin.db")"
+  fi
+  if [[ "$n" =~ ^[0-9]+$ ]]; then echo "$n"
+  # Its process is gone: it has stopped, and nobody watches.
+  elif [[ "$pid" = [1-9]* ]] && [ ! -d "$PROC/$pid" ]; then echo 0
+  else echo null; fi
+}
+viewers() { # start of Jellyfin, database
+  timeout 5 sqlite3 -readonly "$2" "PRAGMA trusted_schema=OFF;
     WITH a AS (SELECT Id, Type, UserId || '/' || COALESCE(ItemId, '') AS k FROM ActivityLogs
-        WHERE Type IN ('VideoPlayback', 'VideoPlaybackStopped') AND DateCreated > '$since'),
+        WHERE Type IN ('VideoPlayback', 'VideoPlaybackStopped') AND DateCreated > MAX('$1', datetime('now', '-12 hours'))),
       e AS (SELECT Id, k, SUM(CASE Type WHEN 'VideoPlayback' THEN 1 ELSE -1 END) OVER (PARTITION BY k ORDER BY Id) AS n FROM a)
     SELECT COALESCE(SUM(l.n - (SELECT MIN(0, MIN(n)) FROM e WHERE k = l.k)), 0)
       FROM e AS l WHERE l.Id IN (SELECT MAX(Id) FROM e GROUP BY k)" 2>/dev/null
 }
-ups() { # null: no UPS is set up here; an empty status: it does not answer
+ups() { # on battery since, the last answer. null: no UPS is set up here; an empty status: it does not answer
   local name
   name="$(timeout 3 upsc -l 127.0.0.1 2>/dev/null | head -1)"
-  [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo null; return; }
+  [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || {
+    # One that was there before has not gone away: the program that asks it has stopped.
+    case "${2:-null}" in null) echo null ;; *) echo '{"status":"","charge":0,"load":0,"volt":0,"since":0}' ;; esac
+    return
+  }
   timeout 3 upsc "$name@127.0.0.1" 2>/dev/null | awk -F': ' -v since="$1" '
     $1 == "ups.status" { gsub(/[^A-Z ]/, "", $2); s = $2 }
     $1 == "battery.charge" { c = $2 } $1 == "ups.load" { l = $2 } $1 == "input.voltage" { v = $2 }
@@ -347,9 +393,35 @@ engine() { # sets "engine": how busy since the last look, heat, watts, memory; n
   engine="\"cpu\":{\"busy\":$busy,\"temp\":$deg,\"watt\":$watt},\"ram\":{\"used\":$((total ? (total - free) * 100 / total : 0)),\"free\":$((free * 1024))}"
 }
 nap() { read -rt "$1" -u "$NAP" _; }   # a wait without a process of its own
-usb_disks() { # the USB disks that are mounted: "sdc /media/sdc1"
-  lsblk -nPo NAME,PKNAME,TRAN,MOUNTPOINT 2>/dev/null |
-    awk -F'"' '$6 == "usb" { usb[$2] = 1 } $8 != "" { d = $2 in usb ? $2 : $4; if (d in usb) print d, $8 }'
+usb_disks() { # the USB disks that are mounted: "sdc /media/sdc1". Fails if there was no answer.
+  local list
+  list="$(timeout 3 lsblk -nPo NAME,PKNAME,TRAN,MOUNTPOINT 2>/dev/null)"
+  [ -n "$list" ] || return 1
+  awk -F'"' '$6 == "usb" { usb[$2] = 1 } $8 != "" { d = $2 in usb ? $2 : $4; if (d in usb) print d, $8 }' <<<"$list"
+}
+replugged() { # whether other disks are mounted than at the last look; no program is started for it
+  local text line mine=""
+  text="$(<"$PROC/mounts")"
+  [ "$text" != "$mounts0" ] || return 1
+  mounts0=$text
+  # Containers come and go there too: only real devices count.
+  while read -r line; do [[ "$line" != /dev/* ]] || mine+="$line"$'\n'; done <<<"$text"
+  [ "$mine" != "$plugged0" ] || return 1
+  plugged0=$mine
+}
+find_disks() { # sets which disks are asked whether they are busy
+  local list name mount
+  if list="$(usb_disks)"; then
+    usbs=$list usbs_dev="" usbs_id=""
+    while read -r name mount; do
+      [ -n "$mount" ] || continue
+      usbs_dev+=" $name" usbs_id+=" $(timeout 3 stat -c %d "$(plain "$mount")" 2>/dev/null || echo unknown)"
+    done <<<"$usbs"
+  # No answer: whether a USB disk is free is not known then.
+  else usbs="${usbs:-?}" usbs_id+=" unknown"; fi
+  plain_dev="$(plain_disks)"
+  # Another disk: its counter began long ago, so there is nothing to compare with yet.
+  [ "$usbs_dev/$plain_dev" = "$held_dev0" ] || at0=0 held_dev0="$usbs_dev/$plain_dev"
 }
 plain_disks() { # what holds data and is neither an array nor a USB disk: the parts that are mounted, " sda1 nvme0n1p8"
   local dev at d out=" " _
@@ -448,25 +520,19 @@ moving() { # bytes a second since the last look ($1: microseconds) if files are 
   echo "$rate"
 }
 begin() { # as after a pause: nothing to compare with yet
-  n=0 t0=0 all0=0 usb0=0 put0=0 at0=0 cpu_all=0 cpu_idle=0 energy=0 energy_at=0
+  n=0 fresh=0 t0=0 all0=0 usb0=0 put0=0 at0=0 cpu_all=0 cpu_idle=0 energy=0 energy_at=0
 }
 turn() { # one look at the server; prints the line of figures. The caller's variables keep what the next one compares with.
-  local t rx0 tx0 word mount jobs lost told
+  local t rx0 tx0 word jobs lost told again=""
   # Each question as seldom as its answer allows: a start of a program is what costs here.
-  [ $((n % 30)) != 0 ] || apps="$(tiles)"
-  [ $((n % 60)) != 0 ] || {
-    usbs="$(usb_disks)" usbs_dev="" usbs_id=""
-    while read -r word mount; do
-      [ -n "$mount" ] || continue
-      usbs_dev+=" $word" usbs_id+=" $(stat -c %d "$(plain "$mount")" 2>/dev/null || echo unknown)"
-    done <<<"$usbs"
-    plain_dev="$(plain_disks)"
-    # Another disk: its counter began long ago, so there is nothing to compare with yet.
-    [ "$usbs_dev/$plain_dev" = "$held_dev0" ] || at0=0 held_dev0="$usbs_dev/$plain_dev"
-    # The disks are asked how they are every half an hour, and nobody waits for it.
-    [ -n "$(find "$RUN/health" -mmin -30 2>/dev/null)" ] || { : >>"$RUN/health"; touch "$RUN/health"; examine & }
-  }
-  [ $((n % 60)) != 0 ] && [ "$n" != 5 ] || slow="\"disks\":[$(disks)]"
+  [ $((n % 30)) != 0 ] || look_at_apps
+  # A disk plugged in or taken out is seen within 10 seconds ("fresh": in which turn). No answer: asked again every 2 minutes.
+  [ $((n % 5)) != 0 ] || ! replugged || again=1 fresh=$n
+  [ -z "$again" ] && { [ $((n % 60)) != 0 ] || [[ "$usbs_id" != *unknown* ]]; } || find_disks
+  # The disks are asked how they are every half an hour, and nobody waits for it.
+  [ -z "$again" ] && { [ $((n % 60)) != 0 ] || [ -n "$(find "$RUN/health" -mmin -30 2>/dev/null)" ]; } || { : >>"$RUN/health"; touch "$RUN/health"; examine & }
+  # Once more 10 seconds later: by then the disks have told how they are.
+  [ $((n % 60)) != 0 ] && [ "$n" != "$fresh" ] && [ "$n" != $((fresh + 5)) ] || slow="\"disks\":[$(disks)]"
   [ $((n % 10)) != 0 ] || gateway
   [ $((n % 5)) != 0 ] || copy="\"backup\":$(backup)"
   # The second turn too: two looks at the disks tell whether they are busy. Every 10 seconds, because
@@ -474,12 +540,15 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
   [ $((n % 5)) != 0 ] && [ "$n" != 1 ] || {
     # Without a UPS: asked again every 2 minutes. On battery since: seen by us, so not known if it began before anybody looked.
     [ "$power" = null ] && [ $((n % 60)) != 0 ] || {
-      word="$(ups "$since")"
+      word="$(ups "$since" "$power")"
       if [[ "$word" = *'"status":"'*OB* ]]; then
         if [[ "$power" = *'"status":"'*OL* ]]; then since="$EPOCHSECONDS" word="${word/\"since\":0/\"since\":$since}"; fi
       else since=0; fi
       power="$word"
     }
+    # Jellyfin has stopped or started anew since the containers were asked: they are asked again at once.
+    [[ "$jelly" != [1-9]* ]] || [ -d "$PROC/${jelly%%|*}" ] || look_at_apps
+    views="$(watching "$jelly")"
     mac="$(macs)" ota="$(ota)"
     lost=false word=null told=1
     moved || told=0
@@ -504,20 +573,21 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
   # The first turn, a changed line or a counter begun anew: no speed yet.
   if [ "$dev" != "$dev0" ] || [ "$t0" = 0 ] || [ "$rx0" = 0 ] || [ "$rx" -lt "$rx0" ] || [ "$tx" -lt "$tx0" ] || [ "$t" -le "$t0" ]; then rx0=$rx tx0=$tx t0=$((t - 1)) dev0=$dev; fi
   figures="$(printf '{"t":%s,"rx":%d,"tx":%d,%s,%s,%s,"net":%s,"now":%s,"ups":%s,"page":"%s"}' "$t" $(((rx - rx0) * 1000000 / (t - t0))) $(((tx - tx0) * 1000000 / (t - t0))) \
-    "$apps" "$slow,$copy" "$engine" "$(internet)" "$now" "$power" "$page")"
+    "$apps,\"watching\":$views" "$slow,$copy" "$engine" "$(internet)" "$now" "$power" "$page")"
   t0=$t
 }
 # The figures are made only while somebody looks. The kernel notes when a file was read (relatime: the first read after
 # a change always counts), so "[ -N ]" says "written and not read since" without starting a process. Nobody has read
 # for 10 seconds: "{}" is laid there and the service does nothing but look, twice a second, whether a page came.
 live() { # $1 "once": print the figures instead (after a few seconds, for what is a speed)
-  local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" slow="" copy="" now=null figures=""
-  local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mac=0 ota="" all=0 usb=0 put=0 kept=0 all0 usb0 put0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
+  local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" jelly="" views=null slow="" copy="" now=null figures=""
+  local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mounts0="" plugged0="" fresh mac=0 ota="" all=0 usb=0 put=0 kept=0 all0 usb0 put0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
   begin; mapfile -t heat < <(chip)
   exec {NAP}<> <(:)
   if [ "${1:-}" = once ]; then
-    mkdir -p "$RUN" && examine
-    turn; nap 1; turn; echo "$figures"; return
+    mkdir -p "$RUN"
+    # The first turn asks the disks how they are; the second one tells it.
+    turn; wait; nap 1; fresh=1; turn; echo "$figures"; return
   fi
   # ZimaOS's own page is shown (see "lay"): nothing to do until the next start.
   if [ -f "$RUN/native" ]; then
@@ -551,19 +621,54 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
 }
 
 # --- for people
-check() {
-  local v why; v="$(zimaos)"
+check() { # one line for each thing. It is pasted into public issues: no names, addresses, disks or apps in it.
+  local v why="" me="sudo /etc/tidyhome/tidyhome" size=0 mode="" made=0 late
+  v="$(zimaos)"
   echo "TidyHome $VERSION on ZimaOS ${v:-(not found)}$([ -z "$v" ] || { tested "$v" && echo " (known)" || echo " (not tested yet)"; })"
+  if [ -f "$HERE/from-module" ]; then echo "Installed as a ZimaOS module: a new version comes with \"zpkg install --force\"."
+  elif [ -f "/etc/systemd/system/$UNIT" ]; then echo "Installed with install.sh: a new version comes with a new install.sh."
+  else echo "Not installed."; fi
   if page_is_ours && ours "$PAGE"; then
-    if [ "$(systemctl is-active "$UNIT" 2>/dev/null)" != active ] || [ ! -f "$RUN/figures" ]; then
-      echo "The page is laid, but the service that makes the figures does not run: systemctl status $UNIT"; return 1
-    fi
     echo "The home screen is TidyHome's."
+    # Only its size and time: to read the file would look as if somebody opened the screen.
+    read -r size mode made < <(stat -c '%s %a %Y' "$RUN/figures" 2>/dev/null)
+    late=$((EPOCHSECONDS - ${made:-0}))
+    if [ "$(systemctl is-active "$UNIT" 2>/dev/null)" != active ] || [ -z "$mode" ]; then
+      echo "Figures: none, the service that makes them does not run."
+      echo "Next: $me on. If that does not help: systemctl status $UNIT"; return 1
+    elif [ "$size" -gt 3 ] && [ $late -gt 60 ]; then
+      echo "Figures: stopped, the last ones are $late seconds old."
+      echo "Next: $me on. If it happens again: journalctl -u $UNIT"; return 1
+    elif [ "$size" -gt 3 ]; then echo "Figures: fresh, somebody is looking."
+    else echo "Figures: nobody is looking now, so none are made."; fi
+    if [ "$mode" = 600 ]; then echo "Who can read them: every user who is signed in to this ZimaOS."
+    else echo "Who can read them: every program on this server too, and that is a fault. Next: $me on"; fi
     return 0
   fi
   if [ -f "$RUN/native" ]; then why="$(cat "$RUN/native")"; else why="$(refusal)"; fi
-  [ -z "$why" ] || { echo "The home screen is ZimaOS's own: $why."; return 2; }
-  echo "The home screen is ZimaOS's own. To lay TidyHome over it: sudo $HERE/tidyhome on"
+  if [ -n "$why" ]; then
+    echo "The home screen is ZimaOS's own: $why."
+    echo "Figures: none are made, nobody can read any."
+    case "$why" in
+      *"module was removed"*) echo "Next: $me uninstall takes the rest away; \"zpkg install\" brings TidyHome back." ;;
+      *"not ZimaOS"*) echo "Next: nothing, TidyHome is for ZimaOS only. To remove it: $me uninstall" ;;
+      *ONLY_TESTED*) echo "Next: wait for a TidyHome made for this ZimaOS, or take ONLY_TESTED=1 out of its settings, then: $me on" ;;
+      *"another add-on"*) echo "Next: take the other add-on away, then: $me on" ;;
+      *) echo "Next: look for a newer TidyHome, https://github.com/morgunovtech/tidyhome/releases. If there is none, open an issue there with this text." ;;
+    esac
+    return 2
+  fi
+  if [ ! -f "/etc/systemd/system/$UNIT" ]; then why="it is not installed"
+  elif [ "$(systemctl is-enabled "$UNIT" 2>/dev/null)" != enabled ]; then why="it was switched off"
+  elif [ "$(systemctl is-active "$UNIT" 2>/dev/null)" = failed ]; then why="its service failed"
+  else why="its service does not run"; fi
+  echo "The home screen is ZimaOS's own: $why."
+  echo "Figures: none are made, nobody can read any."
+  case "$why" in
+    *installed) echo "Next: https://github.com/morgunovtech/tidyhome#install" ;;
+    *failed) echo "Next: $me on. If it fails again: journalctl -u $UNIT" ;;
+    *) echo "Next: to lay TidyHome over it: $me on" ;;
+  esac
   return 1
 }
 root() { [ "$(id -u)" = 0 ] || { echo "This needs root: sudo $0 $1" >&2; exit 1; }; }

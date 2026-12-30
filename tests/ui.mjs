@@ -65,15 +65,21 @@ async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = fals
   const close = () => {
     void c("Page.close"); // the socket goes with it
   };
-  return { c, js, until, mouse, shot, errors, close };
+  // Until the new page is there: the old one would still answer for a moment.
+  const reload = async () => {
+    await js("window.old = 1");
+    await c("Page.reload");
+    await until("!window.old");
+  };
+  return { c, js, until, mouse, shot, errors, close, reload };
 }
 const TILES = `[...document.querySelectorAll("[data-gs-tile]")].map(e=>e.dataset.gsTile).sort().join()`;
 const DRAWN = `document.querySelectorAll("[data-gs-tile]").length>5`;
 const centre = (s) => `(()=>{const r=document.querySelector('${s}').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`;
 
-// "Restart" and "Safe to unplug USB": what stands beside each, and why.
+// "Safe to restart" and "Safe to unplug USB": the answers, and the reasons under them.
 const ANSWERS = `[...document.querySelectorAll('[data-gs-tile="now"] .gs-answer')].map((e) => e.textContent).join()`;
-const WHY = `[...document.querySelectorAll('[data-gs-tile="now"] .gs-line')].map((e) => [...e.children].map((c) => c.textContent).join(": ")).join("; ")`;
+const WHY = `[...document.querySelectorAll('[data-gs-tile="now"] .gs-why')].map((e) => e.textContent).join("; ")`;
 
 async function desktop() {
   const s = await server({});
@@ -82,7 +88,7 @@ async function desktop() {
   const tiles = await t.js(TILES);
   ok(/backup.*cpu.*disk.*net.*now.*raid.*ram.*sys.*ups.*usb/.test(tiles), "a widget for each figure", tiles);
   // The first answers have no "now" yet: a word of safety needs two looks.
-  ok(await t.until(`${ANSWERS} === "Nothing in the way,Yes"`), "nothing in the way of a restart, safe to unplug", await t.js(ANSWERS));
+  ok(await t.until(`${ANSWERS} === "Yes,Yes"`), "nothing in the way of a restart, safe to unplug", await t.js(ANSWERS));
   ok(await t.until(`/\\d:\\d\\d/.test(document.querySelector(".clock-state")?.textContent || document.body.textContent)`), "the clock is there");
   await wait(2500);
   await t.shot("after");
@@ -114,6 +120,9 @@ async function desktop() {
   ok(await t.until(`!!document.querySelector(".gs-window .gs-about")`), "the settings open");
   await wait(400);
   await t.shot("settings");
+  ok(await t.js(`(() => { const w = document.querySelector(".gs-window"), h = [...w.querySelectorAll("h3")].map((e) => e.textContent); return w.querySelector("h2").textContent === "Home screen" && h.pop() === "Layout" })()`), "the window is called as its tile, the layout is its last section");
+  await t.js(`document.querySelector(".gs-window section:last-of-type").scrollIntoView()`);
+  await t.shot("settings-end");
   const layout = `fetch("/v1/users/current/custom/tidyhome", { headers: { Authorization: localStorage.getItem("access_token") } }).then(r=>r.json()).then(d=>JSON.stringify([d.data.order,d.data.join,d.data.at]))`;
   const mine = await t.js(layout);
   await press(t, "Reset layout");
@@ -126,7 +135,7 @@ async function desktop() {
   t.close(), s.stop();
 }
 async function copying() {
-  const s = await server({ DEMO: JSON.stringify({ backup: { at: Math.floor(Date.now() / 1000) - 86000, hours: 36, pct: 64, stuck: null } }) });
+  const s = await server({ DEMO: JSON.stringify({ backup: { at: ago(86000), hours: 36, pct: 64, stuck: null } }) });
   const t = await tab(s.url);
   ok(await t.until(`/64/.test(document.querySelector('[data-gs-tile="backup"] .gs-ring')?.textContent)`), "a backup under way: a ring with its progress");
   t.close(), s.stop();
@@ -135,9 +144,9 @@ async function working() {
   const t0 = Date.now() * 1000;
   const s = await server({ DEMO: JSON.stringify({ watching: 2, now: { at: t0 + 60e6, jobs: [{ k: "check", at: 0, pct: 43 }], macs: 0, ota: "idle", moving: 0, usb: "busy" } }) });
   const t = await tab(s.url);
-  ok(await t.until(`${ANSWERS} === "Not now,No: in use"`), "a server at work: not now, and the disk is in use", await t.js(ANSWERS));
+  ok(await t.until(`${ANSWERS} === "Not now,No"`), "a server at work: not now, and the disk is in use", await t.js(ANSWERS));
   const why = await t.js(WHY);
-  ok(/RAID check: 43 %; Jellyfin: 2 watching/.test(why), "a server at work: what it does is the reason", why);
+  ok(/^RAID check: 43%; Jellyfin: 2 watching; USB disk in use/.test(why), "a server at work: what it does is the reason", why);
   ok(await t.js(`!document.querySelector('[data-gs-tile="now"] :is(.gs-warn, .gs-bad)')`), "ordinary work has no colour");
   // Without a pointer: a tile is opened, moved and removed by the keyboard alone.
   await t.js(`document.querySelector('[data-gs-tile="net"]').focus()`);
@@ -163,17 +172,21 @@ async function working() {
 const ago = (s) => Math.floor(Date.now() / 1000) - s;
 const RAID = { kind: "raid", name: "Family", used: 58, free: 3e12, silent: false, state: "ok", health: "ok", temp: 38 };
 const VERDICTS = [
-  ["a backup at 0 %", { backup: { at: ago(86000), hours: 36, pct: 0, stuck: null } }, "Not now", ["Backup: 0 %"]],
-  ["a backup at 99 % that writes little", { backup: { at: ago(86000), hours: 36, pct: 99, stuck: null }, now: { moving: 0 } }, "Not now", ["Backup: 99 %"]],
-  ["a backup that went silent", { backup: { at: ago(86000), hours: 36, pct: null, stuck: 64 } }, "Not checked", ["Backup: stuck at 64 %"]],
-  ["no backup set up", { backup: null }, "Nothing in the way", []],
+  ["a backup at 0 %", { backup: { at: ago(86000), hours: 36, pct: 0, stuck: null } }, "Not now", ["Backup: 0%"]],
+  ["a backup at 99 % that writes little", { backup: { at: ago(86000), hours: 36, pct: 99, stuck: null }, now: { moving: 0 } }, "Not now", ["Backup: 99%"]],
+  ["a backup that went silent", { backup: { at: ago(86000), hours: 36, pct: null, stuck: 64 } }, "Not checked", ["Backup: stuck at 64%"]],
+  ["no backup set up", { backup: null }, "Yes", ["Nothing in the way"]],
   ["a slow copy", { now: { moving: 1.2e6 } }, "Not now", ["Files moving: 1.2 MB/s"]],
-  ["files moving", { now: { moving: 2e7 } }, "Not now", ["Files moving: 20.0 MB/s"]],
-  ["on battery, and somebody watches", { ups: { status: "OB DISCHRG", charge: 80, load: 12, volt: 0, since: ago(720) }, watching: 1 }, "Not now", ["On battery: since", "Jellyfin: 1 watching"]],
-  ["a rebuild, and no answer about the update", { now: { jobs: [{ k: "rebuild", at: 0, pct: 40 }], ota: "unknown" } }, "Not now", ["RAID rebuild: 40 %", "ZimaOS update: not checked"]],
-  ["Samba cannot be asked", { now: { macs: null } }, "Not checked", ["Time Machine: not checked"]],
-  ["an array cannot be asked", { now: { lost: true } }, "Not checked", ["RAID: not checked"]],
+  ["files moving", { now: { moving: 2e7 } }, "Not now", ["Files moving: 20 MB/s"]],
+  ["on battery, and somebody watches", { ups: { status: "OB DISCHRG", charge: 80, load: 12, volt: 0, since: ago(720) }, watching: 1 }, "Not now", ["On battery since", "Jellyfin: 1 watching"]],
+  ["a rebuild, and no answer about the update", { now: { jobs: [{ k: "rebuild", at: 0, pct: 40 }], ota: "unknown" } }, "Not now", ["RAID rebuild: 40%", "ZimaOS update: not checked"]],
+  ["Samba cannot be asked", { now: { macs: null } }, "Not checked", ["Time Machine"]],
+  ["an array cannot be asked", { now: { lost: true } }, "Not checked", ["RAID"]],
   ["an array without a disk", { disks: [{ ...RAID, state: "degraded" }] }, "Take care", ["Family: disk missing"]],
+  ["a backup that broke off", { backup: { at: ago(86000), lost: true, was: ago(3600) } }, "Not checked", ["Backup: broke off"]],
+  ["a backup that cannot be asked", { backup: { at: null } }, "Not checked", ["Backup"]],
+  ["a disk that is silent", { disks: [{ ...RAID, kind: "usb", name: "Films", used: null, silent: true, state: "", health: "unknown", asked: 0 }] }, "Not checked", ["Films"]],
+  ["a failing disk in an array without a spare", { disks: [{ ...RAID, state: "degraded", health: "failing" }] }, "Take care", ["Family: disk is failing", "Family: disk missing"]],
   ["a failing disk", { disks: [{ ...RAID, health: "failing" }] }, "Take care", ["Family: disk is failing"]],
   ["the last look is old", { now: { at: (Date.now() - 60000) * 1000 } }, "Checking", []],
 ];
@@ -187,12 +200,12 @@ async function verdicts() {
 async function verdict(what, demo, word, why) {
   const s = await server({ DEMO: JSON.stringify(demo) });
   const t = await tab(s.url);
-  await t.until(`!!document.querySelector('[data-gs-tile="now"] .gs-next')`);
+  await t.until(`${ANSWERS}.split(",")[0] === "${word}"`, 6000);
   const say = (await t.js(ANSWERS))?.split(",")[0];
   const rows = (await t.js(WHY)).split("; ");
-  const green = await t.js(`!!document.querySelector('[data-gs-tile="now"] .gs-head .gs-ok')`);
-  ok(say === word && green === (word === "Nothing in the way") && why.every((w, i) => rows[i]?.startsWith(w)), `restart, ${what}: ${word}`, [say, green, rows]);
-  if (demo.backup?.stuck) ok(/Backup: stuck at 64 %/.test(await t.js(ALERTS)), "a stuck backup is told above the grid", await t.js(ALERTS));
+  const green = await t.js(`!!document.querySelector('[data-gs-tile="now"] .gs-ask:first-child .gs-ok')`);
+  ok(say === word && green === (word === "Yes") && why.every((w, i) => rows[i]?.startsWith(w)), `restart, ${what}: ${word}`, [say, green, rows]);
+  if (demo.backup?.stuck) ok(/Backup: stuck at 64%/.test(await t.js(ALERTS)), "a stuck backup is told above the grid", await t.js(ALERTS));
   if (demo.backup === null) {
     await t.js(`document.querySelector('[data-gs-tile="now"]').click()`);
     ok(await t.until(`/no backup is set up[\\s\\S]*Other apps are not asked/.test(${PANEL})`, 2000), "the panel tells what was looked at and what was not", await t.js(PANEL));
@@ -205,8 +218,20 @@ async function phone() {
   ok(await t.until(DRAWN), "phone: widgets are drawn");
   await wait(1500);
   ok((await t.js(`document.documentElement.scrollWidth<=innerWidth`)) === true, "phone: nothing sticks out at the side");
+  const tops = `["now", "cpu", "net"].map((id) => { const r = document.querySelector('[data-gs-tile="' + id + '"]').getBoundingClientRect(); return [r.top + scrollY, r.width] })`;
+  const usual = await t.js(tops);
+  ok(usual[0][0] < usual[1][0] && usual[0][1] > 340, "phone: the answer about a restart comes first, over the whole row", usual);
+  ok(await t.js(`${PROFILE}.then((d) => d === null)`), "phone: and nothing is written into the profile for that");
   await t.shot("phone");
   ok(!t.errors.length, "phone: no errors of ours", t.errors);
+  // A layout that somebody made is the same everywhere.
+  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, order: ["cpu", "now", "net"], join: ["net"] }) }).then(() => 1)`);
+  await t.reload();
+  await t.until(DRAWN);
+  await wait(500);
+  const own = await t.js(tops);
+  ok(own[1][0] < own[0][0], "phone: a layout of your own is left alone", own);
+  ok((await t.js(OVER)) === "", "phone: a card of two lists, nothing lies on another", await t.js(OVER));
   t.close(), s.stop();
 }
 const NATIVE = `(()=>{const w=[...document.querySelectorAll(".min-w-68.flex-col > *")];return !document.querySelector(".gs-box")&&w.length>2&&w[1].offsetHeight>0&&document.querySelector("#tidyhome").disabled})()`;
@@ -258,7 +283,8 @@ async function lacking() {
   ok(!/ups|backup|raid|usb/.test(tiles), "a plain server: no widget without figures", tiles);
   await t.js(`document.querySelector(".gs-gear").click()`);
   await t.until(`!!document.querySelector(".gs-window .gs-about")`);
-  ok(await t.js(`!/UPS|Backup/.test(document.querySelector(".gs-window").textContent)`), "a plain server: not offered in the settings");
+  ok(await t.js(`!/UPS|Backup/.test([...document.querySelectorAll(".gs-window li")].map((e) => e.textContent))`), "a plain server: not offered in the settings");
+  ok(await t.js(`/BACKUP_STAMP[\\s\\S]*BACKUP_PROGRESS/.test(document.querySelector(".gs-window").textContent) && !!document.querySelector('.gs-window a[href$="#optional-backup-limits"]')`), "a plain server: the settings tell how to connect a backup");
   ok(/^Built-in: disk is failing$/.test(await t.js(ALERTS)), "a failing disk is told above the grid", await t.js(ALERTS));
   ok(await t.js(`/failing/i.test(document.querySelector('[data-gs-tile="sys"]').outerHTML)`), "a failing disk is told", await t.js(`document.querySelector('[data-gs-tile="sys"]').outerHTML`));
   ok(!t.errors.length, "a plain server: no errors of ours", t.errors);
@@ -293,7 +319,7 @@ const CONTRAST = `(() => {
     if (c < least[0]) least = [Math.round(c * 100) / 100, text];
   };
   for (const e of document.querySelectorAll(".gs-box [data-gs-tile] *")) if (!e.classList.contains("gs-grip") && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) look(e, getComputedStyle(e), e.textContent);
-  for (const e of document.querySelectorAll("[data-gs-mark] .desktop-card-surface")) look(e, getComputedStyle(e.closest("[data-gs-mark]"), "::after"), "the mark of an app");
+  for (const e of document.querySelectorAll("[data-gs-mark] .desktop-card-surface")) look(e, getComputedStyle(e, "::after"), "the mark of an app");
   return least;
 })()`;
 const readable = async (t, name) => {
@@ -303,9 +329,10 @@ const readable = async (t, name) => {
 // Words that stick out of their tile, which cuts them off.
 const CUT = `[...document.querySelectorAll("[data-gs-tile]")].flatMap((t) => {
   const r = t.getBoundingClientRect();
-  return [...t.querySelectorAll("*")].filter((e) => !e.children.length && e.textContent.trim()).filter((e) => {
-    const m = document.createRange(); m.selectNodeContents(e);
-    const w = m.getBoundingClientRect(), c = getComputedStyle(e).textOverflow === "ellipsis";
+  return [...t.querySelectorAll("*")].filter((e) => !e.children.length && e.textContent.trim() && e.getClientRects().length).filter((e) => {
+    // A reason of several lines ends in dots by itself (line-clamp): its box counts, not its words.
+    const m = document.createRange(), box = e.matches(".gs-why"); m.selectNodeContents(e);
+    const w = (box ? e : m).getBoundingClientRect(), c = getComputedStyle(e).textOverflow === "ellipsis";
     return w.bottom > r.bottom + 1 || w.top < r.top - 1 || (!c && (w.right > r.right + 1 || w.left < r.left - 1));
   }).map((e) => e.textContent);
 }).join()`;
@@ -314,17 +341,17 @@ const whole = async (t, name) => ok((await t.js(CUT)) === "", `${name}: no word 
 const PANEL = `document.querySelector("dialog.gs-details[open]")?.innerText || ""`;
 const press = (t, text) => t.js(`(() => { const b = [...document.querySelectorAll("dialog[open] button, .gs-alert")].find((b) => b.textContent.startsWith("${text}")); b?.click(); return !!b })()`);
 const key = async (t, name) => {
-  for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: name === "Enter" ? 13 : 27, text: name === "Enter" && type === "keyDown" ? "\r" : undefined });
+  for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: { Enter: 13, Tab: 9 }[name] || 27, text: name === "Enter" && type === "keyDown" ? "\r" : undefined });
 };
 const PROFILE = `fetch("/v1/users/current/custom/tidyhome", { headers: { Authorization: localStorage.getItem("access_token") } }).then((r) => r.json()).then((d) => d.data)`;
 // The smallest of our letters, in pixels.
 const LEAST = `Math.min(...[...document.querySelectorAll(".gs-box *, .apps-panel-app-card-item span")].filter((e) => !e.matches(".gs-grip") && e.offsetWidth && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => parseFloat(getComputedStyle(e).fontSize)))`;
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
-const ALERTS = `[...document.querySelectorAll(".gs-alert")].map((e) => e.textContent).join("; ")`;
+const ALERTS = `[...document.querySelectorAll(".gs-alert")].map((e) => e.innerText.replace(/\\n/g, "")).join("; ")`;
 const alarm = () =>
   set("alarm", async (t) => {
     const told = await t.js(ALERTS);
-    ok(/^Built-in: almost full; Family: replace a disk; Backup: no fresh copy; \d more$/.test(told), "alarm: a line above the grid says what is wrong, the red first", told);
+    ok(/^Built-in: almost full; Family: replace a disk; Backup: 70 h old; \d more$/.test(told), "alarm: a line above the grid says what is wrong, the red first", told);
     const place = centre('[data-gs-tile="net"]');
     const [before, after] = [await t.js(place), await t.js(`document.querySelector(".gs-alerts").remove(), ${place}`)];
     ok(before?.join() === after?.join(), "alarm: that line does not move the grid", [before, after]);
@@ -332,7 +359,7 @@ const alarm = () =>
     ok(await t.js(`/Replace a disk/.test(document.querySelector('[data-gs-tile="raid"]').title) && /Disk missing/.test(document.querySelector('[data-gs-tile="raid"]').title)`), "alarm: every fault of a disk is told, not only the worst", await t.js(`document.querySelector('[data-gs-tile="raid"]').title`));
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
     ok(answers === "Not now,Yes", "alarm: no restart while on battery", answers);
-    ok(/^On battery: since .*; Family: disk is failing/.test(why), "alarm: and the reasons stand there, the weightiest first", why);
+    ok(/^On battery since .*; Family: disk is failing; Family: disk missing/.test(why), "alarm: and the reasons stand there, the weightiest first", why);
     await readable(t, "alarm");
     await whole(t, "alarm");
     await t.js(`document.querySelector('[data-gs-tile="raid"]').click()`);
@@ -340,17 +367,17 @@ const alarm = () =>
     ok(["Family", "Replace a disk\n", "Disk missing\n", "3.4 TB"].every((x, i, all) => said?.includes(x) && (!i || said.indexOf(x) > said.indexOf(all[i - 1]))), "alarm: a click tells every fault and what to do", said);
     ok(!/Replace it while/.test(said) && /Copy what you cannot lose now/.test(said), "alarm: with no spare copy the advice is to copy first, not to pull a disk out", said);
     await t.shot("panel");
-    await t.js(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Storage").addEventListener("click", () => (window.stored = true))`);
+    await t.js(`document.querySelector(".min-w-68.flex-col > :nth-child(4) button").addEventListener("click", () => (window.stored = true))`);
     await press(t, "Open storage");
     ok(await t.js(`window.stored === true && !document.querySelector("dialog")`), "alarm: and leads to ZimaOS's own storage");
     await t.c("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
     ok(await t.js(`(() => { const d = getComputedStyle(document.querySelector("[data-gs-tile] .gs-dot")).backgroundColor, p = document.createElement("p"); p.style.background = "Canvas"; document.body.append(p); return d !== getComputedStyle(p).backgroundColor })()`), "alarm: the dots stay when the system forces its own colours");
     await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, off: ["backup", "disks"] }) }).then(() => 1)`);
-    await t.c("Page.reload");
+    await t.reload();
     await t.until(`document.querySelectorAll("[data-gs-tile]").length > 3 && ${ALERTS}`);
     ok(await t.js(`!document.querySelector('[data-gs-tile="backup"],[data-gs-tile="raid"]') && /Family.*Backup/.test(${ALERTS})`), "alarm: it is told for a widget taken off the screen too", await t.js(ALERTS));
     await press(t, "Backup");
-    ok(await t.js(`/No fresh copy\\n.+/.test(${PANEL})`), "alarm: a click on it tells why", await t.js(PANEL));
+    ok(await t.js(`/70 h old\\n.+limit is 36 h/.test(${PANEL})`), "alarm: a click on it tells why", await t.js(PANEL));
     await press(t, "Put on the screen");
     await wait(500);
     ok(await t.js(`!!document.querySelector('[data-gs-tile="backup"]')`), "alarm: and brings the widget back");
@@ -362,17 +389,20 @@ const alarmPhone = () =>
       await whole(t, "alarm on a phone");
       await below(t, "alarm on a phone");
       ok(await t.js(`(() => { const a = document.querySelector(".gs-alerts")?.getBoundingClientRect(), g = document.querySelector('[data-gs-tile="cpu"]').getBoundingClientRect(); return a && a.height > 40 && a.top >= 0 && a.bottom <= g.top })()`), "alarm on a phone: a card above the widgets");
+      ok(await t.js(`(() => { const rows = [...document.querySelectorAll(".gs-alert")]; return rows.every((e) => e.offsetHeight >= 44 && getComputedStyle(e, "::after").content.includes("›")) && /^5 more: Work, WD/.test(rows.pop().innerText) })()`), "alarm on a phone: rows for a finger, the last one names what it holds", await t.js(ALERTS));
       const [x, y] = await t.js(centre('[data-gs-tile="ups"]'));
       // Chrome makes no click of a touch in a tab that is not the front one, and here are many: so a press.
       await t.mouse("mousePressed", x, y);
       await t.mouse("mouseReleased", x, y);
-      ok(await t.until(`/On battery[^\\n]*\\n.+[\\s\\S]*44 %/.test(${PANEL})`, 2000), "alarm on a phone: a press tells why", await t.js(PANEL));
+      ok(await t.until(`/On battery[^\\n]*\\n.+[\\s\\S]*44%/.test(${PANEL})`, 2000), "alarm on a phone: a press tells why", await t.js(PANEL));
       await t.shot("panel-phone");
-      const first = `Object.values(document.querySelectorAll(".gs-pack")).sort((a, b) => a.style.order - b.style.order)[0].querySelector("[data-gs-tile]").dataset.gsTile`;
-      for (const [way, place] of [["Move back", true], ["Move back", true], ["Move forward", false]]) {
+      const cards = `(() => { const at = (id) => +document.querySelector('[data-gs-tile="' + id + '"]').closest(".gs-pack, .gs-box > *").style.order; return Math.sign(at("ups") - at("cpu")) })()`;
+      const inside = `[...document.querySelector('[data-gs-tile="ups"]').parentElement.querySelectorAll("[data-gs-tile]")].map((e) => e.dataset.gsTile).join()`;
+      for (const [way, card, list] of [["Move forward", 1, "backup,ups"], ["Move back", 1, "ups,backup"], ["Move back", -1, "ups,backup"]]) {
         await press(t, way);
         await wait(400);
-        ok(((await t.js(first)) === "ups") === place, `alarm on a phone: "${way}" is one place that can be seen, a clock that is not there does not count`, await t.js(first));
+        const now = [await t.js(cards), await t.js(inside)];
+        ok(now.join() === [card, list].join(), `alarm on a phone: "${way}": first inside the card, past its edge the whole card`, now);
       }
       await press(t, "×");
       await press(t, "5 more");
@@ -399,13 +429,16 @@ const tiny = async () => {
   const t = await tab(s.url);
   await t.until(DRAWN);
   await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, size: "s", at: { now: 2 } }) }).then(() => 1)`);
-  await t.c("Page.reload");
+  await t.reload();
   await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`);
   await wait(1000);
   ok((await t.js(LEAST)) >= 12, "small tiles: no letter is smaller than 12", await t.js(LEAST));
   await whole(t, "small tiles");
   ok(await t.js(`[...document.querySelectorAll(".gs-ring > .gs-dot")].every((d) => d.getBoundingClientRect().bottom <= d.closest(".gs-tile").querySelector(".gs-name").getBoundingClientRect().top + 1)`), "small tiles: the dot does not lie on the name");
   ok(await t.js(`!document.querySelector(".gs-fill") && +document.querySelector('[data-gs-tile="now"]').closest(".gs-pack").style.order > 2000`), "small tiles: a widget that you put among the apps stands there, and nothing is kept free");
+  // By the eye, not by the numbers: after two apps means after the second one that is seen, wherever our own cards stand in the page.
+  const order = await t.js(`[...document.querySelectorAll(".apps-panel-app-card-item, .gs-pack:has([data-gs-tile=now]), [data-gs-tile=now]:not(.gs-pack *)")].map((e) => [e.matches(".apps-panel-app-card-item"), +getComputedStyle(e).order]).sort((a, b) => a[1] - b[1]).findIndex((e) => !e[0])`);
+  ok(order === 2, "small tiles: and it stands after as many apps as you chose", order);
   await t.shot("small");
   t.close(), s.stop();
 };
@@ -413,14 +446,175 @@ const unknown = () =>
   set("unknown", async (t) => {
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
     ok(answers === "Not checked,Not checked", "unknown: no go-ahead", answers);
-    ok(/^RAID: not checked; .*and 3 more/.test(why), "unknown: the tile says that there is more", why);
+    ok(/^Backup; RAID; ZimaOS update; /.test(why), "unknown: the tile names what gave no answer", why);
     await below(t, "unknown");
     await readable(t, "unknown");
     await whole(t, "unknown");
     await t.js(`document.querySelector('[data-gs-tile="now"]').click()`);
     const said = await t.js(PANEL);
-    ok(["RAID", "ZimaOS update", "Time Machine", "Jellyfin", "UPS"].every((x) => said?.includes(`${x}\nnot checked`)), "unknown: what could not be checked is named, all of it", said);
+    ok(["Backup", "RAID", "ZimaOS update", "Time Machine", "Jellyfin", "UPS", "Films"].every((x) => said?.includes(`${x}\nnot checked`)), "unknown: what could not be checked is named, all of it", said);
   });
+// A server on battery that copies, and one whose figures are old: the two states between "fine" and "trouble".
+const both = (screen) =>
+  set(
+    "both",
+    async (t) => {
+      const [answers, why, told] = [await t.js(ANSWERS), await t.js(WHY), await t.js(ALERTS)];
+      ok(answers === "Not now,No" && /^On battery since .*; Backup: 64%; Family: disk is failing; Family: disk missing/.test(why), "battery and a copy at once: not now, with every reason", [answers, why]);
+      ok(/Backup: 52 h old/.test(told), "battery and a copy at once: a copy that is too old is told while a new one runs", told);
+      ok(await t.js(`/^64%Backup52 h old$/.test(document.querySelector('[data-gs-tile="backup"]').textContent)`), "battery and a copy at once: on its tile too", await t.js(`document.querySelector('[data-gs-tile="backup"]').textContent`));
+      if (!screen) {
+        await readable(t, "battery and a copy at once");
+        await t.js(`document.body.style.background = "#fff"`);
+        await t.shot("both-white");
+      }
+      await t.js(`document.querySelector('[data-gs-tile="backup"]').click()`);
+      ok(await t.js(`/limit is 36 h[\\s\\S]*Copying now\\n64%/.test(${PANEL})`), "battery and a copy at once: the panel has the limit and the progress", await t.js(PANEL));
+    },
+    screen,
+  );
+const stale = () =>
+  set("stale", async (t) => {
+    const says = (id) => t.js(`document.querySelector('[data-gs-tile="${id}"]').textContent`);
+    const panel = async (id) => (await t.js(`document.querySelector('[data-gs-tile="${id}"]').click()`), t.js(PANEL));
+    ok(/^Not checked,Checking$/.test(await t.js(ANSWERS)), "stale figures: no go-ahead", await t.js(ANSWERS));
+    ok(/Broke off$/.test(await says("backup")) && /^Backup: broke off$/.test(await t.js(ALERTS)), "a backup that broke off: on its tile and above the grid", [await says("backup"), await t.js(ALERTS)]);
+    ok(/The last run at \d\d:\d\d.* ended without the sign of success\. Look at its log/.test(await panel("backup")), "a backup that broke off: when, and what to do", await t.js(PANEL));
+    ok(/Looked at \d\d:\d\d:\d\d:[\s\S]*eject the disk in ZimaOS before you pull it out/.test(await panel("now")), "stale figures: when the server was looked at, and how a USB disk is taken out", await t.js(PANEL));
+    ok(!(await t.js(`!!document.querySelector('[data-gs-tile="raid"] .gs-ok')`)), "an array whose disks do not tell has no green dot");
+    ok(/Health unknown/.test(await panel("raid")), "and says so in words", await t.js(PANEL));
+    ok(/Health asked\n3 h ago/.test(await panel("disk")) && /Health asked\n3 days ago/.test(await panel("usb")), "a sleeping disk: how old its answer is", await t.js(PANEL));
+    ok(await t.js(`/82% used/.test(document.querySelector('[data-gs-tile="usb"]').getAttribute("aria-label")) && /82% used/.test(document.querySelector('[data-gs-tile="usb"]').title)`), "a disk: the figure in the ring is said to be what is used");
+  });
+// What could not be asked is no "No backup yet", and what is hot or full is told by a word, not by the colour alone.
+const TOLD = [
+  ["a backup that could not be asked", { backup: { at: null } }, "backup", /Not checked$/, /^$/],
+  ["no copy yet", { backup: { at: 0 } }, "backup", /No backup yet$/, /Backup: no backup yet/],
+  ["a copy three days old", { backup: { at: ago(80 * 3600) } }, "backup", /^\d+ [A-Z][a-z]{2}Backup3 days old$/, /Backup: 3 days old/],
+  ["a hot processor", { cpu: { busy: 20, temp: 84, watt: 9 } }, "cpu", /Hot, 84 °C$/, /^$/],
+  ["a full memory", { ram: { used: 95, free: 4e8 } }, "ram", /Almost full$/, /^$/],
+  ["a disk that fills up", { disks: [{ ...RAID, used: 88, free: 1e11, asked: ago(0) }] }, "raid", /Filling up$/, /Family: filling up/],
+];
+const told = async ([what, demo, id, tile, alerts]) => {
+  const s = await server({ DEMO: JSON.stringify(demo) });
+  const t = await tab(s.url);
+  await t.until(DRAWN.replace("5", "4"));
+  await wait(500);
+  const said = [await t.js(`document.querySelector('[data-gs-tile="${id}"]').textContent`), await t.js(ALERTS)];
+  ok(tile.test(said[0]) && alerts.test(said[1]), `${what}: told in words`, said);
+  t.close(), s.stop();
+};
+// Things that lie on one another: tiles, the lines of a tile, the chips of the alarms, the grip and the rings, the mark of an app and what is around it.
+const OVER = `(() => {
+  const seen = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const box = (e) => {
+    const b = e.getBoundingClientRect(), r = document.createRange();
+    if ((e.children.length && !e.matches(".gs-num")) || !e.textContent.trim()) return b;
+    r.selectNodeContents(e);
+    const a = r.getBoundingClientRect();
+    return { left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) };
+  };
+  const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+  const out = [];
+  const pairs = (list, name) => list.filter(seen).forEach((a, i, all) => all.slice(i + 1).forEach((b) => hit(box(a), box(b)) && out.push(name + ": " + (a.textContent || a.className) + " / " + (b.textContent || b.className))));
+  const all = (s, of = document) => [...of.querySelectorAll(s)];
+  pairs(all(".gs-alerts, .gs-box > [data-gs-tile], .gs-pack, .gs-gear, .apps-panel-app-card-item"), "cards");
+  pairs(all(".gs-alert"), "alarms");
+  for (const t of all("[data-gs-tile]")) pairs(all(".gs-num, .gs-dot, .gs-name, .gs-note, .gs-answer, .gs-why, .gs-line > *, .gs-head > *", t).filter((e) => !e.closest(".gs-answer") || e.matches(".gs-answer")), "in a tile");
+  for (const g of all(".gs-grip")) if (getComputedStyle(g).opacity > 0) for (const e of all(".gs-ring, .gs-name, .gs-note, .gs-answer, .gs-head > *", g.parentElement)) if (seen(e) && hit(box(g), box(e))) out.push("grip: " + e.textContent);
+  for (const m of all("[data-gs-mark]")) {
+    const r = m.getBoundingClientRect(), name = m.querySelector("span.truncate").getBoundingClientRect(), img = m.querySelector("img").getBoundingClientRect(), s = getComputedStyle(m, "::before"), c = m.querySelector(".desktop-card-surface");
+    if (c.scrollHeight > c.clientHeight + 1 || name.bottom + 16 > r.bottom) out.push("mark: no room under " + m.textContent);
+    if (m.dataset.gsMark === "No answer") {
+      const top = r.top + parseFloat(s.top), left = r.left + parseFloat(s.left);
+      if (top < r.top || left + 20 > r.right || Math.abs(left + 20 - img.right - 7) > 2 || Math.abs(img.top - top - 7) > 2) out.push("mark: not at the corner of the icon " + [top - img.top, left + 20 - img.right]);
+    }
+  }
+  return out.join("; ");
+})()`;
+const sound = async (t, name) => {
+  const seen = [await t.js(`document.documentElement.scrollWidth <= innerWidth`), await t.js(LEAST), await t.js(CUT), await t.js(OVER)];
+  ok(seen[0] === true && seen[1] >= 12 && seen[2] === "" && seen[3] === "", `${name}: nothing sticks out, is under 12 pixels, is cut off or lies on another`, seen);
+};
+const sized = (t, size) => t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, size: "${size}" }) }).then(() => 1)`);
+// The narrowest screen with that line and long names: the chips give way, not the last one.
+const narrow = async () => {
+  const long = (i) => ({ ...RAID, kind: "disk", name: `Seagate Expansion Portable ${i}`, state: "", health: "failing", asked: ago(0) });
+  const s = await server({ DEMO: JSON.stringify({ disks: [1, 2, 3, 4, 5].map(long) }) });
+  const t = await tab(s.url, { width: 660, height: 900, scale: 1 });
+  await t.until(`document.querySelectorAll(".gs-alert").length === 4`);
+  await wait(500);
+  const chips = await t.js(`[...document.querySelectorAll(".gs-alert")].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.right), ...[...e.children].slice(0, 2).map((x) => x.scrollWidth <= x.clientWidth)] })`);
+  const edge = await t.js(`document.querySelector(".gs-alerts").getBoundingClientRect().right`);
+  ok(chips.every((c) => c[0] === chips[0][0] && c[1] <= edge + 1) && !chips[0][2] && chips[0][3] && chips[3][2], "660 pixels: long alarms stay one line, the name is cut and not what is wrong, the number of the rest is whole", [chips, edge]);
+  await t.shot("narrow");
+  t.close(), s.stop();
+};
+// Every width with every size of tile. A page made twice as large is a screen half as wide with two dots for one.
+const SCREENS = [
+  ["320 pixels", { width: 320, height: 640, scale: 2, mobile: true }],
+  ["390 pixels", { width: 390, height: 844, scale: 2, mobile: true }],
+  ["768 pixels", { width: 768, height: 1024, scale: 1, mobile: true }],
+  ["1440 pixels", { width: 1440, height: 900, scale: 1 }],
+  ["1440 pixels at 200%", { width: 720, height: 450, scale: 2 }],
+];
+const width = async ([name, screen], demo) => {
+  const s = await server({ DEMO: demo });
+  const t = await tab(s.url, screen);
+  await t.until(DRAWN.replace("5", "4"));
+  for (const size of ["m", "s", "l"]) {
+    if (size !== "m") {
+      await sized(t, size);
+      await t.reload();
+      await t.until(`document.documentElement.dataset.gsSize === "${size}" && ${DRAWN.replace("5", "4")}`);
+    }
+    await wait(400);
+    await sound(t, `${demo}, ${name}, ${size}`);
+    await t.shot(`w-${demo}-${screen.width}-${size}`);
+  }
+  if (demo === "alarm" && screen.width > 640) {
+    const chips = await t.js(`[...document.querySelectorAll(".gs-alert")].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), r.right <= innerWidth, e.children[0].scrollWidth <= e.children[0].clientWidth] })`);
+    ok(chips.length === 4 && chips.every((c) => c[0] === chips[0][0] && c[1]) && chips[3][2], `${name}: the alarms are one line, and "more" is seen whole`, chips);
+  }
+  t.close(), s.stop();
+};
+const WIDTHS = [...SCREENS.flatMap((x) => [[x, "alarm"], [x, "both"]]), [SCREENS[3], "unknown"], [SCREENS[1], "unknown"]];
+// The Tab key goes as the eye does: the alarms, the widgets in their order, the apps, the tile of the settings.
+const STOPS = `(() => { const e = document.activeElement; return !e || e === document.body ? "" : e.matches(".gs-alert") ? "alarm" : e.matches(".gs-gear") ? "gear" : e.dataset.gsTile || e.tagName })()`;
+const tabs = async () => {
+  const s = await server({ DEMO: "alarm" });
+  const t = await tab(s.url);
+  await t.until(DRAWN);
+  await wait(500);
+  const walk = async () => {
+    await t.js(`document.activeElement?.blur(), getSelection().removeAllRanges()`);
+    const stops = [];
+    for (let i = 0; i < 30; i++) {
+      await key(t, "Tab");
+      const stop = await t.js(STOPS);
+      if (stops.length && (stop === "" || (stop === stops[0] && stop !== "alarm"))) break;
+      stops.push(stop);
+      if (stop === "gear") break;
+    }
+    return stops.filter((x) => !/BUTTON|INPUT/.test(x)).join();
+  };
+  const first = await walk();
+  ok(first === "alarm,alarm,alarm,alarm,cpu,ram,sys,raid,disk,usb,usb1,ups,backup,now,net,gear", "the Tab key goes as the eye does", first);
+  // Moved while it has the focus: the order follows, the focus stays.
+  await t.js(`document.querySelector('[data-gs-tile="net"]').focus()`);
+  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, order: ["clock", "net", "cpu", "ram", "own", "disks", "ups", "backup", "now"], join: ["ram"] }) }).then(() => 1)`);
+  await t.js(`Object.defineProperty(document, "hidden", { value: false, configurable: true }), document.dispatchEvent(new Event("visibilitychange"))`);
+  ok(await t.until(`document.querySelector(".gs-box [data-gs-tile]")?.dataset.gsTile === "net"`, 4000), "a new layout: the page has the widgets in their new order");
+  ok((await t.js(STOPS)) === "net", "and the focus is where it was", await t.js(STOPS));
+  // Join says with which card, and puts it there.
+  await key(t, "Enter");
+  await wait(200);
+  ok(await press(t, "Join with CPU and RAM"), "Join names the card beside it", await t.js(PANEL));
+  await wait(500);
+  ok(await t.js(`document.querySelector('[data-gs-tile="net"]').parentElement === document.querySelector('[data-gs-tile="cpu"]').parentElement`), "a widget is joined without dragging");
+  ok(await t.js(`!!document.querySelector("dialog.gs-details .gs-acts :focus, dialog.gs-details button:focus")`), "and the focus stays in the panel", await t.js(STOPS));
+  t.close(), s.stop();
+};
 // Where the apps stand: the first at the left edge under all the widgets, the rest after it without a gap.
 const ROWS = `(() => {
   const at = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
@@ -438,7 +632,7 @@ const many = () =>
       await below(t, "many disks");
       const names = await t.js(`[...document.querySelectorAll(".gs-name span")].map((e) => e.textContent)`);
       ok(names.includes("😀архив") && names.every((x) => x.isWellFormed()), "many disks: a name in any script is cut between letters", names);
-      await t.c("Page.reload");
+      await t.reload();
       await t.until(DRAWN);
       await wait(1500);
       ok(await t.js(`tops.size === 1`), "many disks: the apps do not jump when the figures come", await t.js(`[...tops]`));
@@ -450,13 +644,15 @@ const many = () =>
 const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
 const PLACE = `fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, place: { lat: 41.3, lon: 69.2, name: "Tashkent" } }) }).then(() => 1)`;
 async function sky(locale, short) {
+  // ZimaOS's own page writes in the language of its settings, English here, whatever the browser speaks.
+  if (www) short = /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/;
   const s = await server({});
   const t = await tab(s.url, { locale, init: SKY });
   await t.until(DRAWN);
   await t.js(PLACE);
-  await t.c("Page.reload");
-  ok(await t.until(`document.querySelector(".gs-weather")?.children.length > 1`), `${locale}: the weather is there`);
-  await wait(1200);
+  await t.reload();
+  ok(await t.until(`document.querySelector(".gs-weather")?.children.length === 3`), `${locale}: the weather is there`);
+  await wait(200);
   const seen = await t.js(`(() => {
     const own = document.querySelector(".clock-state > .text-sm"), box = document.querySelector(".gs-weather");
     const parts = [...box.children].map((e) => e.getBoundingClientRect()).slice(1);
@@ -467,7 +663,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
