@@ -99,6 +99,11 @@ mkdir "$T/sys/fs/cgroup/system.slice"
 is "Samba does not run: no Mac copies" "$(PROC="$T/proc" macs)" 0
 mkdir "$T/sys/fs/cgroup/system.slice/smb.service"; echo 7 >"$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
 is "Samba runs, but its files cannot be seen" "$(PROC="$T/proc" macs)" null
+mv "$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs" "$T/procs"
+is "Samba is there, but its programs cannot be read: not zero" "$(PROC="$T/proc" macs)" null
+: >"$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
+is "the service is there without a program: no Mac copies" "$(PROC="$T/proc" macs)" 0
+mv "$T/procs" "$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
 ln -s /dev/null "$T/proc/7/fd/0"
 is "no Mac copies" "$(PROC="$T/proc" macs)" 0
 for i in 1 2 3; do ln -s "/media/disk/TM/anna.sparsebundle/bands/c$i" "$T/proc/7/fd/$i"; done
@@ -121,6 +126,16 @@ bytes() { local all usb usbs_dev=" sdc" plain_dev; stats "$@"; PROC="$T/proc"; p
 is "written to a plain disk" "$(bytes 2 0 0)" "1024 0"
 is "written to an array: once, not for each of its disks" "$(bytes 0 2 0)" "1024 0"
 is "written to a USB disk: once" "$(bytes 0 0 2)" "1024 1024"
+# A copy goes through memory: the disks stand still between two bursts, what programs write does not. In pages of 4 KB.
+memory() { printf '%s\n' "nr_free_pages 9" "nr_dirty $2" "nr_writeback $3" "nr_writeback_temp 7" "nr_dirtied $1" "nr_written 5" "nr_dirty_threshold 99" >"$T/proc/vmstat"; }
+speed() { local PROC="$T/proc" all usb put kept all0=0 usb0=0 put0=0 usbs_dev="" plain_dev=" sda1 "; stats "$1" 0 0; memory "$2" "$3" "$4"; moved && moving 10000000 || echo null; }
+is "nobody copies: the small writes of the system" "$(speed 40000 2000 500 0)" 0
+is "between two bursts: the disks stand still, programs write 20 MB/s" "$(speed 0 48828 0 0)" 19999948
+is "a slow copy of 2 MB/s" "$(speed 0 4883 0 0)" 2000076
+is "the copy has ended, 400 MB still wait in memory" "$(speed 0 0 90000 10000)" 40960000
+is "only read: a disk gives 10 MB/s" "$(speed 200000 0 0 0)" 10240000
+rm "$T/proc/vmstat"
+is "the kernel does not tell what waits: not known, so no go-ahead" "$(PROC="$T/proc" usbs_dev="" plain_dev=" sda1 "; moved && echo told || echo null)" null
 # The figures reach the page through the ZimaOS profile of each user: a link there, to a file that only root can read.
 P="$T/profiles"; mkdir -p "$P/1" "$P/2/tidyhome-now.json" "$P/12" "$P/db" "$T/elsewhere"; ln -s "$T/elsewhere" "$P/3"; echo old >"$P/12/tidyhome-now.json"
 echo '{}' >"$RUN/figures"; seats

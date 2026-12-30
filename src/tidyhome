@@ -378,11 +378,14 @@ written() { # nothing in memory waits to be written to a USB disk (a file just c
     done <"$SYS/kernel/debug/bdi/$id/stats"
   done
 }
-macs() { # how many Macs are copying with Time Machine: Samba keeps the pieces of the image open only while one copies. null: no answer
-  local p list=() open services="$SYS/fs/cgroup/system.slice"
+macs() { # how many Macs have their Time Machine image open: while they copy, and as long as the image stays attached. null: no answer
+  local p procs list=() open="" services="$SYS/fs/cgroup/system.slice"
   [ -d "$services" ] || { echo null; return; }
-  while read -r p; do list+=("$PROC/$p/fd/"*); done 2>/dev/null <"$services/smb.service/cgroup.procs"
-  [ "${#list[@]}" -gt 0 ] || { echo 0; return; }
+  # A service that does not run has no such folder: nobody can copy.
+  [ -d "$services/smb.service" ] || { echo 0; return; }
+  { procs="$(<"$services/smb.service/cgroup.procs")"; } 2>/dev/null || { echo null; return; }
+  [ -n "$procs" ] || { echo 0; return; }
+  while read -r p; do list+=("$PROC/$p/fd/"*); done <<<"$procs"
   # A program always has something open: nothing at all means that we were not let look.
   open="$(readlink "${list[@]}" 2>/dev/null)"
   [ -n "$open" ] || { echo null; return; }
@@ -420,27 +423,42 @@ internet() { # the default route, the speed of the cable in Mbit/s, the bytes si
   [[ "$link" =~ ^[0-9]+$ ]] || link=0
   printf '{"up":%s,"link":%d,"rx":%d,"tx":%d}' "$up" "$link" "$rx" "$tx"
 }
-moved() { # bytes read and written so far: by all the disks that hold data together, each once, then by the USB disks alone
-  local name r w _
+moved() { # bytes read and written so far: by all the disks that hold data together, each once, then by the USB disks alone.
+  # A program writes into memory, and Linux takes that to the disk in bursts, up to half a minute apart: by the disks alone a
+  # steady copy stands still between two bursts. So also what programs have written so far (put) and what waits in memory
+  # (kept). Both are for the whole system, in pages of 4 KB. Fails if the kernel does not tell.
+  local name r w _ mem
   all=0 usb=0
   while read -r _ _ name _ _ r _ _ _ w _; do
     case " $usbs_dev " in *" $name "*) usb=$((usb + (r + w) * 512)) all=$((all + (r + w) * 512)) ;; esac
     [[ "$plain_dev" != *" $name "* ]] || all=$((all + (r + w) * 512))
     case "$name" in md[0-9]*) [[ "$name" = *p* ]] || all=$((all + (r + w) * 512)) ;; esac
   done <"$PROC/diskstats"
+  { mem=" $(<"$PROC/vmstat")"; } 2>/dev/null
+  [[ "$mem" =~ [[:space:]]nr_dirtied\ ([0-9]+) ]] && put=$((BASH_REMATCH[1] * 4096)) || return 1
+  [[ "$mem" =~ [[:space:]]nr_dirty\ ([0-9]+) ]] && kept=$((BASH_REMATCH[1] * 4096)) || return 1
+  [[ "$mem" =~ [[:space:]]nr_writeback\ ([0-9]+) ]] && kept=$((kept + BASH_REMATCH[1] * 4096)) || return 1
+}
+moving() { # bytes a second since the last look ($1: microseconds) if files are being copied, or 0. What programs write is steady, and
+  # quiet when nobody copies: 1 MB/s is a copy. The disks and the memory go up and down with the bursts: 5 MB/s there, or 50 MB
+  # that wait (counted as if written by the next look). So a copy is told all along or not at all.
+  local disks=$(((all - all0) * 1000000 / $1)) wrote=$(((put - put0) * 1000000 / $1)) waits=$((kept / 10)) v rate=0
+  [ "$disks" -ge 5000000 ] || [ "$waits" -ge 5000000 ] || [ "$wrote" -ge 1000000 ] || { echo 0; return; }
+  for v in "$disks" "$wrote" "$waits"; do [ "$v" -le "$rate" ] || rate=$v; done
+  echo "$rate"
 }
 begin() { # as after a pause: nothing to compare with yet
-  n=0 t0=0 all0=0 usb0=0 at0=0 cpu_all=0 cpu_idle=0 energy=0 energy_at=0
+  n=0 t0=0 all0=0 usb0=0 put0=0 at0=0 cpu_all=0 cpu_idle=0 energy=0 energy_at=0
 }
 turn() { # one look at the server; prints the line of figures. The caller's variables keep what the next one compares with.
-  local t rx0 tx0 word mount jobs lost
+  local t rx0 tx0 word mount jobs lost told
   # Each question as seldom as its answer allows: a start of a program is what costs here.
   [ $((n % 30)) != 0 ] || apps="$(tiles)"
   [ $((n % 60)) != 0 ] || {
     usbs="$(usb_disks)" usbs_dev="" usbs_id=""
     while read -r word mount; do
       [ -n "$mount" ] || continue
-      usbs_dev+=" $word" usbs_id+=" $(stat -c %d "$(printf %b "$mount")" 2>/dev/null || echo unknown)"
+      usbs_dev+=" $word" usbs_id+=" $(stat -c %d "$(plain "$mount")" 2>/dev/null || echo unknown)"
     done <<<"$usbs"
     plain_dev="$(plain_disks)"
     # Another disk: its counter began long ago, so there is nothing to compare with yet.
@@ -463,10 +481,11 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
       power="$word"
     }
     mac="$(macs)" ota="$(ota)"
-    moved; t="${EPOCHREALTIME/[.,]/}"
-    lost=false word=null
+    lost=false word=null told=1
+    moved || told=0
+    t="${EPOCHREALTIME/[.,]/}"
     jobs="$(jobs_now "$ota")" || lost=true
-    [ "$at0" = 0 ] || word=$((all >= all0 ? (all - all0) * 1000000 / (t - at0) : 0))
+    [ "$at0" = 0 ] || [ $told = 0 ] || word="$(moving $((t - at0)))"
     now="{\"at\":$t,\"jobs\":[$jobs],\"lost\":$lost,\"macs\":${mac:-null},\"ota\":\"$ota\",\"moving\":$word"
     # A USB disk is free: neither read nor written since the last look, nothing waits to be written, no file is open
     # (asked last, just before the word is given). One look says nothing yet.
@@ -475,7 +494,7 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
     elif [ "$usb" != "$usb0" ] || ! written; then word='"busy"'
     else case "$(held)" in no) word='"free"' ;; yes) word='"busy"' ;; *) word='"unknown"' ;; esac; fi
     now+=",\"usb\":$word}"
-    all0=$all usb0=$usb at0=$t
+    all0=$all usb0=$usb put0=$put at0=$t
   }
   # Every 4 seconds, and on the second turn: the first one has nothing to compare with.
   [ $((n % 2)) != 0 ] && [ "$n" != 1 ] || engine
@@ -493,7 +512,7 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
 # for 10 seconds: "{}" is laid there and the service does nothing but look, twice a second, whether a page came.
 live() { # $1 "once": print the figures instead (after a few seconds, for what is a speed)
   local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" slow="" copy="" now=null figures=""
-  local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mac=0 ota="" all=0 usb=0 all0 usb0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
+  local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mac=0 ota="" all=0 usb=0 put=0 kept=0 all0 usb0 put0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
   begin; mapfile -t heat < <(chip)
   exec {NAP}<> <(:)
   if [ "${1:-}" = once ]; then

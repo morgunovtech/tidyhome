@@ -114,7 +114,7 @@ async function desktop() {
   ok(await t.until(`!!document.querySelector(".gs-window .gs-about")`), "the settings open");
   await wait(400);
   await t.shot("settings");
-  const layout = `fetch("/v1/users/current/custom/tidyhome").then(r=>r.json()).then(d=>JSON.stringify([d.data.order,d.data.join,d.data.at]))`;
+  const layout = `fetch("/v1/users/current/custom/tidyhome", { headers: { Authorization: localStorage.getItem("access_token") } }).then(r=>r.json()).then(d=>JSON.stringify([d.data.order,d.data.join,d.data.at]))`;
   const mine = await t.js(layout);
   await press(t, "Reset layout");
   await wait(600);
@@ -164,9 +164,10 @@ const ago = (s) => Math.floor(Date.now() / 1000) - s;
 const RAID = { kind: "raid", name: "Family", used: 58, free: 3e12, silent: false, state: "ok", health: "ok", temp: 38 };
 const VERDICTS = [
   ["a backup at 0 %", { backup: { at: ago(86000), hours: 36, pct: 0, stuck: null } }, "Not now", ["Backup: 0 %"]],
-  ["a backup at 99 % that writes little", { backup: { at: ago(86000), hours: 36, pct: 99, stuck: null }, now: { moving: 1e6 } }, "Not now", ["Backup: 99 %"]],
+  ["a backup at 99 % that writes little", { backup: { at: ago(86000), hours: 36, pct: 99, stuck: null }, now: { moving: 0 } }, "Not now", ["Backup: 99 %"]],
   ["a backup that went silent", { backup: { at: ago(86000), hours: 36, pct: null, stuck: 64 } }, "Not checked", ["Backup: stuck at 64 %"]],
   ["no backup set up", { backup: null }, "Nothing in the way", []],
+  ["a slow copy", { now: { moving: 1.2e6 } }, "Not now", ["Files moving: 1.2 MB/s"]],
   ["files moving", { now: { moving: 2e7 } }, "Not now", ["Files moving: 20.0 MB/s"]],
   ["on battery, and somebody watches", { ups: { status: "OB DISCHRG", charge: 80, load: 12, volt: 0, since: ago(720) }, watching: 1 }, "Not now", ["On battery: since", "Jellyfin: 1 watching"]],
   ["a rebuild, and no answer about the update", { now: { jobs: [{ k: "rebuild", at: 0, pct: 40 }], ota: "unknown" } }, "Not now", ["RAID rebuild: 40 %", "ZimaOS update: not checked"]],
@@ -315,7 +316,7 @@ const press = (t, text) => t.js(`(() => { const b = [...document.querySelectorAl
 const key = async (t, name) => {
   for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: name === "Enter" ? 13 : 27, text: name === "Enter" && type === "keyDown" ? "\r" : undefined });
 };
-const PROFILE = `fetch("/v1/users/current/custom/tidyhome").then((r) => r.json()).then((d) => d.data)`;
+const PROFILE = `fetch("/v1/users/current/custom/tidyhome", { headers: { Authorization: localStorage.getItem("access_token") } }).then((r) => r.json()).then((d) => d.data)`;
 // The smallest of our letters, in pixels.
 const LEAST = `Math.min(...[...document.querySelectorAll(".gs-box *, .apps-panel-app-card-item span")].filter((e) => !e.matches(".gs-grip") && e.offsetWidth && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => parseFloat(getComputedStyle(e).fontSize)))`;
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
@@ -344,7 +345,7 @@ const alarm = () =>
     ok(await t.js(`window.stored === true && !document.querySelector("dialog")`), "alarm: and leads to ZimaOS's own storage");
     await t.c("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
     ok(await t.js(`(() => { const d = getComputedStyle(document.querySelector("[data-gs-tile] .gs-dot")).backgroundColor, p = document.createElement("p"); p.style.background = "Canvas"; document.body.append(p); return d !== getComputedStyle(p).backgroundColor })()`), "alarm: the dots stay when the system forces its own colours");
-    await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, off: ["backup", "disks"] }) }).then(() => 1)`);
+    await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, off: ["backup", "disks"] }) }).then(() => 1)`);
     await t.c("Page.reload");
     await t.until(`document.querySelectorAll("[data-gs-tile]").length > 3 && ${ALERTS}`);
     ok(await t.js(`!document.querySelector('[data-gs-tile="backup"],[data-gs-tile="raid"]') && /Family.*Backup/.test(${ALERTS})`), "alarm: it is told for a widget taken off the screen too", await t.js(ALERTS));
@@ -397,7 +398,7 @@ const tiny = async () => {
   const s = await server({ DEMO: "alarm" });
   const t = await tab(s.url);
   await t.until(DRAWN);
-  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, size: "s", at: { now: 2 } }) }).then(() => 1)`);
+  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, size: "s", at: { now: 2 } }) }).then(() => 1)`);
   await t.c("Page.reload");
   await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`);
   await wait(1000);
@@ -447,7 +448,7 @@ const many = () =>
 // The weather stands beside the date in every language ZimaOS writes it in: neither runs into the other.
 // The weekday is whole or short, as the width of the letters on this computer allows.
 const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
-const PLACE = `fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, place: { lat: 41.3, lon: 69.2, name: "Tashkent" } }) }).then(() => 1)`;
+const PLACE = `fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, place: { lat: 41.3, lon: 69.2, name: "Tashkent" } }) }).then(() => 1)`;
 async function sky(locale, short) {
   const s = await server({});
   const t = await tab(s.url, { locale, init: SKY });

@@ -1096,7 +1096,7 @@ var GS = (function () {
     if (d.watching) {
       stop.push(["Jellyfin", d.watching + " watching"]);
     }
-    if (w.moving >= 5e6) {
+    if (w.moving > 0) {
       stop.push(["Files moving", rate(w.moving)]);
     }
     if (d.backup && d.backup.stuck !== null) {
