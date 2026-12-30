@@ -61,6 +61,12 @@ const DRAWN = `document.querySelectorAll("[data-gs-tile]").length > 3`;
 ok(await until(DRAWN, 60000), "a user who has saved nothing yet has the widgets", { at: await js("location.href"), seen: seen.slice(-25) });
 console.log(`      after ${Math.round((Date.now() - t0) / 1000)} s`);
 
+// ZimaOS greets a new user with a window of its own; closed, as a person would.
+const WINDOW = `document.querySelector('[role="dialog"],dialog[open]')`;
+await until(`!!${WINDOW}`, 5000);
+for (const type of ["keyDown", "keyUp"]) await c("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+ok(await until(`!${WINDOW}`, 5000), "the greeting of ZimaOS is closed", await js(`[...(${WINDOW}?.querySelectorAll("button") || [])].map((b) => b.getAttribute("aria-label") || b.textContent.trim()).join("|")`));
+
 // Four hours pass on the server.
 const before = await js(`localStorage.getItem("access_token")`);
 const from = seen.length;
