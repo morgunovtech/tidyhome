@@ -69,7 +69,16 @@ let refused = false;
 for (const end = Date.now() + 40000; Date.now() < end && !refused; await wait(250)) refused = seen.slice(from).some(([, what, status]) => what.endsWith(FIGURES) && status === 401);
 ok(refused, "the sign-in runs out: ZimaOS refuses the figures", seen.slice(from).slice(-10));
 const stored = `localStorage.getItem("access_token")`;
-ok(await until(`${stored} && ${stored} !== ${JSON.stringify(before)}`, 30000), "loaded again, and ZimaOS renews the sign-in", seen.slice(from).slice(-10));
+const renewed = (ms) => until(`${stored} && ${stored} !== ${JSON.stringify(before)}`, ms);
+// What the page takes for an open window: then it is not loaded again.
+const windows = `JSON.stringify([...document.querySelectorAll('[role="dialog"],dialog[open],.gs-install')].map((e) => [e.tagName, e.id, e.checkVisibility(), e.dataset.state, e.textContent.trim().slice(0, 60)]))`;
+const open = await js(windows);
+const byItself = await renewed(20000);
+ok(byItself, "loaded again, and ZimaOS renews the sign-in", { open, classes: await js("document.documentElement.className"), marks: await js("JSON.stringify(Object.keys(sessionStorage))"), at: await js("location.href") });
+if (!byItself) {
+  await c("Page.reload");
+  ok(await renewed(20000), "loaded again by hand, ZimaOS renews the sign-in", { at: await js("location.href"), seen: seen.slice(from).slice(-12) });
+}
 ok(await until(DRAWN, 20000), "the widgets are there again");
 await js(`window.loaded = "last"`);
 await wait(35000);
