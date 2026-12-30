@@ -3,6 +3,7 @@
 | Test | What it proves | Needs |
 |---|---|---|
 | `bash tests/figures.test.sh` | the words about disks, arrays, UPS, backup, viewers, on made-up answers; what is asked how often; the text of `check` | Bash 5, GNU tools, `jq`, `sqlite3`: a part without its tool is skipped, and says so |
+| `bash tests/tidy.test.sh` | the night service on made-up answers of Docker and systemd: when it deletes nothing, what it remembers, its settings, on and off | Bash 5, `flock`, GNU tools; `jq` for one part |
 | `node tests/ui.mjs` | the screen in a real browser: widgets, alarms, panels, dragging, settings, phone, contrast and size of letters, the way back to the stock page | Node 22+, Chrome |
 | `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
 | `tests/vm.sh` | the module on a real ZimaOS: the last release, this version over it, a newer one, a restart, `zpkg remove`, the way back to the last release. In between `vm-page.mjs` opens its page in a browser: the widgets for who is signed in, no figures for who is not, and a sign-in that runs out. After the restart who is not signed in is still refused | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |

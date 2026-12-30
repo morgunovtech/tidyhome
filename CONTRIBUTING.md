@@ -42,6 +42,7 @@ node demo/serve.mjs          # the screen with invented figures: http://127.0.0.
 DEMO=alarm node demo/serve.mjs   # the same server in trouble; also "unknown" and "many"
 node tests/ui.mjs            # the screen in a real Chrome
 bash tests/figures.test.sh   # the words about disks, UPS, backup
+bash tests/tidy.test.sh      # the night service
 ```
 
 The whole life of an install needs a throw-away Linux: [tests/README.md](tests/README.md). GitHub runs all of it on every pull request, and red checks are not merged.

@@ -10,7 +10,8 @@
 #   tidyhome check       what is on the screen now, why, and what to do next (0 fine, 1 not on, 2 cannot be on)
 #   tidyhome off | on    ZimaOS's own page | tidyhome again
 #   tidyhome figures     the figures the page would get now, as JSON
-#   tidyhome uninstall   takes everything away: the service, the files, the saved layouts
+#   tidyhome tidy        the night service, a program of its own beside this one: tidyhome tidy run|--dry-run|on|off|status
+#   tidyhome uninstall   takes everything away: both services, the files, the saved layouts
 # For the service only: lay, live, bare.
 set -u
 VERSION=1.2.0
@@ -657,6 +658,12 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
   if [ -f "$HERE/from-module" ]; then echo "Installed as a ZimaOS module: a new version comes with \"zpkg install --force\"."
   elif [ -f "/etc/systemd/system/$UNIT" ]; then echo "Installed with install.sh: a new version comes with a new install.sh."
   else echo "Not installed."; fi
+  if [ -f "$HERE/tidy" ]; then
+    late="$(bash "$HERE/tidy" line 2>/dev/null)"
+    # Without the full stop behind a command: it is there to be copied.
+    case "$late" in "") late="does not answer." ;; *"tidy on"|*"tidy status"|*.service) ;; *) late="$late." ;; esac
+    echo "Night service: $late"
+  fi
   if page_is_ours && ours "$PAGE"; then
     echo "The home screen is TidyHome's."
     # Only its size and time: to read the file would look as if somebody opened the screen.
@@ -713,9 +720,13 @@ off() {
   echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
 }
 uninstall() {
+  # The night service first: stopped, and really gone before its files are.
+  systemctl disable --now tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
+  flock -w 60 /run/tidyhome-tidy.lock true || { echo "The night service is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
   systemctl disable --now "$UNIT" 2>/dev/null
   bare || { echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
-  rm -f "/etc/systemd/system/$UNIT"
+  rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer
+  rm -f /run/tidyhome-tidy.lock /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
   systemctl daemon-reload
   # The saved layouts (the link went with "bare"): one small file in the ZimaOS profile of each user.
   rm -f /var/lib/casaos/*/tidyhome.json
@@ -731,8 +742,9 @@ case "${1:-}" in
   on|off|uninstall) root "$1"; "$1" ;;
   figures) root figures; RUN="$(mktemp -d)"; trap 'rm -rf "$RUN"' EXIT; live once ;;
   lay|live|bare) "$1" ;;
+  tidy) shift; exec bash "$HERE/tidy" "$@" ;;
   system) v="$(zimaos)"; echo "ZimaOS ${v:-(version not found)}$(tested "$v" && echo ", the version TidyHome is made for" || echo ", not tested yet with this version")" ;;
   why) refusal ;;   # for install.sh: why the page would not be laid
   version) echo "$VERSION" ;;
-  *) echo "usage: $0 check|on|off|figures|uninstall"; exit 2 ;;
+  *) echo "usage: $0 check|on|off|tidy|figures|uninstall"; exit 2 ;;
 esac

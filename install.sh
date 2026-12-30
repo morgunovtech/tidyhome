@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installs tidyhome on ZimaOS, or updates it. https://github.com/morgunovtech/tidyhome
-# What it does: checks that this is ZimaOS and that its page is a known one; copies the files to /etc/tidyhome;
-# adds the service tidyhome.service; starts it. Nothing of ZimaOS is changed on the disk.
+# What it does: checks that this is ZimaOS and whether its page is a known one; copies the files to /etc/tidyhome;
+# adds the service tidyhome.service for the screen and the timer tidyhome-tidy.timer for the night; starts them.
+# Nothing of ZimaOS is changed on the disk.
 #   sudo bash install.sh             asks before it changes anything
 #   sudo bash install.sh --dry-run   says what it would do and stops
 #   sudo bash install.sh --yes       does not ask
@@ -13,7 +14,8 @@ SHA256=""
 REPO=https://github.com/morgunovtech/tidyhome
 DIR=/etc/tidyhome
 MODULE=/usr/share/tidyhome   # where "zpkg install" lays the same files
-UNIT=/etc/systemd/system/tidyhome.service
+UNITS=/etc/systemd/system
+UNIT=$UNITS/tidyhome.service
 
 say() { printf '%s\n' "$*"; }
 stop() { say "Not installed: $*" >&2; exit 1; }
@@ -40,15 +42,13 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+for f in tidyhome tidyhome.service tidy tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
-# As a module, for the first time: installed all the same, and TidyHome itself stays off, says why in "check" and looks
-# again at every start. The module's own service would not: ZimaOS does not start it with the server.
-if [ -n "$why" ]; then
-  [ "$SRC" = "$MODULE/src" ] && [ ! -e "$DIR" ] && [ "$why" != "this is not ZimaOS" ] || stop "$why. ZimaOS is left as it is."
-fi
+# A page that TidyHome does not know is no reason to stop: the night service does not need it. The screen stays off, says
+# why in "check" and looks again at every start.
+[ "$why" != "this is not ZimaOS" ] || stop "$why. Nothing was changed."
 
 had=""; [ ! -d "$DIR" ] || had="$(bash "$DIR/tidyhome" version)"
 new="$(bash "$SRC/tidyhome" version)"
@@ -71,11 +71,13 @@ say ""
 say "1. This server"
 say "   $(bash "$SRC/tidyhome" system)"
 say "   ${why:-The home screen is one that TidyHome knows}."
+[ -z "$why" ] || say "   The rest is installed all the same; the home screen stays ZimaOS's own until TidyHome knows it."
 say ""
 say "2. What will be done"
 say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
-say "   Your home screen is shown through TidyHome. Your apps and their order stay."
+say "   A second one works at night, apart from the screen: tidyhome-tidy.timer"
+[ -n "$why" ] || say "   Your home screen is shown through TidyHome. Your apps and their order stay."
 say "   Updates: $updates"
 say ""
 say "3. What will not be touched"
@@ -94,17 +96,38 @@ fi
 # The whole folder at once; the old one stays beside it until the new one is in its place.
 NEW="$DIR.new"
 rm -rf "$NEW" "$DIR.old"; mkdir -m 755 "$NEW"
-cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$NEW/"
+cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"
 [ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/"
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || : >"$NEW/from-module"
-chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/tidyhome"
+chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/tidyhome" "$NEW/tidy"
+# What the night service remembers comes along, and stays closed to everybody but root. Copied, not moved: an installation
+# that breaks off here loses nothing. A night that is at work ends first, and none begins until the folders are swapped.
+exec 8>/run/tidyhome-tidy.lock
+flock -w 300 8 || { rm -rf "$NEW"; stop "the night service is still at work. Try again later."; }
+if [ -d "$DIR/state" ]; then cp -a "$DIR/state" "$NEW/"; chown -R root:root "$NEW/state"; chmod -R u=rwX,go= "$NEW/state"; fi
 systemctl stop tidyhome.service 2>/dev/null || true
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"
 mv "$NEW" "$DIR"; rm -rf "$DIR.old"
+exec 8>&-
 install -m 644 "$SRC/tidyhome.service" "$UNIT"
+# Whoever switched the night service off keeps it off: its timer is there, and not enabled.
+night=on
+[ ! -f "$UNITS/tidyhome-tidy.timer" ] || systemctl is-enabled --quiet tidyhome-tidy.timer || night=off
+install -m 644 "$SRC/tidyhome-tidy.service" "$UNITS/"
 systemctl daemon-reload
-bash "$DIR/tidyhome" on || { say "The files are in place, but TidyHome is not on: see above. Try again: sudo $DIR/tidyhome on"; say "Or remove it: sudo $DIR/tidyhome uninstall"; exit 1; }
+if [ "$night" = off ]; then say "   The night service stays off, as you left it. To switch it on: sudo $DIR/tidyhome tidy on"
+else bash "$DIR/tidyhome" tidy on || say "   The screen does not need it, the installation goes on. Try again: sudo $DIR/tidyhome tidy on"; fi
+screen=0; bash "$DIR/tidyhome" on || screen=$?
+if [ "$screen" = 2 ]; then
+  say ""
+  say "Installed, but the home screen stays ZimaOS's own: ${why:-see above}."
+  say "   TidyHome looks again at every start of the server. The night service works without the screen."
+  say "   How it is: sudo $DIR/tidyhome check"
+  say "   Remove:    sudo $DIR/tidyhome uninstall"
+  exit 0
+fi
+[ "$screen" = 0 ] || { say "The files are in place, but TidyHome is not on: see above. Try again: sudo $DIR/tidyhome on"; say "Or remove it: sudo $DIR/tidyhome uninstall"; exit 1; }
 say ""
 say "Done. Next:"
 say "   Open your server in the browser and reload the page (Ctrl+Shift+R the first time)."

@@ -1,0 +1,13 @@
+[Unit]
+Description=tidyhome: once a night (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+
+[Timer]
+# The hour is TIDY_AT in settings.conf: "tidyhome tidy on" and the installer write it here.
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=1800
+# A server that was off at that hour makes up for it at start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

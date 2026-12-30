@@ -1,0 +1,197 @@
+#!/bin/bash
+# The night service of TidyHome: a second one, beside the screen and apart from it. Once a night it puts Docker and the
+# recycle bins in order and writes down how it went; the screen only reads that.
+#   tidyhome tidy             how it is: on or off, the last night, the next one (the same: tidyhome tidy status)
+#   tidyhome tidy --dry-run   what would be deleted now, and how much; changes nothing
+#   tidyhome tidy run         a night right now
+#   tidyhome tidy on | off    the hour is TIDY_AT in settings.conf; "on" reads it anew
+# One rule above all: what cannot be checked is left alone.
+set -u
+# The settings, the module, the root check: one copy of each, in the screen's file. Sourced, it only defines them, and HERE.
+# shellcheck source=src/tidyhome
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tidyhome"
+
+TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer
+UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these four: another place only for a test
+STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps are nobody else's business
+LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
+STAMP="${TIDYHOME_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-tidy.timer}"
+RELEASED=1798588800                               # 2026-12-30: a clock that shows less than this is wrong
+AGAIN="sudo /etc/tidyhome/tidyhome tidy"
+
+# What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it
+# deleted, with DRY=1 for everything it would delete, and then changes nothing. One that could not check something
+# deletes nothing more and returns 1: the night ends there.
+STEPS=()
+DRY=0
+
+# --- settings: the same file and the same way as in tidyhome, read and never run
+# shellcheck disable=SC2034  # TRASH_DAYS and TRASH_SKIP are for a step
+TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP=""
+# shellcheck disable=SC2034
+tidy_settings() {
+  local k v
+  [ -f "$HERE/settings.conf" ] || return 0
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    v="${v%$'\r'}"
+    case "$k" in
+      # A word that cannot be read must not lead to deleting: anything but 1 is "no", days that are no number are "never".
+      TIDY) [ "$v" = 1 ] && TIDY=1 || TIDY=0 ;;
+      TRASH_DAYS) [[ "$v" =~ ^(0|[1-9][0-9]{0,3})$ ]] && TRASH_DAYS=$v || TRASH_DAYS=0 ;;
+      TRASH_SKIP) TRASH_SKIP=$v ;;
+      TIDY_AT) [[ ! "$v" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || TIDY_AT=$v ;;
+    esac
+  done <"$HERE/settings.conf"
+}
+
+# --- what is remembered from night to night
+now() { echo "${TIDYHOME_NOW:-$EPOCHSECONDS}"; }
+state() { echo "$STATE/$1"; }
+keep() { # NAME, the text on stdin: whole or not at all. Without -p: a program that was removed does not come back as a folder
+  [ -d "$STATE" ] || mkdir -m 700 "$STATE" 2>/dev/null || return 1
+  ( umask 077; cat >"$(state "$1").new" ) 2>/dev/null && mv -f "$(state "$1").new" "$(state "$1")"
+}
+number() { # NAME -> the number in it; nothing if there is none
+  local n=""
+  read -r n 2>/dev/null < <(cat "$(state "$1")" 2>/dev/null)
+  [[ ! "$n" =~ ^[1-9][0-9]{0,15}$ ]] || echo "$n"
+}
+write_status() { # ok|busy|down|stale|off|unknown. The screen reads this file and nothing else of the night service
+  local freed since
+  freed="$(number freed)" since="$(number since)"
+  printf '{"at":%s,"state":"%s","moving":null,"down":[],"stale":[],"skipped":[],"freed":%s,"since":%s}\n' \
+    "$(now)" "$1" "${freed:-0}" "${since:-0}" | keep status.json
+}
+told() { # at|state -> what the last night wrote
+  local s=""
+  read -r s 2>/dev/null < <(cat "$(state status.json)" 2>/dev/null)
+  case "$1" in
+    at) [[ ! "$s" =~ \"at\":([0-9]{1,16}), ]] || echo "${BASH_REMATCH[1]}" ;;
+    state) [[ ! "$s" =~ \"state\":\"([a-z]+)\" ]] || echo "${BASH_REMATCH[1]}" ;;
+  esac
+}
+
+# Why nothing may be deleted now; nothing when all is well. Whole sentences without names: "check" repeats them.
+problem() {
+  local t last
+  t="$(now)" last="$(number last)"
+  if [ "$t" -lt "$RELEASED" ]; then echo "the clock of the server is wrong"
+  elif [ "$t" -lt "${last:-0}" ]; then echo "the clock of the server went back"
+  elif ! timeout 30 docker ps -q >/dev/null 2>&1; then echo "Docker does not answer"; fi
+}
+size() { awk -v n="$1" 'BEGIN { split("B kB MB GB TB PB", u, " "); i = 1; while (n >= 1000 && i < 6) { n /= 1000; i++ } printf (i == 1 ? "%d %s\n" : "%.1f %s\n"), n, u[i] }'; }
+
+TOTAL=0
+steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something
+  local s b kind name sum rc
+  TOTAL=0
+  for s in ${STEPS[@]+"${STEPS[@]}"}; do
+    sum=0
+    while IFS=$'\t' read -r b kind name; do
+      [[ "$b" =~ ^[0-9]{1,15}$ ]] || continue
+      sum=$((sum + 10#$b))
+      # A file may be called anything: what would speak to the terminal is taken out.
+      printf '  %8s  %s  %s\n' "$(size "$((10#$b))")" "${kind//[[:cntrl:]]/}" "${name//[[:cntrl:]]/}"
+    done < <("$s")
+    wait $!; rc=$?
+    TOTAL=$((TOTAL + sum))
+    # After every step: a night that is cut off has still counted what it did.
+    [ "$DRY" = 1 ] || [ "$sum" = 0 ] || echo "$(($(number freed) + sum))" | keep freed || return 1
+    [ "$rc" = 0 ] || return 1
+  done
+}
+
+tidy_run() {
+  local why
+  { exec 9>"$LOCK"; } 2>/dev/null || { echo "Cannot write $LOCK: nothing was done." >&2; return 1; }
+  flock -n 9 || { echo "The night service is at work already."; return 0; }
+  if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY): nothing was done."; write_status off; return; fi
+  if orphan; then echo "The module of TidyHome was removed: nothing was done."; write_status off; return; fi
+  why="$(problem)"
+  # The state first: a night that cannot remember what it did does nothing.
+  { [ -n "$why" ] || [ -n "$(number since)" ] || now | keep since; } && echo "$why" | keep why ||
+    { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
+  if [ -n "$why" ]; then echo "Nothing was deleted: $why."; write_status unknown; return; fi
+  DRY=0
+  if steps; then
+    echo "Done: $(size "$TOTAL") freed."
+    now | keep last && write_status ok
+  else
+    echo "Stopped: something could not be checked. $(size "$TOTAL") freed until then."
+    echo "something could not be checked" | keep why && write_status unknown
+  fi
+}
+
+tidy_dry() { # writes nothing, not even its own state
+  local why
+  why="$(problem)"
+  [ -z "$why" ] || { echo "Nothing would be deleted: $why."; return 0; }
+  DRY=1
+  echo "Would be deleted:"
+  steps || echo "Then it would stop: something could not be checked."
+  echo "Together: $(size "$TOTAL"). Nothing was changed."
+}
+
+tidy_on() {
+  local text
+  ! orphan || { echo "The module of TidyHome was removed: the night service is not switched on." >&2; return 1; }
+  # The hour stands in the unit itself: systemd shows it, and nothing has to wake up to look at the settings.
+  text="$(sed "s/^OnCalendar=.*/OnCalendar=*-*-* $TIDY_AT:00/" "$HERE/$TIDY_TIMER")" && [ -n "$text" ] &&
+    printf '%s\n' "$text" >"$UNITS/$TIDY_TIMER" && chmod 644 "$UNITS/$TIDY_TIMER" &&
+    systemctl daemon-reload && systemctl enable --quiet "$TIDY_TIMER" && systemctl restart "$TIDY_TIMER" || {
+      systemctl disable --now "$TIDY_TIMER" 2>/dev/null; rm -f "${UNITS:?}/${TIDY_TIMER:?}"; systemctl daemon-reload
+      echo "systemd did not take the timer: the night service is not on." >&2; return 1; }
+  [ "$(told state)" != off ] || rm -f "${STATE:?}/status.json"
+  echo "The night service is on: every night within half an hour after $TIDY_AT."
+  [ "$TIDY" = 1 ] || echo "But settings.conf says TIDY=0: it will do nothing."
+}
+
+tidy_off() {
+  systemctl disable --now "$TIDY_TIMER" 2>/dev/null
+  systemctl stop "$TIDY_SERVICE" 2>/dev/null
+  flock -w 60 "$LOCK" true || { echo "A night is still at work. Try again in a minute." >&2; return 1; }
+  [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" != enabled ] || { echo "systemd did not switch the timer off." >&2; return 1; }
+  # Without this mark systemd does not make up for the missed night at the moment of "on".
+  rm -f "${STAMP:?}"
+  write_status off
+  echo "The night service is off. The home screen stays as it is. Back: $AGAIN on"
+}
+
+ago() { # SECONDS
+  if [ "$1" -lt 0 ]; then echo "by a clock that was ahead"; elif [ "$1" -lt 3600 ]; then echo "less than an hour ago"
+  elif [ "$1" -lt 172800 ]; then echo "$(($1 / 3600)) h ago"; else echo "$(($1 / 86400)) days ago"; fi
+}
+tidy_line() { # one sentence for "check", which people paste into public issues: no names
+  local at why=""
+  if orphan; then echo "starts nothing, its module was removed"; return; fi
+  [ -f "$UNITS/$TIDY_TIMER" ] || { echo "not installed"; return; }
+  [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" = enabled ] || { echo "switched off. Back: $AGAIN on"; return; }
+  [ "$(systemctl is-active "$TIDY_TIMER" 2>/dev/null)" = active ] || { echo "its timer does not run. Try: $AGAIN on"; return; }
+  [ "$TIDY" = 1 ] || { echo "does nothing, settings.conf says so (TIDY)"; return; }
+  [ "$(systemctl is-failed "$TIDY_SERVICE" 2>/dev/null)" != failed ] || { echo "on, but its last run failed. Why: sudo journalctl -u $TIDY_SERVICE"; return; }
+  [ ! -d "$STATE" ] || [ -r "$STATE" ] || { echo "on. How the last night went: $AGAIN status"; return; }
+  at="$(told at)"
+  [ -n "$at" ] || { echo "on, no night yet"; return; }
+  at="$(ago $(($(now) - at)))"
+  case "$(told state)" in
+    unknown) read -r why 2>/dev/null < <(cat "$(state why)" 2>/dev/null); echo "on, the last night ($at) was cut short: ${why:-something could not be checked}" ;;
+    off) echo "on, the last night ($at) did nothing" ;;
+    *) echo "on, the last night ($at) went well" ;;
+  esac
+}
+tidy_status() {
+  local since next
+  echo "Night service: $(tidy_line)"
+  since="$(number since)" next="$(systemctl show -p NextElapseUSecRealtime --value "$TIDY_TIMER" 2>/dev/null)"
+  [ -z "$since" ] || echo "Freed since $(date -d "@$since" +%F): $(size "$(($(number freed) + 0))")"
+  [ -z "$next" ] || echo "The next night: $next"
+}
+
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
+tidy_settings
+case "${1:-status}" in
+  line) tidy_line ;;   # for "tidyhome check"
+  --dry-run) root "$1"; tidy_dry ;;
+  run|on|off|status) root "${1:-status}"; "tidy_${1:-status}" ;;
+  *) echo "usage: tidyhome tidy [run|--dry-run|on|off|status]" >&2; exit 2 ;;
+esac
