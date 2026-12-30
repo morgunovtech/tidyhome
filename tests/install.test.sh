@@ -166,10 +166,50 @@ mv $DIR/tidy /tmp/gs-tidy
 t "an older version put over it: the night is no error" systemctl start $N.service
 t "and starts nothing" test "$(systemctl show -p ConditionResult --value $N.service)" = no
 mv /tmp/gs-tidy $DIR/tidy
+# What cannot be done is refused, and then everything goes on as it was.
+mkdir -p $S; chmod 700 $S; echo 7 >$S/mark; chmod 600 $S/mark
+hold() { ( flock 8; exec sleep 20 ) 8>$LOCK & held=$!; sleep 1; }
+screen() { systemctl show -p MainPID,ActiveState,UnitFileState tidyhome; stat -c %i $DIR; }
+same() { # WHAT
+  t "$1: the screen runs on, and its folder is the same" test "$(screen)" = "$was"
+  t "$1: the page is ours" $G check
+  t "$1: the settings are there" grep -q FULL_WARN=60 $DIR/settings.conf
+  t "$1: the state is there, closed" kept
+  t "$1: nothing half done is left" test ! -e $DIR.new -a ! -e $DIR.old
+}
+timer() { systemctl is-enabled "$N.timer" && systemctl is-active "$N.timer"; }
+was="$(screen)"; hold
+t "an update while the lock is held: refused" not env TIDYHOME_WAIT=1 bash install.sh --yes
+cp /tmp/gs-out /tmp/gs-on; t "an update while the lock is held: says why" grep -q 'Not installed: the night service is still at work' /tmp/gs-on
+kill $held 2>/dev/null; wait
+same "a refused update"; t "a refused update: the night service is on" timer
+was="$(screen)"; hold
+t "uninstall while the lock is held: refused" not env TIDYHOME_WAIT=1 $G uninstall
+cp /tmp/gs-out /tmp/gs-on; t "uninstall while the lock is held: says why" grep -q 'nothing was removed' /tmp/gs-on
+kill $held 2>/dev/null; wait
+if [ -f $G ]; then
+  same "a refused uninstall"; t "a refused uninstall: the night service is on again" timer
+  $G tidy off >/dev/null; hold
+  t "uninstall while the lock is held, the night service off: refused" not env TIDYHOME_WAIT=1 $G uninstall
+  kill $held 2>/dev/null; wait
+  t "a refused uninstall: what was off stays off" not systemctl is-enabled $N.timer
+  $G tidy on >/dev/null
+  mkdir /run/tidyhome/held; mount -t tmpfs none /run/tidyhome/held   # "bare" cannot take its folder away
+  t "uninstall, and the page cannot be taken away: refused" not $G uninstall
+  cp /tmp/gs-out /tmp/gs-on; t "uninstall, and the page cannot be taken away: says why" grep -q 'Could not take the page away.*nothing was removed' /tmp/gs-on
+  t "the page cannot be taken away: the night service is on again" timer
+  t "the page cannot be taken away: settings and state are there" bash -c "grep -q FULL_WARN=60 $DIR/settings.conf && [ -f $S/mark ]"
+  umount /run/tidyhome/held
+  t "the screen on again" $G on
+fi
+# Nothing may begin while the files go: the lock is held until they are gone.
+mkdir /tmp/gs-bin
+printf '#!/bin/bash\n[[ "$*" != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm
 ( flock 8; sleep 3; : >/tmp/gs-night ) 8>$LOCK & sleep 1
-t "uninstall in the middle of a night" $G uninstall
+t "uninstall in the middle of a night" env PATH="/tmp/gs-bin:$PATH" $G uninstall
 t "waited for its end" test -e /tmp/gs-night
-rm -f /tmp/gs-night
+t "no night can begin while the files are removed" test -e /tmp/gs-locked
+/bin/rm -rf /tmp/gs-night /tmp/gs-locked /tmp/gs-bin
 t "and left nothing" test -z "$(left)"
 # As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
 M=/usr/share/tidyhome

@@ -104,7 +104,7 @@ chown -R root:root "$NEW"; chmod -R u=rwX,go=rX "$NEW"; chmod 755 "$NEW/tidyhome
 # What the night service remembers comes along, and stays closed to everybody but root. Copied, not moved: an installation
 # that breaks off here loses nothing. A night that is at work ends first, and none begins until the folders are swapped.
 exec 8>/run/tidyhome-tidy.lock
-flock -w 300 8 || { rm -rf "$NEW"; stop "the night service is still at work. Try again later."; }
+flock -w "${TIDYHOME_WAIT:-300}" 8 || { rm -rf "$NEW"; stop "the night service is still at work. Try again later."; }
 if [ -d "$DIR/state" ]; then cp -a "$DIR/state" "$NEW/"; chown -R root:root "$NEW/state"; chmod -R u=rwX,go= "$NEW/state"; fi
 systemctl stop tidyhome.service 2>/dev/null || true
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old"

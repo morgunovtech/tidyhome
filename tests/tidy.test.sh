@@ -86,7 +86,32 @@ steps="one torn two"
 is "a step that could not check: no error" "$(night tidy_run)" 0
 is "a step that could not check: unknown, the ones after it wait" "$(of state) $(called)" "unknown one 0 torn 0 "
 is "what was freed until then is counted" "$(of freed)" 2555
+
+# --- cut off in the middle, by a power loss or by "systemctl stop": never reads as a good night
+steps="one two"; night tidy_run >/dev/null; was="$(of state) $(of freed) $(of since)"
+is "before the cut: a good night" "$was $(line | grep -c 'went well')" "ok 4079 $base 1"
+severed() { cp "$S/status.json" "$T/midway"; read -r _ _ _ p _ <"/proc/$BASHPID/stat"; kill -9 "$p"; }   # the shell of the night itself
+steps="one severed two"
+is "cut off: really cut off" "$(night tidy_run 2>/dev/null) $(called)" "137 one 0 "
+is "cut off: not a good night" "$(of state)" unknown
+is "cut off: what the earlier nights freed stays" "$(of freed) $(of since)" "4079 $base"
+is "cut off: it was written before the first step" "$(cmp "$T/midway" "$S/status.json" 2>&1)" ""
+is "cut off: said in words" "$(line)" "on, the last night (less than an hour ago) did not come to its end: it is still at work or was cut off"
 steps="one two"
+night tidy_run >/dev/null; is "the night after it: counts what the cut one did" "$(of state) $(of freed)" "ok 6627"
+# Only the word "ok" is a good night.
+for i in busy down stale other; do
+  sed "s/\"state\":\"ok\"/\"state\":\"$i\"/" "$S/status.json" >"$T/word"; mv "$S/status.json" "$T/good"; mv "$T/word" "$S/status.json"
+  is "the word $i: not called a good night" "$(line)" "on, but how the last night (less than an hour ago) went could not be told"
+  mv "$T/good" "$S/status.json"
+done
+cp "$S/status.json" "$T/good"; echo '{"at":' >"$S/status.json"
+is "a status that cannot be read: said so" "$(line)" "on, but how the last night went could not be told"
+mv "$T/good" "$S/status.json"
+mkdir "$S/status.json.new"
+is "the status cannot be written: a failure" "$(night tidy_run)" 1
+is "the status cannot be written: no step was called" "$(called)" ""
+rmdir "$S/status.json.new"
 
 # --- switched off, no module, already at work
 echo TIDY=0 >"$H/settings.conf"
@@ -101,8 +126,12 @@ is "the module was removed: not switched on" "$(night tidy_on)" 1
 rm "$H/from-module"
 was="$(cat "$S/status.json")"
 flock "$T/lock" sleep 3 & sleep 0.5
-is "already at work: a second one ends well" "$(night tidy_run)" 0
-is "already at work: and does nothing" "$(called)$(cat "$S/status.json")" "$was"
+is "the lock is held for too long: ends well" "$(TIDYHOME_WAIT=1 night tidy_run)" 0
+is "the lock is held for too long: does nothing" "$(called)$(cat "$S/status.json")" "$was"
+is "the lock is held for too long: says so, whoever holds it" "$(says 'Another night or an installation is still at work: nothing was done')" 1
+wait
+flock "$T/lock" sleep 1 & sleep 0.5
+is "the lock is let go in time: the night goes on" "$(night tidy_run) $(called)" "0 one 0 two 0 "
 wait
 
 # --- a dry run

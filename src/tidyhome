@@ -719,18 +719,25 @@ off() {
   bare || { echo "Could not take the page away; a restart of the server does." >&2; return 1; }
   echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
 }
+# Nothing was removed, so the nights go on. Left off, the next update would take that for the user's own "tidy off".
+night_back() { [ "$night" != enabled ] || systemctl enable --quiet --now tidyhome-tidy.timer; }
 uninstall() {
-  # The night service first: stopped, and really gone before its files are.
+  local night
+  # The night service first: stopped, and really gone before its files are. The lock is held to the very end: no night,
+  # started by hand, and no installation begins while the files go.
+  night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)"
   systemctl disable --now tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
-  flock -w 60 /run/tidyhome-tidy.lock true || { echo "The night service is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
+  { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
+    night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
   systemctl disable --now "$UNIT" 2>/dev/null
-  bare || { echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
+  bare || { night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
   rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer
-  rm -f /run/tidyhome-tidy.lock /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
+  rm -f /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
   systemctl daemon-reload
   # The saved layouts (the link went with "bare"): one small file in the ZimaOS profile of each user.
   rm -f /var/lib/casaos/*/tidyhome.json
   rm -rf /etc/tidyhome /etc/tidyhome.new /etc/tidyhome.old
+  rm -f /run/tidyhome-tidy.lock
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
   [ ! -d "$MODULE" ] || echo "The module it came in is still there. To remove it too: sudo zpkg remove tidyhome"
 }

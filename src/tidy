@@ -104,14 +104,17 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
 tidy_run() {
   local why
   { exec 9>"$LOCK"; } 2>/dev/null || { echo "Cannot write $LOCK: nothing was done." >&2; return 1; }
-  flock -n 9 || { echo "The night service is at work already."; return 0; }
+  # An update holds the lock for seconds: the night waits for it and is not lost. TIDYHOME_WAIT: another time only for a test.
+  flock -w "${TIDYHOME_WAIT:-300}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
   if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY): nothing was done."; write_status off; return; fi
   if orphan; then echo "The module of TidyHome was removed: nothing was done."; write_status off; return; fi
   why="$(problem)"
-  # The state first: a night that cannot remember what it did does nothing.
-  { [ -n "$why" ] || [ -n "$(number since)" ] || now | keep since; } && echo "$why" | keep why ||
+  # The state first: a night that cannot remember what it did does nothing. And it is "unknown" until the end is reached:
+  # a night cut off by a power loss must not leave the good word of the one before it.
+  { [ -n "$why" ] || [ -n "$(number since)" ] || now | keep since; } &&
+    echo "${why:-it is still at work or was cut off}" | keep why && write_status unknown ||
     { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
-  if [ -n "$why" ]; then echo "Nothing was deleted: $why."; write_status unknown; return; fi
+  if [ -n "$why" ]; then echo "Nothing was deleted: $why."; return; fi
   DRY=0
   if steps; then
     echo "Done: $(size "$TOTAL") freed."
@@ -149,7 +152,7 @@ tidy_on() {
 tidy_off() {
   systemctl disable --now "$TIDY_TIMER" 2>/dev/null
   systemctl stop "$TIDY_SERVICE" 2>/dev/null
-  flock -w 60 "$LOCK" true || { echo "A night is still at work. Try again in a minute." >&2; return 1; }
+  flock -w "${TIDYHOME_WAIT:-60}" "$LOCK" true || { echo "A night is still at work. Try again in a minute." >&2; return 1; }
   [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" != enabled ] || { echo "systemd did not switch the timer off." >&2; return 1; }
   # Without this mark systemd does not make up for the missed night at the moment of "on".
   rm -f "${STAMP:?}"
@@ -171,12 +174,13 @@ tidy_line() { # one sentence for "check", which people paste into public issues:
   [ "$(systemctl is-failed "$TIDY_SERVICE" 2>/dev/null)" != failed ] || { echo "on, but its last run failed. Why: sudo journalctl -u $TIDY_SERVICE"; return; }
   [ ! -d "$STATE" ] || [ -r "$STATE" ] || { echo "on. How the last night went: $AGAIN status"; return; }
   at="$(told at)"
-  [ -n "$at" ] || { echo "on, no night yet"; return; }
+  [ -n "$at" ] || { [ -e "$(state status.json)" ] && echo "on, but how the last night went could not be told" || echo "on, no night yet"; return; }
   at="$(ago $(($(now) - at)))"
   case "$(told state)" in
-    unknown) read -r why 2>/dev/null < <(cat "$(state why)" 2>/dev/null); echo "on, the last night ($at) was cut short: ${why:-something could not be checked}" ;;
+    unknown) read -r why 2>/dev/null < <(cat "$(state why)" 2>/dev/null); echo "on, the last night ($at) did not come to its end: ${why:-something could not be checked}" ;;
     off) echo "on, the last night ($at) did nothing" ;;
-    *) echo "on, the last night ($at) went well" ;;
+    ok) echo "on, the last night ($at) went well" ;;
+    *) echo "on, but how the last night ($at) went could not be told" ;;
   esac
 }
 tidy_status() {
