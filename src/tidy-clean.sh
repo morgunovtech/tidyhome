@@ -20,23 +20,54 @@ leave() { # images|logs|trash SENTENCE: what this night leaves alone, and why. I
 dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGUMENTS…: Docker that hangs must not hold the night
 
 # --- since when something is so. Files seen-NAME, a line "second<TAB>key" for each thing.
+# Those of the network trash, one for each file there, are packed: seen-files-NUMBER.gz.
 # The seconds are those of CLOCK, which leaves out the days the clock of the server jumped over: a jump makes nothing old.
 declare -gA OLD=() NEW=()
 SEEN=0
-recall() { # NAME -> OLD. A mark that cannot be right is no mark: the thing is new again, and that only delays
+read_marks() { # from stdin -> OLD. A mark that cannot be right is no mark: the thing is new again, and that only delays
   local at key
-  OLD=() NEW=()
-  [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1")" ] || return 0
   while IFS=$'\t' read -r at key; do
     [[ "$at" =~ ^[1-9][0-9]{0,15}$ ]] && [ -n "$key" ] && [ "$at" -ge "$RELEASED" ] && [ "$at" -le "$CLOCK" ] || continue
     [ "${OLD[$key]:-0}" -ge "$at" ] || OLD[$key]=$at
-  done <"$(state "seen-$1")"
+  done
+}
+recall() { # NAME -> OLD
+  OLD=() NEW=()
+  [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1")" ] || return 0
+  read_marks <"$(state "seen-$1")"
+}
+recall_packed() { # NAME -> OLD. A list that is damaged or cut short is no list, not even its good lines: gzip knows only at its end
+  OLD=() NEW=()
+  [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1.gz")" ] || return 0
+  { read_marks; } < <(gzip -dc <"$(state "seen-$1.gz")" 2>/dev/null)
+  wait $! || OLD=()
 }
 seen() { SEEN="${OLD[$1]:-$CLOCK}"; NEW[$1]=$SEEN; }   # KEY -> SEEN, the second it was first seen. A variable: a subshell could not remember
+marks() { local key; for key in "${!NEW[@]}"; do printf '%s\t%s\n' "${NEW[$key]}" "$key"; done; }
 remember() { # NAME: what was seen this time takes the place of the marks before; always before anything is deleted
-  local key
   [ "$DRY" = 0 ] || return 0
-  for key in "${!NEW[@]}"; do printf '%s\t%s\n' "${NEW[$key]}" "$key"; done | keep "seen-$1"
+  marks | keep "seen-$1"
+}
+blocks() { echo $((($1 + 4095) / 4096 * 4096)); }   # BYTES -> what a file of this size takes on the disk
+LOST=""
+remember_packed() { # NAME: the same for a list that may be long. 1: it was not written, the old one is as it was, and LOST says why
+  local list size room old
+  list="$(state "seen-$1.gz")" LOST="since when its files lie there could not be written down"
+  type -P gzip sync >/dev/null || return 1
+  # Packed once only to learn the size: the old list stays until the new one is in its place, so for a moment both are there.
+  size="$(set -o pipefail; marks | gzip -c 2>/dev/null | wc -c)" || return 1
+  room="$(free_room)" || { LOST="how much room is free in /etc/tidyhome/state could not be read"; return 1; }
+  [ $((room - TAKEN - $(blocks "$size"))) -ge "$STATE_ROOM" ] ||
+    { LOST="there is not enough free room in /etc/tidyhome/state to remember since when its files lie there"; return 1; }
+  if [ "$DRY" = 1 ]; then
+    old="$(stat -c %s "$list" 2>/dev/null)" || old=0
+    TAKEN=$((TAKEN + $(blocks "$size") - $(blocks "$old")))
+    return 0
+  fi
+  # Read back before it takes the place of the old one, as in packed_end.
+  ( set -o pipefail; umask 077
+    marks | gzip -c >"$list.new" && gzip -t <"$list.new" && [ "$(wc -c <"$list.new")" -eq "$size" ] &&
+      sync "$list.new" && mv -f "$list.new" "$list" ) 2>/dev/null || { rm -f "$list.new" 2>/dev/null; return 1; }
 }
 raised() { # DAYS -> how many more to ask for where an age is told by dates and not by marks: after a jump dates look older than they are
   if [ "$JUMPED" -gt 0 ] && [ $((NOW - JUMPED)) -lt $(($1 * 86400)) ]; then echo $(((SKIPPED + 86399) / 86400)); else echo 0; fi
@@ -180,7 +211,9 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
 }
 
 LOG_MAX=100000000 LOG_KEPT=10000000
-LOG_ROOM=50000000   # what must stay free there after that: the settings of the whole system are written to the same place
+# What must stay free where the state lies, after a copy of a log, the marks of the trash and an update (install.sh):
+# the settings of the whole system are written to the same place.
+STATE_ROOM=50000000
 free_room() { # bytes that are free where the state lies, or will lie; 1: not known. "df -P -k" is the form that BusyBox has too
   local where="$STATE" said
   [ -d "$where" ] || where="${where%/*}"
@@ -197,7 +230,7 @@ packed_end() { # PATH NAME: the last 10 MB of the log become log-NAME.gz; 1 if i
       sync "$copy.new" && mv -f "$copy.new" "$copy" && sync "$copy" "$STATE" "${STATE%/*}" ) 2>/dev/null || { rm -f "$copy.new" 2>/dev/null; return 1; }
 }
 clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the state, in log-NAME.gz (gzip -dc shows them)
-  local list id name path size room old new taken=0 told=0
+  local list id name path size room old new told=0
   local lost="Large container logs are left alone: a packed copy of their last 10 MB could not be made"
   list="$(described container)" &&
     list="$(jq -r '.[] | select(.HostConfig.LogConfig.Type == "json-file") | [.Id, .Name, .LogPath] | @tsv' <<<"$list" 2>/dev/null)" || return 1
@@ -211,7 +244,7 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     # Asked anew before every log. Without room for this one there is none for the next: a log
     # may be of a kind that cannot be packed, so before each one a whole 10 MB is asked for, whatever the copies before it took.
     room="$(free_room)" || { leave logs "Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"; return; }
-    [ $((room - taken)) -ge $((LOG_KEPT + LOG_ROOM)) ] ||
+    [ $((room - TAKEN)) -ge $((LOG_KEPT + STATE_ROOM)) ] ||
       { leave logs "Large container logs are left alone: there is not enough free room in /etc/tidyhome/state to keep their last 10 MB"; return; }
     old="$(stat -c %s "$(state "log-$name.gz")" 2>/dev/null)" || old=0
     if [ "$DRY" = 0 ]; then packed_end "$path" "$name" && new="$(stat -c %s "$(state "log-$name.gz")")"
@@ -219,8 +252,8 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
       { # The cause may lie in this one log, so the next one is tried. The reason is told once.
         [ "$told" = 1 ] || leave logs "$lost" || return 1
         told=1; continue; }
-    # A dry run writes no copy, so it counts what the copies would take, in blocks of 4 KB, less the older ones they replace.
-    if [ "$DRY" = 1 ]; then taken=$((taken + (new + 4095) / 4096 * 4096 - (old + 4095) / 4096 * 4096))
+    # A dry run writes no copy, so it counts what the copies would take, less the older ones they replace. The line "room" tells it to the next step.
+    if [ "$DRY" = 1 ]; then old=$(($(blocks "$new") - $(blocks "$old"))) TAKEN=$((TAKEN + old)); printf 'room\t%s\n' "$old"
     # Emptied and not deleted: Docker holds it open and writes on at its end.
     else truncate -s 0 "$path" || return 1; fi
     printf '%s\tlog\t%s\n' $((size - new)) "$name"
@@ -400,14 +433,15 @@ clean_trash() {
     at="${known[i]}" trash="$ROOT${known[i]}/.trash/smb" old=()
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
     [ $? = 1 ] || return 1
-    recall "files-${ids[i]}"
+    recall_packed "files-${ids[i]}"
     while IFS= read -r -d '' file; do
       seen "${file@Q}"   # size, date and path: another file under the same name is a new one
       file="${file#* }"
       [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#"$trash"}")
     done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
     wait $! || { rc=1; continue; }
-    remember "files-${ids[i]}" || return 1
+    # Without these marks nobody would know tomorrow what is new: this trash waits for a night with room, the others do not.
+    remember_packed "files-${ids[i]}" || { leave trash "The network trash of a disk is left alone: $LOST" || return 1; continue; }
     [ "${due[i]}" = 1 ] || continue
     # To look through a big trash takes time. So the disk is looked at anew right before something is deleted.
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue

@@ -89,7 +89,7 @@ flooded() { tail -c 300 "$LOG" | grep -q 'the last line'; }
 goes_on() { grep -q 'after the cut' "$LOG"; }
 planted() { sha256sum -c $S/planted >$S/said 2>&1; local rc=$?; ok $rc "$1: $(wc -l <$S/planted) planted files are there to the byte"; [ $rc = 0 ] || says <$S/said; }
 night() {
-  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room need=58594   # KB: LOG_KEPT and LOG_ROOM of tidy-clean.sh
+  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room need=58594   # KB: LOG_KEPT and STATE_ROOM of tidy-clean.sh
   [ -z "$LOG" ] || { size="$(stat -c %s "$LOG")"; end="$(tail -c 10000000 "$LOG" | sha256sum)"; }
   # The last 10 MB of a log are kept only where 50 MB stay free after that. ZimaOS has 77 MB free there. If one has less, no log
   # is ever emptied on it, and that must be known: a failure.

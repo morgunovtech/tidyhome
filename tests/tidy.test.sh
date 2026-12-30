@@ -445,10 +445,11 @@ mv -f $S/log-c2.gz.new $S/log-c2.gz
 sync $S/log-c2.gz $S $H
 truncate -s 0 $(ls "$T"/logs/*/*)"
 done
-unproved() { # WHAT [TRAP IN THE STATE]: neither the logs nor the copy of an earlier night may change
+unproved() { # WHAT [A STEP BEFORE IT]: neither the logs nor the copy of an earlier night may change
   local was; pair; echo 5MB >"$D/cache"; mkdir "$S"; echo old | "$real" >"$S/log-c2.gz"; was="$(sha256sum "$S/log-c2.gz")"
-  [ $# = 1 ] || "${@:2}" "$S/log-c2.gz.new"
+  steps="${2:-} clean_logs clean_builds"
   is "logs, $1: the night ends without an error" "$(night tidy_run)" 0
+  steps="clean_logs clean_builds"
   is "logs, $1: they stay to the byte" "$(same)" same
   is "logs, $1: the copy of an earlier night stays, nothing half done does" "$([ "$was" = "$(sha256sum "$S/log-c2.gz")" ] && echo same) $(cd "$S" && ls -d log-*)" "same log-c2.gz"
   is "logs, $1: the rest of the night is done, the reason is told" "$(of state) $(of freed) $(cat "$S/left-alone")|$(line)" "ok 5000000 logs	$lost|on, the last night (less than an hour ago) went well.
@@ -465,7 +466,7 @@ echo 'exit 1' >"$T/sync"; unproved "the copy does not get to the disk"
 echo '[ $# = 1 ] || exit 1' >"$T/sync"; pair; night tidy_run >/dev/null; rm "$T/sync"
 is "logs, the name of the copy does not get to the disk: they stay to the byte" "$(same) $(of state) $(packed) $(cat "$S/left-alone")" "same ok log-c2.gz 10000000 log-c4.gz 10000000 logs	$lost"
 echo '$real "$@"; exit 1' >"$T/tail"; unproved "the log could not be read to its end"; unlisted "the log could not be read to its end"; rm "$T/tail"
-full() { ln -s /dev/full "$1"; ln -s /dev/full "$S/log-c4.gz.new"; }; unproved "the disk is full" full
+full() { ln -s /dev/full "$S/log-c2.gz.new"; ln -s /dev/full "$S/log-c4.gz.new"; }; unproved "the disk is full" full
 mkdir "$T/without"; cp -s /usr/bin/* "$T/without/"; was="$PATH"
 for i in gzip sync; do
   rm "$T/without/$i"; mv "$T/bin/$i" "$T/kept"; PATH="$T/bin:$T/without"
@@ -828,6 +829,131 @@ bash "$H/tidyhome" check >"$T/said" 2>&1; is "check: a reason does not change it
 night tidy_run >/dev/null; mkdir "$S/left-alone.new"; rm -r "${T:?}/root/var/lib/casaos/apps"; night tidy_run >/dev/null
 is "a reason that cannot be written down: unknown, nothing more is deleted" "$(of state) $(left) $(says 'build cache')" "unknown $all 0"
 steps=clean_trash
+
+# --- the marks of the trash: a line for each file, so they are packed, and they never take the room the settings of the whole system need
+cat >"$T/bin/df" <<'X'
+#!/bin/bash
+if [ -e "$T/df" ]; then . "$T/df"; else exec "$DF" "$@"; fi
+X
+DF="$(PATH="${PATH#*:}"; command -v df)" MV="$(PATH="${PATH#*:}"; command -v mv)"; export DF MV
+chmod +x "$T/bin/df"; hash -r
+free() { printf 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/a disk 99999999 88888888 %s 90%% /etc/a place"\n' "$1" >"$T/df"; }   # KB
+marks="$S/seen-files-0000-a.gz" alone="The network trash of a disk is left alone"
+few="$alone: there is not enough free room in /etc/tidyhome/state to remember since when its files lie there"
+unread="$alone: how much room is free in /etc/tidyhome/state could not be read"
+lost="$alone: since when its files lie there could not be written down"
+halves() { find "$S" -name '*.new' -exec echo {} +; }
+month() { # a trash with the marks of 27 days, a file and an empty folder that are due on day 30, and another file that nobody saw yet
+  place; file 31 /DATA/.trash/smb/s/a; mkdir "$R/DATA/.trash/smb/empty"; touch -d "2 hours ago" "$R/DATA/.trash/smb/empty"
+  nights 0 27; file 31 /DATA/.trash/smb/s/b; at $((30 * DAY))
+}
+there() { ( cd "$R/DATA/.trash/smb" && for i in empty s/a s/b; do [ ! -e "$i" ] || echo "${i#s/}"; done | xargs ); }
+month; night tidy_run >/dev/null
+is "marks: packed, for root only, a line for each file" "$(stat -c '%a %u' "$marks") $(gzip -dc "$marks" | grep -cE '^[0-9]+'$'\t''.100/[0-9]+ /') $(find "$S" -name 'seen-files*' | wc -l)" "600 0 2 1"
+is "marks: what is due goes, what is new stays" "$(there) $(of state)" "b ok"
+stays() { # WHAT SENTENCE: the night and a dry run leave this trash alone and say why; all the rest goes on. After it the next night works by itself
+  local was dry
+  was="$(sha256sum "$S"/*)"; steps="one clean_trash two"
+  night tidy_dry >/dev/null; dry="$(says "^$2\.\$") $(says ' trash  ') $(says 'could not be checked')"; [ "$was" = "$(sha256sum "$S"/*)" ] || dry+=" written"
+  is "marks, $1: a dry run says why, shows nothing and writes nothing" "$dry" "${3:-1 0 0}"
+  was="$(sha256sum "$marks")"
+  is "marks, $1: the night ends without an error" "$(night tidy_run)" 0
+  is "marks, $1: files and empty folders stay, the other steps go on" "$(there) $(of state) $(called)" "empty a b ok one 0 two 0 "
+  is "marks, $1: the old ones are as they were, nothing half written is left" "$([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "same "
+  is "marks, $1: the reason is told" "$(says "^$2\.\$") $(cat "$S/left-alone")" "1 trash"$'\t'"$2"
+  steps=clean_trash
+}
+again() { at $((31 * DAY)); night tidy_run >/dev/null; is "marks, $1: the night after it works by itself" "$(there) $(of state) $(ls "$S/left-alone" 2>/dev/null)" "b ok "; }
+# The list is one block of 4 KB here, and 50,000,000 bytes must stay free.
+month; free 48832; stays "1 KB too little" "$few"; rm "$T/df"; again "1 KB too little"
+month; free 48833; night tidy_run >/dev/null; is "marks, just enough room: the night works" "$(there) $(of state)" "b ok"
+month; free 0; stays "a full disk" "$few"; rm "$T/df"; again "a full disk"
+month; : >"$T/df"; stays "no answer about the room" "$unread"; rm "$T/df"; again "no answer about the room"
+# There is room, and still it cannot be written.
+month; mkdir "$marks.new"; steps="one clean_trash two"; night tidy_run >/dev/null; steps=clean_trash
+is "marks, their file cannot be written: nothing goes, the night goes on, and why" "$(there) $(of state) $(called)$(cat "$S/left-alone")" "empty a b ok one 0 two 0 trash"$'\t'"$lost"
+rmdir "$marks.new"; again "their file could not be written"
+month; printf '#!/bin/bash\nexit 1\n' >"$T/bin/sync"; chmod +x "$T/bin/sync"; hash -r
+was="$(sha256sum "$marks")"; night tidy_run >/dev/null
+is "marks, they do not reach the disk: nothing goes, the old ones stay" "$(there) $(of state) $(cat "$S/left-alone") $([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "empty a b ok trash"$'\t'"$lost same "
+rm "$T/bin/sync"; hash -r; again "they did not reach the disk"
+# Two disks: what stops one does not stop the other.
+month; disk b /media/Films ext4; file 31 /media/Films/.trash/smb/s/c; mkdir "$marks.new"; night tidy_run >/dev/null
+is "marks, one disk of two: the marks of the other are written" "$(there) $(of state) $(find "$S" -name seen-files-0000-b.gz | wc -l)" "empty a b ok 1"
+
+# A list that is not whole is no list, not even its good lines: every file is new again, and that only delays.
+gz="$(PATH="${PATH#*:}"; command -v gzip)"
+for how in "$gz" "busybox gzip"; do
+  $how -c </dev/null >/dev/null 2>&1 || { echo "skip  damaged marks with $how: not here"; continue; }
+  printf '#!/bin/bash\nexec %s "$@"\n' "$how" >"$T/bin/gzip"; chmod +x "$T/bin/gzip"; hash -r; n="${how##*/}"
+  spoilt() { # WHAT, the new list on stdin
+    cat >"$T/spoilt"; cat "$T/spoilt" >"$marks"; night tidy_run >/dev/null
+    is "marks ($n), $1: nothing goes early" "$(there | sed 's/empty //') $(of state) $(gzip -dc "$marks" | cut -f1 | sort -u)" "a b ok $((base + 30 * DAY))"
+  }
+  month; spoilt "cut short by a byte" < <(head -c -1 "$marks")
+  gzip -dc "$marks" | wc -l >/dev/null; nights 33 57; is "marks ($n), cut short: still nothing" "$(there)" "a b"
+  nights 60 60; is "marks ($n), cut short: gone when the time has passed anew" "$(there)" ""
+  month; spoilt "without their end" < <(head -c -8 "$marks")
+  month; spoilt "half of them" < <(head -c $(($(stat -c %s "$marks") / 2)) "$marks")
+  month; spoilt "a wrong sum at the end" < <(head -c -8 "$marks"; printf '\1\2\3\4'; tail -c 4 "$marks")
+  month; spoilt "not packed" < <(gzip -dc "$marks")
+  month; spoilt "empty" </dev/null
+done
+rm "$T/bin/gzip"; hash -r
+
+# What a power cut left half written.
+month; echo half | tee "$marks.new" "$S/clock.new" >"$S/log-x.gz.new"; was="$(sha256sum "$S"/*)"; night tidy_dry >/dev/null
+is "half written files: a dry run touches nothing" "$([ "$was" = "$(sha256sum "$S"/*)" ] && echo same)" same
+night tidy_run >/dev/null; is "half written files: a night takes them away" "$(of state) $(there) $(halves)" "ok b "
+echo half >"$S/log-x.gz.new"; night tidy_line >/dev/null; is "half written files: a look at the status does not" "$(halves)" "$S/log-x.gz.new"
+exec 7>"$T/lock"; flock 7; TIDYHOME_WAIT=0 night tidy_run >/dev/null; exec 7>&-
+is "half written files: not while another night or an installation is at work" "$(halves)" "$S/log-x.gz.new"
+
+# The real thing: as much room as ZimaOS has there, and very many files with long names.
+place; mkdir -p "$S"
+if mount -t tmpfs -o size=77m none "$S" 2>/dev/null; then
+  mounted=("$S"); chmod 700 "$S"
+  room() { echo $(($(stat -f -c '%a * %S' "$S"))); }
+  # Before a new file takes the place of the old one both are there: then the room is the smallest.
+  printf '#!/bin/bash\n[[ "$*" != *.new* ]] || echo $(($(stat -f -c "%%a * %%S" "%s"))) >>"$T/rooms"\nexec "$MV" "$@"\n' "$S" >"$T/bin/mv"; chmod +x "$T/bin/mv"; hash -r
+  least() { sort -n "$T/rooms" | head -1; }
+  many="$R/DATA/.trash/smb/Общая папка"
+  lots() { ( mkdir -p "$many"; cd "$many" && seq -f 'Фотографии из отпуска на море, лето две тысячи двадцать шестого года %.0f.jpg' "$1" | tr '\n' '\0' | xargs -0 touch -d "5 days ago" ); }
+  # The nights between are left out: the state says that the last one was yesterday.
+  later() { echo "$((base + $1 * DAY - DAY)) 0 0 0" >"$S/clock"; echo "$((base + $1 * DAY - DAY))" >"$S/last"; at $(($1 * DAY)); }
+  lots 20000; file 31 /DATA/.trash/smb/s/a; at 0; night tidy_run >/dev/null; file 31 /DATA/.trash/smb/s/b
+  # df says that there is room, and there is none: the write itself fails.
+  later 30; was="$(sha256sum "$marks")"; head -c $(($(room) - 100000)) /dev/zero >"$S/ballast"; free 9999999; night tidy_run >/dev/null
+  is "the disk is full in spite of df: nothing goes" "$(there) $(of state) $(cat "$S/left-alone" 2>/dev/null) $([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "a b ok trash"$'\t'"$lost same "
+  rm "$T/df"; head -c 2000000 /dev/zero >"$T/big"
+  # shellcheck disable=SC2329  # called by night
+  keeps() { keep big <"$T/big"; }
+  is "a text that does not fit is not kept, and leaves nothing half written" "$(night keeps) $(find "$S" -name 'big*')" "1 "
+  # No room, told by the real df.
+  rm "$S/ballast"; head -c $(($(room) - 50100000)) /dev/zero >"$S/ballast"; night tidy_run >/dev/null
+  is "too little room: nothing goes, and why" "$(there) $(of state) $(cat "$S/left-alone" 2>/dev/null) $([ "$was" = "$(sha256sum "$marks")" ] && echo same) $(halves)" "a b ok trash"$'\t'"$few same "
+  rm "$S/ballast"; later 31; night tidy_run >/dev/null
+  is "room again: what is due goes, the rest stays" "$(there) $(of state) $("$real" "$many" -type f | wc -l)" "b ok 20000"
+  # And as many as a big trash has.
+  rm -rf "${S:?}"/* "$T/rooms"; lots 100000; file 31 /DATA/.trash/smb/s/a; rm "$R/DATA/.trash/smb/s/b"
+  at 0; night tidy_run >/dev/null; file 31 /DATA/.trash/smb/s/b
+  is "100,000 files: a night remembers them all" "$(of state) $(gzip -dc "$marks" 2>/dev/null | wc -l) $(cat "$S/left-alone" 2>/dev/null)" "ok 100001 "
+  later 31; night tidy_run >/dev/null
+  is "100,000 files: what is due goes, the rest stays" "$(there) $(of state) $("$real" "$many" -type f | wc -l)" "b ok 100000"
+  is "100,000 files: at no moment less than 50 MB were free" "$([ "$(least)" -ge 50000000 ] && echo yes || least)" yes
+  rm "$T/bin/mv"; hash -r
+  if command -v jq >/dev/null; then
+    # The copy of a log takes the room of the marks. A dry run writes no copy and says it all the same.
+    rm -rf "${S:?}"/* "${T:?}/proc"; mkdir "$T/proc"; logs; disk a /DATA ext4; file 31 /DATA/.trash/smb/s/a
+    nights 0 27; log 2 101000000; noise 2; listed; at $((30 * DAY)); steps="clean_logs clean_trash"
+    head -c $(($(room) - 60010000)) /dev/zero >"$S/ballast"
+    night tidy_dry >/dev/null; dry="$(grep -E '^  |^The' "$T/said")"; night tidy_run >/dev/null
+    is "a log takes the last room: the marks are not written, and a dry run told the same" "$(there) $(logged) $(says "^$few\.\$") $([ "$dry" = "$(grep -E '^  |^The' "$T/said")" ] && echo same)" "a 0 1 same"
+    steps=clean_trash
+  fi
+  cd / && umount "$S"; cd - >/dev/null || exit 1; mounted=()
+else echo "skip  very many files on a small disk: this needs root"; fi
+rm -f "$T/bin/df" "$T/df"; hash -r
 
 # A find that fails: said, and what is not sure stays.
 export FIND="$real"; place; file 31 /DATA/.trash/smb/s/a; nights 0 27; FIND=false; nights 30 30
