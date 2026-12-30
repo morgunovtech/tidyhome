@@ -23,6 +23,11 @@ const { token } = (await api("/v1/users/login", who)).data;
 ok(token?.access_token, "a user of ZimaOS is made and signed in");
 
 ok((await api(FIGURES)).status === 401, "nobody signed in: ZimaOS refuses the figures");
+// The night service has been at work just before, and tests/vm-inside.sh knows how it went. Here: does its word get through?
+let tidy;
+for (const end = Date.now() + 60000; !tidy && Date.now() < end; await wait(2000)) tidy = (await api(FIGURES, undefined, token.access_token)).data?.tidy;
+ok(/^(ok|unknown)$/.test(tidy?.state) && Math.abs(Date.now() / 1000 - tidy.at) < 900, "the figures tell how the last night went", tidy);
+console.log("      # tidy:", JSON.stringify(tidy));
 const picture = await (await fetch(`${base}/images/bg-ota-default.jpg`)).text();
 ok(!/"disks"/.test(picture), "they do not lie in the open any more");
 

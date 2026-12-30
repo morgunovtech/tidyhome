@@ -30,6 +30,18 @@ rmdir $DIR
 t "asks: without a terminal and --yes it does nothing" not bash install.sh </dev/null
 t "a dry run" bash install.sh --dry-run
 bash install.sh --dry-run >/tmp/gs-on; t "a dry run says who brings updates" grep -q 'Updates: they come with a new install.sh' /tmp/gs-on
+# Who agrees reads first what goes, when, and what never does. The numbers are those of the code, not of this test.
+plan() { bash install.sh --dry-run 2>&1 | tr -s ' \n' ' '; }
+says() { [[ "$(plan)" == *"$1"* ]]; }
+mb() { echo $(($(grep -oE "\b$1=[0-9]+" src/tidy-clean.sh | head -1 | cut -d= -f2) / 1000000)); }
+t "the numbers are read from the code" test "$(mb LOG_MAX) $(mb LOG_KEPT)" = "100 10"
+t "the plan: when" says "Every night, from 04:30 on:"
+t "the plan: images and build cache" says "Docker images that nothing here has needed for 7 days, and build cache as old"
+t "the plan: logs" says "container logs above $(mb LOG_MAX) MB: only the last $(mb LOG_KEPT) MB are kept"
+t "the plan: the network trash" says "files that lay 30 days in the network trash (.trash/smb), none before it has worked here for 30 days"
+t "the plan: what never goes" says "ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
+t "the plan: the old promise is gone" not says "your disks and your data. No container"
+t "the plan: how to look first, and how to switch it off" says "What would go, without deleting: sudo $G tidy --dry-run To switch it off: sudo $G tidy off"
 t "a dry run leaves nothing" test "$(left)" = "$bench"
 t "refuses an unknown option" not bash install.sh --force
 t "installs" bash install.sh --yes
@@ -42,6 +54,8 @@ t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service
 t "a night: went well" state ok
 $G check >/tmp/gs-on; t "check: how the night went" grep -q '^Night service: on, the last night (less than an hour ago) went well\.$' /tmp/gs-on
+plan | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/gs-named
+t "the plan names commands" test "$(grep -cE ' (tidy --dry-run|tidy off|uninstall)$' /tmp/gs-named)" = 3
 t "a dry run of a night" $G tidy --dry-run
 t "only root sees the state" test "$(stat -c '%a %u' $S $S/status.json | xargs)" = "700 0 600 0"
 echo 7 >$S/mark; chmod 600 $S/mark
@@ -70,11 +84,33 @@ t "systemd knows the hour" bash -c "systemctl show -p TimersCalendar $N.timer | 
 t "the night service off" $G tidy off
 t "tidy off: the timer is gone" not systemctl is-active $N.timer
 t "tidy off: the screen stays" $G check
+t "the plan of an update: it stays off and deletes nothing" says "The night clean-up is off and stays off: it deletes nothing."
+t "the plan of an update: not a word that something goes" not says "for 7 days"
 t "an update" bash install.sh --yes
 t "an update does not switch it on again" not systemctl is-enabled $N.timer
 t "an update keeps the settings" grep -q TIDY_AT=03:15 $DIR/settings.conf
 rm $DIR/settings.conf
 t "the night service on again" $G tidy on
+printf 'TRASH_DAYS=45\n' >$DIR/settings.conf
+t "the plan: other days for the trash" says "files that lay 45 days in the network trash (.trash/smb), none before it has worked here for 45 days"
+printf 'TIDY_AT=05:15\nTRASH_DAYS=7\n' >$DIR/settings.conf
+t "the plan: another hour" says "Every night, from 05:15 on:"
+t "the plan: fewer days, and still a month before the first" says "files that lay 7 days in the network trash (.trash/smb), none before it has worked here for 30 days"
+for v in 0 week; do
+  echo "TRASH_DAYS=$v" >$DIR/settings.conf
+  t "the plan: TRASH_DAYS=$v, nothing from the trash" says "nothing from the network trash: TRASH_DAYS in settings.conf"
+  t "the plan: TRASH_DAYS=$v, not a word that it goes" not says "files that lay"
+done
+for v in no 0; do
+  echo "TIDY=$v" >$DIR/settings.conf
+  t "the plan: TIDY=$v, it deletes nothing" says "The night clean-up is off (TIDY in settings.conf) and stays off: it deletes nothing."
+  t "the plan: TIDY=$v, not a word that something goes" not says "for 7 days"
+done
+t "TIDY=0: an update" bash install.sh --yes
+t "TIDY=0: an update keeps it" grep -qx TIDY=0 $DIR/settings.conf
+rm -f $S/status.json; systemctl start $N.service
+t "TIDY=0: a night does nothing and says so" state off
+rm $DIR/settings.conf
 t "no night is made up for" not systemctl is-active $N.service
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "off" $G off

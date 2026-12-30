@@ -49,6 +49,13 @@ jobs:
           test "$(unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/VERSION)" = "$v"
           unsquashfs -cat dist/tidyhome.raw usr/share/casaos/modules/tidyhome.json | jq -e --arg v "v$v" '.name == "tidyhome" and .version == $v'
           unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
+          mkdir from-tar && tar -xzf dist/tidyhome.tar.gz -C from-tar
+          sudo unsquashfs -q -d from-module dist/tidyhome.raw
+          for f in tidyhome tidy tidy-clean.sh tidyhome-tidy.service tidyhome-tidy.timer; do   # root runs these at night
+            cmp "src/$f" "from-tar/$f"; cmp "src/$f" "from-module/usr/share/tidyhome/src/$f"
+          done
+          test -x from-tar/tidyhome
+          test -z "$(find from-module ! -type l \( ! -user root -o -perm /022 \))"   # nobody but root can change it
   secrets:
     # The scanner asks GitHub for the commits of the pull request.
     permissions: { contents: read, pull-requests: read }
