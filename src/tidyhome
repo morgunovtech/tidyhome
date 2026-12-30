@@ -137,7 +137,7 @@ page_is_ours() { grep -qsF "$MARK" "$PAGE"; }
 stays() { page_is_ours && ! orphan; }
 
 # --- the figures, as JSON. While somebody looks: files of the kernel every 2 seconds, programs only every 10 seconds and more seldom.
-quote() { local s; s="$(printf %b "$1" | tr -cd '[:alnum:] ._-' | cut -c1-14)"; printf '%s' "${s:-$2}"; }
+quote() { local s; s="$(printf %b "$1" | tr -cd '[:alnum:] ._-' | cut -c1-40)"; printf '%s' "${s:-$2}"; }
 members() { # the physical disks under a block device: of an array all of them, of a partition its disk
   local d=$1 s real
   if [ -n "$(ls "$SYS/class/block/$d/slaves" 2>/dev/null)" ]; then

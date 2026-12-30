@@ -195,11 +195,12 @@ async function set(name, checks, screen) {
   const t = await tab(s.url, screen);
   ok(await t.until(DRAWN.replace("5", "4")), `${name}: widgets are drawn`);
   await wait(2500);
-  await t.shot(screen?.mobile ? `${name}-phone` : name);
+  await t.shot(screen ? `${name}-${screen.width}` : name);
   if (checks) await checks(t);
   ok(!t.errors.length, `${name}: no errors of ours`, t.errors);
   t.close(), s.stop();
 }
+const SMALL = { width: 320, height: 640, scale: 2, mobile: true };
 const PHONE = { width: 390, height: 844, scale: 2, mobile: true };
 // The least contrast of our own words with their card, if the wallpaper behind it is white. ZimaOS lets everybody choose a picture.
 const CONTRAST = `(() => {
@@ -241,6 +242,8 @@ const key = async (t, name) => {
   for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: name === "Enter" ? 13 : 27, text: name === "Enter" && type === "keyDown" ? "\r" : undefined });
 };
 const PROFILE = `fetch("/v1/users/current/custom/tidyhome").then((r) => r.json()).then((d) => d.data)`;
+// The smallest of our letters, in pixels.
+const LEAST = `Math.min(...[...document.querySelectorAll(".gs-box *, .apps-panel-app-card-item span")].filter((e) => !e.matches(".gs-grip") && e.offsetWidth && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => parseFloat(getComputedStyle(e).fontSize)))`;
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
 const ALERTS = `[...document.querySelectorAll(".gs-alert")].map((e) => e.textContent).join("; ")`;
 const alarm = () =>
@@ -291,6 +294,31 @@ const alarmPhone = () =>
     },
     PHONE,
   );
+// The narrowest screens, and the small tiles of a wide one.
+const small = () =>
+  set(
+    "alarm",
+    async (t) => {
+      ok((await t.js(LEAST)) >= 12, "320 pixels: no letter is smaller than 12", await t.js(LEAST));
+      await whole(t, "320 pixels");
+      ok(await t.js(`document.documentElement.scrollWidth <= innerWidth`), "320 pixels: nothing sticks out at the side");
+      const names = await t.js(`[...document.querySelectorAll('[data-gs-tile^="usb"] .gs-name')].map((e) => { const r = document.createRange(), l = e.lastElementChild || e; r.selectNodeContents(l); const a = r.getBoundingClientRect(), b = e.getBoundingClientRect(); return [e.textContent, a.right <= b.right + 1 && getComputedStyle(l).textOverflow !== "ellipsis"] })`);
+      ok(names?.map((n) => n[0]).join() === "WD Elements Backup A,WD Elements Backup B" && names.every((n) => n[1]), "320 pixels: two disks with the same beginning are told apart by the end of the name", names);
+    },
+    SMALL,
+  );
+const tiny = async () => {
+  const s = await server({ DEMO: "alarm" });
+  const t = await tab(s.url);
+  await t.until(DRAWN);
+  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, size: "s" }) }).then(() => 1)`);
+  await t.c("Page.reload"), await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`), await wait(1000);
+  ok((await t.js(LEAST)) >= 12, "small tiles: no letter is smaller than 12", await t.js(LEAST));
+  await whole(t, "small tiles");
+  ok(await t.js(`[...document.querySelectorAll(".gs-ring > .gs-dot")].every((d) => d.getBoundingClientRect().bottom <= d.closest(".gs-tile").querySelector(".gs-name").getBoundingClientRect().top + 1)`), "small tiles: the dot does not lie on the name");
+  await t.shot("small");
+  t.close(), s.stop();
+};
 const unknown = () =>
   set("unknown", async (t) => {
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
@@ -321,7 +349,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]+day, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]+day, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

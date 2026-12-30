@@ -89,5 +89,6 @@ mkdir "$T/here"; ln -s "$PWD"/src/* "$T/here/"
 limits() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; addition | grep -o 'FULL = "[0-9,]*"'); }
 is "the limits of a full disk reach the page" "$(limits FULL_FREE=500)" 'FULL = "75,90,500"'
 is "a limit that is not a number is not taken" "$(limits 'FULL_FREE=1e3')" 'FULL = "75,90,200"'
+is "a long name comes whole" "$(quote 'WD Elements Backup A' Disk)" "WD Elements Backup A"
 is "a name cannot break the JSON" "$(quote 'Fi"l\\ms}' Disk)" Films
 exit $bad

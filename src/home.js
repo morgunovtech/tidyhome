@@ -805,11 +805,18 @@ var GS = (function () {
     }
     return e;
   }
+  /* A name in two parts: the first gives way when there is no room, the last word (or six letters) stays. */
+  function halves(name) {
+    var end = name.length > 12 ? (/ \S{1,7}$/.exec(name) || /.{6}$/.exec(name)).index : name.length;
+    return [name.slice(0, end), name.slice(end)].filter(Boolean).map(function (x) {
+      return Object.assign(document.createElement("span"), { textContent: x });
+    });
+  }
   /* Under a ring there are two lines. The dot stands in its gap; a fault takes the place of the note, or colours it when the note itself says it (a third element of the verdict). */
   function under(name, note, v) {
     var bad = v && v[1] !== "ok";
     return [
-      el("gs-name", name),
+      el("gs-name", "", halves(name)),
       el("gs-note" + (bad ? " gs-badge gs-" + v[1] : ""), bad && !(v[2] && note) ? v[0] : note),
     ];
   }
@@ -1443,8 +1450,11 @@ var GS = (function () {
   }
   /* The panel of a tile: all its verdicts with what to do, all its figures, and what can be done without dragging. By a click, a touch or the keyboard. */
   function shut() {
-    if (open) {
-      open.e.close();
+    var e = open && open.e;
+    open = null;
+    if (e) {
+      e.close();
+      e.remove();
     }
   }
   function panel(id) {
@@ -1455,9 +1465,8 @@ var GS = (function () {
     e.className = "gs-window gs-details";
     e.append(el("gs-title", "", [document.createElement("h2"), x]), el("gs-facts"), el("gs-acts"));
     e.addEventListener("close", function () {
-      e.remove();
       if (open && open.e === e) {
-        open = null;
+        shut();
       }
     });
     e.addEventListener("click", function (k) {
@@ -1484,7 +1493,6 @@ var GS = (function () {
     }
     if (!f) {
       shut();
-      open = null;
       return;
     }
     e.setAttribute("aria-label", f.name);
@@ -1647,7 +1655,7 @@ var GS = (function () {
       gap = Number.parseFloat(c.columnGap) || 0,
       cell = Number.parseFloat(c.gridTemplateColumns) || 118;
     if (matchMedia("(max-width:640px)").matches) {
-      return GS.now.size === "l" ? 2 : 3;
+      return GS.now.size === "l" || matchMedia("(max-width:359px)").matches ? 2 : 3;
     }
     return Math.max(
       2,
