@@ -77,7 +77,7 @@ You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-ba
 sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
 ```
 
-Its checksum is beside it in [the release](https://github.com/morgunovtech/tidyhome/releases/latest), as `tidyhome.raw.sha256`. If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
+Its checksum is beside it in [the release](https://github.com/morgunovtech/tidyhome/releases/latest), as `tidyhome.raw.sha256`. A checksum tells that the download is whole; that the file was made from this code, on GitHub, is told from 1.2 on by `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome` on a computer with [GitHub's CLI](https://cli.github.com). If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
 
 **With the script**, which first tells you everything:
 
