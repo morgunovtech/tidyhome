@@ -275,8 +275,16 @@ html[data-gs-size="l"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   color: #14130f;
   background: #ffb02e;
+}
+.gs-alert:focus-visible {
+  outline: 2px solid #ece7dd;
+  outline-offset: -2px;
 }
 .gs-alert.gs-bad {
   background: #ff7a70;
@@ -346,9 +354,6 @@ html[data-gs-size="l"] {
   justify-content: flex-start;
   padding: 0.75em 1em;
   text-align: left;
-}
-.gs-tile.gs-tall {
-  grid-row: span 2;
 }
 /* A block of joined widgets: one card, and in it the cells of the same grid without borders of their own. */
 .gs-pack {
@@ -701,18 +706,6 @@ html[data-gs-size="l"] {
 .gs-next > :first-child {
   opacity: 1;
 }
-.gs-more {
-  align-self: flex-start;
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  color: inherit;
-  font-size: 0.95em;
-  line-height: 1.55;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
 .gs-gear {
   order: 1000000;
   justify-content: center;
@@ -937,4 +930,69 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
 }
 .gs-window .gs-notsaved {
   color: #ff7a70;
+}
+/* The panel of a tile, in the shape of that window. On a phone it lies at the bottom, under the thumb, and the tile above it stays in sight. */
+.gs-details {
+  width: min(25rem, 100vw - 2rem);
+}
+.gs-details::backdrop {
+  background: #0005;
+}
+.gs-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.gs-title > h2 {
+  overflow-wrap: anywhere;
+}
+.gs-fault {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+  font-weight: 500;
+}
+.gs-hint {
+  padding-left: 1.2rem;
+  color: #b9b4aa;
+}
+.gs-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0;
+  white-space: pre-wrap;
+}
+:first-child > .gs-row,
+:not(.gs-row) + .gs-row {
+  margin-top: 0.75rem;
+}
+:not(.gs-row) + .gs-row {
+  border-top: 1px solid #ece7dd1f;
+  padding-top: 0.75rem;
+}
+.gs-row > :first-child {
+  color: #b9b4aa;
+}
+.gs-row > :last-child {
+  text-align: right;
+}
+.gs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.gs-acts:empty {
+  display: none;
+}
+@media (max-width: 640px) {
+  .gs-details {
+    margin: auto auto 1rem;
+  }
+  .gs-details button {
+    min-height: 2.75rem;
+  }
 }

@@ -50,7 +50,11 @@ async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = fals
   if (locale) await c("Emulation.setLocaleOverride", { locale });
   if (init) await c("Page.addScriptToEvaluateOnNewDocument", { source: init });
   await c("Page.navigate", { url });
-  const js = async (e) => (await c("Runtime.evaluate", { expression: e, returnByValue: true, awaitPromise: true })).result?.value;
+  // An error is no answer: by value it would come as {}, which counts as "yes".
+  const js = async (e) => {
+    const r = await c("Runtime.evaluate", { expression: e, returnByValue: true, awaitPromise: true });
+    return r.exceptionDetails ? undefined : r.result?.value;
+  };
   const until = async (e, ms = 12000) => {
     for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if (await js(e)) return true;
     return false;
@@ -108,12 +112,11 @@ async function desktop() {
   await wait(400);
   await t.shot("settings");
   const layout = `fetch("/v1/users/current/custom/tidyhome").then(r=>r.json()).then(d=>JSON.stringify([d.data.order,d.data.join,d.data.at]))`;
-  const press = (text) => t.js(`[...document.querySelectorAll(".gs-window button")].find((b) => b.textContent === "${text}")?.click()`);
   const mine = await t.js(layout);
-  await press("Reset layout");
+  await press(t, "Reset layout");
   await wait(600);
   ok((await t.js(layout)) !== mine, "the layout can be reset");
-  await press("Undo");
+  await press(t, "Undo");
   await wait(600);
   ok((await t.js(layout)) === mine, "and the reset can be undone", [mine, await t.js(layout)]);
   ok(!t.errors.length, "no errors of ours", t.errors);
@@ -133,6 +136,20 @@ async function working() {
   const why = await t.js(WHY);
   ok(/RAID check: 43 %; Jellyfin: 2 watching/.test(why), "a server at work: what it does is the reason", why);
   ok(await t.js(`!document.querySelector('[data-gs-tile="now"] :is(.gs-warn, .gs-bad)')`), "ordinary work has no colour");
+  // Without a pointer: a tile is opened, moved and removed by the keyboard alone.
+  await t.js(`document.querySelector('[data-gs-tile="net"]').focus()`);
+  await key(t, "Enter");
+  ok(await t.until(`/Network[\\s\\S]*812 GB[\\s\\S]*2.5 Gbit/.test(${PANEL})`, 2000), "a tile opens by the keyboard and tells its figures", await t.js(PANEL));
+  await press(t, "Separate"), await wait(500);
+  ok(await t.js(`${PROFILE}.then((d) => !d.join.includes("net"))`), "a widget is taken out of its card without dragging");
+  await press(t, "Move back"), await wait(500);
+  ok(await t.js(`${PROFILE}.then((d) => d.order.indexOf("net") < d.order.indexOf("now"))`), "a widget is moved without dragging", await t.js(PROFILE));
+  await key(t, "Escape");
+  ok(await t.until(`!document.querySelector("dialog") && document.activeElement.dataset.gsTile === "net"`, 2000), "Escape closes the panel and the tile has the focus again");
+  await key(t, "Enter"), await wait(200);
+  await press(t, "Remove"), await wait(500);
+  ok(await t.js(`!document.querySelector('[data-gs-tile="net"], dialog') && ${PROFILE}.then((d) => d.off.includes("net"))`), "a widget is removed without dragging");
+  ok(!t.errors.length, "a server at work: no errors of ours", t.errors);
   t.close(), s.stop();
 }
 async function phone() {
@@ -217,6 +234,13 @@ const CUT = `[...document.querySelectorAll("[data-gs-tile]")].flatMap((t) => {
   }).map((e) => e.textContent);
 }).join()`;
 const whole = async (t, name) => ok((await t.js(CUT)) === "", `${name}: no word is cut off by its tile`, await t.js(CUT));
+// The panel of a tile or an alarm: its words, a press on one of its buttons.
+const PANEL = `document.querySelector("dialog.gs-details[open]")?.innerText || ""`;
+const press = (t, text) => t.js(`(() => { const b = [...document.querySelectorAll("dialog[open] button, .gs-alert")].find((b) => b.textContent.startsWith("${text}")); b?.click(); return !!b })()`);
+const key = async (t, name) => {
+  for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: name === "Enter" ? 13 : 27, text: name === "Enter" && type === "keyDown" ? "\r" : undefined });
+};
+const PROFILE = `fetch("/v1/users/current/custom/tidyhome").then((r) => r.json()).then((d) => d.data)`;
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
 const ALERTS = `[...document.querySelectorAll(".gs-alert")].map((e) => e.textContent).join("; ")`;
 const alarm = () =>
@@ -233,12 +257,23 @@ const alarm = () =>
     ok(/Family: no spare copy/.test(why) && /UPS: on battery/.test(why), "alarm: and the reasons stand there", why);
     await readable(t, "alarm");
     await whole(t, "alarm");
+    await t.js(`document.querySelector('[data-gs-tile="raid"]').click()`);
+    const said = await t.js(PANEL);
+    ok(/Family[\s\S]*Replace a disk\n.+[\s\S]*Disk missing\n.+[\s\S]*3\.4 TB/.test(said), "alarm: a click tells every fault and what to do", said);
+    await t.shot("panel");
+    await t.js(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Storage").addEventListener("click", () => (window.stored = true))`);
+    await press(t, "Open storage");
+    ok(await t.js(`window.stored === true && !document.querySelector("dialog")`), "alarm: and leads to ZimaOS's own storage");
     await t.c("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
     ok(await t.js(`(() => { const d = getComputedStyle(document.querySelector("[data-gs-tile] .gs-dot")).backgroundColor, p = document.createElement("p"); p.style.background = "Canvas"; document.body.append(p); return d !== getComputedStyle(p).backgroundColor })()`), "alarm: the dots stay when the system forces its own colours");
     await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, off: ["backup", "disks"] }) }).then(() => 1)`);
     await t.c("Page.reload");
     await t.until(`document.querySelectorAll("[data-gs-tile]").length > 3 && ${ALERTS}`);
     ok(await t.js(`!document.querySelector('[data-gs-tile="backup"],[data-gs-tile="raid"]') && /Family.*Backup/.test(${ALERTS})`), "alarm: it is told for a widget taken off the screen too", await t.js(ALERTS));
+    await press(t, "Backup");
+    ok(await t.js(`/No fresh copy\\n.+/.test(${PANEL})`), "alarm: a click on it tells why", await t.js(PANEL));
+    await press(t, "Put on the screen"), await wait(500);
+    ok(await t.js(`!!document.querySelector('[data-gs-tile="backup"]')`), "alarm: and brings the widget back");
   });
 const alarmPhone = () =>
   set(
@@ -246,6 +281,13 @@ const alarmPhone = () =>
     async (t) => {
       await whole(t, "alarm on a phone");
       ok(await t.js(`(() => { const a = document.querySelector(".gs-alerts")?.getBoundingClientRect(), g = document.querySelector('[data-gs-tile="cpu"]').getBoundingClientRect(); return a && a.height > 40 && a.top >= 0 && a.bottom <= g.top })()`), "alarm on a phone: a card above the widgets");
+      const [x, y] = await t.js(centre('[data-gs-tile="ups"]'));
+      // Chrome makes no click of a touch in a tab that is not the front one, and here are many: so a press.
+      await t.mouse("mousePressed", x, y), await t.mouse("mouseReleased", x, y);
+      ok(await t.until(`/On battery[^\\n]*\\n.+[\\s\\S]*44 %/.test(${PANEL})`, 2000), "alarm on a phone: a press tells why", await t.js(PANEL));
+      await t.shot("panel-phone");
+      await press(t, "×"), await press(t, "5 more");
+      ok(await t.js(`/Photos: no answer/i.test(${PANEL}) && /Work: hot/i.test(${PANEL})`), "alarm on a phone: the rest is one touch away", await t.js(PANEL));
     },
     PHONE,
   );
