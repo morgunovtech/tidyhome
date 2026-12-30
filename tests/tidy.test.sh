@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 { [ -n "${EPOCHREALTIME:-}" ] && command -v flock >/dev/null; } || { echo "skip  the night service: it needs Bash 5 and flock"; exit 0; }
-T="$(mktemp -d)"; mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; rm -rf "$T"' EXIT
+T="$(mktemp -d)"; mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; chattr -Rf -i "$T" 2>/dev/null; rm -rf "$T"' EXIT
 H="$T/home" S="$T/home/state" DAY=86400
 mkdir -p "$T/bin" "$T/units" "$T/module" "$H"
 cp src/tidyhome src/tidy src/tidy-clean.sh src/tidyhome-tidy.service src/tidyhome-tidy.timer "$H/"
@@ -372,7 +372,6 @@ fi
 
 # --- the network trash, with the find of ZimaOS (BusyBox) and with the usual one
 # The age of a file is its ctime, which nobody can set. So find is asked for mtime instead here, and one test below asks for the real one.
-# The BusyBox of ZimaOS has -delete, the one of Ubuntu is built without it: there rm does the same, after the same conditions.
 # What is in $T/then happens right after the files were listed, before any is deleted.
 cat >"$T/bin/find" <<'X'
 #!/bin/bash
@@ -382,7 +381,6 @@ for i; do
   case "$i" in
     -ctime) [ -e "$T/ctime" ] || i=-mtime ;;
     -cmin) [ -e "$T/ctime" ] || i=-mmin ;;
-    -delete) [ -z "$NO_DELETE" ] || { a+=(-depth -exec "$(type -P rm)" -d -- '{}' ';'); continue; } ;;
   esac
   a+=("$i")
 done
@@ -390,11 +388,23 @@ $FIND "${a[@]}"; rc=$?
 [ ! -e "$T/then" ] || [[ "$*" = *-ctime* ]] || { . "$T/then"; rm "$T/then"; }
 exit $rc
 X
+# Traps in the middle of a night, each once: $T/asked-b when the disk tidyb is asked whether it sleeps, so after /DATA was looked at;
+# $T/walk when the first files are looked at by their whole path, $T/batch when by their bare names.
+cat >"$T/bin/stat" <<'X'
+#!/bin/bash
+if [[ "$1 $3" = --printf\ * ]]; then
+  i="$T/walk"; [[ "$3" != ./* ]] || i="$T/batch"
+  [ ! -e "$i" ] || { . "$i"; rm "$i"; }
+fi
+exec "$STAT" "$@"
+X
 cat >"$T/bin/smartctl" <<'X'
 #!/bin/bash
+i="$*"; i="$T/asked-${i##*tidy}"; [ ! -e "$i" ] || { . "$i"; rm "$i"; }
 [[ "$*" != *tidyz* ]] || { echo '{"power_mode": "STANDBY"}'; exit 2; }
 X
-chmod +x "$T/bin/find" "$T/bin/smartctl"
+STAT="$(type -P stat)"; export STAT
+chmod +x "$T/bin/find" "$T/bin/stat" "$T/bin/smartctl"
 real="$(PATH="${PATH#*:}"; command -v find)"
 steps=clean_trash
 disk() { # LETTER MOUNT-POINT FORMAT [OPTIONS]
@@ -409,13 +419,12 @@ in_trash() { ls "$R$1/.trash/smb/s" | xargs -d '\n'; }
 tree() { ( cd "$R" && "$real" . -print0 | LC_ALL=C sort -z | tr '\n\0' '?\n' ); }
 gone() { tree >"$T/after"; diff "$T/before" "$T/after" | sed -n 's/^[<>] //p' | xargs -d '\n'; }   # everything that is not as it was
 nights() { local d; for ((d = $1; d <= $2; d += 3)); do at $((d * DAY)); night tidy_run >/dev/null; done; }
-place() { fresh; rm -rf "${T:?}/proc" "${T:?}/sys" "$T/find.asked" "$H/settings.conf"; mkdir -p "$T/proc"; disk a /DATA ext4; }
+place() { fresh; rm -rf "${T:?}/proc" "${T:?}/sys" "$T"/{asked-*,walk,batch,find.asked} "$H/settings.conf"; mkdir -p "$T/proc"; disk a /DATA ext4; }
 everywhere() { grep '^/' "$T/find.asked" | grep -c -- "${1:--xdev}"; }   # how often a whole folder was searched
 : >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"   # the night service is on, or the status speaks of that only
 for FIND in "$real" "busybox find"; do
   export FIND; n="${FIND##*/}"
   $FIND "$T/bin" -name none >/dev/null 2>&1 || { echo "skip  the trash with $FIND: not here"; continue; }
-  export NO_DELETE=""; $FIND "$T/bin" -name none -delete >/dev/null 2>&1 || NO_DELETE=1
   place; disk b '/media/My\040Films' btrfs; disk c /media/Skipped ext4; disk d /media/ReadOnly ext4 ro,relatime; disk e /media/Linked ext4; disk z /media/Asleep ext4
   disk f /mnt/Other ext4; disk g /media/Through ext4
   printf '%s rw 0 0\n' "/dev/tidya1 /media ext4" "/dev/tidya1 /media/Again ext4" "cloud: /media/Cloud fuse.rclone" >>"$T/proc/mounts"
@@ -446,13 +455,17 @@ for FIND in "$real" "busybox find"; do
 
   is "trash ($n): every search stays on its disk" "$(($(everywhere /) - $(everywhere)))" 0
 
+  # Folders with odd names too.
+  place; for i in $'/two\nlines' "/[0]] \$(touch x)" "/'\"\\*" /-rf/@; do file 400 "/DATA/.trash/smb/s$i/a b"; done; nights 0 30
+  is "trash ($n): odd names of folders" "$(of state) $(of freed) $("$real" "$R/DATA/.trash" -type f | wc -l)" "ok 400 0"
+
   # A disk that came later has a month of its own.
   place; file 31 /DATA/.trash/smb/s/a; nights 0 15; disk b /media/New xfs; file 400 /media/New/.trash/smb/s/a; tree >"$T/before"
   nights 18 45; is "trash ($n): a disk that came on day 18 keeps its files on day 45" "$(gone)" "./DATA/.trash/smb/s/a"
   nights 48 48; is "trash ($n): and not on day 48" "$(gone)" "./DATA/.trash/smb/s/a ./media/New/.trash/smb/s/a"
   file 400 /media/New/.trash/smb/s/a; mv "$R/dev/disk/by-uuid/0000-b" "$R/dev/disk/by-uuid/0000-x"
   nights 49 49; is "trash ($n): another disk in the same place is a new one" "$(of state) $(in_trash /media/New)" "ok a"
-  rm "$R/dev/disk/by-uuid/0000-x"; file 31 /DATA/.trash/smb/s/a; nights 50 50
+  file 31 /DATA/.trash/smb/s/a; nights 49 49; rm "$R/dev/disk/by-uuid/0000-x"; nights 52 79
   is "trash ($n): a disk without a number of its own: unknown, left alone; the others are done" "$(of state) $(in_trash /media/New) $(in_trash /DATA)" "unknown a "
 
   # Never before the installation, whatever the marks say.
@@ -485,11 +498,61 @@ for FIND in "$real" "busybox find"; do
   is "trash ($n): a folder turned into a link: nothing outside the trash goes" \
     "$(of state) $(cd "$R/media/Stick" && ls -d "$T/then" kept/a moved/a .trash/smb/t/a 2>/dev/null | xargs)" "ok kept/a moved/a"
 
+  # And no other way out of it, on any file system. What lies outside is a twin of what lies in the trash, so only the place tells them apart.
+  # A process may be allowed to write to the trash and not to the folder that the link names.
+  twins() { # FORMAT: a file and an old empty folder in the trash, the same in the folder of an app
+    place; disk a /DATA "$1"; disk b /media/Next ext4
+    for i in a b c; do file 400 "/DATA/.trash/smb/s/$i"; done; mkdir "$R/DATA/.trash/smb/s/hollow"; touch -d "400 days ago" "$R/DATA/.trash/smb/s/hollow"
+    mkdir -p "$R/DATA/AppData/app"; cp -a "$R/DATA/.trash/smb" "$R/DATA/AppData/app/smb"; nights 0 27
+  }
+  outside() { ls "$R/DATA/AppData/app/smb/s" | xargs; }
+  for how in "ext4 asked-b" "ntfs3 asked-b" "ext4 walk" "ext4 batch"; do
+    twins "${how% *}"; echo "mv '$R/DATA/.trash' '$R/DATA/moved'; ln -s AppData/app '$R/DATA/.trash'" >"$T/${how#* }"; nights 30 30
+    is "trash ($n): .trash turned into a link ($how): nothing outside goes" "$(of state) $(outside) $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow "
+    twins "${how% *}"; echo "mv '$R/DATA/.trash/smb/s' '$R/DATA/moved'; ln -s ../../AppData/app/smb/s '$R/DATA/.trash/smb/s'" >"$T/${how#* }"; nights 30 30
+    is "trash ($n): a folder in it turned into a link ($how): nothing outside goes" "$(of state) $(outside) $(ls "$T/${how#* }" 2>/dev/null)" "ok a b c hollow "
+  done
+
+  # The disks change while the night is at work: that trash is left alone, and the next night looks anew.
+  while IFS='|' read -r i when trap words; do
+    place; disk b /media/Stick ext4; disk c /media/Next ext4; file 400 /media/Stick/.trash/smb/s/a; nights 0 27; echo "$trap" >"$T/$when"; nights 30 30
+    is "trash ($n): $i ($when): left alone, and said" "$(of state) $(in_trash /media/Stick) $(says "is left alone: $words") $(ls "$T/$when" 2>/dev/null)" "ok a 1 "
+  done <<X
+another disk in the same place|asked-c|sed -i s/tidyb1/tidyx1/ "$T/proc/mounts"|it is not the same disk any more
+another disk in the same place|walk|sed -i s/tidyb1/tidyx1/ "$T/proc/mounts"|it is not the same disk any more
+another disk with the same device name|asked-c|mv "$R/dev/disk/by-uuid/0000-b" "$R/dev/disk/by-uuid/0000-y"|it is not the same disk any more
+a disk is taken out|asked-c|sed -i /tidyb1/d "$T/proc/mounts"|it is not the same disk any more
+something is mounted in the trash|asked-c|echo "/dev/tidyx1 /media/Stick/.trash/smb/in ext4 rw 0 0" >>"$T/proc/mounts"|something is mounted in it
+something is mounted in the trash|walk|echo "/dev/tidyx1 /media/Stick/.trash/smb/in ext4 rw 0 0" >>"$T/proc/mounts"|something is mounted in it
+X
+
+  # Freed is only what is gone.
+  place; file 400 /DATA/.trash/smb/s/a; file 400 /DATA/.trash/smb/s/firm
+  if chattr +i "$R/DATA/.trash/smb/s/firm" 2>/dev/null; then
+    nights 0 30; chattr -i "$R/DATA/.trash/smb/s/firm"
+    is "trash ($n): a file that cannot be deleted: not counted, unknown, and no name of it" \
+      "$(of state) $(in_trash /DATA) $(of freed) $(says 'trash  /DATA (1 file)') $(says firm)" "unknown firm 100 1 0"
+  else echo "skip  a file that cannot be deleted: this needs root and chattr"; fi
+
+  # Both dates count on every file system: how long the clean-up knows the file, and how long it has been there by its own date.
+  place; file 1 /DATA/.trash/smb/s/fresh; nights 0 30; file 400 /DATA/.trash/smb/s/late; nights 33 60
+  is "trash ($n): ext4: 27 days seen, or fresh by its own date: stay" "$(of state) $(in_trash /DATA)" "ok fresh late"
+  nights 63 63; is "trash ($n): ext4: 30 days seen and old: goes" "$(of state) $(in_trash /DATA)" "ok fresh"
+
+  # A shorter time in the trash does not shorten the month after the installation, and the month of a disk that came later.
+  place; echo TRASH_DAYS=5 >"$H/settings.conf"; file 400 /DATA/.trash/smb/s/a; nights 0 12
+  disk b /media/New ext4; file 400 /media/New/.trash/smb/s/a; nights 15 27; nights 29 29
+  is "trash ($n): TRASH_DAYS=5: 29 days after the installation: stays" "$(of state) $(in_trash /DATA)" "ok a"
+  nights 30 30; is "trash ($n): TRASH_DAYS=5: 30 days after it: goes" "$(of state) $(in_trash /DATA)" "ok "
+  file 6 /DATA/.trash/smb/s/b; nights 33 36; is "trash ($n): TRASH_DAYS=5: after that a file stays for 5 days" "$(in_trash /DATA)" "b"
+  nights 39 42; is "trash ($n): TRASH_DAYS=5: and no longer; a disk that came on day 15 still has its month" "$(in_trash /DATA)+$(in_trash /media/New)" "+a"
+  nights 45 45; is "trash ($n): TRASH_DAYS=5: until its day 30" "$(in_trash /media/New)" ""
+
   # The clock ran ahead by twenty days, after which the files look older by as much.
-  place; echo TRASH_DAYS=5 >"$H/settings.conf"; mkdir -p "$R/DATA/.trash/smb/s"; nights 0 6; file 10 /DATA/.trash/smb/s/a
-  nights 26 26; is "trash ($n): the clock ran ahead: unknown, stays" "$(of state) $(in_trash /DATA)" "unknown a"
-  nights 27 30; is "trash ($n): the jump does not count as days in the trash" "$(of state) $(in_trash /DATA)" "ok a"
-  nights 33 33; is "trash ($n): days without the jump do" "$(in_trash /DATA)" ""
+  place; echo TRASH_DAYS=5 >"$H/settings.conf"; mkdir -p "$R/DATA/.trash/smb/s"; nights 0 33; file 10 /DATA/.trash/smb/s/a; nights 36 36
+  nights 56 56; is "trash ($n): the clock ran ahead: unknown, stays" "$(of state) $(in_trash /DATA)" "unknown a"
+  nights 57 60; is "trash ($n): the jump does not count as days in the trash" "$(of state) $(in_trash /DATA)" "ok a"
+  nights 63 63; is "trash ($n): days without the jump do" "$(in_trash /DATA)" ""
 
   # The day of the move counts and not the age of the file.
   place; disk b /media/Stick exfat; file 400 /DATA/.trash/smb/s/a; file 400 /media/Stick/.trash/smb/s/a; : >"$T/ctime"; nights 0 33; rm "$T/ctime"
@@ -503,26 +566,34 @@ for FIND in "$real" "busybox find"; do
   for i in "/DATA/.trash/smb/s/in it/a" /DATA/.trash/smb/s/a /media/Stick/.trash/smb/in/a /media/Top/.trash/smb/s/a /media/Near/.trash/smb/s/a; do file 400 "$i"; done
   tree >"$T/before"; nights 0 30
   is "trash ($n): something mounted in the trash: left alone, and the journal says so" "$(of state) $(gone) $(says 'is left alone: something is mounted in it')" "ok ./media/Near/.trash/smb/s/a 3"
-  # Mounted after the list was read: then find itself has to stay out. The one of ZimaOS cannot (src/tidy-clean.sh says why).
-  if [ "$n" = find ]; then
-    place; disk b /media/Stick exfat; disk c /media/Top ext4
-    for i in /DATA/.trash/smb/in /media/Stick/.trash/smb/in /media/Top/.trash/smb; do
-      mkdir -p "$R$i"; mount -t tmpfs none "$R$i" 2>/dev/null && mounted+=("$R$i") && file 400 "$i/s/a" && mkdir "$R$i/empty" && touch -d "2 hours ago" "$R$i/empty"
-    done
-    if [ "${#mounted[@]}" = 3 ]; then
-      file 400 /DATA/.trash/smb/s/a; file 400 /media/Stick/.trash/smb/s/a; tree >"$T/before"; nights 0 30
-      is "trash ($n): really mounted and not in the list: left alone too" "$(gone)" "./DATA/.trash/smb/s/a ./media/Stick/.trash/smb/s/a"
-    else
-      echo "skip  the trash with another disk really mounted in it: this needs root"
-    fi
-    for i in "${mounted[@]}"; do umount "$i"; done; mounted=()
+  # Mounted after the list was read: the number of the disk tells it, folder by folder.
+  place; disk b /media/Stick exfat; disk c /media/Top ext4
+  for i in /DATA/.trash/smb/in /media/Stick/.trash/smb/in /media/Top/.trash/smb; do
+    mkdir -p "$R$i"; mount -t tmpfs none "$R$i" 2>/dev/null && mounted+=("$R$i") && file 400 "$i/s/a" && mkdir "$R$i/empty" && touch -d "2 hours ago" "$R$i/empty"
+  done
+  if [ "${#mounted[@]}" = 3 ]; then
+    file 400 /DATA/.trash/smb/s/a; file 400 /media/Stick/.trash/smb/s/a; nights 0 27; tree >"$T/before"; nights 30 30
+    is "trash ($n): really mounted and not in the list: left alone too" "$(gone)" "./DATA/.trash/smb/s/a ./media/Stick/.trash/smb/s/a"
+  else
+    echo "skip  the trash with another disk really mounted in it: this needs root"
   fi
+  for i in "${mounted[@]}"; do umount "$i"; done; mounted=()
+  # Mounted over a folder of the trash when the first files are about to go, so after the last look at the list.
+  for how in ext4 ntfs3; do
+    place; disk a /DATA "$how"; rm -rf "$T/other"; mkdir "$T/other"
+    if mount -t tmpfs none "$T/other" 2>/dev/null; then
+      mounted=("$T/other"); file 400 /DATA/.trash/smb/s/a; file 400 /DATA/.trash/smb/t/a; cp -p "$R/DATA/.trash/smb/s/a" "$T/other/a"; nights 0 27
+      echo "for d in s t; do [ \"\${PWD##*/}\" = \$d ] || mount --bind '$T/other' '$R/DATA/.trash/smb/'\$d; done" >"$T/batch"; nights 30 30
+      is "trash ($n): another disk mounted over a folder at the last moment ($how): stays" "$(of state) $(of freed) $(ls "$T/other") $(ls "$T/batch" 2>/dev/null)" "ok 100 a "
+      for i in "$R/DATA/.trash/smb/s" "$R/DATA/.trash/smb/t" "$T/other"; do umount "$i" 2>/dev/null; done; mounted=()
+    else echo "skip  a disk mounted over a folder of the trash: this needs root"; fi
+  done
 done
 # TRASH_SKIP names something that is not there: which disk was meant? Nobody knows, so no trash is emptied until it is corrected.
 export FIND="$real"; place; disk b /media/Films ext4; disk r / ext4; disk z /media/Asleep ext4
 printf '%s rw 0 0\n' "/dev/tidya1 /media ext4" "cloud: /media/Cloud fuse.rclone" >>"$T/proc/mounts"
 mkdir -p "$R/DATA/Documents" "$R/media/Films/Photos" "$R/media/Gone" "$R/media/Cloud"; ln -s ../../DATA "$R/media/Films/Link"; ln -s Gone "$R/media/Old"
-both() { file 31 /DATA/.trash/smb/s/a; file 31 /media/Films/.trash/smb/s/b; }
+born="$(date -d "31 days ago" +%s)"; both() { local i; for i in /DATA/.trash/smb/s/a /media/Films/.trash/smb/s/b; do file 31 "$i"; touch -d "@$born" "$R$i"; done; }   # always the same files
 both; nights 0 27; at $((30 * DAY))
 wrong() { # NAME ENTRIES WORDS: all stays, and the dry run, the journal and the status say the same words
   local dry

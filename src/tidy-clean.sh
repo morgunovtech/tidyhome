@@ -215,18 +215,18 @@ uuid() { # DEVICE -> the number of what is on it: another disk in the same place
     [ "$(readlink -f "$l")" != "$1" ] || { l="${l##*/}"; [[ ! "$l" =~ ^[A-Za-z0-9-]+$ ]] || echo "$l"; return; }
   done
 }
-declare -gA DEVICE=() FORMAT=() READONLY=() SKIP=()
+declare -gA DEVICE=() READONLY=() SKIP=()
 PLACES=() WRONG="" BAD=""
-mounts() { # what is mounted where -> PLACES and by place DEVICE, FORMAT, READONLY. Of two in one place the later one is seen
-  local dev at format options _
-  DEVICE=() FORMAT=() READONLY=() PLACES=()
+mounts() { # what is mounted where -> PLACES and by place DEVICE and READONLY. Of two in one place the later one is seen
+  local dev at options _
+  DEVICE=() READONLY=() PLACES=()
   [ -r "$PROC/mounts" ] || return 1
-  while read -r dev at format options _; do
+  while read -r dev at _ options _; do
     at="$(plain "$at")"
     [ -n "$at" ] || continue
     [ -n "${DEVICE[$at]:-}" ] || if [ "$at" = /DATA ]; then PLACES=("$at" ${PLACES[@]+"${PLACES[@]}"}); else PLACES+=("$at"); fi
     [[ "$dev" != /dev/* ]] || dev="$(readlink -f "$dev")"
-    DEVICE[$at]="${dev:-none}" FORMAT[$at]="$format" READONLY[$at]=0
+    DEVICE[$at]="${dev:-none}" READONLY[$at]=0
     [[ ",$options," != *,ro,* ]] || READONLY[$at]=1
   done <"$PROC/mounts"
 }
@@ -267,16 +267,72 @@ skips() { # TRASH_SKIP -> SKIP by device; a folder stands for its whole disk. 1:
     done
   done
 }
-counted() { LC_ALL=C awk '{ s += $1; n++ } END { printf "%.0f %d\n", s, n }'; }   # sizes, one a line -> sum and number
 
-# A file goes when it has been in the trash for TRASH_DAYS days, and never before the cleaning has known the disk for as long:
-# whoever installs this must have the time to look. The day of the move is the ctime of the file, which ext4, btrfs and xfs
-# keep. The others lose it when the disk is plugged in anew (docs/MEASUREMENTS.md): there the file must have been seen for as long too.
+mounted_in() { # PLACE: is something mounted in its trash? Then it is told, and that trash is left alone. 2: it could not be told
+  local i
+  for i in "${PLACES[@]}"; do
+    [[ "$i/" = "$1/.trash/"* ]] || continue
+    note "Something is mounted in the trash on ${1//[[:cntrl:]]/?}."
+    leave trash "The network trash of a disk is left alone: something is mounted in it" || return 2
+    return 0
+  done
+  return 1
+}
+changed() { # PLACE DEVICE ID NUMBER: is this no longer the disk that was looked at, or not its trash? The answers of mounted_in
+  local rc=0
+  mounts || return 2
+  if [ "${DEVICE[$1]:-}" != "$2" ] || [ "${READONLY[$1]}" != 0 ] || [ "$(uuid "$2")" != "$3" ] || [ "$(stat -c %d "$ROOT$1" 2>/dev/null)" != "$4" ]; then
+    note "Another disk is at ${1//[[:cntrl:]]/?} now, or none."
+    leave trash "The network trash of a disk is left alone: it is not the same disk any more" || return 2
+    return 0
+  fi
+  mounted_in "$1" || rc=$?
+  return "$rc"
+}
+into() { # FOLDER NUMBER: go into it, and only if that is where one then stands, on the disk of this number. The kernel is asked too, not the shell alone
+  cd -P "$1" 2>/dev/null && [ "$PWD" = "$1" ] && [ "$(readlink -n /proc/self/cwd; echo .)" = "$1." ] && [ "$(stat -c %d .)" = "$2" ]
+}
+# Everybody in the house may write to the trash, and while it is looked through a folder may become a link that leads elsewhere.
+# So nothing is deleted by its path: first into the folder, then a look at where that is, and only there the bare names are looked at
+# and deleted. Who stands in a folder stays in it, whatever its name leads to by then. One look for a folder, not for each file.
+sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths below HOME go -> sum and number of what is gone. Runs in a subshell
+  local kind="$1" home="$2" number="$3" key file i k all names found sizes tests remove sum=0 n=0 rc=0
+  local -A in=()
+  shift 3; all=("$@")
+  # Not a folder made within the hour: a file may be on its way into it.
+  if [ "$kind" = f ]; then tests=(-type f -ctime "$limit") remove=(rm -f); else tests=(-type d -empty -cmin +60) remove=(rmdir); fi
+  for i in "${!all[@]}"; do key="$home${all[i]%/*}"; in[$key]+=" $i"; done
+  for key in "${!in[@]}"; do
+    into "$key" "$number" || continue
+    names=()
+    for i in ${in[$key]}; do file="./${all[i]##*/}"; [ ! -e "$file" ] || names+=("$file"); done
+    for ((k = 0; k < ${#names[@]}; k += 500)); do   # a command takes only so many names
+      found=() sizes=()
+      while IFS= read -r -d '' file; do sizes+=("${file%% *}") found+=("${file#* }")
+      done < <(find "${names[@]:k:500}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +)
+      wait $! || rc=1
+      [ "${#found[@]}" != 0 ] || continue
+      [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null || rc=1
+      for i in "${!found[@]}"; do   # freed is only what is gone
+        if [ "$DRY" != 1 ] && { [ -e "${found[i]}" ] || [ -L "${found[i]}" ]; }; then rc=1; else sum=$((sum + sizes[i])) n=$((n + 1)); fi
+      done
+    done
+  done
+  echo "$sum $n"
+  return "$rc"
+}
+
+# A file goes when the clean-up has seen it in the trash for TRASH_DAYS days, and its ctime is as old. The ctime is the day of the move,
+# but not every file system keeps it (docs/MEASUREMENTS.md), and what was seen may have been changed since: so both, everywhere.
+# And nothing goes in the first month after the installation, or of a disk that is new here, however short TRASH_DAYS is:
+# whoever installs this must have the time to look.
 clean_trash() {
-  local at dev trash id key days since out sum n file limit stat home rc=0 i known=() ids=() due=() old seconds=$((TRASH_DAYS * 86400))
+  local at dev trash id key days since out sum n file limit stat home number rc=0 i old seconds=$((TRASH_DAYS * 86400)) month=$((30 * 86400))
+  local known=() devs=() ids=() numbers=() homes=() due=()
   local LC_ALL=C
   local -A had=()
   [ "$TRASH_DAYS" != 0 ] || return 0
+  [ "$month" -ge "$seconds" ] || month="$seconds"
   stat="$(type -P stat)" || return 1   # with its path: by the bare name BusyBox may run a stat of its own, which has no --printf
   mounts || return 1
   # Which disk was meant to be left alone? Nobody can tell, so all are. The other steps go on, and "check" repeats it without the path.
@@ -292,59 +348,49 @@ clean_trash() {
     [ -z "${had[$dev]:-}" ] && [ -z "${SKIP[$dev]:-}" ] && [ "${READONLY[$at]}" = 0 ] || continue
     had[$dev]=1
     ! asleep "$dev" || continue
-    # Something mounted in the trash is not trash. The list of mounts tells it, and not -xdev alone: with -delete the find of ZimaOS goes
-    # into a folder first and looks whose it is afterwards. And a folder of the same disk mounted there no find can tell from the rest.
-    for i in "${PLACES[@]}"; do
-      [[ "$i/" = "$at/.trash/"* ]] || continue
-      note "Something is mounted in the trash on ${at//[[:cntrl:]]/?}."
-      leave trash "The network trash of a disk is left alone: something is mounted in it" || return 1
-      continue 2
-    done
+    # Something mounted in the trash is not trash. The list of mounts tells it, and not -xdev alone:
+    # a folder of the same disk mounted there no find can tell from the rest.
+    mounted_in "$at" && continue
+    [ $? = 1 ] || return 1
     # A link in its place, or another disk, is not the trash.
     [ -d "$ROOT$at/.trash" ] && [ ! -L "$ROOT$at/.trash" ] && [ -d "$trash" ] && [ ! -L "$trash" ] || continue
-    [ "$(stat -c %d "$ROOT$at")" = "$(stat -c %d "$trash")" ] || continue
+    number="$(stat -c %d "$ROOT$at")" && [ "$number" = "$(stat -c %d "$trash")" ] || continue
+    home="$(cd -P "$ROOT$at" && pwd)" || { rc=1; continue; }
+    home="${home%/}/.trash/smb"   # where the trash really is. Not asked of the trash itself: that may be a link by now
     id="$(uuid "$dev")"
     [ -n "$id" ] || { note "The trash on $at is left alone: the disk has no number to know it by."; rc=1; continue; }
     seen "$id $at"
-    known+=("$at") ids+=("$id")
-    if [ -n "$since" ] && [ $((CLOCK - SEEN)) -ge "$seconds" ] && [ $((CLOCK - since)) -ge "$seconds" ]; then due+=(1); else due+=(0); fi
+    known+=("$at") devs+=("$dev") ids+=("$id") numbers+=("$number") homes+=("$home")
+    if [ -n "$since" ] && [ $((CLOCK - SEEN)) -ge "$month" ] && [ $((CLOCK - since)) -ge "$month" ]; then due+=(1); else due+=(0); fi
   done
   remember disks || return 1
   for i in "${!known[@]}"; do
-    at="${known[i]}" trash="$ROOT${known[i]}/.trash/smb" out=""
-    case "${FORMAT[$at]}" in
-      ext4|btrfs|xfs)
-        [ "${due[i]}" = 1 ] || continue
-        # The names never leave find: whatever they are, exactly the file that was looked at is deleted.
-        out="$(set -o pipefail; if [ "$DRY" = 1 ]; then find "$trash" -xdev -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \;
-          else find "$trash" -xdev -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \; -delete; fi | counted)" || rc=1 ;;
-      *)
-        old=()
-        recall "files-${ids[i]}"
-        while IFS= read -r -d '' file; do
-          seen "${file@Q}"   # size, date and path: another file under the same name is a new one
-          [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#* }")
-        done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
-        wait $! || { rc=1; continue; }
-        remember "files-${ids[i]}" || return 1
-        [ "${due[i]}" = 1 ] || continue
-        # Between the list and now a folder may have become a link that leads elsewhere. So first into the folder, then a look at
-        # where that is, and only there the file is deleted by its bare name.
-        home="$(cd -P "$trash" && pwd)" || { rc=1; continue; }
-        out="$(set -o pipefail; for file in ${old[@]+"${old[@]}"}; do
-          key="${file%/*}" file="./${file##*/}"
-          cd -P "$key" 2>/dev/null && [ "$PWD" = "$home${key#"$trash"}" ] || continue
-          if [ "$DRY" = 1 ]; then find "$file" -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \;
-          else find "$file" -type f -ctime "$limit" -exec "$stat" --printf '%s\n' {} \; -delete; fi || exit 1
-        done | counted)" || rc=1 ;;
-    esac
+    at="${known[i]}" trash="$ROOT${known[i]}/.trash/smb" old=()
+    changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
+    [ $? = 1 ] || return 1
+    recall "files-${ids[i]}"
+    while IFS= read -r -d '' file; do
+      seen "${file@Q}"   # size, date and path: another file under the same name is a new one
+      file="${file#* }"
+      [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#"$trash"}")
+    done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
+    wait $! || { rc=1; continue; }
+    remember "files-${ids[i]}" || return 1
+    [ "${due[i]}" = 1 ] || continue
+    # To look through a big trash takes time. So the disk is looked at anew right before something is deleted.
+    changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
+    [ $? = 1 ] || return 1
+    out="$(sweep f "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || { rc=1; note "Not all old files in the trash on ${at//[[:cntrl:]]/?} could be deleted."; }
     read -r sum n <<<"$out"
     if [ "${n:-0}" != 0 ]; then
       [ "$n" = 1 ] && file="file" || file="files"
       printf '%s\ttrash\t%s (%s %s)\n' "$sum" "${at//[[:cntrl:]]/?}" "$n" "$file"
     fi
-    # Empty folders. Not one made within the hour: a file may be on its way into it.
-    [ "$DRY" = 1 ] || find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -delete || rc=1
+    [ "$DRY" != 1 ] || continue
+    old=()
+    while IFS= read -r -d '' file; do old+=("${file#"$trash"}"); done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0)
+    wait $! || rc=1
+    out="$(sweep d "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || rc=1
   done
   return "$rc"
 }
