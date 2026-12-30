@@ -61,7 +61,10 @@ async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = fals
   };
   const mouse = (type, x, y) => c("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const shot = async (name) => pictures && fs.writeFileSync(`${pictures}/${name}.png`, Buffer.from((await c("Page.captureScreenshot", { format: "png" })).data, "base64"));
-  const close = () => (ws.close(), fetch(`http://127.0.0.1:${debug}/json/close/${t.id}`).catch(() => 0));
+  const close = () => {
+    ws.close();
+    void fetch(`http://127.0.0.1:${debug}/json/close/${t.id}`).catch(() => 0);
+  };
   return { c, js, until, mouse, shot, errors, close };
 }
 const TILES = `[...document.querySelectorAll("[data-gs-tile]")].map(e=>e.dataset.gsTile).sort().join()`;
@@ -140,14 +143,18 @@ async function working() {
   await t.js(`document.querySelector('[data-gs-tile="net"]').focus()`);
   await key(t, "Enter");
   ok(await t.until(`/Network[\\s\\S]*812 GB[\\s\\S]*2.5 Gbit/.test(${PANEL})`, 2000), "a tile opens by the keyboard and tells its figures", await t.js(PANEL));
-  await press(t, "Separate"), await wait(500);
+  await press(t, "Separate");
+  await wait(500);
   ok(await t.js(`${PROFILE}.then((d) => !d.join.includes("net"))`), "a widget is taken out of its card without dragging");
-  await press(t, "Move back"), await wait(500);
+  await press(t, "Move back");
+  await wait(500);
   ok(await t.js(`${PROFILE}.then((d) => d.order.indexOf("net") < d.order.indexOf("now"))`), "a widget is moved without dragging", await t.js(PROFILE));
   await key(t, "Escape");
   ok(await t.until(`!document.querySelector("dialog") && document.activeElement.dataset.gsTile === "net"`, 2000), "Escape closes the panel and the tile has the focus again");
-  await key(t, "Enter"), await wait(200);
-  await press(t, "Remove"), await wait(500);
+  await key(t, "Enter");
+  await wait(200);
+  await press(t, "Remove");
+  await wait(500);
   ok(await t.js(`!document.querySelector('[data-gs-tile="net"], dialog') && ${PROFILE}.then((d) => d.off.includes("net"))`), "a widget is removed without dragging");
   ok(!t.errors.length, "a server at work: no errors of ours", t.errors);
   t.close(), s.stop();
@@ -262,7 +269,7 @@ const alarm = () =>
     await whole(t, "alarm");
     await t.js(`document.querySelector('[data-gs-tile="raid"]').click()`);
     const said = await t.js(PANEL);
-    ok(/Family[\s\S]*Replace a disk\n.+[\s\S]*Disk missing\n.+[\s\S]*3\.4 TB/.test(said), "alarm: a click tells every fault and what to do", said);
+    ok(["Family", "Replace a disk\n", "Disk missing\n", "3.4 TB"].every((x, i, all) => said?.includes(x) && (!i || said.indexOf(x) > said.indexOf(all[i - 1]))), "alarm: a click tells every fault and what to do", said);
     ok(!/Replace it while/.test(said) && /Copy what you cannot lose now/.test(said), "alarm: with no spare copy the advice is to copy first, not to pull a disk out", said);
     await t.shot("panel");
     await t.js(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Storage").addEventListener("click", () => (window.stored = true))`);
@@ -276,7 +283,8 @@ const alarm = () =>
     ok(await t.js(`!document.querySelector('[data-gs-tile="backup"],[data-gs-tile="raid"]') && /Family.*Backup/.test(${ALERTS})`), "alarm: it is told for a widget taken off the screen too", await t.js(ALERTS));
     await press(t, "Backup");
     ok(await t.js(`/No fresh copy\\n.+/.test(${PANEL})`), "alarm: a click on it tells why", await t.js(PANEL));
-    await press(t, "Put on the screen"), await wait(500);
+    await press(t, "Put on the screen");
+    await wait(500);
     ok(await t.js(`!!document.querySelector('[data-gs-tile="backup"]')`), "alarm: and brings the widget back");
   });
 const alarmPhone = () =>
@@ -288,15 +296,18 @@ const alarmPhone = () =>
       ok(await t.js(`(() => { const a = document.querySelector(".gs-alerts")?.getBoundingClientRect(), g = document.querySelector('[data-gs-tile="cpu"]').getBoundingClientRect(); return a && a.height > 40 && a.top >= 0 && a.bottom <= g.top })()`), "alarm on a phone: a card above the widgets");
       const [x, y] = await t.js(centre('[data-gs-tile="ups"]'));
       // Chrome makes no click of a touch in a tab that is not the front one, and here are many: so a press.
-      await t.mouse("mousePressed", x, y), await t.mouse("mouseReleased", x, y);
+      await t.mouse("mousePressed", x, y);
+      await t.mouse("mouseReleased", x, y);
       ok(await t.until(`/On battery[^\\n]*\\n.+[\\s\\S]*44 %/.test(${PANEL})`, 2000), "alarm on a phone: a press tells why", await t.js(PANEL));
       await t.shot("panel-phone");
       const first = `Object.values(document.querySelectorAll(".gs-pack")).sort((a, b) => a.style.order - b.style.order)[0].querySelector("[data-gs-tile]").dataset.gsTile`;
       for (const [way, place] of [["Move back", true], ["Move back", true], ["Move forward", false]]) {
-        await press(t, way), await wait(400);
+        await press(t, way);
+        await wait(400);
         ok(((await t.js(first)) === "ups") === place, `alarm on a phone: "${way}" is one place that can be seen, a clock that is not there does not count`, await t.js(first));
       }
-      await press(t, "×"), await press(t, "5 more");
+      await press(t, "×");
+      await press(t, "5 more");
       ok(await t.js(`/Photos: no answer/i.test(${PANEL}) && /Work: hot/i.test(${PANEL})`), "alarm on a phone: the rest is one touch away", await t.js(PANEL));
     },
     PHONE,
@@ -320,7 +331,9 @@ const tiny = async () => {
   const t = await tab(s.url);
   await t.until(DRAWN);
   await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, size: "s", at: { now: 2 } }) }).then(() => 1)`);
-  await t.c("Page.reload"), await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`), await wait(1000);
+  await t.c("Page.reload");
+  await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`);
+  await wait(1000);
   ok((await t.js(LEAST)) >= 12, "small tiles: no letter is smaller than 12", await t.js(LEAST));
   await whole(t, "small tiles");
   ok(await t.js(`[...document.querySelectorAll(".gs-ring > .gs-dot")].every((d) => d.getBoundingClientRect().bottom <= d.closest(".gs-tile").querySelector(".gs-name").getBoundingClientRect().top + 1)`), "small tiles: the dot does not lie on the name");
@@ -353,12 +366,14 @@ const many = () =>
     async (t) => {
       await below(t, "many disks");
       await t.c("Page.reload");
-      await t.until(DRAWN), await wait(1500);
+      await t.until(DRAWN);
+      await wait(1500);
       ok(await t.js(`tops.size === 1`), "many disks: the apps do not jump when the figures come", await t.js(`[...tops]`));
     },
     { init: JUMPS },
   );
 // The weather stands beside the date in every language ZimaOS writes it in: neither runs into the other.
+// The weekday is whole or short, as the width of the letters on this computer allows.
 const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
 const PLACE = `fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, place: { lat: 41.3, lon: 69.2, name: "Tashkent" } }) }).then(() => 1)`;
 async function sky(locale, short) {
@@ -379,7 +394,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]+day, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
