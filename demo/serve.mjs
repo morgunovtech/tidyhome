@@ -125,7 +125,7 @@ const list = {
 };
 function page() {
   const js = read(`${src}/home.js`)
-    .replaceAll("@FULL@", "75,90")
+    .replaceAll("@FULL@", "75,90,200")
     .replaceAll("@BUILD@", "0")
     .replaceAll("@VERSION@", read(`${src}/tidyhome`).match(/^VERSION=(.*)$/m)[1]);
   const fonts = [400, 500].flatMap((w) =>

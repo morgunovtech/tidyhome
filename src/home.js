@@ -708,7 +708,9 @@ var GS = (function () {
     drawn = "",
     wide = false,
     packs = {},
-    part = "";
+    part = "",
+    quiet = false,
+    heard = [];
   root.add("gs-grid");
   function el(cls, text, kids) {
     var e = document.createElement("div");
@@ -723,7 +725,7 @@ var GS = (function () {
     });
     return e;
   }
-  /* "text": what stands in it instead of the percentage. */
+  /* White, or the colour of what is wrong. "text": what stands in it instead of the percentage. */
   function ring(value, level, text) {
     var n = "http://www.w3.org/2000/svg",
       svg = document.createElementNS(n, "svg");
@@ -732,7 +734,7 @@ var GS = (function () {
     [
       ["#ffffff33", 75],
       [
-        { warn: "#ffb02e", bad: "#ff7a70", grey: "#b9b4aa" }[level] || "#33f5a4",
+        { warn: "#ffb02e", bad: "#ff7a70", grey: "#b9b4aa" }[level] || "#ece7dd",
         Math.max(0, Math.min(100, value || 0)) * 0.75,
       ],
     ].forEach(function (p) {
@@ -834,6 +836,9 @@ var GS = (function () {
   }
   /* A tile: made once, filled again only when what it shows has changed. "go": what a click does. */
   function tile(id, place, what, fill, go, cells) {
+    if (quiet) {
+      return;
+    }
     var t = seen[id],
       now = JSON.stringify(what);
     if (t && t.go !== !!go) {
@@ -869,8 +874,13 @@ var GS = (function () {
     t.now = now;
     t.e.replaceChildren.apply(t.e, fill().filter(Boolean));
   }
+  /* What a widget has to say, also one taken off the screen: from this comes the line above the grid. */
+  function hear(id, name, says) {
+    heard.push({ id: id, name: name, v: worst.apply(null, says) });
+  }
   /* A ring: "says" holds every verdict. The worst one is written under the ring and colours all of it: a green ring over a failing disk would be read as "fine". */
   function round(id, place, o, go) {
+    hear(id, o.name, o.says || []);
     tile(
       id,
       place,
@@ -969,7 +979,9 @@ var GS = (function () {
     list.forEach(function (k) {
       var id = k.kind + (count[k.kind] || ""),
         v = k.used,
-        raid = k.kind === "raid";
+        raid = k.kind === "raid",
+        /* 82 % of a large disk may leave 700 GB: with that much free it is one step calmer. */
+        tight = k.free < FULL[2] * 1e9;
       count[k.kind] = (count[k.kind] || 0) + 1;
       /* What the disk says of itself (SMART), for an array the worst of its disks. Many USB boxes do not pass it on: then nothing is claimed. */
       var health = {
@@ -982,9 +994,9 @@ var GS = (function () {
       var room =
         v === null
           ? [k.silent ? "No answer" : "Not mounted", raid ? "bad" : "warn"]
-          : v >= FULL[1]
+          : v >= FULL[1] && tight
             ? ["Almost full", "bad", 1]
-            : v >= FULL[0]
+            : v >= FULL[tight ? 0 : 1]
               ? ["Filling up", "warn", 1]
               : null;
       var mirror = { degraded: ["Disk missing", "bad"], rebuild: ["Rebuilding", "warn"], ok: OK }[k.state];
@@ -1207,15 +1219,17 @@ var GS = (function () {
       );
     },
     net: function (d, n) {
-      var x = d.net;
+      var x = d.net,
+        v = x.up ? OK : ["No connection", "warn"];
+      hear("net", "Network", [v]);
       tile(
         "net",
         n,
         [d.rx, d.tx, x],
         function () {
           return [
-            el("gs-head", "", [el("", "Network"), badge(x.up ? OK : ["No connection", "warn"])]),
-            line("Now", "↓ " + mbit(d.rx) + "   ↑ " + mbit(d.tx) + " Mbit/s"),
+            el("gs-head", "", [el("", "Network"), badge(v)]),
+            line("Speed", "↓ " + mbit(d.rx) + "   ↑ " + mbit(d.tx) + " Mbit/s"),
             line("Since start", "↓ " + size(x.rx) + "   ↑ " + size(x.tx)),
             x.link ? line("Link", x.link >= 1000 ? x.link / 1000 + " Gbit/s" : x.link + " Mbit/s") : null,
           ];
@@ -1233,6 +1247,7 @@ var GS = (function () {
         t = new Date(at * 1000),
         old = at && Date.now() / 1000 - at > d.backup.hours * 3600,
         v = !at ? ["No backup yet", "warn"] : old ? ["No fresh copy", "bad"] : OK;
+      hear("backup", "Backup", [v]);
       /* A ring only while it copies: then it has something to measure. */
       if (d.backup.pct !== null) {
         round("backup", n, {
@@ -1280,6 +1295,61 @@ var GS = (function () {
         delete t.dataset.gsMark;
       }
     });
+  }
+  /* The name of an app by the id in the figures. */
+  function app(id) {
+    var img = document.querySelector('[data-app-key$="v2app/' + CSS.escape(id) + '"] img');
+    return (img && img.alt) || id;
+  }
+  /* The line above the grid: what the owner must do something about, the red first; nothing when all is well. */
+  /* It stands where ZimaOS's bar was, so the grid does not move (home.css). A busy processor and a full memory pass by themselves: not here. */
+  function alarm(d) {
+    var all = heard
+        .filter(function (x) {
+          return x.v && (x.v[1] === "bad" || (x.v[1] === "warn" && x.id !== "cpu")) && x.id !== "ram";
+        })
+        .concat(
+          (d.down || []).map(function (id) {
+            return { id: "app:" + id, name: app(id), v: ["No answer", "warn"] };
+          }),
+        )
+        .sort(function (a, b) {
+          return RANK[b.v[1]] - RANK[a.v[1]];
+        }),
+      few = all.length > 4 ? all.slice(0, 3) : all,
+      now = JSON.stringify(all),
+      e = box.querySelector(".gs-alerts");
+    if (!all.length) {
+      if (e) {
+        e.remove();
+      }
+      return;
+    }
+    if (!e) {
+      e = el("gs-alerts");
+      e.setAttribute("role", "status");
+      e.setAttribute("aria-label", "Needs attention");
+      box.prepend(e);
+    }
+    if (e.dataset.now === now) {
+      return;
+    }
+    e.dataset.now = now;
+    e.replaceChildren.apply(
+      e,
+      few
+        .map(function (x) {
+          return el(
+            "gs-alert gs-" + x.v[1],
+            x.name + ": " + x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1),
+          );
+        })
+        .concat(
+          all.length > few.length
+            ? el("gs-alert gs-" + all[few.length].v[1], all.length - few.length + " more")
+            : [],
+        ),
+    );
   }
   /* How many cells stand in a row now. */
   function columns() {
@@ -1447,9 +1517,11 @@ var GS = (function () {
     Object.keys(seen).forEach(function (k) {
       seen[k].live = false;
     });
+    heard = [];
     s.order.forEach(function (id, i) {
-      if (draw[id] && s.off.indexOf(id) < 0) {
+      if (draw[id]) {
         part = id;
+        quiet = s.off.indexOf(id) >= 0;
         draw[id](data, i - 100);
       }
     });
@@ -1467,6 +1539,7 @@ var GS = (function () {
       } catch (e) {}
     }
     marks(data);
+    alarm(data);
   }
   /* The service was started with another page: this one is old. Loaded again once, not under an open window. */
   function renew() {

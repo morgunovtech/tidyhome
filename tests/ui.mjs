@@ -79,6 +79,10 @@ async function desktop() {
   ok(await t.until(`/\\d:\\d\\d/.test(document.querySelector(".clock-state")?.textContent || document.body.textContent)`), "the clock is there");
   await wait(2500);
   await t.shot("after");
+  ok(!(await t.js(`!!document.querySelector(".gs-alerts")`)), "nothing is wrong: no line above the grid", await t.js(ALERTS));
+  const rings = await t.js(`[...new Set([...document.querySelectorAll("[data-gs-tile] circle")].map((c) => c.getAttribute("stroke")))].join()`);
+  ok(rings === "#ffffff33,#ece7dd", "nothing is wrong: no ring has a colour, and 82 % with 700 GB free is not wrong", rings);
+  ok(await t.js(`/Speed/.test(document.querySelector('[data-gs-tile="net"]').textContent) && getComputedStyle(document.querySelector(".gs-go"), "::after").opacity === "0"`), "at rest: the arrows wait for the pointer");
   ok(!(await t.js(`!!document.querySelector('[data-gs-tile="backup"] .gs-ring')`)), "a backup at rest: no ring");
   const [x, y] = await t.js(centre('[data-gs-tile="net"]'));
   const [a, b] = await t.js(centre('[data-gs-tile="ups"]'));
@@ -163,6 +167,7 @@ async function lacking() {
   await t.js(`document.querySelector(".gs-gear").click()`);
   await t.until(`!!document.querySelector(".gs-window .gs-about")`);
   ok(await t.js(`!/UPS|Backup/.test(document.querySelector(".gs-window").textContent)`), "a plain server: not offered in the settings");
+  ok(/^Built-in: disk is failing$/.test(await t.js(ALERTS)), "a failing disk is told above the grid", await t.js(ALERTS));
   ok(await t.js(`/failing/i.test(document.querySelector('[data-gs-tile="sys"]').outerHTML)`), "a failing disk is told", await t.js(`document.querySelector('[data-gs-tile="sys"]').outerHTML`));
   ok(!t.errors.length, "a plain server: no errors of ours", t.errors);
   t.close(), s.stop();
@@ -194,7 +199,7 @@ const CONTRAST = `(() => {
     const c = (a + 0.05) / (b + 0.05);
     if (c < least[0]) least = [Math.round(c * 100) / 100, text];
   };
-  for (const e of document.querySelectorAll(".gs-box *")) if (!e.classList.contains("gs-grip") && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) look(e, getComputedStyle(e), e.textContent);
+  for (const e of document.querySelectorAll(".gs-box [data-gs-tile] *")) if (!e.classList.contains("gs-grip") && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) look(e, getComputedStyle(e), e.textContent);
   for (const e of document.querySelectorAll("[data-gs-mark] .desktop-card-surface")) look(e, getComputedStyle(e.closest("[data-gs-mark]"), "::after"), "the mark of an app");
   return least;
 })()`;
@@ -213,8 +218,14 @@ const CUT = `[...document.querySelectorAll("[data-gs-tile]")].flatMap((t) => {
 }).join()`;
 const whole = async (t, name) => ok((await t.js(CUT)) === "", `${name}: no word is cut off by its tile`, await t.js(CUT));
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
+const ALERTS = `[...document.querySelectorAll(".gs-alert")].map((e) => e.textContent).join("; ")`;
 const alarm = () =>
   set("alarm", async (t) => {
+    const told = await t.js(ALERTS);
+    ok(/^Built-in: almost full; Family: replace a disk; Backup: no fresh copy; \d more$/.test(told), "alarm: a line above the grid says what is wrong, the red first", told);
+    const place = centre('[data-gs-tile="net"]');
+    const [before, after] = [await t.js(place), await t.js(`document.querySelector(".gs-alerts").remove(), ${place}`)];
+    ok(before?.join() === after?.join(), "alarm: that line does not move the grid", [before, after]);
     ok(await t.js(`${ringOf("raid")} === ${ringOf("sys")}`), "alarm: the ring of a failing disk is as red as that of a full one", await t.js(ringOf("raid")));
     ok(await t.js(`/Replace a disk/.test(document.querySelector('[data-gs-tile="raid"]').title) && /Disk missing/.test(document.querySelector('[data-gs-tile="raid"]').title)`), "alarm: every fault of a disk is told, not only the worst", await t.js(`document.querySelector('[data-gs-tile="raid"]').title`));
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
@@ -223,9 +234,21 @@ const alarm = () =>
     await readable(t, "alarm");
     await whole(t, "alarm");
     await t.c("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
-    ok(await t.js(`(() => { const d = getComputedStyle(document.querySelector(".gs-dot")).backgroundColor, p = document.createElement("p"); p.style.background = "Canvas"; document.body.append(p); return d !== getComputedStyle(p).backgroundColor })()`), "alarm: the dots stay when the system forces its own colours");
+    ok(await t.js(`(() => { const d = getComputedStyle(document.querySelector("[data-gs-tile] .gs-dot")).backgroundColor, p = document.createElement("p"); p.style.background = "Canvas"; document.body.append(p); return d !== getComputedStyle(p).backgroundColor })()`), "alarm: the dots stay when the system forces its own colours");
+    await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", body: JSON.stringify({ v: 1, off: ["backup", "disks"] }) }).then(() => 1)`);
+    await t.c("Page.reload");
+    await t.until(`document.querySelectorAll("[data-gs-tile]").length > 3 && ${ALERTS}`);
+    ok(await t.js(`!document.querySelector('[data-gs-tile="backup"],[data-gs-tile="raid"]') && /Family.*Backup/.test(${ALERTS})`), "alarm: it is told for a widget taken off the screen too", await t.js(ALERTS));
   });
-const alarmPhone = () => set("alarm", (t) => whole(t, "alarm on a phone"), PHONE);
+const alarmPhone = () =>
+  set(
+    "alarm",
+    async (t) => {
+      await whole(t, "alarm on a phone");
+      ok(await t.js(`(() => { const a = document.querySelector(".gs-alerts")?.getBoundingClientRect(), g = document.querySelector('[data-gs-tile="cpu"]').getBoundingClientRect(); return a && a.height > 40 && a.top >= 0 && a.bottom <= g.top })()`), "alarm on a phone: a card above the widgets");
+    },
+    PHONE,
+  );
 const unknown = () =>
   set("unknown", async (t) => {
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
