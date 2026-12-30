@@ -793,6 +793,11 @@ var GS = (function () {
       null,
     );
   }
+  function faults(list) {
+    return list.filter(function (v) {
+      return v && v[1] !== "ok";
+    });
+  }
   /* A tile: made once, filled again only when what it shows has changed. "go": what a click does. */
   function tile(id, place, what, fill, go, cells) {
     var t = seen[id],
@@ -830,6 +835,7 @@ var GS = (function () {
     t.now = now;
     t.e.replaceChildren.apply(t.e, fill().filter(Boolean));
   }
+  /* A ring: "says" holds every verdict. The worst one is written under the ring and colours all of it: a green ring over a failing disk would be read as "fine". */
   function round(id, place, o, go) {
     tile(
       id,
@@ -837,13 +843,19 @@ var GS = (function () {
       [o, go ? 1 : 0],
       function () {
         seen[id].e.title = o.title || "";
-        var r = ring(o.value, o.level),
-          v = o.badge;
+        var v = worst.apply(null, o.says || []),
+          r = ring(o.value, v && v[1]);
         if (v) {
           r.append(dot(v));
         }
-        if (v && v[1] !== "ok") {
-          seen[id].e.title = [v[0], o.note, o.title].filter(Boolean).join(". ");
+        if (faults(o.says || []).length) {
+          seen[id].e.title = faults(o.says)
+            .map(function (x) {
+              return x[0];
+            })
+            .concat(o.note, o.title)
+            .filter(Boolean)
+            .join(". ");
         }
         return [r].concat(under(o.name, o.note, v));
       },
@@ -948,9 +960,8 @@ var GS = (function () {
         {
           name: k.name,
           value: v,
-          level: room && room[1],
           note: v === null ? "" : size(k.free) + " free",
-          badge: worst(health, mirror, room),
+          says: [health, mirror, room],
           title: (k.temp ? k.temp + " °C. " : "") + "Open the storage",
         },
         native(3) && storage,
@@ -973,11 +984,10 @@ var GS = (function () {
         {
           name: "CPU",
           value: v,
-          level: c.temp >= 90 ? "bad" : long || c.temp >= 80 ? "warn" : "",
           note: c.temp
             ? (c.watt !== null && c.watt !== undefined ? c.watt + " W · " : "") + c.temp + " °C"
             : "",
-          badge:
+          says: [
             c.temp >= 90
               ? ["Too hot", "bad", 1]
               : c.temp >= 80
@@ -987,6 +997,7 @@ var GS = (function () {
                   : v === null
                     ? null
                     : OK,
+          ],
           title: "Which apps use the processor",
         },
         native(1) && system,
@@ -1001,9 +1012,8 @@ var GS = (function () {
         {
           name: "RAM",
           value: v,
-          level: v >= 90 ? "warn" : "",
           note: v === null ? "" : size(r.free) + " free",
-          badge: v === null ? null : v >= 90 ? ["Almost full", "warn", 1] : OK,
+          says: [v === null ? null : v >= 90 ? ["Almost full", "warn", 1] : OK],
           title: "Which apps use the memory",
         },
         native(1) && system,
@@ -1048,7 +1058,6 @@ var GS = (function () {
       round("ups", n, {
         name: "UPS",
         value: u.status ? u.charge : null,
-        level: low ? "bad" : out ? "warn" : "",
         note: !u.status
           ? ""
           : out
@@ -1058,7 +1067,7 @@ var GS = (function () {
             : u.charge < 100
               ? "charging"
               : "load " + u.load + " %",
-        badge: v,
+        says: [v],
         title: u.status
           ? "Battery " + u.charge + " %, load " + u.load + " %" + (u.volt ? ", mains " + u.volt + " V" : "")
           : "",

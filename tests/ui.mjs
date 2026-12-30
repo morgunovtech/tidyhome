@@ -154,7 +154,12 @@ async function set(name, checks, screen) {
   t.close(), s.stop();
 }
 const PHONE = { width: 390, height: 844, scale: 2, mobile: true };
-const alarm = () => set("alarm");
+const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
+const alarm = () =>
+  set("alarm", async (t) => {
+    ok(await t.js(`${ringOf("raid")} === ${ringOf("sys")}`), "alarm: the ring of a failing disk is as red as that of a full one", await t.js(ringOf("raid")));
+    ok(await t.js(`/Replace a disk/.test(document.querySelector('[data-gs-tile="raid"]').title) && /Disk missing/.test(document.querySelector('[data-gs-tile="raid"]').title)`), "alarm: every fault of a disk is told, not only the worst", await t.js(`document.querySelector('[data-gs-tile="raid"]').title`));
+  });
 const alarmPhone = () => set("alarm", null, PHONE);
 const unknown = () => set("unknown");
 const many = () => set("many");
