@@ -107,10 +107,10 @@ night() {
     [ "$state" = ok ]; ok $? "the night came to its end"
     if [ "${room:-0}" -ge 58594 ]; then
       [ "$(stat -c %s "$LOG")" = 0 ]; ok $? "the log over 100 MB is emptied"
-      [ "$(stat -c %s $STATE/log-$T)" = 10000000 ] && [ "$(sha256sum <$STATE/log-$T)" = "$end" ]; ok $? "its last 10 MB are kept to the byte"
+      [ "$(gzip -dc $STATE/log-$T.gz | wc -c)" = 10000000 ] && [ "$(gzip -dc $STATE/log-$T.gz | sha256sum)" = "$end" ]; ok $? "its last 10 MB are kept to the byte"
     else
       echo "NOT LOOKED AT: how a log is emptied. There is too little room in /etc/tidyhome" | says
-      grep -q "$full" <<<"$out" && [ "$(stat -c %s "$LOG")" = "$size" ] && [ ! -e $STATE/log-$T ]; ok $? "too little room for the end of a log: it stays, and the night says so"
+      grep -q "$full" <<<"$out" && [ "$(stat -c %s "$LOG")" = "$size" ] && [ ! -e $STATE/log-$T.gz ]; ok $? "too little room for the end of a log: it stays, and the night says so"
     fi
     : >"$(docker volume inspect -f '{{.Mountpoint}}' $T)/go"
     within 20 "Docker writes on into the log" goes_on

@@ -180,6 +180,7 @@ rm $DIR/settings.conf
 t "a page that is being read right now does not hold it" bash -c "exec 9<$WWW/index.html; $G off"
 t "ZimaOS's own page to the byte" test "$(sum)" = "$before"
 $G on >/dev/null
+echo "the end of a log" | gzip >$S/log-app.gz   # it goes with the rest
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" test -z "$(left)"

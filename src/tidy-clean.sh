@@ -186,8 +186,16 @@ free_room() { # bytes that are free where the state lies, or will lie; 1: not kn
   [ -d "$where" ] || where="${where%/*}"
   said="$(timeout 10 df -P -k "$where" 2>/dev/null)" && [[ "$said" =~ \ ([0-9]{1,15})\ +[0-9]+%\ +/[^$'\n']*$ ]] && echo $((10#${BASH_REMATCH[1]} * 1024))
 }
-clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the state, in log-NAME
-  local list id name path size room taken=0
+packed_end() { # PATH NAME: the last 10 MB of the log become log-NAME.gz; 1 and nothing changed if that is not proved
+  local copy; copy="$(state "log-$2.gz")"
+  [ -d "$STATE" ] || mkdir -m 700 "$STATE" 2>/dev/null || return 1
+  # Read back before it takes its name: the log is emptied on the strength of it. On stdin, because gzip wants no file named .new.
+  ( set -o pipefail; umask 077
+    tail -c "$LOG_KEPT" "$1" | gzip -c >"$copy.new" && gzip -t <"$copy.new" && [ "$(gzip -dc <"$copy.new" | wc -c)" = "$LOG_KEPT" ] &&
+      mv -f "$copy.new" "$copy" ) 2>/dev/null || { rm -f "$copy.new" 2>/dev/null; return 1; }
+}
+clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the state, in log-NAME.gz (gzip -dc shows them)
+  local list id name path size room old new taken=0
   list="$(described container)" &&
     list="$(jq -r '.[] | select(.HostConfig.LogConfig.Type == "json-file") | [.Id, .Name, .LogPath] | @tsv' <<<"$list" 2>/dev/null)" || return 1
   while IFS=$'\t' read -r id name path; do
@@ -196,19 +204,20 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     size="$(stat -c %s "$path")" || return 1
     [ "$size" -gt "$LOG_MAX" ] || continue
     name="${name#/}"; [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || name="$id"
-    # Asked anew before every log. Without room for this one there is none for the next: the copies are all of one size.
+    # Asked anew before every log. Without room for this one there is none for the next: a log
+    # may be of a kind that cannot be packed, so before each one a whole 10 MB is asked for, whatever the copies before it took.
     room="$(free_room)" || { leave logs "Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"; return; }
     [ $((room - taken)) -ge $((LOG_KEPT + LOG_ROOM)) ] ||
       { leave logs "Large container logs are left alone: there is not enough free room in /etc/tidyhome/state to keep their last 10 MB"; return; }
-    # A dry run copies nothing: it counts what its copies would take. One that replaces an older copy takes nothing more.
-    [ "$DRY" = 0 ] || [ -e "$(state "log-$name")" ] || taken=$((taken + LOG_KEPT))
-    if [ "$DRY" = 0 ]; then
-      ( set -o pipefail; tail -c "$LOG_KEPT" "$path" | keep "log-$name" ) && [ "$(stat -c %s "$(state "log-$name")")" = "$LOG_KEPT" ] ||
-        { rm -f "${STATE:?}/log-${name:?}.new" 2>/dev/null; return 1; }
-      # Emptied and not deleted: Docker holds it open and writes on at its end.
-      truncate -s 0 "$path" || return 1
-    fi
-    printf '%s\tlog\t%s\n' $((size - LOG_KEPT)) "$name"
+    old="$(stat -c %s "$(state "log-$name.gz")" 2>/dev/null)" || old=0
+    if [ "$DRY" = 0 ]; then packed_end "$path" "$name" && new="$(stat -c %s "$(state "log-$name.gz")")"
+    else new="$(set -o pipefail; tail -c "$LOG_KEPT" "$path" 2>/dev/null | gzip -c 2>/dev/null | wc -c)"; fi ||
+      { leave logs "Large container logs are left alone: a packed copy of their last 10 MB could not be made"; return; }
+    # A dry run writes no copy, so it counts what the copies would take, in blocks of 4 KB, less the older ones they replace.
+    if [ "$DRY" = 1 ]; then taken=$((taken + (new + 4095) / 4096 * 4096 - (old + 4095) / 4096 * 4096))
+    # Emptied and not deleted: Docker holds it open and writes on at its end.
+    else truncate -s 0 "$path" || return 1; fi
+    printf '%s\tlog\t%s\n' $((size - new)) "$name"
   done <<<"$list"
 }
 

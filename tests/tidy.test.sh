@@ -356,14 +356,18 @@ log() { # NUMBER BYTES [FORMAT]: a container with a log of that size, which ends
 }
 logs() { docks; rm -rf "${T:?}/logs" "$T/c"; }
 listed() { jq -s . "$T/c" >"$D/container.json"; }
+noise() { head -c 10000000 /dev/urandom >>"$(ls "$T"/logs/*"7$1"/*.log)"; }   # NUMBER: the end of its log cannot be packed any smaller
+packed() { local f; for f in "$S"/log-*.gz; do echo "${f##*/} $(gzip -dc "$f" | wc -c)"; done | xargs; }
 logged() { stat -c %s "$T"/logs/*/*-json.log | xargs; }
 logs; log 1 99000000; log 2 101000000; log 3 101000000 local; listed; at 0
 night tidy_dry >/dev/null; is "logs: a dry run shows one, changes none" "$(says '  log  c2') $(logged) $(ls "$S" 2>/dev/null)" "1 99000000 101000000 101000000 "
+dry="$(cat "$T/said")"
 night tidy_run >/dev/null; is "logs: only the one over 100 MB is emptied" "$(of state) $(logged)" "ok 99000000 0 101000000"
-is "logs: its last 10 MB are kept, for root only" "$(stat -c '%s %a' "$S/log-c2") $(tail -c 8 "$S/log-c2")" "10000000 600 the end"
-is "logs: what was freed" "$(of freed)" 91000000
-logs; log 2 101000000; listed; mkdir -p "$S/log-c2.new"; night tidy_run >/dev/null
-is "logs: the copy could not be made: unknown, the log stays" "$(of state) $(logged)" "unknown 101000000"
+is "logs: its last 10 MB are kept, packed, for root only" "$(stat -c '%a %u' "$S/log-c2.gz") $(gzip -dc "$S/log-c2.gz" | wc -c) $(gzip -dc "$S/log-c2.gz" | tail -c 8)" "600 0 10000000 the end"
+is "logs: what was freed: the log without what its copy takes" "$(of freed)" $((101000000 - $(stat -c %s "$S/log-c2.gz" || echo 0)))
+is "logs: a dry run told the same" "$(grep '  log  ' <<<"$dry")" "$(grep '  log  ' "$T/said")"
+logs; log 2 101000000; noise 2; listed; end="$(tail -c 10000000 "$T"/logs/*/* | sha256sum)"; night tidy_run >/dev/null
+is "logs: the copy is the end of the log to the byte, and nothing else is written" "$(gzip -dc "$S/log-c2.gz" | sha256sum) $(logged) $(cd "$S" && ls -d log-*)" "$end 0 log-c2.gz"
 logs; log 2 101000000; listed; f="$(ls "$T"/logs/*/*)"; mv "$f" "$T/elsewhere"; ln -s "$T/elsewhere" "$f"; night tidy_run >/dev/null
 is "logs: a link in its place is left alone" "$(stat -c %s "$T/elsewhere")" 101000000
 logs; log 2 101000000; listed; jq --arg f "$T/elsewhere" '.[0].LogPath = $f' "$D/container.json" >"$T/c"; mv "$T/c" "$D/container.json"; night tidy_run >/dev/null
@@ -384,7 +388,7 @@ few="Large container logs are left alone: there is not enough free room in /etc/
 unread="Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"
 for i in "$real" "busybox df"; do
   echo "$i" >"$T/df.real"; pair; night tidy_dry >/dev/null; night tidy_run >/dev/null
-  is "logs ($i): the real one tells of enough room: both are emptied" "$(of state) $(logged) $(stat -c %s "$S"/log-c[24] | xargs)" "ok 0 0 10000000 10000000"
+  is "logs ($i): the real one tells of enough room: both are emptied" "$(of state) $(logged) $(packed)" "ok 0 0 log-c2.gz 10000000 log-c4.gz 10000000"
 done
 is "logs: df is asked in the one form that both know, about the folder that is there" "$(sort -u "$T/df.asked")" "-P -k ${S%/*}
 -P -k $S"
@@ -400,8 +404,8 @@ refused() { # WHAT SENTENCE
   is "logs, $1: the rest of the night is done" "$(of state) $(says 'build cache') $(of freed)" "ok 1 5000000"
   is "logs, $1: the reason is told once, without names" "$(cat "$S/left-alone")|$(line)" "logs	$2|on, the last night (less than an hour ago) went well.
 $2"
-  cp "$T"/logs/*4/* "$S/log-c4"; was="$(sha256sum "$S/log-c4")"; night tidy_run >/dev/null
-  is "logs, $1: the copy of an earlier night stays" "$(same) $([ "$was" = "$(sha256sum "$S/log-c4")" ] && echo same)" "same same"
+  echo old | gzip >"$S/log-c4.gz"; was="$(sha256sum "$S/log-c4.gz")"; night tidy_run >/dev/null
+  is "logs, $1: the copy of an earlier night stays" "$(same) $([ "$was" = "$(sha256sum "$S/log-c4.gz")" ] && echo same)" "same same"
 }
 room 58593; refused "1 KB too little" "$few"
 room 0; refused "a full disk" "$few"
@@ -410,13 +414,54 @@ room -; refused "no number" "$unread"
 echo 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"' >"$T/df"; refused "no line" "$unread"
 : >"$T/df"; refused "no answer" "$unread"
 room 9999999; echo 'exit 1' >>"$T/df"; refused "df fails" "$unread"
-# Room for one copy and not for two: what the first one takes is gone for the second.
-printf 'n=$(ls "%s" 2>/dev/null | grep -c "^log-"); echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/a 9 9 $((60000 - n * 9766)) 9%% /"\n' "$S" >"$T/df"
-pair; night tidy_dry >/dev/null; is "logs, room for one: a dry run shows one and says why not the other" "$(says '  log  ') $(says '  log  c2$') $(says "^$few\.\$")" "1 1 1"
-night tidy_run >/dev/null; is "logs, room for one: and so it goes" "$(of state) $(logged) $(cut -f2 "$S/left-alone")" "ok 0 102000000 $few"
-pair; mkdir "$S"; cp "$T"/logs/*2/* "$S/log-c2"; room 58594
+# Before a log there must be room for a copy that cannot be packed at all. After it only what the copy really takes is gone.
+cat >"$T/df" <<X
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/a 9 9 \$((60000 - \$(cat "$S"/log-*.gz 2>/dev/null | wc -c) / 1024)) 9% /"
+X
+noisy() { pair; noise 2; noise 4; }
+noisy; night tidy_dry >/dev/null; is "logs, room for one: a dry run shows one and says why not the other" "$(says '  log  ') $(says '  log  c2$') $(says "^$few\.\$")" "1 1 1"
+night tidy_run >/dev/null; is "logs, room for one: and so it goes" "$(of state) $(logged) $(cut -f2 "$S/left-alone")" "ok 0 112000000 $few"
+pair; night tidy_dry >/dev/null; is "logs, room for one, but the copies are small: a dry run shows both" "$(says '  log  ') $(says "^$few\.\$")" "2 0"
+night tidy_run >/dev/null; is "logs, room for one, but the copies are small: and so it goes" "$(of state) $(logged) $(cat "$S/left-alone" 2>/dev/null)" "ok 0 0 "
+noisy; mkdir "$S"; tail -c 10000000 "$T"/logs/*2/* | gzip >"$S/log-c2.gz"; room 58594
 night tidy_dry >/dev/null; is "logs: a copy that replaces the one of an earlier night takes no more room" "$(says '  log  ') $(says "^$few\.\$")" "2 0"
-rm "$T/df" "$T/bin/df" "$T/enabled" "$T/units"/*; steps=clean_logs
+rm "$T/df" "$T/bin/df"
+
+# A log is emptied only after its copy was read back. The file $T/gzip or $T/tail runs in place of the real one.
+lost="Large container logs are left alone: a packed copy of their last 10 MB could not be made"
+for i in gzip tail; do
+  type -P "$i" >"$T/$i.real"
+  printf '#!/bin/bash\nreal="$(cat "%s")"\nif [ -e "%s" ]; then . "%s"; else exec $real "$@"; fi\n' "$T/$i.real" "$T/$i" "$T/$i" >"$T/bin/$i"; chmod +x "$T/bin/$i"
+done
+real="$(cat "$T/gzip.real")"; echo "busybox gzip" >"$T/gzip.real"; pair; night tidy_run >/dev/null
+is "logs: gzip of BusyBox does it too" "$(of state) $(logged) $(packed)" "ok 0 0 log-c2.gz 10000000 log-c4.gz 10000000"
+echo "$real" >"$T/gzip.real"
+unproved() { # WHAT [TRAP IN THE STATE]: neither the logs nor the copy of an earlier night may change
+  local was; pair; echo 5MB >"$D/cache"; mkdir "$S"; echo old | "$real" >"$S/log-c2.gz"; was="$(sha256sum "$S/log-c2.gz")"
+  [ $# = 1 ] || "${@:2}" "$S/log-c2.gz.new"
+  is "logs, $1: the night ends without an error" "$(night tidy_run)" 0
+  is "logs, $1: they stay to the byte" "$(same)" same
+  is "logs, $1: the copy of an earlier night stays, nothing half done does" "$([ "$was" = "$(sha256sum "$S/log-c2.gz")" ] && echo same) $(cd "$S" && ls -d log-*)" "same log-c2.gz"
+  is "logs, $1: the rest of the night is done, the reason is told" "$(of state) $(of freed) $(cat "$S/left-alone")|$(line)" "ok 5000000 logs	$lost|on, the last night (less than an hour ago) went well.
+$lost"
+}
+unlisted() { pair; night tidy_dry >/dev/null; is "logs, $1: a dry run shows none and says why" "$(same) $(says '  log  ') $(says "^$lost\.\$") $(ls "$S" 2>/dev/null)" "same 0 1 "; }
+echo 'exit 1' >"$T/gzip"; unproved "gzip fails"; unlisted "gzip fails"
+echo 'case "$*" in -c) $real "$@" | head -c 3000; exit 1 ;; esac; exec $real "$@"' >"$T/gzip"; unproved "gzip breaks off"; unlisted "gzip breaks off"
+echo 'case "$*" in -c) $real "$@" | head -c 3000; exit 0 ;; esac; exec $real "$@"' >"$T/gzip"; unproved "the copy is cut short and nobody says so"
+echo 'case "$*" in -c) head -c 9999999 | $real "$@"; exit ;; esac; exec $real "$@"' >"$T/gzip"; unproved "a sound copy that lacks a byte"
+echo 'case "$*" in -t) exit 1 ;; esac; exec $real "$@"' >"$T/gzip"; unproved "the copy does not pass its test"
+rm "$T/gzip"
+echo '$real "$@"; exit 1' >"$T/tail"; unproved "the log could not be read to its end"; unlisted "the log could not be read to its end"; rm "$T/tail"
+unproved "the disk is full" ln -s /dev/full
+mkdir "$T/without"; cp -s /usr/bin/* "$T/without/"; rm "$T/without/gzip" "$T/bin/gzip"; was="$PATH"; PATH="$T/bin:$T/without"
+is "without gzip: it is really gone" "$(type -P gzip)" ""
+unproved "no gzip"; unlisted "no gzip"; PATH="$was"
+pair; mkdir -p "$S/log-c2.gz.new"; night tidy_run >/dev/null
+is "logs: a folder where the copy goes: they stay" "$(same) $(of state) $(cat "$S/left-alone")" "same ok logs	$lost"
+rm -r "$T/without" "$T/bin/tail"
+rm "$T/enabled" "$T/units"/*; steps=clean_logs
 fi
 
 # --- the network trash, with the find of ZimaOS (BusyBox) and with the usual one
