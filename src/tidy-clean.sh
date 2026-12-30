@@ -284,7 +284,14 @@ clean_trash() {
     [ -z "${had[$dev]:-}" ] && [ -z "${SKIP[$dev]:-}" ] && [ "${READONLY[$at]}" = 0 ] || continue
     had[$dev]=1
     ! asleep "$dev" || continue
-    # A link in its place, or something mounted there, is not the trash.
+    # Something mounted in the trash is not trash. The list of mounts tells it, and not -xdev alone: with -delete the find of ZimaOS goes
+    # into a folder first and looks whose it is afterwards. And a folder of the same disk mounted there no find can tell from the rest.
+    for i in "${PLACES[@]}"; do
+      [[ "$i/" = "$at/.trash/"* ]] || continue
+      note "The trash on ${at//[[:cntrl:]]/?} is left alone: something is mounted in it."
+      continue 2
+    done
+    # A link in its place, or another disk, is not the trash.
     [ -d "$ROOT$at/.trash" ] && [ ! -L "$ROOT$at/.trash" ] && [ -d "$trash" ] && [ ! -L "$trash" ] || continue
     [ "$(stat -c %d "$ROOT$at")" = "$(stat -c %d "$trash")" ] || continue
     id="$(uuid "$dev")"

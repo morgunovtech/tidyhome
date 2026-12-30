@@ -1,11 +1,11 @@
 #!/bin/bash
 # The night service, on made-up answers of Docker and systemd: bash tests/tidy.test.sh
-# Needs no root, no Docker and no ZimaOS; Bash 5, flock and GNU tools. Its life under a real systemd: tests/install.test.sh.
+# Needs no Docker and no ZimaOS, and root for one part only (real mounts in the trash; without root it says "skip"); Bash 5, flock and GNU tools. Its life under a real systemd: tests/install.test.sh.
 # shellcheck disable=SC2016,SC2034,SC1091,SC2030,SC2031,SC2011
 set -u
 cd "$(dirname "$0")/.." || exit 1
 { [ -n "${EPOCHREALTIME:-}" ] && command -v flock >/dev/null; } || { echo "skip  the night service: it needs Bash 5 and flock"; exit 0; }
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)"; mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; rm -rf "$T"' EXIT
 H="$T/home" S="$T/home/state" DAY=86400
 mkdir -p "$T/bin" "$T/units" "$T/module" "$H"
 cp src/tidyhome src/tidy src/tidy-clean.sh src/tidyhome-tidy.service src/tidyhome-tidy.timer "$H/"
@@ -24,6 +24,9 @@ case "$1 $2" in
   "container inspect"|"image inspect")   # an entry for every name asked for, as the real one: two names of one image are two entries
     kind=$1; shift 2
     if [ -e "$D/gone" ]; then rm "$D/gone"; echo '[]'; exit 1; fi
+    # half: an answer that ends too early and is no error. moved: the names went over to another image a moment ago.
+    if [ -e "$D/half" ]; then jq -c '.[1:]' "$D/$kind.json"; exit 0; fi
+    if [ -e "$D/moved" ] && [[ "$1" != sha256:* ]] && [ "$kind" = image ]; then mv "$D/moved" "$D/image.json"; fi
     jq '[$ARGS.positional[] as $n | .[] | select((.RepoTags // []) + [.Id] | index($n))]' "$D/$kind.json" --args "$@" ;;
   rmi\ *)
     shift; [ "$1" != -f ] || shift
@@ -107,6 +110,8 @@ is "the clock went back: unknown, and nothing called" "$(of state) $(called)" "u
 night tidy_run >/dev/null; is "the clock is still behind: still nothing" "$(of state) $(called)" "unknown "
 at $((-11 * DAY)); rm "$S/last"
 night tidy_run >/dev/null; is "the clock is before the release: unknown, and nothing called" "$(of state) $(called)" "unknown "
+mv "$S" "$T/was"; night tidy_run >/dev/null; is "and so it is on a server that has had no night yet" "$(of state) $(called)$(says 'the clock of the server is wrong')" "unknown 1"
+rm -r "${S:?}"; mv "$T/was" "$S"
 at $((3 * DAY))
 night tidy_run >/dev/null; is "the clock is right again: the night goes on" "$(of state) $(called)" "ok one 0 two 0 "
 echo "not a number" >"$S/freed"
@@ -269,13 +274,16 @@ stock() {
     image 9 "old/copy:1" "old/copy" 2026-01-01T00:00:00Z            # named in a copy beside the compose file
     image 10 "two/tags:1 two/tags:latest" "two/tags" 2026-01-01T00:00:00Z   # nobody's, with two names
     image 11 "" "" 2026-05-02T00:00:00+05:00 '{"Identity": {"Pull": [{"Repository": "docker.io/named/app"}]}}'  # the newest former one, in a newer Docker
+    image 12 "" "named/app" ""                                      # a former one that does not tell its date
+    image 13 "" "pinned/one" 2026-05-01T00:00:00Z                   # the newest former one of its app: so the next one stays for its digest only
+    image 14 "open/ver:10" "open/ver" 2026-05-01T00:00:00Z          # the same for the variable
     image 16 "" "pinned/one" 2026-01-01T00:00:00Z                   # named by its digest
     image 17 "open/ver:9" "open/ver" 2026-01-01T00:00:00Z           # the tag is a variable: any of them may be meant
     image 18 "from/c:1" "from/c" 2026-01-01T00:00:00Z               # by the name, in a container that still has the one before
   } | jq -s . >"$D/image.json"
-  { container 1 1 stopped/x:1; container 2 99 from/c:1; } | jq -s . >"$D/container.json"
+  { container 1 1 stopped/x:1; container 2 77 from/c:1; } | jq -s . >"$D/container.json"
 }
-steps=clean_images; stock; all="$(left)" rest="1 2 3 4 8 9 11 16 17 18"
+steps=clean_images; stock; all="$(left)" rest="1 2 3 4 8 9 11 12 13 14 16 17 18"
 runs 0 3 6; is "images: six days nobody's: all of them stay" "$(of state) $(left)" "ok $all"
 runs 7; is "images: seven days: nobody's go, everything else stays" "$(of state) $(left)" "ok $rest"
 is "images: four of them, and what they took" "$(of freed) $(says '1.0 kB  image')" "4000 4"
@@ -291,11 +299,20 @@ is "images: dry runs are not remembered as nights" "$(says '  image') $(ls "$S" 
 stock; runs 0 3 23; is "images: the clock ran ahead: unknown, all stay" "$(of state) $(left)" "unknown $all"
 runs 24 25 27; is "images: the jump does not count as days" "$(of state) $(left)" "ok $all"
 runs 28; is "images: seven days without the jump" "$(left)" "$rest"
-stock; runs 0; printf 'x\n1\t%s\n\t%s\n99999999999\t%s\n' "$(id 5)" "$(id 5)" "$(id 5)" >"$S/seen-images"; runs 1 4 7
+stock; runs 0; printf 'x\n1\t%s\n\t%s\n' "$(id 5)" "$(id 5)" >"$S/seen-images"; runs 1 4 7
 is "images: marks that cannot be right do not make an image old" "$(left)" "$all"
+stock; runs 0; printf '99999999999\t%s\n' "$(id 5)" >"$S/seen-images"; runs 1 4 7 8
+is "images: a mark from the future does not keep an image forever" "$(left)" "$rest"
+stock; runs 0 3 23 24; rm "$S/clock"; : >"$D/image.fails"; runs 25; rm "$D/image.fails"; runs 26
+is "images: marks from before a jump are worth nothing when the jump is forgotten" "$(of state) $(left)" "ok $all"
+runs 29 32 33; is "images: seven days later they go" "$(left)" "$rest"
 stock; runs 0 3 6; rm -r "${T:?}/root/var/lib/casaos/apps"; runs 7
 is "images: the folder of the apps is missing: unknown, all stay" "$(of state) $(left)" "unknown $all"
 stock; runs 0 3 6; : >"$D/image.fails"; runs 7; is "images: Docker does not tell its images: unknown" "$(of state) $(left)" "unknown $all"
+stock; runs 0 3 6; : >"$D/half"; runs 7; is "images: Docker tells less than it was asked for: unknown, all stay" "$(of state) $(left)" "unknown $all"
+stock; runs 0 3 6; jq --argjson new "$(image 19 "two/tags:1 two/tags:latest" "two/tags" 2026-06-01T00:00:00Z)" --arg i "$(id 10)" \
+  'map(if .Id == $i then .RepoTags = [] else . end) + [$new]' "$D/image.json" >"$D/moved"; runs 7
+is "images: names that went over to a new image: it stays, and so does the old one until the next night" "$(of state) $(left | grep -ow -e 10 -e 19 | xargs) $(ls "$D/moved" 2>/dev/null)" "ok 10 19 "
 stock; runs 0 3 6; echo '[{"Id":' >"$D/container.json"; runs 7; is "images: an answer that cannot be read: unknown, all stay" "$(of state) $(left)" "unknown $all"
 stock; runs 0 3 6; : >"$D/gone"; runs 7; is "images: something went away in between: asked once more" "$(of state) $(left)" "ok $rest"
 stock; rm "${T:?}"/root/var/lib/casaos/apps/*/*; runs 0 3 6
@@ -310,7 +327,9 @@ is "images: a compose file that cannot be read: unknown, all stay" "$(of state) 
 steps=clean_builds; docks; echo 1.5MB >"$D/cache"; at 0
 night tidy_run >/dev/null; is "build cache: older than seven days, and what it took" "$(of freed) $(grep '^builder' "$T/docker.asked")" "1500000 builder prune -af --filter until=168h"
 is "build cache: nothing else is asked for" "$(grep -vcE '^(ps -q|builder prune .*)$' "$T/docker.asked")" 0
-echo 0B >"$D/cache"; night tidy_run >/dev/null; is "build cache: none: no line" "$(of state) $(says 'build')" "ok 0"
+runs 3 23 24; is "build cache: the clock ran ahead by 21 days: only what is older by as much" "$(grep '^builder' "$T/docker.asked")" "builder prune -af --filter until=672h"
+runs 27 30; is "build cache: seven days later: seven days again" "$(runs 31; grep '^builder' "$T/docker.asked")" "builder prune -af --filter until=168h"
+docks; at 0; night tidy_run >/dev/null; is "build cache: none: no line" "$(of state) $(says 'build')" "ok 0"
 : >"$D/builder.fails"; night tidy_run >/dev/null; is "build cache: Docker refuses: unknown" "$(of state)" unknown
 ago() { date -u -d "@$((base - $1 * DAY))" '+%F %T.123456789 +0000 UTC'; }
 jq -n --arg o "$(ago 8)" --arg n "$(ago 6)" '[{Size: "2MB", InUse: "false", CreatedAt: $o, LastUsedAt: $o}, {Size: "4MB", InUse: "false", CreatedAt: $o, LastUsedAt: $n},
@@ -380,20 +399,23 @@ tree() { ( cd "$R" && "$real" . -print0 | LC_ALL=C sort -z | tr '\n\0' '?\n' ); 
 gone() { tree >"$T/after"; diff "$T/before" "$T/after" | sed -n 's/^[<>] //p' | xargs -d '\n'; }   # everything that is not as it was
 nights() { local d; for ((d = $1; d <= $2; d += 3)); do at $((d * DAY)); night tidy_run >/dev/null; done; }
 place() { fresh; rm -rf "${T:?}/proc" "${T:?}/sys" "$T/find.asked" "$H/settings.conf"; mkdir -p "$T/proc"; disk a /DATA ext4; }
+everywhere() { grep '^/' "$T/find.asked" | grep -c -- "${1:--xdev}"; }   # how often a whole folder was searched
+: >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"   # the night service is on, or the status speaks of that only
 for FIND in "$real" "busybox find"; do
   export FIND; n="${FIND##*/}"
   $FIND "$T/bin" -name none >/dev/null 2>&1 || { echo "skip  the trash with $FIND: not here"; continue; }
   export NO_DELETE=""; $FIND "$T/bin" -name none -delete >/dev/null 2>&1 || NO_DELETE=1
   place; disk b '/media/My\040Films' btrfs; disk c /media/Skipped ext4; disk d /media/ReadOnly ext4 ro,relatime; disk e /media/Linked ext4; disk z /media/Asleep ext4
+  disk f /mnt/Other ext4; disk g /media/Through ext4
   printf '%s rw 0 0\n' "/dev/tidya1 /media ext4" "/dev/tidya1 /media/Again ext4" "cloud: /media/Cloud fuse.rclone" >>"$T/proc/mounts"
   ln -s ../DATA "$R/media/ZimaOS-HD"
   for i in "/DATA/.trash/smb/s/-rf" "/DATA/.trash/smb/s/two words" $'/DATA/.trash/smb/s/two\nlines' "/DATA/.trash/smb/Общая/Отпуск.jpg" '/media/My Films/.trash/smb/f/$(touch x);*'; do file 31 "$i"; done
   for i in rf two words lines; do file 29 "/DATA/.trash/smb/s/$i"; done; file 29 "/DATA/.trash/smb/Общая/Отпуск2.jpg"
   for i in /DATA/AppData/app/db /DATA/Documents/a /DATA/.trash/files/a /DATA/.trash/a /DATA/smb/a /DATA/docker/volumes/v/_data/a \
     /media/Skipped/.trash/smb/s/a /media/ReadOnly/.trash/smb/s/a /media/Linked/target/a /media/Asleep/.trash/smb/s/a /media/Again/.trash/smb/s/a \
-    /media/Cloud/.trash/smb/s/a /media/Unmounted/.trash/smb/s/a /.trash/smb/a; do file 400 "$i"; done
-  mkdir "$R/media/Linked/.trash"; ln -s ../target "$R/media/Linked/.trash/smb"
-  ln -s ../../../AppData "$R/DATA/.trash/smb/s/AppData"
+    /media/Cloud/.trash/smb/s/a /media/Unmounted/.trash/smb/s/a /.trash/smb/a /mnt/Other/.trash/smb/s/a /media/Through/kept/smb/s/a; do file 400 "$i"; done
+  mkdir "$R/media/Linked/.trash"; ln -s ../target "$R/media/Linked/.trash/smb"; ln -s kept "$R/media/Through/.trash"
+  ln -s ../../../AppData "$R/DATA/.trash/smb/s/AppData"; touch -h -d "400 days ago" "$R/DATA/.trash/smb/s/AppData"
   echo 'TRASH_SKIP= , /media/Skipped/' >"$H/settings.conf"
   tree >"$T/before"; nights 0 27; at $((29 * DAY)); night tidy_run >/dev/null
   is "trash ($n): 31 days in it, 29 since the first night: all stay" "$(of state) $(gone)" "ok "
@@ -403,13 +425,15 @@ for FIND in "$real" "busybox find"; do
   is "trash ($n): 30 days since the first night: exactly the old files go" "$(of state) $(gone)" \
     'ok ./DATA/.trash/smb/s/-rf ./DATA/.trash/smb/s/two?lines ./DATA/.trash/smb/s/two words ./DATA/.trash/smb/Общая/Отпуск.jpg ./media/My Films/.trash/smb/f/$(touch x);*'
   is "trash ($n): what was freed, and no name of a file" "$(of freed) $(says 'trash  /DATA (4 files)') $(says 'trash  /media/My Films (1 file)') $(grep -c Отпуск "$T/said")" "500 1 1 0"
-  is "trash ($n): a sleeping disk is not touched, clouds are not looked at" "$(grep -cE 'Asleep|Cloud|Skipped|ReadOnly|Linked|Again' "$T/find.asked")" 0
+  is "trash ($n): a sleeping disk is not touched, clouds are not looked at" "$(grep -cE 'Asleep|Cloud|Skipped|ReadOnly|Linked|Again|Other|Through' "$T/find.asked")" 0
   # Empty folders go; the trash itself stays.
   "$real" "$R/media/My Films/.trash" -type d -exec touch -d "2 hours ago" {} +
   mkdir "$R/DATA/.trash/smb/new"; tree >"$T/before"; at $((31 * DAY)); night tidy_run >/dev/null
   is "trash ($n): an empty folder goes, one made just now stays" "$(of state) $(gone)" "ok ./media/My Films/.trash/smb/f"
   "$real" "$R/media/My Films/.trash" -type d -exec touch -d "2 hours ago" {} +
   tree >"$T/before"; at $((32 * DAY)); night tidy_run >/dev/null; is "trash ($n): .trash/smb stays when it is empty" "$(of state) $(gone)" "ok "
+
+  is "trash ($n): every search stays on its disk" "$(($(everywhere /) - $(everywhere)))" 0
 
   # A disk that came later has a month of its own.
   place; file 31 /DATA/.trash/smb/s/a; nights 0 15; disk b /media/New xfs; file 400 /media/New/.trash/smb/s/a; tree >"$T/before"
@@ -440,6 +464,7 @@ for FIND in "$real" "busybox find"; do
   tree >"$T/before"; at $((30 * DAY)); night tidy_dry >/dev/null; is "trash ($n): exFAT: a dry run" "$(says 'trash  /media/Stick (2 files)') $(gone)" "1 "
   night tidy_run >/dev/null
   is "trash ($n): exFAT: what was seen for a month goes, what came later stays" "$(of state) $(gone)" "ok ./media/Stick/.trash/smb/s/-a?b ./media/Stick/.trash/smb/s/early"
+  is "trash ($n): exFAT: every search stays on its disk" "$(($(everywhere /) - $(everywhere)))" 0
   rm "$S"/seen-files-*; nights 33 39; is "trash ($n): exFAT: the marks are lost: the month begins anew" "$(in_trash /media/Stick)" "late today"
   nights 42 63; is "trash ($n): exFAT: and what is fresh by its own date stays" "$(in_trash /media/Stick)" "today"
 
@@ -450,21 +475,43 @@ for FIND in "$real" "busybox find"; do
     "$(of state) $(cd "$R/media/Stick" && ls -d "$T/then" kept/a moved/a .trash/smb/t/a 2>/dev/null | xargs)" "ok kept/a moved/a"
 
   # The clock ran ahead by twenty days, after which the files look older by as much.
-  place; echo TRASH_DAYS=5 >"$H/settings.conf"; nights 0 6; file 10 /DATA/.trash/smb/s/a
+  place; echo TRASH_DAYS=5 >"$H/settings.conf"; mkdir -p "$R/DATA/.trash/smb/s"; nights 0 6; file 10 /DATA/.trash/smb/s/a
   nights 26 26; is "trash ($n): the clock ran ahead: unknown, stays" "$(of state) $(in_trash /DATA)" "unknown a"
   nights 27 30; is "trash ($n): the jump does not count as days in the trash" "$(of state) $(in_trash /DATA)" "ok a"
   nights 33 33; is "trash ($n): days without the jump do" "$(in_trash /DATA)" ""
 
   # The day of the move counts and not the age of the file.
-  place; nights 0 30; file 400 /DATA/.trash/smb/s/a; : >"$T/ctime"; nights 31 31; rm "$T/ctime"
+  place; disk b /media/Stick exfat; file 400 /DATA/.trash/smb/s/a; file 400 /media/Stick/.trash/smb/s/a; : >"$T/ctime"; nights 0 33; rm "$T/ctime"
   is "trash ($n): an old file that was moved there today stays" "$(of state) $(in_trash /DATA)" "ok a"
+  is "trash ($n): exFAT: and there too, however long it was seen" "$(in_trash /media/Stick)" "a"
+
+  # Something is mounted inside the trash, or in place of it: that trash is left alone. Even a folder of the same disk, which no find can tell.
+  place; disk b /media/Stick exfat; disk c /media/Top ext4; disk d /media/Near btrfs
+  printf '%s rw 0 0\n' "tmpfs /DATA/.trash/smb/s/in\\040it tmpfs" "/dev/tidyx1 /media/Stick/.trash/smb/in ext4" "/dev/tidyc1 /media/Top/.trash/smb ext4" \
+    "/dev/tidyx1 /media/Near/.trash-2 ext4" >>"$T/proc/mounts"
+  for i in "/DATA/.trash/smb/s/in it/a" /DATA/.trash/smb/s/a /media/Stick/.trash/smb/in/a /media/Top/.trash/smb/s/a /media/Near/.trash/smb/s/a; do file 400 "$i"; done
+  tree >"$T/before"; nights 0 30
+  is "trash ($n): something mounted in the trash: left alone, and the journal says so" "$(of state) $(gone) $(says 'is left alone: something is mounted in it')" "ok ./media/Near/.trash/smb/s/a 3"
+  # Mounted after the list was read: then find itself has to stay out. The one of ZimaOS cannot (src/tidy-clean.sh says why).
+  if [ "$n" = find ]; then
+    place; disk b /media/Stick exfat; disk c /media/Top ext4
+    for i in /DATA/.trash/smb/in /media/Stick/.trash/smb/in /media/Top/.trash/smb; do
+      mkdir -p "$R$i"; mount -t tmpfs none "$R$i" 2>/dev/null && mounted+=("$R$i") && file 400 "$i/s/a" && mkdir "$R$i/empty" && touch -d "2 hours ago" "$R$i/empty"
+    done
+    if [ "${#mounted[@]}" = 3 ]; then
+      file 400 /DATA/.trash/smb/s/a; file 400 /media/Stick/.trash/smb/s/a; tree >"$T/before"; nights 0 30
+      is "trash ($n): really mounted and not in the list: left alone too" "$(gone)" "./DATA/.trash/smb/s/a ./media/Stick/.trash/smb/s/a"
+    else
+      echo "skip  the trash with another disk really mounted in it: this needs root"
+    fi
+    for i in "${mounted[@]}"; do umount "$i"; done; mounted=()
+  fi
 done
 # TRASH_SKIP names something that is not there: which disk was meant? Nobody knows, so no trash is emptied until it is corrected.
 export FIND="$real"; place; disk b /media/Films ext4; disk r / ext4; disk z /media/Asleep ext4
 printf '%s rw 0 0\n' "/dev/tidya1 /media ext4" "cloud: /media/Cloud fuse.rclone" >>"$T/proc/mounts"
 mkdir -p "$R/DATA/Documents" "$R/media/Films/Photos" "$R/media/Gone" "$R/media/Cloud"; ln -s ../../DATA "$R/media/Films/Link"; ln -s Gone "$R/media/Old"
 both() { file 31 /DATA/.trash/smb/s/a; file 31 /media/Films/.trash/smb/s/b; }
-: >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"   # the night service is on, or the status speaks of that only
 both; nights 0 27; at $((30 * DAY))
 wrong() { # NAME ENTRIES WORDS: all stays, and the dry run, the journal and the status say the same words
   local dry
