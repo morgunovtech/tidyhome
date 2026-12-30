@@ -21,6 +21,43 @@ z() { # zpkg; just after a start the part of ZimaOS that keeps modules is not up
   while said="$(zpkg "$@" 2>&1)"; rc=$?; [ $rc != 0 ] && [[ $said == *'status code:'*404* ]] && [ $((SECONDS - t0)) -lt 90 ]; do sleep 2; done
   echo "      # zpkg $* (after $((SECONDS - t0)) s)"; tr '\r' '\n' <<<"$said" | grep -v '^ *$' | tail -6 | sed 's/^/      /'; return $rc
 }
+# A question, not yet a test: can the figures go through the profile of the user, where ZimaOS asks for a sign-in?
+probe() {
+  local ip key token P=/v1/users/current/custom/tidyhome-probe f=/run/probe.json dir id t0
+  say() { echo "      ? $*"; }
+  ip="$(ip -4 -o addr show scope global | awk '{ split($4, a, "/"); print a[1]; exit }')"
+  get() { curl -s -m 5 -w ' <%{http_code}>' "$@" | cut -c1-300; }
+  say "address $ip; services: $(systemctl list-units --no-legend --type=service 'casaos*' 'zimaos*' | awk '{print $1}' | tr '\n' ' ')"
+  say "before a user: $(find /var/lib/casaos -maxdepth 2 -ls | tr '\n' ';')"
+  say "status: $(get "http://$ip/v1/users/status")"
+  key="$(curl -s "http://$ip/v1/users/status" | jq -r '.data.key // empty')"
+  say "register: $(get -H 'Content-Type: application/json' -d "{\"username\":\"probe\",\"password\":\"probe-1234\",\"key\":\"$key\"}" "http://$ip/v1/users/register")"
+  token="$(curl -s -H 'Content-Type: application/json' -d '{"username":"probe","password":"probe-1234"}' "http://$ip/v1/users/login" | jq -r '.data.token.access_token // empty')"
+  say "token of ${#token} letters; roles: $(cut -d. -f2 <<<"$token" | tr '_-' '/+' | base64 -d 2>/dev/null)"
+  id="$(curl -s -H "Authorization: $token" "http://$ip/v1/users/current" | jq -r '.data.id // empty')"
+  say "user $id; save through the API: $(get -H "Authorization: $token" -H 'Content-Type: application/json' -d '{"v":0}' "http://$ip$P")"
+  say "where it lies: $(find / -xdev -name 'tidyhome-probe.json' 2>/dev/null | tr '\n' ' '; find /var/lib/casaos /DATA -name 'tidyhome-probe.json' -exec ls -la {} + 2>/dev/null)"
+  dir="$(dirname "$(find /var/lib/casaos -name tidyhome-probe.json | head -1)")"
+  rm -f "$dir/tidyhome-probe.json"
+  echo '{"secret":1}' >$f; chmod 600 $f; ln -s $f "$dir/tidyhome-probe.json"
+  sleep 0.1; echo '{"secret":2}' >$f
+  [ -N $f ] && say "not read yet: seen as not read" || say "PROBLEM: -N does not say so"
+  say "signed in, through a link into /run: $(get -H "Authorization: $token" "http://$ip$P")"
+  [ -N $f ] && say "PROBLEM: read, but not seen as read" || say "read: seen as read"
+  say "nobody: $(get "http://$ip$P")"
+  say "a wrong token: $(get -H "Authorization: x$token" "http://$ip$P")"
+  for h in "X-Real-IP: 127.0.0.1" "X-Forwarded-For: 127.0.0.1" "X-Real-Ip: ::1" "Forwarded: for=127.0.0.1"; do
+    say "nobody, $h: $(get -H "$h" -H "user_id: $id" "http://$ip$P")"
+  done
+  say "nobody, from the server itself: $(get -H "user_id: $id" "http://127.0.0.1$P")"
+  say "the token in the address: $(get "http://$ip$P?token=$token" | cut -c1-60)"
+  t0=${EPOCHREALTIME/[.,]/}; for _ in $(seq 50); do curl -s -o /dev/null -H "Authorization: $token" "http://$ip$P"; done
+  say "50 questions with a sign-in: $(((${EPOCHREALTIME/[.,]/} - t0) / 1000)) ms"
+  t0=${EPOCHREALTIME/[.,]/}; for _ in $(seq 50); do curl -s -o /dev/null "http://$ip/images/bg-ota-default.jpg"; done
+  say "50 questions of the open file: $(((${EPOCHREALTIME/[.,]/} - t0) / 1000)) ms"
+  say "delete through the API: $(get -X DELETE -H "Authorization: $token" "http://$ip$P"); left: $(find "$dir" $f -ls 2>&1 | tr '\n' ';')"
+  rm -f "$dir/tidyhome-probe.json" $f
+}
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 
 echo; echo "== $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release), start $(cat $S/start 2>/dev/null || echo 1), $(cut -d' ' -f1 /proc/uptime) s after the kernel"
@@ -31,6 +68,7 @@ if [ ! -f $S/start ]; then
   z install $FROM/tidyhome.raw; ok $? "zpkg install from an address"
   within 100 "TidyHome is on" on
   [ -f /etc/tidyhome/from-module ]; ok $? "it knows that it came as a module"
+  probe
   z install --force $FROM/next/tidyhome.raw; ok $? "zpkg install --force of a newer version"
   within 130 "the newer version is on" newer
   systemctl reboot
