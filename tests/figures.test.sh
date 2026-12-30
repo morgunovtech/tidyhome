@@ -5,8 +5,8 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_WWW="$T/www" TIDYHOME_OS="$T/os" PATH="$T/bin:$PATH"
-mkdir -p "$T/bin" "$T/run" "$T/sys/block/sda/queue" "$T/sys/block/nvme0n1/queue" "$T/sys/block/mmcblk0/device" "$T/sys/block/md0/md"
+export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_WWW="$T/www" TIDYHOME_OS="$T/os" TIDYHOME_STATE="$T/state" PATH="$T/bin:$PATH"
+mkdir -p "$T/bin" "$T/run" "$T/state" "$T/sys/block/sda/queue" "$T/sys/block/nvme0n1/queue" "$T/sys/block/mmcblk0/device" "$T/sys/block/md0/md"
 echo 1 >"$T/sys/block/sda/queue/rotational"; echo 0 >"$T/sys/block/nvme0n1/queue/rotational"
 printf '#!/bin/bash\nshift; exec "$@"\n' >"$T/bin/timeout"
 printf '#!/bin/bash\ncat "%s/${*: -1:1}" 2>/dev/null\n' "$T/smart" | sed 's|/\${|${|' >"$T/bin/smartctl"
@@ -193,6 +193,50 @@ is "the copy has ended, 400 MB still wait in memory" "$(speed 0 0 90000 10000)" 
 is "only read: a disk gives 10 MB/s" "$(speed 200000 0 0 0)" 10240000
 rm "$T/proc/vmstat"
 is "the kernel does not tell what waits: not known, so no go-ahead" "$(PROC="$T/proc" usbs_dev="" plain_dev=" sda1 "; moved && echo told || echo null)" null
+# How the night went: what the night service left in its state, as one value of the line of figures.
+# The line as "write_status" of src/tidy writes it: AGE in seconds, STATE, and the names in "down".
+status() { printf '{"at":%s,"state":"%s","moving":null,"down":[%s],"stale":[],"skipped":[],"freed":5,"since":7}\n' $((EPOCHSECONDS - $1)) "$2" "${3:-}"; }
+tells() { status "$@" >"$T/state/status.json"; asked; }
+asked() { night=nothing; last_night; echo "$night"; }
+short() { sed -E 's/"at":[0-9]+/"at":N/; s/,"moving".*"since":7//' <<<"$1"; }
+json() { if ! command -v jq >/dev/null; then echo 1; else jq -s length <<<"$1" 2>/dev/null || echo broken; fi; } # how many values it is
+is "no night yet" "$(asked)" null
+is "a good night comes whole" "$(tells 60 ok | sed -E 's/"at":[0-9]+/"at":N/')" '{"at":N,"state":"ok","moving":null,"down":[],"stale":[],"skipped":[],"freed":5,"since":7,"left":[],"why":""}'
+is "47 hours ago is still the last night" "$(short "$(tells $((47 * 3600)) ok)")" '{"at":N,"state":"ok","left":[],"why":""}'
+is "49 hours ago: nobody knows how it is now" "$(tells $((49 * 3600)) ok)" null
+is "switched off stays switched off, however long ago" "$(short "$(tells $((90 * 86400)) off)")" '{"at":N,"state":"off","left":[],"why":""}'
+is "a clock a little behind the night" "$(short "$(tells -1800 ok)")" '{"at":N,"state":"ok","left":[],"why":""}'
+is "a night from the future is not a fresh one" "$(tells -7200 ok)" null
+is "a word that is not known" "$(tells 60 fine)" null
+is "an app that is down, with a quote and a backslash in its name" "$(short "$(tells 60 down '"my \"app\\","Фото"' | sed 's/"moving":null,"down"/"down"/; s/,"stale".*"since":7//')")" '{"at":N,"state":"down","down":["my \"app\\","Фото"],"left":[],"why":""}'
+for i in '"my "app""' '"my app\"' '"my \app"' $'"my\tapp"' '"a" "b"' '"a",' '"a"],"x":["b"'; do is "names that are not JSON: $i" "$(tells 60 down "$i")" null; done
+good="$(status 60 ok)"
+broken() { printf %s "$2" >"$T/state/status.json"; is "$1" "$(asked)" null; }
+broken "an empty file" ''
+broken "not JSON" $'ok\n'
+broken "a line cut in half" "${good:0:40}"$'\n'
+broken "a line without its last letter" "${good%?}"$'\n'
+broken "something behind the line" "$good,\"x\":1"$'\n'
+broken "a second line" "$good"$'\n{}\n'
+broken "something before the line" "x$good"$'\n'
+broken "a number that is none in JSON" $'{"at":007,"state":"off","moving":null,"down":[],"stale":[],"skipped":[],"freed":5,"since":7}\n'
+rm "$T/state/status.json"; mkdir "$T/state/status.json"; is "a file that cannot be read" "$(asked 2>&1)" null; rmdir "$T/state/status.json"
+left() { printf %b "$1" >"$T/state/left-alone"; tells 60 ok | sed 's/.*"since":7,//'; }
+is "what was left alone, and why" "$(left 'images\tOld images are left alone: one & two\ntrash\tThe network trash is left alone\n')" '"left":["Old images are left alone: one & two","The network trash is left alone"],"why":""}'
+is "a reason with a quote and a backslash" "$(left 'trash\tnot "C:\\new" here\n')" '"left":["not \"C:\\new\" here"],"why":""}'
+is "control characters and letters that are not ours" "$(left 'trash\ta\033[1mb\tc\r\xffd\n')" '"left":["a?[1mb?c??d"],"why":""}'
+is "lines that are no reason" "$(left 'trash\nother\tx\n\n\timages\nimages\t\ntrash\tthis one')" '"left":["this one"],"why":""}'
+long="$(printf '"%.0s' {1..999})"; night="$(for i in {1..50}; do printf 'trash\t%s\n' "$long"; done >"$T/state/left-alone"; tells 60 ok)"
+is "neither long nor many" "$(grep -o '"left":.*' <<<"$night" | tr -cd '\\,' | wc -c | tr -d ' ')" $((8 * 300 + 8))
+is "and still JSON after the cut" "$(json "$night")" 1
+rm "$T/state/left-alone"; printf '%s\n' 'the "clock" went \back' >"$T/state/why"
+is "why it is not known how the night went" "$(tells 60 unknown | sed 's/.*"since":7,//')" '"left":[],"why":"the \"clock\" went \\back"}'
+is "the reason of an earlier night is not told with a good one" "$(tells 60 ok | sed 's/.*"since":7,//')" '"left":[],"why":""}'
+rm "$T/state/why"; is "not known, and no reason" "$(tells 60 unknown | sed 's/.*"since":7,//')" '"left":[],"why":""}'
+# The writer itself: what it writes is what is read here.
+bash -c '. src/tidy; write_status "$1"' _ off >/dev/null 2>&1; is "as src/tidy writes it" "$(asked | grep -o '"state":"[a-z]*"')" '"state":"off"'
+rm -f "$T/state/status.json"
+
 # Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.
 if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
   stub() { printf '#!/bin/bash\necho %s >>"%s/calls"\n%s\n' "$1" "$T" "$2" >"$T/bin/$1"; chmod +x "$T/bin/$1"; }
@@ -213,6 +257,12 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
     local PROC="$T/proc"; begin
     turn; wait; is "nobody watches" "$(value watching)" 0
     is "an app list that is asked is there" "$(value down)" "[]"
+    is "no night yet, and the line is one JSON" "$(grep -o '"tidy":null' <<<"$figures") $(json "$figures")" '"tidy":null 1'
+    status 60 down '"my \"app\\"' >"$T/state/status.json"; printf 'trash\tnot "C:\\new"\n' >"$T/state/left-alone"; turns 5
+    is "the night is told within 10 seconds" "$(grep -o '"tidy":{.*}' <<<"$figures" | grep -oE '"state":"down"|"down":\["my [^]]*\]|"left":\[[^]]*\]' | tr '\n' ' ')" '"state":"down" "down":["my \"app\\"] "left":["not \"C:\\new\""] '
+    is "and the line is still one JSON" "$(json "$figures")" 1
+    printf '{"at":' >"$T/state/status.json"; turns 5; is "a night cut in half does not break the line" "$(grep -o '"tidy":null' <<<"$figures") $(json "$figures")" '"tidy":null 1'
+    rm "$T/state/status.json" "$T/state/left-alone"
     plays VideoPlayback film '-1 minute'; plays VideoPlayback old '-13 hours'
     turns 5; is "a viewer is seen within 10 seconds, one of 13 hours ago is none" "$(value watching)" 1
     is "and Docker is not asked for it again" "$(calls docker)" 2
@@ -285,7 +335,7 @@ if [ -n "${EPOCHREALTIME:-}" ] && stat -c %Y . >/dev/null 2>&1; then
   rm "$RUN/native"; echo "$MARK" >>"$T/www/index.html"; echo "1 1 0:1 /run/index.html $PAGE rw" >"$T/proc/self/mountinfo"
   echo '{}' >"$RUN/figures"; chmod 600 "$RUN/figures"
   is "on, nobody looks: answers 0" "$(ask)" 0; is "on, nobody looks: says so" "$(says 'nobody is looking')" 1
-  echo '{"name":"Holiday 2019","down":["diary"]}' >"$RUN/figures"
+  echo '{"name":"Holiday 2019","down":["diary"]}' >"$RUN/figures"; status 60 down '"diary"' >"$T/state/status.json"
   is "on, somebody looks: answers 0" "$(ask)" 0; is "on: the figures are fresh" "$(says fresh)" 1
   is "who can read them" "$(says 'signed in')" 1
   is "no name of a disk or an app, no folder of a user" "$(grep -cE "Holiday|diary|/media|/DATA|$T|$HOME" "$T/said")" 0
