@@ -34,7 +34,7 @@ OPEN=$WWW/images/bg-ota-default.jpg
 MARK='<style id="tidyhome">'
 
 # --- settings: only these names, only these values; the file is read, never run
-BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 JELLYFIN=1 ONLY_TESTED=0
+BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 JELLYFIN=1 ONLY_TESTED=0
 settings() {
   local k v
   [ -f "$HERE/settings.conf" ] || return 0
@@ -46,6 +46,7 @@ settings() {
       BACKUP_HOURS) [[ ! "$v" =~ ^[1-9][0-9]{0,3}$ ]] || BACKUP_HOURS=$v ;;
       FULL_WARN) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_WARN=$v ;;
       FULL_CRIT) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_CRIT=$v ;;
+      FULL_FREE) [[ ! "$v" =~ ^[1-9][0-9]{0,5}$ ]] || FULL_FREE=$v ;;
       JELLYFIN) [[ ! "$v" =~ ^[01]$ ]] || JELLYFIN=$v ;;
       ONLY_TESTED) [[ ! "$v" =~ ^[01]$ ]] || ONLY_TESTED=$v ;;
     esac
@@ -92,7 +93,7 @@ fonts() { # IBM Plex Sans goes inside the page: there is no folder of ZimaOS to 
 addition() { # what is added to the page
   local js n
   js="$(cat "$HERE/home.js")" && [ -n "$js" ] && [ -s "$HERE/home.css" ] || return 1
-  js="${js//@FULL@/"$FULL_WARN,$FULL_CRIT"}" js="${js//@VERSION@/"$VERSION"}"
+  js="${js//@FULL@/"$FULL_WARN,$FULL_CRIT,$FULL_FREE"}" js="${js//@VERSION@/"$VERSION"}"
   # The number by which an open page learns that the server has another one.
   read -r n _ < <({ printf '%s' "$js"; cat "$HERE/home.css"; } | cksum)
   printf '%s\n' "$MARK"; fonts; cat "$HERE/home.css"
@@ -150,11 +151,11 @@ stays() { page_is_ours && ! orphan; }
 
 # --- the figures, as JSON. While somebody looks: files of the kernel every 2 seconds, programs only every 10 seconds and more seldom.
 plain() { printf %b "${1//\\0/\\00}"; } # a name without the escapes of /proc/mounts and lsblk. "%b" alone reads "\0401", a space and a 1, as one number.
-quote() { # a name for the JSON, or $2 if nothing is left of it: letters of any script, no more than 14
+quote() { # a name for the JSON, or $2 if nothing is left of it: letters of any script, no more than 40
   # Byte by byte, so in any locale the same. Of ASCII only what is listed; the rest must be whole UTF-8 and no control character.
   local LC_ALL=C s out="" n=0 k
   s="$(plain "$1")"
-  while [ -n "$s" ] && [ $n -lt 14 ]; do
+  while [ -n "$s" ] && [ $n -lt 40 ]; do
     case "$s" in
       [A-Za-z0-9\ ._-]*) k=1 ;;
       # Control characters, written too long, halves of UTF-16, past the last letter of Unicode.
