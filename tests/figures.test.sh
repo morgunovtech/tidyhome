@@ -44,6 +44,16 @@ is "an array without a disk" "$(md 1 idle)" degraded
 is "an array that is being rebuilt" "$(md 1 recover)" rebuild
 is "a planned check is not a fault" "$(md 0 check)" ok
 is "a plain disk is no array" "$(array sda)" ""
+rm "$T/sys/block/md0/md/degraded"; mkdir "$T/sys/block/md0/md/degraded"
+is "an array that gives no answer is not an array in order" "$(array md0)" unknown
+rmdir "$T/sys/block/md0/md/degraded"; echo 0 >"$T/sys/block/md0/md/degraded"
+echo recover >"$T/sys/block/md0/md/sync_action"
+is "a rebuild is a job" "$(jobs_now idle && echo read)" '{"k":"rebuild","at":0,"pct":null}'$'\n'read
+rm "$T/sys/block/md0/md/sync_action"
+is "an array without a spare copy (RAID 0) has no such work" "$(jobs_now idle && echo read)" $'\n'read
+mkdir "$T/sys/block/md0/md/sync_action"
+is "work of an array that cannot be read is not \"no work\"" "$(jobs_now idle || echo lost)" $'\n'lost
+rmdir "$T/sys/block/md0/md/sync_action"
 
 is "no sensor of heat" "$(chip)" ""
 H="$T/sys/class/hwmon"; mkdir -p "$H/hwmon0" "$H/hwmon1" "$T/proc"
@@ -69,22 +79,43 @@ is "a UPS that does not answer" "$(ups 0)" '{"status":"","charge":0,"load":0,"vo
 if stat -c %Y . >/dev/null 2>&1; then
   is "no backup set up" "$(backup)" null
   BACKUP_STAMP="$T/stamp" BACKUP_PROGRESS="$T/pct"
-  is "a backup that has never ended" "$(backup)" '{"at":0,"hours":36,"pct":null}'
+  is "a backup that has never ended" "$(backup)" '{"at":0,"hours":36,"pct":null,"stuck":null}'
   touch -d @1000000 "$T/stamp"
-  is "a backup at rest" "$(backup)" '{"at":1000000,"hours":36,"pct":null}'
-  echo "64.2%" >"$T/pct"; is "a backup under way" "$(backup)" '{"at":1000000,"hours":36,"pct":64}'
-  echo 08 >"$T/pct"; is "08 is a number" "$(backup)" '{"at":1000000,"hours":36,"pct":8}'
-  echo 100 >"$T/pct"; is "100 is the end" "$(backup)" '{"at":1000000,"hours":36,"pct":null}'
-  echo '$(id)' >"$T/pct"; is "anything else is not a number" "$(backup)" '{"at":1000000,"hours":36,"pct":null}'
-  echo 64 >"$T/pct"; touch -d '1 hour ago' "$T/pct"; is "a progress nobody moves on" "$(backup)" '{"at":1000000,"hours":36,"pct":null}'
+  is "a backup at rest" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":null}'
+  echo "64.2%" >"$T/pct"; is "a backup under way" "$(backup)" '{"at":1000000,"hours":36,"pct":64,"stuck":null}'
+  touch -d '1 minute ago' "$T/pct"; touch "$T/stamp"
+  is "a good end after the last number: it is over, whatever the number" "$(backup | sed 's/"at":[0-9]*/"at":1/')" '{"at":1,"hours":36,"pct":null,"stuck":null}'
+  touch -d @1000000 "$T/stamp"
+  echo 08 >"$T/pct"; is "08 is a number" "$(backup)" '{"at":1000000,"hours":36,"pct":8,"stuck":null}'
+  echo 100 >"$T/pct"; is "100 is the end" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":null}'
+  echo '$(id)' >"$T/pct"; is "anything else is not a number" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":null}'
+  echo 64 >"$T/pct"; touch -d '1 hour ago' "$T/pct"; is "a copy that went silent halfway, and no good end since" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":64}'
+  touch "$T/stamp"; is "a good end after it: nothing is stuck" "$(backup | sed 's/"at":[0-9]*/"at":1/')" '{"at":1,"hours":36,"pct":null,"stuck":null}'
 else echo "skip  the backup: this stat is not GNU's"; fi
 # Time Machine: one image has many pieces open, and two Macs have two images.
-mkdir -p "$T/proc/7/fd" "$T/sys/fs/cgroup/system.slice/smb.service"; echo 7 >"$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
+mkdir -p "$T/proc/7/fd" "$T/sys/fs/cgroup"
+is "Time Machine: the services cannot be seen" "$(PROC="$T/proc" macs)" null
+mkdir "$T/sys/fs/cgroup/system.slice"
+is "Samba does not run: no Mac copies" "$(PROC="$T/proc" macs)" 0
+mkdir "$T/sys/fs/cgroup/system.slice/smb.service"; echo 7 >"$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
+is "Samba runs, but its files cannot be seen" "$(PROC="$T/proc" macs)" null
+ln -s /dev/null "$T/proc/7/fd/0"
 is "no Mac copies" "$(PROC="$T/proc" macs)" 0
 for i in 1 2 3; do ln -s "/media/disk/TM/anna.sparsebundle/bands/c$i" "$T/proc/7/fd/$i"; done
 is "a Mac with three pieces open is one Mac" "$(PROC="$T/proc" macs)" 1
 ln -s "/media/disk/TM/ben.sparsebundle/bands/c1" "$T/proc/7/fd/4"
 is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
+# "Files moving": every disk that holds data, each once. sda1 is a plain disk, sdb a part of md0, sdc1 a USB disk.
+mkdir -p "$T/sys/class/block" "$T/sys/devices"
+for i in sda/sda1 sdb/sdb1 sdc/sdc1 md0; do
+  mkdir -p "$T/sys/devices/$i"; ln -s "$T/sys/devices/$i" "$T/sys/class/block/${i##*/}"; [[ "$i" = md0 ]] || : >"$T/sys/devices/$i/partition"
+done
+printf '%s\n' "/dev/sda1 /DATA ext4 rw 0 0" "/dev/sda1 /media/HD ext4 rw 0 0" "/dev/md0 /media/Family btrfs rw 0 0" "/dev/sdc1 /media/Films exfat rw 0 0" "/dev/sda9 /boot vfat rw 0 0" >"$T/proc/mounts"
+stats() { printf '8 0 %s 1 0 %s 0 1 0 %s 0 0 0 0\n' sda 0 "$1" sda1 0 "$1" sdb 0 "$2" sdb1 0 "$2" md0 0 "$2" sdc 0 "$3" sdc1 0 "$3" >"$T/proc/diskstats"; }
+bytes() { local all usb usbs_dev=" sdc" plain_dev; stats "$@"; PROC="$T/proc"; plain_dev="$(plain_disks)"; moved; echo "$all $usb"; }
+is "written to a plain disk" "$(bytes 2 0 0)" "1024 0"
+is "written to an array: once, not for each of its disks" "$(bytes 0 2 0)" "1024 0"
+is "written to a USB disk: once" "$(bytes 0 0 2)" "1024 1024"
 is "a name cannot break the JSON" "$(quote 'Fi"l\\ms}' Disk)" Films
 # The service may run in any locale, or in none: the letters are the same.
 for l in C "$(locale -a | grep -im1 'utf-*8')"; do

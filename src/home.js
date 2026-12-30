@@ -782,6 +782,7 @@ var GS = (function () {
   }
   var FULL = "@FULL@".split(",").map(Number),
     OK = ["OK", "ok"],
+    CLEAR = ["Nothing in the way", "ok"],
     GREY = ["Not checked", "grey"],
     RANK = { ok: 0, grey: 1, warn: 2, bad: 3 };
   function worst() {
@@ -941,7 +942,12 @@ var GS = (function () {
             : v >= FULL[0]
               ? ["Filling up", "warn", 1]
               : null;
-      var mirror = { degraded: ["Disk missing", "bad"], rebuild: ["Rebuilding", "warn"], ok: OK }[k.state];
+      var mirror = {
+        degraded: ["Disk missing", "bad"],
+        rebuild: ["Rebuilding", "warn"],
+        unknown: GREY,
+        ok: OK,
+      }[k.state];
       round(
         id,
         n,
@@ -956,6 +962,56 @@ var GS = (function () {
         native(3) && storage,
       );
     });
+  }
+  /* May the server be restarted: the word, and every reason for it, the weightiest first. Green only when all that was asked has answered and nothing speaks against it. */
+  function restart(d, wait) {
+    var w = d.now,
+      stop = [],
+      dark = [],
+      care = [],
+      asked = function (name, lost) {
+        if (lost) {
+          dark.push([name, "not checked"]);
+        }
+      };
+    if (d.ups && (" " + d.ups.status + " ").indexOf(" OB ") >= 0) {
+      stop.push(["On battery", d.ups.since ? "since " + clock(d.ups.since) : "no mains"]);
+    }
+    w.jobs.forEach(function (j) {
+      stop.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : "running"]);
+    });
+    if (d.backup && d.backup.pct !== null) {
+      stop.push(["Backup", d.backup.pct + " %"]);
+    }
+    if (w.macs) {
+      stop.push(["Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs")]);
+    }
+    if (d.watching) {
+      stop.push(["Jellyfin", d.watching + " watching"]);
+    }
+    if (w.moving >= 5e6) {
+      stop.push(["Files moving", rate(w.moving)]);
+    }
+    if (d.backup && d.backup.stuck !== null) {
+      dark.push(["Backup", "stuck at " + d.backup.stuck + " %"]);
+    }
+    asked("RAID", w.lost);
+    asked("ZimaOS update", w.ota === "unknown");
+    asked("Time Machine", w.macs === null);
+    asked("Jellyfin", d.watching === null);
+    asked("UPS", d.ups && !d.ups.status);
+    /* Such a disk may not come back after a restart, but it cannot be replaced without one: a warning, no ban. */
+    d.disks.forEach(function (k) {
+      if (k.health === "failing") {
+        care.push([k.name, "disk is failing"]);
+      } else if (k.state === "degraded") {
+        care.push([k.name, "disk missing"]);
+      }
+    });
+    return {
+      say: stop.length ? "not now" : dark.length ? GREY : wait ? "checking" : care.length ? ["Take care", "warn"] : CLEAR,
+      why: stop.concat(dark, care),
+    };
   }
   var draw = {
     cpu: function (d, n) {
@@ -1066,9 +1122,7 @@ var GS = (function () {
     },
     /* What the server does now, and what follows from it: may it be restarted, may the USB disk be taken out. */
     now: function (d, n) {
-      var w = d.now,
-        p = [],
-        power = d.ups && (" " + d.ups.status + " ").indexOf(" OB ") >= 0;
+      var w = d.now;
       if (!w) {
         tile(
           "now",
@@ -1082,23 +1136,11 @@ var GS = (function () {
         );
         return;
       }
-      w.jobs.forEach(function (j) {
-        p.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : j.at ? "since " + clock(j.at) : "running"]);
-      });
-      if (w.macs) {
-        p.push(["Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs")]);
-      }
-      if (d.watching) {
-        p.push(["Jellyfin", d.watching + " watching"]);
-      }
-      if (w.moving >= 5e6) {
-        p.push(["Files moving", rate(w.moving)]);
-      }
-      /* A look at the server older than 15 seconds (it looks every 10) gives no verdict; a check without an answer is never a go-ahead. */
-      var on = p.length,
-        wait = w.moving === null || !((d.t - w.at) / 1000 + Date.now() - came < 15000),
-        unsure = d.watching === null || w.ota === "unknown" || (d.ups && !d.ups.status);
-      var may = on || power ? "not now" : unsure ? GREY : wait ? "checking" : OK;
+      /* A look at the server older than 15 seconds (it looks every 10) gives no go-ahead. */
+      var wait = w.moving === null || !((d.t - w.at) / 1000 + Date.now() - came < 15000),
+        may = restart(d, wait),
+        p = may.why,
+        on = p.length;
       var usb = !w.usb
         ? null
         : w.usb === "busy" || d.watching > 0
@@ -1116,7 +1158,7 @@ var GS = (function () {
       tile(
         "now",
         n,
-        [p, may, usb, tall],
+        [p, may.say, usb, tall, !d.backup],
         function () {
           var rows = tall ? p : p.slice(0, on > 2 ? 1 : 2),
             val = function (x) {
@@ -1126,11 +1168,16 @@ var GS = (function () {
             .map(function (x) {
               return x.join(": ");
             })
+            .concat(
+              "Looked at: arrays and disks, ZimaOS updates, Time Machine, Jellyfin, files moving, the UPS" +
+                (d.backup ? ", your backup." : "; no backup is set up.") +
+                " Other apps are not asked.",
+            )
             .join("\n");
           return [
             el("gs-head", "", [
               el("", "Now"),
-              el("gs-side", on ? (on > 1 ? on + " jobs" : "") : wait ? "looking" : "nothing is running"),
+              el("gs-side", may.say === CLEAR ? "nothing in the way" : may.say === "checking" ? "looking" : ""),
             ]),
           ].concat(
             rows.map(function (x) {
@@ -1138,7 +1185,7 @@ var GS = (function () {
             }),
             [
               on > 2 && more(tall, on - 1),
-              line("Safe to restart", val(may)),
+              line("Restart", val(may.say)),
               usb && line("Safe to unplug USB", val(usb)),
             ],
           );
@@ -1173,7 +1220,13 @@ var GS = (function () {
       var at = d.backup.at,
         t = new Date(at * 1000),
         old = at && Date.now() / 1000 - at > d.backup.hours * 3600,
-        v = !at ? ["No backup yet", "warn"] : old ? ["No fresh copy", "bad"] : OK;
+        v = !at
+          ? ["No backup yet", "warn"]
+          : old
+            ? ["No fresh copy", "bad"]
+            : d.backup.stuck !== null
+              ? ["Stuck at " + d.backup.stuck + " %", "warn"]
+              : OK;
       /* A ring only while it copies: then it has something to measure. */
       if (d.backup.pct !== null) {
         round("backup", n, {
