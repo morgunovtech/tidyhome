@@ -56,7 +56,7 @@ async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = fals
   const mouse = (type, x, y) => c("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const shot = async (name) => pictures && fs.writeFileSync(`${pictures}/${name}.png`, Buffer.from((await c("Page.captureScreenshot", { format: "png" })).data, "base64"));
   const close = () => {
-    c("Page.close"); // the socket goes with it
+    void c("Page.close"); // the socket goes with it
   };
   return { c, js, until, mouse, shot, errors, close };
 }
