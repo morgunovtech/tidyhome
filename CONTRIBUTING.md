@@ -27,13 +27,14 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 
 1. **The stock screen comes back** when the service stops, breaks or is removed, to the byte.
 2. **No file of ZimaOS is written**, no port is opened, nothing is sent anywhere.
-3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking. No sleeping disk is woken.
+3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking, but for the one run at night. No sleeping disk is woken.
 4. **What a server does not have is not offered.** What could not be checked is grey, never green.
 5. **Colour only when something must be done.**
 6. **No dependencies**: Bash and the tools ZimaOS ships, plain JavaScript and CSS.
-7. **Nothing hidden**: no minified code, no downloads at run time, no text from the server put into the page as HTML.
+7. **What could not be checked is not deleted.** What the night deletes stands in the README, and a dry run shows it. No containers, no volumes, nothing of `/DATA/AppData`. Every new thing that goes needs a test of what must stay beside it.
+8. **Nothing hidden**: no minified code, no downloads at run time, no text from the server put into the page as HTML.
 
-`src/tidyhome` and `install.sh` run as root on other people's servers. Changes there are read line by line and tried on a real ZimaOS before a release.
+`src/tidyhome`, `src/tidy`, `src/tidy-clean.sh` and `install.sh` run as root on other people's servers. Changes there are read line by line and tried on a real ZimaOS before a release.
 
 ## Trying it
 
