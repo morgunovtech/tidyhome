@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" PATH="$T/bin:$PATH"
+export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_WWW="$T/www" TIDYHOME_OS="$T/os" PATH="$T/bin:$PATH"
 mkdir -p "$T/bin" "$T/run" "$T/sys/block/sda/queue" "$T/sys/block/nvme0n1/queue" "$T/sys/block/mmcblk0/device" "$T/sys/block/md0/md"
 echo 1 >"$T/sys/block/sda/queue/rotational"; echo 0 >"$T/sys/block/nvme0n1/queue/rotational"
 printf '#!/bin/bash\nshift; exec "$@"\n' >"$T/bin/timeout"
@@ -17,7 +17,8 @@ mkdir -p "$T/smart/dev"
 . src/tidyhome
 bad=0
 is() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: \"$2\", not \"$3\""; bad=1; fi; }
-word() { examine; health "$1"; }
+[ -n "${EPOCHSECONDS:-}" ] || EPOCHSECONDS="$(date +%s)"   # a Bash older than 5
+word() { examine; health "$1" | cut -d' ' -f1,2; }
 
 echo 0x02 0x01 >"$T/sys/block/mmcblk0/device/life_time"
 if command -v jq >/dev/null; then
@@ -32,11 +33,24 @@ if command -v jq >/dev/null; then
   is "a sleeping disk keeps its last answer" "$(sda '{"smartctl":{"messages":[{"string":"Device is in STANDBY mode"}]}}')" "ok 41"
   echo '{"smart_status":{"passed":true},"temperature":{"current":60},"nvme_smart_health_information_log":{"percentage_used":100}}' >"$T/smart/dev/nvme0n1"
   is "an SSD past its life" "$(word nvme0n1)" "worn 60"
-  is "of two disks the worse one is told" "$(health sda nvme0n1)" "worn 60"
+  is "of two disks the worse one is told" "$(health sda nvme0n1 | cut -d' ' -f1,2)" "worn 60"
+  printf '%s\n' "sda ok 38 300" "sdb unknown 0 0" "sdc ok 40 200" >"$RUN/health"
+  is "an array: the oldest answer of its disks" "$(health sda sdc)" "ok 40 200"
+  is "an array with a disk that does not tell is not called sound" "$(health sda sdb)" "unknown 38 300"
+  is "a disk that never told: 0" "$(health sdb)" "unknown 0 0"
+  sda '{"smartctl":{"messages":[{"string":"Device is in STANDBY mode"}]}}' >/dev/null
+  is "a sleeping disk keeps the time of its last answer" "$(health sda)" "ok 38 300"
+  sda 'Permission denied' >/dev/null; is "no answer now: the time of the last one stays" "$(health sda)" "unknown 0 300"
+  sda '{"smart_status":{"passed":true},"temperature":{"current":38}}' >/dev/null
+  is "an answer has the time of now" "$([ $(($(date +%s) - $(health sda | cut -d' ' -f3))) -lt 10 ] && echo now)" now
 else echo "skip  SMART: there is no jq here"; examine; fi
-is "eMMC within its life" "$(health mmcblk0)" "ok 0"
+is "eMMC within its life" "$(health mmcblk0 | cut -d' ' -f1,2)" "ok 0"
 echo 0x0b 0x01 >"$T/sys/block/mmcblk0/device/life_time"
 is "eMMC past its life" "$(word mmcblk0)" "worn 0"
+echo 0x01 0x0b >"$T/sys/block/mmcblk0/device/life_time"
+is "eMMC: the worse of its two kinds of memory counts" "$(word mmcblk0)" "worn 0"
+echo 0x00 0x00 >"$T/sys/block/mmcblk0/device/life_time"
+is "eMMC that does not tell is not called sound" "$(word mmcblk0)" "unknown 0"
 
 md() { echo "$1" >"$T/sys/block/md0/md/degraded"; echo "$2" >"$T/sys/block/md0/md/sync_action"; array md0; }
 is "an array in order" "$(md 0 idle)" ok
@@ -54,6 +68,12 @@ is "an array without a spare copy (RAID 0) has no such work" "$(jobs_now idle &&
 mkdir "$T/sys/block/md0/md/sync_action"
 is "work of an array that cannot be read is not \"no work\"" "$(jobs_now idle || echo lost)" $'\n'lost
 rmdir "$T/sys/block/md0/md/sync_action"
+rm "$T/sys/block/md0/md/degraded"; echo inactive >"$T/sys/block/md0/md/array_state"
+is "an array that did not start is told" "$(array md0)" unknown
+is "and is not \"no work\"" "$(jobs_now idle || echo lost)" $'\n'lost
+echo external:imsm >"$T/sys/block/md0/md/metadata_version"
+is "a container of the BIOS's own RAID never starts, and that is no fault" "$(array md0)$(jobs_now idle && echo read)" $'\n'read
+rm "$T/sys/block/md0/md/array_state" "$T/sys/block/md0/md/metadata_version"; echo 0 >"$T/sys/block/md0/md/degraded"
 
 is "no sensor of heat" "$(chip)" ""
 H="$T/sys/class/hwmon"; mkdir -p "$H/hwmon0" "$H/hwmon1" "$T/proc"
@@ -73,24 +93,61 @@ else echo "skip  the degrees: this Bash is older than 5"; fi
 is "no UPS" "$(ups 0)" null
 echo home >"$T/ups.names"; printf 'battery.charge: 87\ninput.voltage: 228.0\nups.load: 12\nups.status: OB DISCHRG\n' >"$T/ups"
 is "a UPS on battery" "$(ups 5)" '{"status":"OB DISCHRG","charge":87,"load":12,"volt":228,"since":5}'
+echo 'ups.status: OL' >"$T/ups"
+is "a UPS that tells neither its charge nor its load" "$(ups 0)" '{"status":"OL","charge":null,"load":null,"volt":0,"since":0}'
 : >"$T/ups"
 is "a UPS that does not answer" "$(ups 0)" '{"status":"","charge":0,"load":0,"volt":0,"since":0}'
+rm "$T/ups.names"
+is "a UPS was there, and now nobody can be asked about it" "$(ups 0 '{"status":"OL"}')" '{"status":"","charge":0,"load":0,"volt":0,"since":0}'
+is "there was none before either" "$(ups 0 null)" null
 
 if stat -c %Y . >/dev/null 2>&1; then
   is "no backup set up" "$(backup)" null
   BACKUP_STAMP="$T/stamp" BACKUP_PROGRESS="$T/pct"
-  is "a backup that has never ended" "$(backup)" '{"at":0,"hours":36,"pct":null,"stuck":null}'
-  touch -d @1000000 "$T/stamp"
-  is "a backup at rest" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":null}'
-  echo "64.2%" >"$T/pct"; is "a backup under way" "$(backup)" '{"at":1000000,"hours":36,"pct":64,"stuck":null}'
-  touch -d '1 minute ago' "$T/pct"; touch "$T/stamp"
-  is "a good end after the last number: it is over, whatever the number" "$(backup | sed 's/"at":[0-9]*/"at":1/')" '{"at":1,"hours":36,"pct":null,"stuck":null}'
-  touch -d @1000000 "$T/stamp"
-  echo 08 >"$T/pct"; is "08 is a number" "$(backup)" '{"at":1000000,"hours":36,"pct":8,"stuck":null}'
-  echo 100 >"$T/pct"; is "100 is the end" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":null}'
-  echo '$(id)' >"$T/pct"; is "anything else is not a number" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":null}'
-  echo 64 >"$T/pct"; touch -d '1 hour ago' "$T/pct"; is "a copy that went silent halfway, and no good end since" "$(backup)" '{"at":1000000,"hours":36,"pct":null,"stuck":64}'
-  touch "$T/stamp"; is "a good end after it: nothing is stuck" "$(backup | sed 's/"at":[0-9]*/"at":1/')" '{"at":1,"hours":36,"pct":null,"stuck":null}'
+  told() { printf '{"at":%s,"hours":36,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%s}' "$1" "$2" "$3" "$4" "${6:-false}" "$5"; }   # at, pct, stuck, lost, was, blind
+  forget() { rm -f "$RUN/backup" "$T/pct"; touch -d @1000000 "$T/stamp"; }
+  ago() { touch -d "$1 seconds ago" "$2"; stat -c %Y "$2"; }
+  is "a backup that has never ended" "$(backup)" "$(told 0 null null false 0)"
+  forget; is "a backup at rest" "$(backup)" "$(told 1000000 null null false 0)"
+  echo "64.2%" >"$T/pct"; is "a backup under way" "$(backup)" "$(told 1000000 64 null false 0)"
+  ago 60 "$T/pct" >/dev/null; at="$(ago 0 "$T/stamp")"
+  is "a good end after the last number: it is over, whatever the number" "$(backup)" "$(told "$at" null null false 0)"
+  forget; echo 08 >"$T/pct"; is "08 is a number" "$(backup)" "$(told 1000000 8 null false 0)"
+  echo 64 >"$T/pct"; ago 3600 "$T/pct" >/dev/null; is "a copy that went silent halfway, and no good end since" "$(backup)" "$(told 1000000 null 64 false 0)"
+  at="$(ago 0 "$T/stamp")"; is "a good end after it: nothing is stuck" "$(backup)" "$(told "$at" null null false 0)"
+  for i in 100 '$(id)' ""; do
+    forget; echo "$i" >"$T/pct"; is "\"$i\" is the end: a minute's grace for the stamp" "$(backup)" "$(told 1000000 99 null false 0)"
+    at="$(ago 90 "$T/pct")"; is "\"$i\", and no good end within a minute: the run is lost" "$(backup)" "$(told 1000000 null null true "$at")"
+    at="$(ago 0 "$T/stamp")"; is "\"$i\", then a good end: all is well" "$(backup)" "$(told "$at" null null false 0)"
+  done
+  forget; at="$(ago 300 "$T/stamp")"; echo 100 >"$T/pct"; ago 250 "$T/pct" >/dev/null
+  is "100 written a little after the stamp is no other run" "$(backup)" "$(told "$at" null null false 0)"
+  # The file of a run that was seen is deleted. The memory of it: when it last wrote, when it was last seen.
+  forget; is "no file and no run seen: at rest" "$(backup)" "$(told 1000000 null null false 0)"
+  echo 64 >"$T/pct"; at="$(ago 300 "$T/pct")"; backup >/dev/null; rm "$T/pct"
+  is "the file is gone: a minute's grace, also for a script that writes seldom" "$(backup)" "$(told 1000000 99 null false 0)"
+  echo "$at $((at + 9))" >"$RUN/backup"
+  is "the file is gone and no good end came: the run is lost" "$(backup)" "$(told 1000000 null null true "$at")"
+  is "it stays lost" "$(backup)" "$(told 1000000 null null true "$at")"
+  echo 3 >"$T/pct"; is "the next run is under way" "$(backup)" "$(told 1000000 3 null false 0)"
+  rm "$T/pct"; at="$(ago 0 "$T/stamp")"; is "a good end, its file deleted: all is well" "$(backup)" "$(told "$at" null null false 0)"
+  touch -d @1000000 "$T/stamp"; is "a run that ended well is forgotten" "$(backup)" "$(told 1000000 null null false 0)"
+  # No right to look, and a hung disk.
+  mkdir "$T/hung"; printf '#!/bin/bash\necho "stat: cannot statx: Permission denied" >&2; exit 1\n' >"$T/hung/stat"; chmod +x "$T/hung/stat"
+  forget; printf '#!/bin/bash\n[ "${*: -1}" != "%s" ] || { echo "stat: cannot statx: Permission denied" >&2; exit 1; }\nPATH="${PATH#*:}" exec stat "$@"\n' "$T/pct" >"$T/hung/stat"
+  echo "5 5" >"$RUN/backup"; is "the file of the run cannot be asked: that is said, and the last good end stays" "$(PATH="$T/hung:$PATH" backup)" "$(told 1000000 null null false 0 true)"
+  printf '#!/bin/bash\necho "stat: cannot statx: Permission denied" >&2; exit 1\n' >"$T/hung/stat"
+  forget; echo 64 >"$T/pct"; backup >/dev/null
+  is "the stamp cannot be asked: not known, and nothing is called lost" "$(echo "5 5" >"$RUN/backup"; PATH="$T/hung:$PATH" backup)" "$(told null null null false 0 true)"
+  real="$(PATH="${PATH#*:}" command -v timeout)"
+  if [ -n "$real" ]; then
+    printf '#!/bin/bash\nexec sleep 60\n' | tee "$T/hung/stat" "$T/hung/lsblk" >"$T/hung/head"; chmod +x "$T"/hung/*; ln -s "$real" "$T/hung/timeout"
+    t0=$SECONDS; backup >/dev/null
+    is "a hung disk does not hold the backup" "$(PATH="$T/hung:$PATH" backup)" "$(told null 99 null false 0)"
+    is "nor lsblk the rest" "$(PATH="$T/hung:$PATH" usb_disks || echo "no answer")" "no answer"
+    is "all that within seconds" "$([ $((SECONDS - t0)) -lt 15 ] && echo yes)" yes
+  else echo "skip  a hung disk: there is no timeout here"; fi
+  forget; BACKUP_STAMP="" BACKUP_PROGRESS=""
 else echo "skip  the backup: this stat is not GNU's"; fi
 # Time Machine: one image has many pieces open, and two Macs have two images.
 mkdir -p "$T/proc/7/fd" "$T/sys/fs/cgroup"
@@ -99,12 +156,22 @@ mkdir "$T/sys/fs/cgroup/system.slice"
 is "Samba does not run: no Mac copies" "$(PROC="$T/proc" macs)" 0
 mkdir "$T/sys/fs/cgroup/system.slice/smb.service"; echo 7 >"$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
 is "Samba runs, but its files cannot be seen" "$(PROC="$T/proc" macs)" null
+mv "$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs" "$T/procs"
+is "Samba is there, but its programs cannot be read: not zero" "$(PROC="$T/proc" macs)" null
+: >"$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
+is "the service is there without a program: no Mac copies" "$(PROC="$T/proc" macs)" 0
+mv "$T/procs" "$T/sys/fs/cgroup/system.slice/smb.service/cgroup.procs"
 ln -s /dev/null "$T/proc/7/fd/0"
 is "no Mac copies" "$(PROC="$T/proc" macs)" 0
 for i in 1 2 3; do ln -s "/media/disk/TM/anna.sparsebundle/bands/c$i" "$T/proc/7/fd/$i"; done
 is "a Mac with three pieces open is one Mac" "$(PROC="$T/proc" macs)" 1
 ln -s "/media/disk/TM/ben.sparsebundle/bands/c1" "$T/proc/7/fd/4"
 is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
+mkdir "$T/here"; ln -s "$PWD"/src/* "$T/here/"
+limits() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; addition | grep -o 'FULL = "[0-9,]*"'); }
+is "the limits of a full disk reach the page" "$(limits FULL_FREE=500)" 'FULL = "75,90,500"'
+is "a limit that is not a number is not taken" "$(limits 'FULL_FREE=1e3')" 'FULL = "75,90,200"'
+is "a long name comes whole" "$(quote 'WD Elements Backup A' Disk)" "WD Elements Backup A"
 # "Files moving": every disk that holds data, each once. sda1 is a plain disk, sdb a part of md0, sdc1 a USB disk.
 mkdir -p "$T/sys/class/block" "$T/sys/devices"
 for i in sda/sda1 sdb/sdb1 sdc/sdc1 md0; do
@@ -116,6 +183,124 @@ bytes() { local all usb usbs_dev=" sdc" plain_dev; stats "$@"; PROC="$T/proc"; p
 is "written to a plain disk" "$(bytes 2 0 0)" "1024 0"
 is "written to an array: once, not for each of its disks" "$(bytes 0 2 0)" "1024 0"
 is "written to a USB disk: once" "$(bytes 0 0 2)" "1024 1024"
+# A copy goes through memory: the disks stand still between two bursts, what programs write does not. In pages of 4 KB.
+memory() { printf '%s\n' "nr_free_pages 9" "nr_dirty $2" "nr_writeback $3" "nr_writeback_temp 7" "nr_dirtied $1" "nr_written 5" "nr_dirty_threshold 99" >"$T/proc/vmstat"; }
+speed() { local PROC="$T/proc" all usb put kept all0=0 usb0=0 put0=0 usbs_dev="" plain_dev=" sda1 "; stats "$1" 0 0; memory "$2" "$3" "$4"; moved && moving 10000000 || echo null; }
+is "nobody copies: the small writes of the system" "$(speed 40000 2000 500 0)" 0
+is "between two bursts: the disks stand still, programs write 20 MB/s" "$(speed 0 48828 0 0)" 19999948
+is "a slow copy of 2 MB/s" "$(speed 0 4883 0 0)" 2000076
+is "the copy has ended, 400 MB still wait in memory" "$(speed 0 0 90000 10000)" 40960000
+is "only read: a disk gives 10 MB/s" "$(speed 200000 0 0 0)" 10240000
+rm "$T/proc/vmstat"
+is "the kernel does not tell what waits: not known, so no go-ahead" "$(PROC="$T/proc" usbs_dev="" plain_dev=" sda1 "; moved && echo told || echo null)" null
+# Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.
+if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
+  stub() { printf '#!/bin/bash\necho %s >>"%s/calls"\n%s\n' "$1" "$T" "$2" >"$T/bin/$1"; chmod +x "$T/bin/$1"; }
+  calls() { grep -c "^$1$" "$T/calls"; }
+  stub busctl 'echo "s \"idle\""'
+  stub lsblk 'cat "'"$T"'/lsblk"'
+  stub docker 'if [ "$1" = ps ]; then cat "'"$T"'/ps"; else cat "'"$T"'/inspect"; fi'
+  figures="" J="$T/jelly"; mkdir -p "$J/data" "$T/proc/net" "$T/proc/4711"; : >"$T/calls"; : >"$T/proc/net/route"; memory 0 0 0; stats 0 0 0
+  plug() { printf '%s\n' "/dev/sda1 /DATA ext4 rw 0 0" "overlay /var/lib/docker/overlay2/1/merged overlay rw 0 0" "$@" >"$T/proc/mounts"; }
+  plug; echo 'NAME="sda" PKNAME="" TRAN="sata" MOUNTPOINT=""' >"$T/lsblk"
+  echo 'jellyfin|jellyfin|running|Up 2 hours|jellyfin/jellyfin:10' >"$T/ps"; echo "2026-01-01T10:00:00.5Z|4711|$J" >"$T/inspect"
+  sqlite3 "$J/data/jellyfin.db" 'CREATE TABLE ActivityLogs (Id INTEGER PRIMARY KEY, Type TEXT, UserId TEXT, ItemId TEXT, DateCreated TEXT)'
+  plays() { sqlite3 "$J/data/jellyfin.db" "INSERT INTO ActivityLogs (Type, UserId, ItemId, DateCreated) VALUES ('$1', 'u', '$2', datetime('now', '$3'))"; }
+  turns() { local i; for ((i = 0; i < $1; i++)); do turn; done; }
+  value() { [[ "$figures" =~ \"$1\":([^,}]*) ]] && echo "${BASH_REMATCH[1]}"; }
+  service() { # in one shell, with the variables of "live"
+    eval "$(declare -f live | grep '^ *local ')"
+    local PROC="$T/proc"; begin
+    turn; wait; is "nobody watches" "$(value watching)" 0
+    is "an app list that is asked is there" "$(value down)" "[]"
+    plays VideoPlayback film '-1 minute'; plays VideoPlayback old '-13 hours'
+    turns 5; is "a viewer is seen within 10 seconds, one of 13 hours ago is none" "$(value watching)" 1
+    is "and Docker is not asked for it again" "$(calls docker)" 2
+    is "the USB disks are asked once, not every time" "$(calls lsblk)" 1
+    plug "overlay /var/lib/docker/overlay2/2/merged overlay rw 0 0"; turns 5
+    is "a container that starts does not make it ask for disks" "$(calls lsblk)" 1
+    plug "/dev/sdc1 /media/Films exfat rw 0 0"; printf '%s\n' 'NAME="sdc" PKNAME="" TRAN="usb" MOUNTPOINT=""' 'NAME="sdc1" PKNAME="sdc" TRAN="" MOUNTPOINT="/media/Films"' >"$T/lsblk"
+    turns 5; wait; is "a USB disk plugged in is there within 10 seconds" "$(grep -o '"kind":"usb","name":"Films"' <<<"$figures")" '"kind":"usb","name":"Films"'
+    is "and is asked about once" "$(calls lsblk)" 2
+    is "it was just seen: no word yet whether it is free" "$(value usb)" '"look"'
+    plug; echo 'NAME="sda" PKNAME="" TRAN="sata" MOUNTPOINT=""' >"$T/lsblk"
+    turns 5; wait; is "taken out: gone within 10 seconds" "$(grep -c Films <<<"$figures")" 0
+    ln -s "$J/data" "$T/elsewhere-data"; mv "$J/data" "$J/real"; ln -s "$J/real" "$J/data"
+    turns 5; is "a link in place of the folder of Jellyfin is not followed: not known" "$(value watching)" null
+    rm "$J/data"; mv "$J/real" "$J/data"
+    turns 5; is "the folder is back" "$(value watching)" 1
+    mkdir "$J/deep"; mv "$J/data" "$J/deep/data"; mv "$J/deep" "$J/data"
+    turns 5; is "linuxserver.io keeps the database one folder deeper" "$(value watching)" 1
+    sqlite3 "$J/data/jellyfin.db" 'CREATE TABLE ActivityLogs (Id INTEGER PRIMARY KEY, Type TEXT, UserId TEXT, ItemId TEXT, DateCreated TEXT)'
+    turns 5; is "and an old one beside it does not hide the viewer" "$(value watching)" 1
+    rm "$J/data/jellyfin.db"; mv "$J/data" "$J/deep"; mv "$J/deep/data" "$J/data"; rmdir "$J/deep"
+    rmdir "$T/proc/4711"; echo 'jellyfin|jellyfin|exited|Exited|jellyfin/jellyfin:10' >"$T/ps"
+    turns 5; is "Jellyfin was stopped: within 10 seconds nobody watches" "$(value watching)" 0
+    mkdir "$T/proc/4711"; echo 'jellyfin|jellyfin|running|Up|jellyfin/jellyfin:10' >"$T/ps"; stub docker 'exit 1'
+    turns 30; is "Docker gives no answer: not known" "$(value watching) $(value down)" "null null"
+    stub docker 'if [ "$1" = ps ]; then cat "'"$T"'/ps"; else cat "'"$T"'/inspect"; fi'
+    for image in lscr.io/linuxserver/jellyfin jellyfin/jellyfin@sha256:1f 0123456789ab; do
+      echo "|jellyfin|running|Up|$image" >"$T/ps"; look_at_apps; is "Jellyfin without a tag and without a project: $image" "${jelly%%|*}" 4711
+    done
+    echo "|db|running|Up|0123456789ab" >"$T/ps"; look_at_apps; is "another app is not Jellyfin" "$jelly" ""
+    echo home >"$T/ups.names"; echo 'ups.status: OL' >"$T/ups"; begin; turn; echo 'ups.status: OB' >"$T/ups"; begin; turn
+    is "on battery since nobody knows when: nobody looked" "$(value since)" 0
+    echo 'ups.status: OL' >"$T/ups"; power=""; turns 5; is "a UPS" "$(value status)" '"OL"'
+    rm "$T/ups.names"; turns 5; is "the program that asks the UPS has stopped: no answer, not \"no UPS\"" "$(value status)" '""'
+    : >"$T/lsblk"; plug "/dev/sdc1 /media/Films exfat rw 0 0"; turns 10; wait
+    is "lsblk gives no answer: whether a USB disk is free is not known" "$(value usb)" '"unknown"'
+  }
+  service
+  # The clock is set back by five hours while nobody looks: all that was written is from the future then.
+  back() ( # how many times the figures were made, for one page that looked once
+    seats() { :; }; stays() { :; }; begin() { n=1; }; k=0; turn() { echo >>"$T/turned"; figures='{"n":1}'; }
+    nap() {
+      case $((++k)) in
+        3) seen=$((EPOCHSECONDS + 18000)); touch -d '5 hours' "$RUN/health" "$RUN/figures"; touch -d '5 hours' "$RUN/rest" ;;
+        5) sleep 0.1; cat "$RUN/figures" >/dev/null; sleep 0.02 ;;
+        40) exit ;;
+        *) sleep 0.02 ;;
+      esac
+    }
+    : >"$T/turned"; : >"$RUN/index.html"; live
+  )
+  back; is "the clock was set back: a page that comes is seen, and then it sleeps again" "$(wc -l <"$T/turned" | tr -d ' ') $(cat "$RUN/figures")" "1 {}"
+  is "and the health of the disks is asked for anew" "$(find "$RUN/health" -mmin -30)" ""
+  rm "$T/bin/lsblk" "$T/bin/docker" "$T/bin/busctl"
+else echo "skip  whole turns: they need Bash 5 and sqlite3"; fi
+
+# "check": its text goes into public issues.
+if [ -n "${EPOCHREALTIME:-}" ] && stat -c %Y . >/dev/null 2>&1; then
+  mkdir -p "$T/www/assets" "$T/proc/self"; printf 'ID=zimaos\nVERSION_ID=1.8.1\n' >"$T/os"
+  sed -n 's/^  for word in \(.*\); do$/\1/p' src/tidyhome >"$T/www/assets/Home-1.js"
+  printf '<html>\n</head>\n' >"$T/www/index.html"; : >"$T/proc/self/mountinfo"
+  printf '#!/bin/bash\n[ "$1" != is-active ] || echo active\n' >"$T/bin/systemctl"; chmod +x "$T/bin/systemctl"
+  ask() { PROC="$T/proc" check >"$T/said"; echo "$?"; }
+  says() { grep -c -- "$1" "$T/said"; }
+  is "off, nothing in the way: answers 1" "$(ask)" 1
+  is "and says what next" "$(says '^Next: ')" 1
+  for i in "its module was removed with zpkg" "this is not ZimaOS" "ZimaOS 1.9 is not tested yet, and ONLY_TESTED=1" "another add-on is already laid over index.html" '"min-w-68" is not in its page'; do
+    echo "$i" >"$RUN/native"; is "$i: answers 2" "$(ask)" 2; is "$i: the reason, and what next" "$(says "$i")$(says '^Next: ')" 11
+  done
+  rm "$RUN/native"; echo "$MARK" >>"$T/www/index.html"; echo "1 1 0:1 /run/index.html $PAGE rw" >"$T/proc/self/mountinfo"
+  echo '{}' >"$RUN/figures"; chmod 600 "$RUN/figures"
+  is "on, nobody looks: answers 0" "$(ask)" 0; is "on, nobody looks: says so" "$(says 'nobody is looking')" 1
+  echo '{"name":"Holiday 2019","down":["diary"]}' >"$RUN/figures"
+  is "on, somebody looks: answers 0" "$(ask)" 0; is "on: the figures are fresh" "$(says fresh)" 1
+  is "who can read them" "$(says 'signed in')" 1
+  is "no name of a disk or an app, no folder of a user" "$(grep -cE "Holiday|diary|/media|/DATA|$T|$HOME" "$T/said")" 0
+  chmod 644 "$RUN/figures"; ask >/dev/null; is "figures in the open are called a fault" "$(says 'that is a fault')" 1; chmod 600 "$RUN/figures"
+  touch -d '5 minutes ago' "$RUN/figures"; is "somebody looks and the figures are old: answers 1" "$(ask)" 1; is "and says so" "$(says 'stopped, the last ones are')" 1
+  rm "$RUN/figures"; is "on without its service: answers 1" "$(ask)" 1
+  echo '{}' >"$RUN/figures"
+else echo "skip  check: it needs Bash 5 and GNU stat"; fi
+
+# The figures reach the page through the ZimaOS profile of each user: a link there, to a file that only root can read.
+P="$T/profiles"; mkdir -p "$P/1" "$P/2/tidyhome-now.json" "$P/12" "$P/db" "$T/elsewhere"; ln -s "$T/elsewhere" "$P/3"; echo old >"$P/12/tidyhome-now.json"
+echo '{}' >"$RUN/figures"; seats
+is "every user has the link, also one who had a file there" "$(readlink "$P/1/tidyhome-now.json" "$P/12/tidyhome-now.json" | sort -u)" "$RUN/figures"
+is "nothing is laid beside the users, behind a link, or into a folder" "$(find "$P/db" "$P/2" "$T/elsewhere" -type l)" ""
+unseat; is "all the links go, and nothing else" "$(cd "$P" && echo */*)" "2/tidyhome-now.json"
 is "a name cannot break the JSON" "$(quote 'Fi"l\\ms}' Disk)" Films
 # The service may run in any locale, or in none: the letters are the same.
 for l in C "$(locale -a | grep -im1 'utf-*8')"; do

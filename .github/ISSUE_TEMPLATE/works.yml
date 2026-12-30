@@ -1,0 +1,38 @@
+name: Works on my server
+description: A report that TidyHome works, or how far it does, on your ZimaOS and your device
+title: "Works on: "
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes: { value: "This page is public. No serial numbers, no addresses, no names of people, please." }
+  - type: input
+    id: zimaos
+    attributes: { label: Version of ZimaOS, placeholder: "1.8.1" }
+    validations: { required: true }
+  - type: input
+    id: device
+    attributes: { label: Device, description: "The model only, or \"own PC\" with its processor", placeholder: "ZimaCube Pro" }
+    validations: { required: true }
+  - type: dropdown
+    id: way
+    attributes: { label: Way of install, options: ["ZimaOS module (zpkg install)", install.sh] }
+    validations: { required: true }
+  - type: textarea
+    id: seen
+    attributes: { label: What you see, description: "Which widgets are there and right: disks, RAID, UPS, backup, network, apps. What is missing or wrong." }
+    validations: { required: true }
+  - type: dropdown
+    id: removal
+    attributes: { label: Did you try to remove it, options: ["No", "Yes, the stock screen came back", "Yes, and something stayed: see above"] }
+    validations: { required: true }
+  - type: dropdown
+    id: week
+    attributes: { label: Is it still there after a week, options: ["Not a week yet", "Yes", "No, I took it away: see above"] }
+    validations: { required: true }
+  - type: textarea
+    id: check
+    attributes:
+      label: The answer of the check
+      description: "sudo /etc/tidyhome/tidyhome check. Look it through before you send it: it should hold no names and no addresses."
+      render: text
+    validations: { required: true }

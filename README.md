@@ -8,7 +8,7 @@ The ZimaOS home screen you already know, showing what you actually need to know 
 |---|---|
 | ![The home screen of ZimaOS 1.8.1: a column with the clock, CPU, RAM and one storage card, and large app tiles that run past the window](docs/images/before.webp) | ![The same screen with TidyHome: every disk, the UPS, the backup, the network and all the apps in one grid that fits the window](docs/images/after.webp) |
 
-*Same window, same apps, same figures: a demo server, everything on it is invented.*
+*Same window, same apps, same figures: a demo server, everything on it is invented. The pictures are of version 1.2.0.*
 
 TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and [it comes off again](#remove) without a trace on ZimaOS. It is unofficial and not made by IceWhale.
 
@@ -18,10 +18,12 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 - **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
 - **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
-- **"Restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps: Plex, or a copy that writes less than 5 MB/s and has not been [set up](#optional-backup-limits).
+- **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
+- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
+- **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
-- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs.
+- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs. "Backup 64 %" also makes "Safe to restart" say "Not now".
 - **Network:** speed now, traffic since the start, the speed of the link.
 - **Apps that do not answer** are marked on their tile.
 - **CPU** with heat and watts, **RAM** with what is free. Weather beside the clock, if you choose a city.
@@ -30,6 +32,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 - Drag widgets anywhere in the same grid as the apps.
 - Drop one widget on another to join them into one card; pull it out to separate them.
+- No dragging needed either: the panel of a widget has Move, Join, Separate and Remove.
 - Take away what you do not need: it waits in a tray. Three tile sizes, app names on or off.
 - The layout is kept in your ZimaOS profile, so it is the same on every device.
 - What your server does not have is never offered: no UPS, no UPS widget.
@@ -38,10 +41,10 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 **Less clutter**
 
-- One grid instead of a column and a grid. In the picture above all 14 apps and all the widgets fit a window where the stock screen has to be scrolled.
-- Colour means something: green is fine, orange is for the next days, red is for now, grey is "could not check".
+- One grid instead of a column and a grid; the apps start a row of their own, so a new disk does not shuffle them. In the picture above all 14 apps and all the widgets fit a window where the stock screen has to be scrolled.
+- Colour means something: orange is for the next days, red is for now, grey is "could not check". A screen where all is well has only small green dots.
 - App icons of every shape get one shape.
-- Good news is a dot. Words appear when there is something to do.
+- Good news is a dot. Words appear when there is something to do, and can be read on any wallpaper.
 
 **Stable: the stock screen is always underneath**
 
@@ -67,7 +70,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 ## Install
 
-**Before you install:** it runs as root, and [its figures can be read without signing in](#privacy) by anyone who can open the address of your server. Guests on your Wi-Fi are such people. Not for a server that is open to the internet.
+**Before you install:** it runs as root, and every user of your ZimaOS sees [its figures](#privacy). Not for a server that is open to the internet.
 
 You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). There are two ways; take one.
 
@@ -77,7 +80,7 @@ You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-ba
 sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
 ```
 
-Its checksum is beside it in [the release](https://github.com/morgunovtech/tidyhome/releases/latest), as `tidyhome.raw.sha256`. If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
+If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
 
 **With the script**, which first tells you everything:
 
@@ -89,16 +92,24 @@ sudo bash install.sh
 
 It says what it found, what it will do and what it will not touch, then asks. To see all that and change nothing: `sudo bash install.sh --dry-run`.
 
-Either way, reload the page of your server, the first time with Ctrl+Shift+R. The tile **Screen** holds the settings.
+Either way, reload the page of your server, the first time with Ctrl+Shift+R. The tile **Home screen** holds the settings.
 
 | Command | What it does |
 |---|---|
-| `sudo /etc/tidyhome/tidyhome check` | is it on, and if not, why |
+| `sudo /etc/tidyhome/tidyhome check` | is it on, if not why, and what to do next |
 | `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again |
 | `… tidyhome figures` | the figures the page gets, as JSON |
 | `… tidyhome uninstall` | takes everything away |
 
-To update, do the same again, for the module with `zpkg install --force`. Your layout and settings stay.
+To update, do the same again, for the module with `zpkg install --force`. Nothing updates by itself. Your layout and settings stay. If you change from one way to the other, the installer says first who brings the updates from then on (for the module: in `journalctl -u tidyhome-module`).
+
+**To check a download** (from 1.2 on), take `SHA256SUMS` from [the same release](https://github.com/morgunovtech/tidyhome/releases/latest) into the folder of the file:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+That tells that `tidyhome.raw`, `install.sh` or `tidyhome.tar.gz` came whole. That it was made from this code, on GitHub, is told by `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome`, on a computer with [GitHub's CLI](https://cli.github.com).
 
 ### Remove
 
@@ -118,7 +129,36 @@ The service, the files and the layouts saved on the server go. The page of ZimaO
 
 ### Optional: backup, limits
 
-ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress: then a copy under way is also a reason not to restart, and one that went silent halfway is told. That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
+ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress: then a copy under way is a reason not to restart, and one that went silent halfway or ended without success is told.
+
+<details><summary>A whole example</summary>
+
+`/etc/tidyhome/settings.conf`, then `sudo /etc/tidyhome/tidyhome on`:
+
+```
+BACKUP_STAMP=/DATA/backup/ok
+BACKUP_PROGRESS=/run/backup.progress
+```
+
+The script, run as root. The folder `/DATA/backup` must be there, and the two folders of `rsync` are yours to change:
+
+```bash
+#!/bin/bash
+set -eo pipefail
+ok=/DATA/backup/ok progress=/run/backup.progress   # BACKUP_STAMP and BACKUP_PROGRESS in settings.conf
+trap '[ $? = 0 ] || echo failed >"$progress"' EXIT  # broke off: told within a minute
+echo 0 >"$progress"
+rsync -a --info=progress2 /media/RAID/Photos/ /media/Backup/Photos/ |
+  while read -rd $'\r' _ percent _; do echo "${percent/100%/99%}" >"$progress"; done
+touch "$ok"                                         # only here: all of it is copied
+echo 100 >"$progress"
+```
+
+Touch the stamp only after success: it is what "ended well" means here. A copy whose progress file nobody touches for 10 minutes is called stuck: if yours compares files for longer than that before it copies, let it `touch` the file meanwhile. Tried on Debian with rsync 3.5, a good run and one that broke off; not on ZimaOS itself.
+
+</details>
+
+That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
 
 ## Compatibility
 
@@ -129,17 +169,17 @@ ZimaOS does not know about a backup you made yourself. Give TidyHome a file that
 | 2.0 | announced with a new home screen; expect TidyHome to stay off until it is adapted |
 | CasaOS | not supported |
 
-A weekly job in this repository looks for a new ZimaOS and opens an issue.
+A weekly job in this repository looks for a new ZimaOS and opens an issue. It works on your device, or does not? [Tell it](https://github.com/morgunovtech/tidyhome/issues/new?template=works.yml): one machine is all it was tried on.
 
 ## Privacy
 
 - Nothing is collected and nothing is sent to the author.
-- **The figures can be read without signing in** by anyone who can open your server's address: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers. On a home network that is your family and your guests; do not install it if your ZimaOS address is open to the internet.
+- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
 - If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
 
 ## How it works
 
-The system partition of ZimaOS is read-only. At start the service makes a copy of the home page in memory, adds one style and one script to it, and lays the copy over the original with a bind mount. The figures reach the page the same way, over a picture that ZimaOS does not use. Stop the service and both are gone. The service runs as root because mounting and reading disk health need it, so read [`src/tidyhome`](src/tidyhome) before you trust it: it is one Bash file with comments.
+The system partition of ZimaOS is read-only. At start the service makes a copy of the home page in memory, adds one style and one script to it, and lays the copy over the original with a bind mount. The figures lie in one file in memory that only root can read; a link to it in the ZimaOS profile of each user lets ZimaOS itself give them to who is signed in. Stop the service and all of it is gone. The service runs as root because mounting and reading disk health need it, so read [`src/tidyhome`](src/tidyhome) before you trust it: it is one Bash file with comments.
 
 ## As is
 
@@ -153,7 +193,7 @@ Fork it, change it, send it back. Bugs and figures a NAS owner misses are the mo
 
 | Where | What |
 |---|---|
-| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome`, `/etc/systemd/system/tidyhome.service`, `tidyhome.json` in the ZimaOS profile of each user; `uninstall` removes these |
+| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome`, `/etc/systemd/system/tidyhome.service`, `tidyhome.json` and `tidyhome-now.json` in the ZimaOS profile of each user; `uninstall` removes these |
 | Each browser | the last layout and city (`gs-screen`, `gs-cards`, `gs-page`), so the page opens without a jump; it goes when you clear the site data of your server |
 | Accounts, keys, servers | none |
 

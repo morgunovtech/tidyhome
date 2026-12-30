@@ -1,6 +1,8 @@
 // A made-up server for looking at the screen without ZimaOS: invented figures, invented apps, nothing real.
 //   node demo/serve.mjs              the small stand-in page of this repository (demo/page.html)
 //   node demo/serve.mjs /path/to/www the real page of ZimaOS, if you have a copy of its folder /usr/share/casaos/www
+// DEMO=alarm, unknown, many, both or stale shows a server in trouble, one that cannot be asked, one with many disks, one on
+// battery while it copies, one whose figures are old; DEMO='{"ups":null}' any figures you like.
 // Then open http://127.0.0.1:8377/?demo . Pages of ZimaOS belong to IceWhale and are not in this repository.
 import http from "node:http";
 import crypto from "node:crypto";
@@ -38,6 +40,54 @@ const icon = ([, bg, d, fg = "#fff"]) =>
 // Not a key to anything: an unsigned token with an invented name, in the form the page of ZimaOS reads.
 const part = (x) => Buffer.from(JSON.stringify(x)).toString("base64url");
 const TOKEN = `${part({ alg: "none" })}.${part({ username: "demo", role: "admin", id: 1, exp: 4102444800 })}.demo`;
+// DEMO_SIGN_IN: after so many milliseconds that sign-in has run out, as ZimaOS's does after three hours, and only the renewed one is good.
+const RENEWED = `${TOKEN}-renewed`;
+const until = process.env.DEMO_SIGN_IN ? Date.now() + Number(process.env.DEMO_SIGN_IN) : Infinity;
+const signedIn = (token) => token === RENEWED || (token === TOKEN && Date.now() < until);
+
+const ago = (hours) => Math.floor(Date.now() / 1000 - hours * 3600);
+const disk = (kind, name, used, free, more) => ({ kind, name, used, free, silent: false, state: "", health: "ok", temp: 38, asked: more?.health === "unknown" ? 0 : ago(0), ...more });
+const backup = (more) => ({ at: ago(5), hours: 36, pct: null, stuck: null, lost: false, was: 0, ...more });
+const SETS = {
+  alarm: () => ({
+    disks: [
+      disk("sys", "Built-in", 93, 4e9, { temp: 0 }),
+      disk("raid", "Family", 58, 3.4e12, { state: "degraded", health: "failing" }),
+      disk("disk", "Work", 23, 1.5e12, { health: "hot", temp: 61 }),
+      disk("usb", "WD Elements Backup A", 82, 0.7e12, { health: "sectors" }),
+      disk("usb", "WD Elements Backup B", 40, 2.4e12),
+    ],
+    ups: { status: "OB DISCHRG", charge: 44, load: 18, volt: 0, since: ago(1) },
+    backup: backup({ at: ago(70) }),
+    down: ["demo3", "demo5"],
+  }),
+  unknown: () => ({
+    disks: [disk("sys", "Built-in", 31, 41e9, { health: "unknown", temp: 0 }), disk("usb", "Films", null, 0, { silent: true, health: "unknown", temp: 0 })],
+    ups: { status: "", charge: 0, load: 0, volt: 0, since: 0 },
+    backup: backup({ at: null }),
+    down: null,
+    watching: null,
+    now: { macs: null, ota: "unknown", lost: true, usb: "unknown" },
+  }),
+  // On battery, a copy under way, and the last good one too old: all three are told.
+  both: () => ({
+    ups: { status: "OB DISCHRG", charge: 71, load: 21, volt: 0, since: ago(0.2) },
+    backup: backup({ at: ago(52), pct: 64 }),
+    disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "degraded", health: "failing" }), disk("usb", "Films", 82, 0.7e12)],
+    now: { usb: "busy" },
+  }),
+  // The last look at the server is a minute old, the disks sleep, a run of the backup broke off.
+  stale: () => ({
+    disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok", health: "unknown", temp: 0 }), disk("disk", "Work", 23, 1.5e12, { asked: ago(3.1), temp: 0 }), disk("usb", "Films", 82, 0.7e12, { asked: ago(80), temp: 0 })],
+    backup: backup({ at: ago(26), lost: true, was: ago(2) }),
+    now: { at: (Date.now() - 60000) * 1000 },
+  }),
+  many: () => ({
+    disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok" }), ...[1, 2, 3, 4, 5].map((i) => disk("disk", `Seagate Archive ${i}`, 10 * i, 1.5e12)), disk("disk", "Фотографии_2025😀архив", 60, 1.5e12)],
+  }),
+};
+const wish = process.env.DEMO || "{}";
+const given = SETS[wish] || (() => JSON.parse(wish));
 
 let turn = 0;
 let saved = null;
@@ -47,20 +97,16 @@ function figures() {
   turn++;
   const t = Date.now() * 1000;
   // DEMO: other figures, as JSON; of "now" only what differs, so that the look stays a fresh one.
-  const { now, ...other } = JSON.parse(process.env.DEMO || "{}");
+  const { now, ...other } = given();
+  if (other.backup) other.backup = backup(other.backup);
   return {
     t,
     rx: wave(2e6, 9e6, 3),
     tx: wave(3e5, 2e6, 4),
     down: [],
     watching: 0,
-    backup: { at: Math.floor(Date.now() / 1000) - 5 * 3600, hours: 36, pct: null, stuck: null },
-    disks: [
-      { kind: "sys", name: "Built-in", used: 31, free: 41e9, silent: false, state: "", health: "ok", temp: 0 },
-      { kind: "raid", name: "Family", used: 58, free: 3.4e12, silent: false, state: "ok", health: "ok", temp: 38 },
-      { kind: "disk", name: "Work", used: 23, free: 1.5e12, silent: false, state: "", health: "ok", temp: 41 },
-      { kind: "usb", name: "Films", used: 82, free: 0.7e12, silent: false, state: "", health: "ok", temp: 36 },
-    ],
+    backup: backup(),
+    disks: [disk("sys", "Built-in", 31, 41e9, { temp: 0 }), disk("raid", "Family", 58, 3.4e12, { state: "ok" }), disk("disk", "Work", 23, 1.5e12, { temp: 41 }), disk("usb", "Films", 82, 0.7e12, { temp: 36 })],
     cpu: { busy: wave(6, 24, 5), temp: wave(44, 49, 9), watt: wave(5, 9, 6) },
     ram: { used: 47, free: 8.6e9 },
     net: { up: true, link: 2500, rx: 812e9, tx: 96e9 },
@@ -86,7 +132,7 @@ function usage() {
 const list = {
   revision: "1",
   items: APPS.map((a, i) => ({
-    id: a[4] ? `zimaapp://system/app/com.zimaos.${a[4]}` : `zimaapp://module/demo${i}`,
+    id: a[4] ? `zimaapp://system/app/com.zimaos.${a[4]}` : `zimaapp://v2app/demo${i}`,
     name: a[0],
     type: a[4] ? "system" : "module",
     icon: `/demo/${i}.svg`,
@@ -97,13 +143,14 @@ const list = {
 };
 function page() {
   const js = read(`${src}/home.js`)
-    .replaceAll("@FULL@", "75,90")
+    .replaceAll("@FULL@", "75,90,200")
     .replaceAll("@BUILD@", "0")
     .replaceAll("@VERSION@", read(`${src}/tidyhome`).match(/^VERSION=(.*)$/m)[1]);
   const fonts = [400, 500].flatMap((w) =>
     ["latin", "cyr"].map((s) => `@font-face{font-family:"IBM Plex Sans";font-weight:${w};src:url(/demo/plex-sans-${s}-${w}.woff2);unicode-range:${s === "latin" ? "U+0000-00FF,U+2000-22FF" : "U+0400-045F"}}`),
   );
-  const sign = `<script>for (const k of ["access_token", "refresh_token"]) localStorage.setItem(k, "${TOKEN}")</script>`;
+  // The page of ZimaOS renews a sign-in that ran out when it is loaded; here it comes renewed.
+  const sign = `<script>for (const k of ["access_token", "refresh_token"]) localStorage.setItem(k, "${signedIn(TOKEN) ? TOKEN : RENEWED}")</script>`;
   const add = () => `${sign}<style id="tidyhome">${fonts.join("\n")}\n${read(`${src}/home.css`)}</style>\n<script>\n${js}\n</script>\n</head>`;
   return read(www ? `${www}/index.html` : `${here}/page.html`).replace("</head>", add);
 }
@@ -116,7 +163,9 @@ http
     if (drawing && APPS[drawing[1]]) return send("image/svg+xml", icon(APPS[drawing[1]]));
     if (/^\/demo\/plex-sans-[a-z]+-\d+\.woff2$/.test(p)) return send("font/woff2", fs.readFileSync(`${src}/fonts/${path.basename(p)}`));
     if (p === "/") return send("text/html", page());
-    if (p === "/images/bg-ota-default.jpg") return send("application/json", JSON.stringify(process.env.DEMO_DEAD ? {} : figures()));
+    // As ZimaOS does: what lies in a profile is only for who is signed in.
+    if (p.startsWith("/v1/users/current/") && !signedIn(q.headers.authorization)) return (r.statusCode = 401), send("application/json", '{"message":"Unauthorized"}');
+    if (p === "/v1/users/current/custom/tidyhome-now") return json(process.env.DEMO_DEAD ? {} : figures());
     if (p === "/v1/users/current/custom/tidyhome") {
       if (q.method !== "POST") return json(saved);
       let body = "";
@@ -125,7 +174,7 @@ http
     }
     // What the page of ZimaOS asks before it shows the home screen.
     if (p === "/v2/zimaos/device/info") return send("application/json", JSON.stringify({ arch: "amd64", device_model: "demo", device_image_path: "", device_code: "" }));
-    if (p === "/v1/users/refresh") return json({ access_token: TOKEN, refresh_token: TOKEN, expires_at: 9999999999 });
+    if (p === "/v1/users/refresh") return json({ access_token: RENEWED, refresh_token: TOKEN, expires_at: 9999999999 });
     if (p === "/v1/sys/utilization") return json(usage());
     if (p === "/v2/dashboard/list") return json(list);
     if (p === "/v1/users/current") return json({ id: 1, username: "demo", role: "admin", nickname: "demo" });
