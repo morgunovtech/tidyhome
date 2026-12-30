@@ -306,6 +306,8 @@ backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age
     fi
     [ -z "$good" ] || [ $pct != null ] || run=0 seen=0
     echo "$run $seen" >"$RUN/backup"
+    # Whether a copy goes on could not be looked at: the last good one does not say that all is well.
+    [ "$wrote" != null ] || [ $pct != null ] || at=null
   fi
   printf '{"at":%s,"hours":%d,"pct":%s,"stuck":%s,"lost":%s,"was":%d}' "$at" "$BACKUP_HOURS" "$pct" "$stuck" "$lost" "$was"
 }
@@ -339,14 +341,16 @@ look_at_apps() { # sets "apps" and "jelly"
 watching() { # $1: the answer of "jellyfin". How many videos it plays now; null: could not be asked.
   # From its own log of activity, only read: the videos begun and not ended, by user and video.
   # Not older than 12 hours, nor than the start of Jellyfin: a crash leaves a beginning without an end. Only the number leaves here.
-  local pid since dir d n=""
+  local pid since dir d v n=""
   [ -n "$1" ] || { echo 0; return; }
   IFS='|' read -r pid since dir <<<"$1"
   # The folder belongs to the container: no way out of it by a link, and nothing in the database is trusted.
-  # The image of linuxserver.io keeps it one folder deeper than Jellyfin's own.
+  # The image of linuxserver.io keeps it one folder deeper than Jellyfin's own. After a move from one to the other both are there.
   for d in "$dir/data" "$dir/data/data"; do
     [ -n "$dir" ] && [ "$(LC_ALL=C timeout 3 stat -c %F "$dir/data" "$d" "$d/jellyfin.db" 2>/dev/null)" = $'directory\ndirectory\nregular file' ] || continue
-    n="$(viewers "$since" "$d/jellyfin.db")"; break
+    v="$(viewers "$since" "$d/jellyfin.db")"
+    [[ "$v" =~ ^[0-9]+$ ]] || { n=""; break; }
+    n=$((${n:-0} + v))
   done
   if [[ "$n" =~ ^[0-9]+$ ]]; then echo "$n"
   # Its process is gone: it has stopped, and nobody watches.
@@ -597,7 +601,7 @@ rest() { echo '{}' >"$RUN/figures" && : >"$RUN/rest"; } # no figures; the second
 # a change always counts), so "[ -N ]" says "written and not read since" without starting a process. Nobody has read
 # for 10 seconds: "{}" is laid there and the service does nothing but look, twice a second, whether a page came.
 live() { # $1 "once": print the figures instead (after a few seconds, for what is a speed)
-  local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" jelly="" views=null slow="" copy="" now=null figures=""
+  local file="$RUN/figures" NAP n quiet=0 asleep=1 idle=0 seen=0 dev="" dev0="" rx=0 tx=0 t0 since=0 power="" apps="" jelly="" views=null slow="" copy="" now=null figures=""
   local usbs="" usbs_dev="" held_dev0="" plain_dev="" usbs_id="" mounts0="" plugged0="" fresh mac=0 ota="" all=0 usb=0 put=0 kept=0 all0 usb0 put0 at0 cpu_all cpu_idle energy energy_at engine="" heat=() page=""
   # Only root reads what this service writes.
   umask 077
@@ -620,6 +624,9 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
   seats
   rest; nap 0.1; rest || return 1
   while :; do
+    # The clock was set back: what was written before would count as new, and as not read, until it is that late again.
+    [ "$EPOCHSECONDS" -ge "$seen" ] || { touch -d @0 "$RUN/health"; touch "$file"; rest || return 1; }
+    seen=$EPOCHSECONDS
     if [ -N "$file" ]; then
       [ -n "$asleep" ] || [ $((++quiet)) -lt 20 ] || { rest || return 1; asleep=1; }
       # Written by somebody else: a user of ZimaOS can, through the link in the profile. Such figures do not stay.
@@ -630,7 +637,8 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
       [ $((idle % 120)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
       nap 0.5; continue
     fi
-    [ -z "$asleep" ] || begin
+    # "On battery since" too: the mains may have come and gone while nobody looked.
+    [ -z "$asleep" ] || { begin; since=0; }
     quiet=0 asleep=""
     turn
     # Written in place: "read since" is asked of this very file. A page that reads it half-written asks again.

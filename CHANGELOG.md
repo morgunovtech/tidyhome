@@ -24,7 +24,7 @@ The screen says what is wrong at once, and does not call wrong what is not. The 
 - "Could not be read" is no longer taken for "nothing is running" (Time Machine, arrays, Jellyfin, UPS), and an array with a disk that does not tell its health is not called sound. Nor is an array that did not start, or an eMMC that does not tell its wear.
 - Jellyfin is known by any name of its image, also when it was started without a compose file.
 - A UPS whose battery is still low when the mains are back no longer calls for a shutdown, and one that does not tell its charge is not called empty.
-- Ages are counted by the clock of the server: a wrong clock of your computer makes no backup late.
+- Ages are counted by the clock of the server: a wrong clock of your computer makes no backup late. And when the clock of the server itself is set back, the figures go on.
 
 **Who can read the figures**
 

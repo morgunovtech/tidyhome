@@ -439,15 +439,15 @@ const alarmPhone = () =>
       ok(await t.js(`(() => { const rows = [...document.querySelectorAll(".gs-alert")]; return rows.every((e) => e.offsetHeight >= 44 && getComputedStyle(e, "::after").content.includes("›")) && /^5 more: Work, WD/.test(rows.pop().innerText) })()`), "alarm on a phone: rows for a finger, the last one names what it holds", await t.js(ALERTS));
       const [x, y] = await t.js(centre('[data-gs-tile="ups"]'));
       // Chrome makes no click of a touch in a tab that is not the front one, and here are many: so a press.
-      await t.mouse("mousePressed", x, y);
-      await t.mouse("mouseReleased", x, y);
-      ok(await t.until(`/On battery[^\\n]*\\n.+[\\s\\S]*44%/.test(${PANEL})`, 2000), "alarm on a phone: a press tells why", await t.js(PANEL));
+      // Both at once: on a busy machine the answer to the first comes late, and a long press lifts the widget.
+      await Promise.all([t.mouse("mousePressed", x, y), t.mouse("mouseReleased", x, y)]);
+      ok(await t.until(`/On battery[^\\n]*\\n.+[\\s\\S]*44%/.test(${PANEL})`), "alarm on a phone: a press tells why", await t.js(PANEL));
       await t.shot("panel-phone");
       const cards = `(() => { const at = (id) => +document.querySelector('[data-gs-tile="' + id + '"]').closest(".gs-pack, .gs-box > *").style.order; return Math.sign(at("ups") - at("cpu")) })()`;
       const inside = `[...document.querySelector('[data-gs-tile="ups"]').parentElement.querySelectorAll("[data-gs-tile]")].map((e) => e.dataset.gsTile).join()`;
       for (const [way, card, list] of [["Move forward", 1, "backup,ups"], ["Move back", 1, "ups,backup"], ["Move back", -1, "ups,backup"]]) {
         await press(t, way);
-        await wait(400);
+        await t.until(`${cards} === ${card} && ${inside} === "${list}"`);
         const now = [await t.js(cards), await t.js(inside)];
         ok(now.join() === [card, list].join(), `alarm on a phone: "${way}": first inside the card, past its edge the whole card`, now);
       }

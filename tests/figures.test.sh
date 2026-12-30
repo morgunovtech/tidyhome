@@ -134,6 +134,9 @@ if stat -c %Y . >/dev/null 2>&1; then
   touch -d @1000000 "$T/stamp"; is "a run that ended well is forgotten" "$(backup)" "$(told 1000000 null null false 0)"
   # No right to look, and a hung disk.
   mkdir "$T/hung"; printf '#!/bin/bash\necho "stat: cannot statx: Permission denied" >&2; exit 1\n' >"$T/hung/stat"; chmod +x "$T/hung/stat"
+  forget; printf '#!/bin/bash\n[ "${*: -1}" != "%s" ] || { echo "stat: cannot statx: Permission denied" >&2; exit 1; }\nPATH="${PATH#*:}" exec stat "$@"\n' "$T/pct" >"$T/hung/stat"
+  echo "5 5" >"$RUN/backup"; is "the file of the run cannot be asked: the last good end does not say OK" "$(PATH="$T/hung:$PATH" backup)" "$(told null null null false 0)"
+  printf '#!/bin/bash\necho "stat: cannot statx: Permission denied" >&2; exit 1\n' >"$T/hung/stat"
   forget; echo 64 >"$T/pct"; backup >/dev/null
   is "the stamp cannot be asked: not known, and nothing is called lost" "$(echo "5 5" >"$RUN/backup"; PATH="$T/hung:$PATH" backup)" "$(told null null null false 0)"
   real="$(PATH="${PATH#*:}" command -v timeout)"
@@ -228,7 +231,9 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
     turns 5; is "the folder is back" "$(value watching)" 1
     mkdir "$J/deep"; mv "$J/data" "$J/deep/data"; mv "$J/deep" "$J/data"
     turns 5; is "linuxserver.io keeps the database one folder deeper" "$(value watching)" 1
-    mv "$J/data" "$J/deep"; mv "$J/deep/data" "$J/data"; rmdir "$J/deep"
+    sqlite3 "$J/data/jellyfin.db" 'CREATE TABLE ActivityLogs (Id INTEGER PRIMARY KEY, Type TEXT, UserId TEXT, ItemId TEXT, DateCreated TEXT)'
+    turns 5; is "and an old one beside it does not hide the viewer" "$(value watching)" 1
+    rm "$J/data/jellyfin.db"; mv "$J/data" "$J/deep"; mv "$J/deep/data" "$J/data"; rmdir "$J/deep"
     rmdir "$T/proc/4711"; echo 'jellyfin|jellyfin|exited|Exited|jellyfin/jellyfin:10' >"$T/ps"
     turns 5; is "Jellyfin was stopped: within 10 seconds nobody watches" "$(value watching)" 0
     mkdir "$T/proc/4711"; echo 'jellyfin|jellyfin|running|Up|jellyfin/jellyfin:10' >"$T/ps"; stub docker 'exit 1'
@@ -246,6 +251,21 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
     is "lsblk gives no answer: whether a USB disk is free is not known" "$(value usb)" '"unknown"'
   }
   service
+  # The clock is set back by five hours while nobody looks: all that was written is from the future then.
+  back() ( # how many times the figures were made, for one page that looked once
+    seats() { :; }; stays() { :; }; begin() { n=1; }; k=0; turn() { echo >>"$T/turned"; figures='{"n":1}'; }
+    nap() {
+      case $((++k)) in
+        3) seen=$((EPOCHSECONDS + 18000)); touch -d '5 hours' "$RUN/health" "$RUN/figures"; touch -d '5 hours' "$RUN/rest" ;;
+        5) sleep 0.1; cat "$RUN/figures" >/dev/null ;;
+        40) exit ;;
+        *) sleep 0.02 ;;
+      esac
+    }
+    : >"$T/turned"; : >"$RUN/index.html"; live
+  )
+  back; is "the clock was set back: a page that comes is seen, and then it sleeps again" "$(wc -l <"$T/turned" | tr -d ' ') $(cat "$RUN/figures")" "1 {}"
+  is "and the health of the disks is asked for anew" "$(find "$RUN/health" -mmin -30)" ""
   rm "$T/bin/lsblk" "$T/bin/docker" "$T/bin/busctl"
 else echo "skip  whole turns: they need Bash 5 and sqlite3"; fi
 
