@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck install.sh src/tidyhome src/tidy tests/*.sh scripts/*.sh
+      - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-clean.sh tests/*.sh scripts/*.sh
       - run: node --check src/home.js && node --check demo/serve.mjs && node --check tests/ui.mjs
       - run: bash tests/figures.test.sh
       - run: bash tests/tidy.test.sh

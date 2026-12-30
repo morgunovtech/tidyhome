@@ -42,7 +42,7 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+for f in tidyhome tidyhome.service tidy tidy-clean.sh tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
@@ -96,7 +96,7 @@ fi
 # The whole folder at once; the old one stays beside it until the new one is in its place.
 NEW="$DIR.new"
 rm -rf "$NEW" "$DIR.old"; mkdir -m 755 "$NEW"
-cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"
+cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidy-clean.sh" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"
 [ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/"
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || : >"$NEW/from-module"
