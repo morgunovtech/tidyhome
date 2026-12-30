@@ -2355,35 +2355,63 @@ var GS = (function () {
         busy = false;
       });
   }
-  /* The first word about the clean-up, once for all devices: it is shown only after the profile has kept that it was. */
+  /* The first word about the clean-up, once for all devices: it is shown only after the profile has kept that it was. From then on it is "unread" until "Got it": it leaves the page together with the widgets and comes back with them. The tab remembers that, too, or a page that loads itself again would lose it. */
   var word = null,
-    worded = false;
+    worded = false,
+    unread = noted();
   function tellNights(t) {
-    if (worded || !t || !GS.known || GS.now.told || ["ok", "busy", "unknown", "down", "stale"].indexOf(t.state) < 0) {
+    if (!t || ["ok", "busy", "unknown", "down", "stale"].indexOf(t.state) < 0) {
+      hush();
+      return;
+    }
+    if (unread && GS.now.told) {
+      if (!word) {
+        word = el("gs-word", "", [el("", firstWord(t.since)), button("gs-got", "Got it", got)]);
+        word.setAttribute("role", "status");
+        document.body.append(word);
+      }
+      return;
+    }
+    if (worded || !GS.known || GS.now.told) {
       return;
     }
     worded = true;
+    unread = false;
+    hush();
     GS.load()
       .then(function () {
-        return (
-          !GS.now.told &&
-          GS.save({ told: true }, true).then(function () {
-            return true;
-          })
-        );
-      })
-      .then(function (kept) {
-        if (kept && box) {
-          hush();
-          word = el("gs-word", "", [
-            el("", firstWord(t.since)),
-            button("gs-got", "Got it", hush),
-          ]);
-          word.setAttribute("role", "status");
-          document.body.append(word);
+        if (GS.now.told) {
+          return;
         }
+        /* Before the profile: the page may be loaded again while the answer is on its way. */
+        note(true);
+        return GS.save({ told: true }, true).then(function () {
+          unread = true;
+        });
       })
       .catch(function () {});
+  }
+  function got() {
+    unread = false;
+    note(false);
+    hush();
+  }
+  /* A browser may refuse the storage of the tab: then the word outlives an outage, but not a reload. */
+  function noted() {
+    try {
+      return sessionStorage.getItem("gs-word") === "unread";
+    } catch (e) {
+      return false;
+    }
+  }
+  function note(on) {
+    try {
+      if (on) {
+        sessionStorage.setItem("gs-word", "unread");
+      } else {
+        sessionStorage.removeItem("gs-word");
+      }
+    } catch (e) {}
   }
   function firstWord(since) {
     var till = untouched(since);
@@ -2471,6 +2499,8 @@ var GS = (function () {
     var grid = document.querySelector(".min-h-100vh>.relative>.py-4>.grid"),
       home = grid && grid.closest(".min-h-100vh");
     if (!home) {
+      /* The sign-in page or another screen of ZimaOS: the word lies over the whole page, and is not for them. */
+      hush();
       return;
     }
     if (!first) {

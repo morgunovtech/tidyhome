@@ -776,6 +776,67 @@ const word = async () => {
   ok(!t.errors.length, "the first word: no errors of ours", t.errors);
   t.close(), s.stop();
 };
+// The first word stays until it is read: an outage and a page that loads itself again only put it off.
+const SAID = `!!document.querySelector(".gs-word")`;
+const unread = async (what, init = "") => {
+  const s = await server({}), t = await tab(s.url, { init: `${TWIST}; ${init}` });
+  let ahead = 0;
+  // The server is away for longer than the 30 seconds that old figures are shown; the clock jumps, nobody waits.
+  const outage = async (meanwhile = async () => {}) => {
+    const cut = (offline) => t.c("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await cut(true);
+    await t.js(`window.ahead = ${(ahead += 31000)}`);
+    const gone = await t.until(NATIVE, 8000), over = await t.js(SAID);
+    await meanwhile();
+    await cut(false);
+    return gone && !over && (await t.until(DRAWN, 8000));
+  };
+  // The service was started with another page: ours loads itself again, once for each.
+  const renewed = async (page) => {
+    ahead = 0;
+    await t.js(`window.old = 1; window.twist = (d) => { d.page = "${page}" }`);
+    return (await t.until("!window.old", 8000)) && t.until(DRAWN);
+  };
+  const silent = async () => (await wait(2500), t.js(`!!${TIDY} && !(${SAID})`));
+  await t.c("Network.enable");
+  await t.until(DRAWN);
+  ok(await t.until(SAID, 5000), `${what}: the first word is there`);
+  const said = await t.js(WORD);
+  ok(await outage(), `${what}, an outage: the word is not left over ZimaOS's own page`);
+  ok((await t.until(SAID, 5000)) && (await t.js(WORD)) === said, `${what}, an outage: the word is there again with the widgets`, await t.js(WORD));
+  if (!init) {
+    // The sign-in page and the other screens of ZimaOS have no home screen in them.
+    await t.js(`window.home = document.querySelector(".min-h-100vh"); home.classList.remove("min-h-100vh")`);
+    ok(await t.until(`!(${SAID})`, 5000), `${what}, another screen: the word is not over it`);
+    await t.js(`home.classList.add("min-h-100vh")`);
+    ok(await t.until(SAID, 5000), `${what}, the home screen again: so is the word`);
+    for (const [name, tidy] of [["switched off", { ...NIGHT, state: "off" }], ["without news", null]]) {
+      ok((await outage(() => twist(t, tidy))) && (await silent()), `${what}, an outage, then the clean-up is ${name}: the word stays away`, await t.js(WORD));
+      await twist(t, NIGHT);
+      ok(await t.until(SAID, 6000), `${what}, the clean-up works again: the word is there`);
+      await twist(t, tidy);
+      ok(await t.until(`!(${SAID})`, 6000), `${what}, the clean-up is ${name} under the word: it goes`);
+      await twist(t, NIGHT);
+      await t.until(SAID, 6000);
+    }
+    ok((await renewed("second")) && (await t.until(SAID, 5000)), `${what}, the page loaded itself again: the word is there`);
+    await t.reload();
+    ahead = 0;
+    await t.until(DRAWN);
+    ok(await t.until(SAID, 5000), `${what}, a reload by hand: the word is there`);
+  }
+  await t.js(`document.querySelector(".gs-word button")?.click()`);
+  ok(await t.js(`!(${SAID})`), `${what}, Got it: the word goes`);
+  ok((await outage()) && (await silent()), `${what}, Got it, then an outage: it stays away`);
+  if (!init) {
+    ok((await renewed("third")) && (await silent()), `${what}, Got it, then the page loaded itself again: it stays away`);
+    await t.reload();
+    await t.until(DRAWN);
+    ok(await silent(), `${what}, Got it, then a reload by hand: it stays away`);
+  }
+  ok(!t.errors.length, `${what}: no errors of ours`, t.errors);
+  t.close(), s.stop();
+};
 const mute = async ([what, tidy, init]) => {
   const s = await server({ DEMO: JSON.stringify(tidy === undefined ? {} : { tidy }) }), t = await tab(s.url, { init: `window.plain = fetch; ${init}` });
   await t.until(DRAWN);
@@ -839,7 +900,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), nights(), nights(PHONE), word(), ...MUTE.map(mute), settled(), settled(PHONE), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), stranger(), longOpen(), twisted(), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), nights(), nights(PHONE), word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), ...MUTE.map(mute), settled(), settled(PHONE), ...TOLD.map(told), ...WIDTHS.map((x) => width(...x))].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
