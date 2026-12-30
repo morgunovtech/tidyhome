@@ -13,6 +13,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((f) => f && fs.existsSync(f));
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "tidyhome-"));
 let bad = 0;
+process.setMaxListeners(0);
 setTimeout(() => (console.log("FAIL  it hangs"), browser.kill(), process.exit(1)), 80000).unref();
 const ok = (good, what, more = "") => (console.log(`${good ? "ok   " : "FAIL "} ${what}${good ? "" : ` ${JSON.stringify(more)}`}`), good || (bad = 1));
 
@@ -70,7 +71,7 @@ const TILES = `[...document.querySelectorAll("[data-gs-tile]")].map(e=>e.dataset
 const DRAWN = `document.querySelectorAll("[data-gs-tile]").length>5`;
 const centre = (s) => `(()=>{const r=document.querySelector('${s}').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`;
 
-// "Safe to restart" and "Safe to unplug USB": what stands beside each, and why.
+// "Restart" and "Safe to unplug USB": what stands beside each, and why.
 const ANSWERS = `[...document.querySelectorAll('[data-gs-tile="now"] .gs-answer')].map((e) => e.textContent).join()`;
 const WHY = `[...document.querySelectorAll('[data-gs-tile="now"] .gs-line')].map((e) => [...e.children].map((c) => c.textContent).join(": ")).join("; ")`;
 
@@ -81,7 +82,7 @@ async function desktop() {
   const tiles = await t.js(TILES);
   ok(/backup.*cpu.*disk.*net.*now.*raid.*ram.*sys.*ups.*usb/.test(tiles), "a widget for each figure", tiles);
   // The first answers have no "now" yet: a word of safety needs two looks.
-  ok(await t.until(`${ANSWERS} === "Yes,Yes"`), "says it is safe to restart and to unplug", await t.js(ANSWERS));
+  ok(await t.until(`${ANSWERS} === "Nothing in the way,Yes"`), "nothing in the way of a restart, safe to unplug", await t.js(ANSWERS));
   ok(await t.until(`/\\d:\\d\\d/.test(document.querySelector(".clock-state")?.textContent || document.body.textContent)`), "the clock is there");
   await wait(2500);
   await t.shot("after");
@@ -125,7 +126,7 @@ async function desktop() {
   t.close(), s.stop();
 }
 async function copying() {
-  const s = await server({ DEMO: JSON.stringify({ backup: { at: Math.floor(Date.now() / 1000) - 86000, hours: 36, pct: 64 } }) });
+  const s = await server({ DEMO: JSON.stringify({ backup: { at: Math.floor(Date.now() / 1000) - 86000, hours: 36, pct: 64, stuck: null } }) });
   const t = await tab(s.url);
   ok(await t.until(`/64/.test(document.querySelector('[data-gs-tile="backup"] .gs-ring')?.textContent)`), "a backup under way: a ring with its progress");
   t.close(), s.stop();
@@ -134,7 +135,7 @@ async function working() {
   const t0 = Date.now() * 1000;
   const s = await server({ DEMO: JSON.stringify({ watching: 2, now: { at: t0 + 60e6, jobs: [{ k: "check", at: 0, pct: 43 }], macs: 0, ota: "idle", moving: 0, usb: "busy" } }) });
   const t = await tab(s.url);
-  ok(await t.until(`${ANSWERS} === "No,No: in use"`), "a server at work: no, and the disk is in use", await t.js(ANSWERS));
+  ok(await t.until(`${ANSWERS} === "Not now,No: in use"`), "a server at work: not now, and the disk is in use", await t.js(ANSWERS));
   const why = await t.js(WHY);
   ok(/RAID check: 43 %; Jellyfin: 2 watching/.test(why), "a server at work: what it does is the reason", why);
   ok(await t.js(`!document.querySelector('[data-gs-tile="now"] :is(.gs-warn, .gs-bad)')`), "ordinary work has no colour");
@@ -156,6 +157,45 @@ async function working() {
   await wait(500);
   ok(await t.js(`!document.querySelector('[data-gs-tile="net"], dialog') && ${PROFILE}.then((d) => d.off.includes("net"))`), "a widget is removed without dragging");
   ok(!t.errors.length, "a server at work: no errors of ours", t.errors);
+  t.close(), s.stop();
+}
+// "Restart": green only when all that was asked has answered and nothing speaks against it.
+const ago = (s) => Math.floor(Date.now() / 1000) - s;
+const RAID = { kind: "raid", name: "Family", used: 58, free: 3e12, silent: false, state: "ok", health: "ok", temp: 38 };
+const VERDICTS = [
+  ["a backup at 0 %", { backup: { at: ago(86000), hours: 36, pct: 0, stuck: null } }, "Not now", ["Backup: 0 %"]],
+  ["a backup at 99 % that writes little", { backup: { at: ago(86000), hours: 36, pct: 99, stuck: null }, now: { moving: 1e6 } }, "Not now", ["Backup: 99 %"]],
+  ["a backup that went silent", { backup: { at: ago(86000), hours: 36, pct: null, stuck: 64 } }, "Not checked", ["Backup: stuck at 64 %"]],
+  ["no backup set up", { backup: null }, "Nothing in the way", []],
+  ["files moving", { now: { moving: 2e7 } }, "Not now", ["Files moving: 20.0 MB/s"]],
+  ["on battery, and somebody watches", { ups: { status: "OB DISCHRG", charge: 80, load: 12, volt: 0, since: ago(720) }, watching: 1 }, "Not now", ["On battery: since", "Jellyfin: 1 watching"]],
+  ["a rebuild, and no answer about the update", { now: { jobs: [{ k: "rebuild", at: 0, pct: 40 }], ota: "unknown" } }, "Not now", ["RAID rebuild: 40 %", "ZimaOS update: not checked"]],
+  ["Samba cannot be asked", { now: { macs: null } }, "Not checked", ["Time Machine: not checked"]],
+  ["an array cannot be asked", { now: { lost: true } }, "Not checked", ["RAID: not checked"]],
+  ["an array without a disk", { disks: [{ ...RAID, state: "degraded" }] }, "Take care", ["Family: disk missing"]],
+  ["a failing disk", { disks: [{ ...RAID, health: "failing" }] }, "Take care", ["Family: disk is failing"]],
+  ["the last look is old", { now: { at: (Date.now() - 60000) * 1000 } }, "Checking", []],
+];
+async function verdicts() {
+  const left = [...VERDICTS];
+  const some = async () => {
+    for (let v; (v = left.shift()); ) await verdict(...v);
+  };
+  await Promise.all([some(), some(), some(), some()]);
+}
+async function verdict(what, demo, word, why) {
+  const s = await server({ DEMO: JSON.stringify(demo) });
+  const t = await tab(s.url);
+  await t.until(`!!document.querySelector('[data-gs-tile="now"] .gs-next')`);
+  const say = (await t.js(ANSWERS))?.split(",")[0];
+  const rows = (await t.js(WHY)).split("; ");
+  const green = await t.js(`!!document.querySelector('[data-gs-tile="now"] .gs-head .gs-ok')`);
+  ok(say === word && green === (word === "Nothing in the way") && why.every((w, i) => rows[i]?.startsWith(w)), `restart, ${what}: ${word}`, [say, green, rows]);
+  if (demo.backup?.stuck) ok(/Backup: stuck at 64 %/.test(await t.js(ALERTS)), "a stuck backup is told above the grid", await t.js(ALERTS));
+  if (demo.backup === null) {
+    await t.js(`document.querySelector('[data-gs-tile="now"]').click()`);
+    ok(await t.until(`/no backup is set up[\\s\\S]*Other apps are not asked/.test(${PANEL})`, 2000), "the panel tells what was looked at and what was not", await t.js(PANEL));
+  }
   t.close(), s.stop();
 }
 async function phone() {
@@ -262,8 +302,8 @@ const alarm = () =>
     ok(await t.js(`${ringOf("raid")} === ${ringOf("sys")}`), "alarm: the ring of a failing disk is as red as that of a full one", await t.js(ringOf("raid")));
     ok(await t.js(`/Replace a disk/.test(document.querySelector('[data-gs-tile="raid"]').title) && /Disk missing/.test(document.querySelector('[data-gs-tile="raid"]').title)`), "alarm: every fault of a disk is told, not only the worst", await t.js(`document.querySelector('[data-gs-tile="raid"]').title`));
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
-    ok(answers === "No,Yes", "alarm: not safe to restart without a spare copy", answers);
-    ok(/Family: no spare copy/.test(why) && /UPS: on battery/.test(why), "alarm: and the reasons stand there", why);
+    ok(answers === "Not now,Yes", "alarm: no restart while on battery", answers);
+    ok(/^On battery: since .*; Family: disk is failing/.test(why), "alarm: and the reasons stand there, the weightiest first", why);
     await readable(t, "alarm");
     await whole(t, "alarm");
     await t.js(`document.querySelector('[data-gs-tile="raid"]').click()`);
@@ -344,10 +384,13 @@ const unknown = () =>
   set("unknown", async (t) => {
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
     ok(answers === "Not checked,Not checked", "unknown: no go-ahead", answers);
-    ok(/Jellyfin: not checked/.test(why) && /UPS: not checked/.test(why) && /ZimaOS update: not checked/.test(why), "unknown: what could not be checked is named", why);
+    ok(/^RAID: not checked; .*and 3 more/.test(why), "unknown: the tile says that there is more", why);
     await below(t, "unknown");
     await readable(t, "unknown");
     await whole(t, "unknown");
+    await t.js(`document.querySelector('[data-gs-tile="now"]').click()`);
+    const said = await t.js(PANEL);
+    ok(["RAID", "ZimaOS update", "Time Machine", "Jellyfin", "UPS"].every((x) => said?.includes(`${x}\nnot checked`)), "unknown: what could not be checked is named, all of it", said);
   });
 // Where the apps stand: the first at the left edge under all the widgets, the rest after it without a gap.
 const ROWS = `(() => {
@@ -393,7 +436,7 @@ async function sky(locale, short) {
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
-await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
+await Promise.all([sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/), desktop(), copying(), verdicts(), working(), phone(), fallback(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many()].map((p) => p.catch((e) => ok(false, "a check broke off", e.stack))));
 browser.kill();
 await wait(500);
 fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

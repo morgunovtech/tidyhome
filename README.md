@@ -1,6 +1,6 @@
 # TidyHome for ZimaOS
 
-The ZimaOS home screen you already know, showing what you actually need to know about a NAS: disks, backup, power, network, and whether it is safe to restart.
+The ZimaOS home screen you already know, showing what you actually need to know about a NAS: disks, backup, power, network, and whether anything speaks against a restart.
 
 [Install](#install) · [What it adds](#what-it-adds) · [Remove](#remove) · [As is](#as-is) · MIT (fonts: OFL)
 
@@ -10,7 +10,7 @@ The ZimaOS home screen you already know, showing what you actually need to know 
 
 *Same window, same apps, same figures: a demo server, everything on it is invented. The pictures are of version 1.1.0.*
 
-TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and one command takes it off again. It is unofficial and not made by IceWhale.
+TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and [it comes off again](#remove) without a trace on ZimaOS. It is unofficial and not made by IceWhale.
 
 ## What it adds
 
@@ -19,7 +19,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 - **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
 - **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
 - **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
-- **"Safe to restart" and "Safe to unplug USB": yes or no, and why.** It looks at arrays without a spare copy, failing disks, RAID work, system updates, power, Time Machine, files being moved, open files on the USB disk and people watching Jellyfin. If something could not be checked, it says what and gives no green light.
+- **"Restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps: Plex, or a copy that writes less than 5 MB/s and has not been [set up](#optional-backup-limits).
 - **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
@@ -62,13 +62,15 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 **Fast**
 
 - The browser does less than a third of the work of the stock screen: 130–160 ms of processor time in 30 seconds against 480–540 ms ([how it was measured](docs/MEASUREMENTS.md)).
-- Nothing is loaded from other sites; the code and the fonts are part of the page.
+- The code and the fonts are part of the page. The only other site ever asked is open-meteo.com, for the weather, and only if you choose a city.
 
 | Settings | On a phone |
 |---|---|
 | ![The settings window: names, tile size, the list of widgets](docs/images/settings.webp) | <img src="docs/images/phone.webp" alt="The same screen on a phone, three tiles in a row" width="260"> |
 
 ## Install
+
+**Before you install:** it runs as root, and [its figures can be read without signing in](#privacy) by anyone who can open the address of your server. Guests on your Wi-Fi are such people. Not for a server that is open to the internet.
 
 You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). There are two ways; take one.
 
@@ -107,13 +109,19 @@ To update, do the same again, for the module with `zpkg install --force`. Your l
 sudo /etc/tidyhome/tidyhome uninstall
 ```
 
-If it came as a module, then also `sudo zpkg remove tidyhome`. That command alone gives the stock screen back too, within about a minute, but leaves the service, waiting, and its files. It does not if you ran `install.sh` over the module: then `uninstall` first.
+If it came as a module, a second command takes the module away:
+
+```bash
+sudo zpkg remove tidyhome
+```
+
+The second one alone gives the stock screen back too, within about a minute, but leaves the service, waiting, and its files. It does not if you ran `install.sh` over the module: then `uninstall` first.
 
 The service, the files and the layouts saved on the server go. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it.
 
 ### Optional: backup, limits
 
-ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress. That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
+ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress: then a copy under way is also a reason not to restart, and one that went silent halfway is told. That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
 
 ## Compatibility
 
@@ -129,7 +137,7 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue.
 ## Privacy
 
 - Nothing is collected and nothing is sent to the author.
-- **The figures can be read without signing in** by anyone who can open your server's address: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers. On a home network that is your family; do not install it if your ZimaOS address is open to the internet.
+- **The figures can be read without signing in** by anyone who can open your server's address: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers. On a home network that is your family and your guests; do not install it if your ZimaOS address is open to the internet.
 - If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
 
 ## How it works

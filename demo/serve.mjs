@@ -52,7 +52,7 @@ const SETS = {
       disk("usb", "WD Elements Backup B", 40, 2.4e12),
     ],
     ups: { status: "OB DISCHRG", charge: 44, load: 18, volt: 0, since: ago(1) },
-    backup: { at: ago(70), hours: 36, pct: null },
+    backup: { at: ago(70), hours: 36, pct: null, stuck: null },
     down: ["demo3", "demo5"],
   }),
   unknown: () => ({
@@ -60,7 +60,7 @@ const SETS = {
     ups: { status: "", charge: 0, load: 0, volt: 0, since: 0 },
     down: null,
     watching: null,
-    now: { at: Date.now() * 1000, jobs: [], macs: 0, ota: "unknown", moving: 0, usb: "unknown" },
+    now: { macs: null, ota: "unknown", lost: true, usb: "unknown" },
   }),
   many: () => ({
     disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok" }), ...[1, 2, 3, 4, 5, 6].map((i) => disk("disk", `Seagate Archive ${i}`, 10 * i, 1.5e12))],
@@ -76,13 +76,15 @@ const wave = (a, b, k) => Math.round(a + (b - a) * (0.5 + 0.5 * Math.sin(turn / 
 function figures() {
   turn++;
   const t = Date.now() * 1000;
+  // DEMO: other figures, as JSON; of "now" only what differs, so that the look stays a fresh one.
+  const { now, ...other } = given();
   return {
     t,
     rx: wave(2e6, 9e6, 3),
     tx: wave(3e5, 2e6, 4),
     down: [],
     watching: 0,
-    backup: { at: Math.floor(Date.now() / 1000) - 5 * 3600, hours: 36, pct: null },
+    backup: { at: Math.floor(Date.now() / 1000) - 5 * 3600, hours: 36, pct: null, stuck: null },
     disks: [
       { kind: "sys", name: "Built-in", used: 31, free: 41e9, silent: false, state: "", health: "ok", temp: 0 },
       { kind: "raid", name: "Family", used: 58, free: 3.4e12, silent: false, state: "ok", health: "ok", temp: 38 },
@@ -92,10 +94,10 @@ function figures() {
     cpu: { busy: wave(6, 24, 5), temp: wave(44, 49, 9), watt: wave(5, 9, 6) },
     ram: { used: 47, free: 8.6e9 },
     net: { up: true, link: 2500, rx: 812e9, tx: 96e9 },
-    now: { at: t, jobs: [], macs: 0, ota: "idle", moving: 0, usb: "free" },
+    now: { at: t, jobs: [], macs: 0, ota: "idle", lost: false, moving: 0, usb: "free", ...now },
     ups: { status: "OL", charge: 100, load: 12, volt: 230, since: 0 },
     page: "",
-    ...given(),
+    ...other,
   };
 }
 /* The same figures for ZimaOS's own cards, so that "before" and "after" show one server. */

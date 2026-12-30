@@ -238,7 +238,7 @@ var GS = (function () {
       own: "Built-in storage",
       disks: "Disks",
       ups: "UPS",
-      now: "Safe to restart, safe to unplug",
+      now: "Restart, safe to unplug",
       net: "Network",
       backup: "Backup",
     },
@@ -825,6 +825,7 @@ var GS = (function () {
   }
   var FULL = "@FULL@".split(",").map(Number),
     OK = ["OK", "ok"],
+    CLEAR = ["Nothing in the way", "ok"],
     GREY = ["Not checked", "grey"],
     RANK = { ok: 0, grey: 1, warn: 2, bad: 3 };
   function worst() {
@@ -877,7 +878,7 @@ var GS = (function () {
     t.e.replaceChildren.apply(t.e, fill().filter(Boolean));
   }
   /* What a widget has to say, also one taken off the screen: from this come the line above the grid and the panel of the tile. */
-  /* "says": its verdicts, "rows": its figures, "act": the way to ZimaOS's own window, [the words of the button, what it does]. */
+  /* "says": its verdicts, "rows": its figures, "act": the way to ZimaOS's own window, [the words of the button, what it does], "about": a word under them. */
   function hear(id, o) {
     heard[id] = {
       name: o.name,
@@ -885,6 +886,7 @@ var GS = (function () {
       says: (o.says || []).filter(Boolean),
       rows: (o.rows || []).filter(Boolean),
       act: o.act,
+      about: o.about || "",
     };
   }
   /* A ring. The worst verdict is written under it and colours all of it: a green ring over a failing disk would be read as "fine". */
@@ -1046,6 +1048,7 @@ var GS = (function () {
           0,
           "The array is making its spare copy again. Until it is done, do not take a disk out.",
         ],
+        unknown: ["Not checked", "grey", 0, "The array gave no answer."],
         ok: OK,
       }[k.state];
       round(id, n, {
@@ -1061,6 +1064,64 @@ var GS = (function () {
         act: native(3) && ["Open storage", storage],
       });
     });
+  }
+  /* May the server be restarted: the word, and every reason for it, the weightiest first. Green only when all that was asked has answered and nothing speaks against it. */
+  function restart(d, wait) {
+    var w = d.now,
+      stop = [],
+      dark = [],
+      care = [],
+      asked = function (name, lost) {
+        if (lost) {
+          dark.push([name, "not checked"]);
+        }
+      };
+    if (d.ups && (" " + d.ups.status + " ").indexOf(" OB ") >= 0) {
+      stop.push(["On battery", d.ups.since ? "since " + clock(d.ups.since) : "no mains"]);
+    }
+    w.jobs.forEach(function (j) {
+      stop.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : "running"]);
+    });
+    if (d.backup && d.backup.pct !== null) {
+      stop.push(["Backup", d.backup.pct + " %"]);
+    }
+    if (w.macs) {
+      stop.push(["Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs")]);
+    }
+    if (d.watching) {
+      stop.push(["Jellyfin", d.watching + " watching"]);
+    }
+    if (w.moving >= 5e6) {
+      stop.push(["Files moving", rate(w.moving)]);
+    }
+    if (d.backup && d.backup.stuck !== null) {
+      dark.push(["Backup", "stuck at " + d.backup.stuck + " %"]);
+    }
+    asked("RAID", w.lost);
+    asked("ZimaOS update", w.ota === "unknown");
+    asked("Time Machine", w.macs === null);
+    asked("Jellyfin", d.watching === null);
+    asked("UPS", d.ups && !d.ups.status);
+    /* Such a disk may not come back after a restart, but it cannot be replaced without one: a warning, no ban. */
+    d.disks.forEach(function (k) {
+      if (k.health === "failing") {
+        care.push([k.name, "disk is failing"]);
+      } else if (k.state === "degraded") {
+        care.push([k.name, "disk missing"]);
+      }
+    });
+    return {
+      say: stop.length
+        ? ["Not now", ""]
+        : dark.length
+          ? GREY
+          : wait
+            ? ["Checking", ""]
+            : care.length
+              ? ["Take care", "warn"]
+              : CLEAR,
+      why: stop.concat(dark, care),
+    };
   }
   var draw = {
     cpu: function (d, n) {
@@ -1179,17 +1240,11 @@ var GS = (function () {
           : [],
       });
     },
-    /* May the server be restarted, may the USB disk be taken out: yes or no, and why. "No" always has its reasons under it: what broke, then what the server does now. */
+    /* May the server be restarted, may the USB disk be taken out: the answers, and under the first one its reasons. */
     now: function (d, n) {
       var w = d.now,
-        ask = "Safe to restart",
-        out = "Safe to unplug USB",
-        why = [],
-        level = "";
-      function no(name, text, how) {
-        why.push([name, text]);
-        level = how === "bad" || !level ? how || level : level;
-      }
+        ask = "Restart",
+        out = "Safe to unplug USB";
       if (!w) {
         hear("now", { name: ask, rows: [[ask, GREY[0]]] });
         tile(
@@ -1203,43 +1258,10 @@ var GS = (function () {
         );
         return;
       }
-      /* A restart is when a tired disk does not start again. */
-      d.disks.forEach(function (k) {
-        if (k.state === "degraded") {
-          no(k.name, "no spare copy", "bad");
-        }
-        if (k.health === "failing") {
-          no(k.name, (k.kind === "raid" ? "a " : "") + "disk is failing", "bad");
-        }
-      });
-      if (d.ups && (" " + d.ups.status + " ").indexOf(" OB ") >= 0) {
-        no("UPS", "on battery", "warn");
-      }
-      /* Ordinary work has no colour. */
-      w.jobs.forEach(function (j) {
-        no(JOBS[j.k] || j.k, j.pct !== null ? j.pct + " %" : j.at ? "since " + clock(j.at) : "running");
-      });
-      if (w.macs) {
-        no("Time Machine", w.macs + (w.macs === 1 ? " Mac" : " Macs"));
-      }
-      if (d.watching) {
-        no("Jellyfin", d.watching + " watching");
-      }
-      if (w.moving >= 5e6) {
-        no("Files moving", rate(w.moving));
-      }
-      /* A look at the server older than 15 seconds (it looks every 10) gives no verdict; a check without an answer is never a go-ahead. */
-      var on = why.length,
-        wait = w.moving === null || !((d.t - w.at) / 1000 + Date.now() - came < 15000),
-        unsure = [
-          d.watching === null && "Jellyfin",
-          w.ota === "unknown" && "ZimaOS update",
-          d.ups && !d.ups.status && "UPS",
-        ].filter(Boolean);
-      unsure.forEach(function (x) {
-        why.push([x, "not checked"]);
-      });
-      var may = on ? ["No", level] : unsure.length ? GREY : wait ? ["Checking", ""] : ["Yes", "ok"];
+      /* A look at the server older than 15 seconds (it looks every 10) gives no go-ahead. */
+      var wait = w.moving === null || !((d.t - w.at) / 1000 + Date.now() - came < 15000),
+        may = restart(d, wait),
+        why = may.why;
       var usb = !w.usb
         ? null
         : w.usb === "busy" || d.watching > 0
@@ -1258,19 +1280,25 @@ var GS = (function () {
         few = why.length > room ? room - 1 : room;
       hear("now", {
         name: ask,
-        rows: [[ask, may[0]]].concat(why, usb ? [[out, usb[0]]] : []),
+        rows: [[ask, may.say[0]]].concat(why, usb ? [[out, usb[0]]] : []),
+        about:
+          "Looked at: arrays and disks, ZimaOS updates, Time Machine, Jellyfin, files moving, the UPS" +
+          (d.backup ? ", your backup." : "; no backup is set up.") +
+          " Other apps are not asked.",
       });
       tile(
         "now",
         n,
-        [why, may, usb, wait],
+        [why, may.say, usb],
         function () {
-          return [el("gs-head", "", [el("", ask), answer(may)])].concat(
+          return [el("gs-head", "", [el("", ask), answer(may.say)])].concat(
             why.length
               ? why.slice(0, few).map(function (x) {
                   return line(x[0], x[1]);
                 })
-              : el("gs-line", "", [el("", wait ? "Looking at the disks" : "Nothing is running")]),
+              : el("gs-line", "", [
+                  el("", may.say === CLEAR ? "Looked at disks, copies, updates" : "Looking at the disks"),
+                ]),
             why.length > few && line("and " + (why.length - few) + " more", ""),
             usb && el("gs-line gs-next", "", [el("", out), answer(usb)]),
           );
@@ -1334,7 +1362,14 @@ var GS = (function () {
                   d.backup.hours +
                   ". Look at why it does not run.",
               ]
-            : OK,
+            : d.backup.stuck !== null
+              ? [
+                  "Stuck at " + d.backup.stuck + " %",
+                  "warn",
+                  0,
+                  "It has not said for 10 minutes or longer how far it is, and has not ended well since. Look at its log.",
+                ]
+              : OK,
         rows = [
           at > 0 && ["The last copy", clock(at)],
           d.backup.pct !== null && ["Copying now", d.backup.pct + " %"],
@@ -1500,7 +1535,7 @@ var GS = (function () {
     }
     e.setAttribute("aria-label", f.name);
     e.querySelector("h2").textContent = f.name;
-    facts = JSON.stringify([f.says, f.rows]);
+    facts = JSON.stringify([f.says, f.rows, f.about]);
     if (open.facts !== facts) {
       open.facts = facts;
       e.querySelector(".gs-facts").replaceChildren.apply(
@@ -1517,6 +1552,7 @@ var GS = (function () {
             f.rows.map(function (r) {
               return el("gs-row", "", [el("", r[0]), el("", r[1])]);
             }),
+            f.about ? el("gs-hint", f.about) : [],
           ),
       );
     }
