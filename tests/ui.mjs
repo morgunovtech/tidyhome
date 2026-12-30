@@ -685,8 +685,12 @@ const many = () =>
       await below(t, "many disks");
       const names = await t.js(`[...document.querySelectorAll(".gs-name span")].map((e) => e.textContent)`);
       ok(names.includes("😀архив") && names.every((x) => x.isWellFormed()), "many disks: a name in any script is cut between letters", names);
+      // The icons come last, as on a slow machine: only when all is loaded does the browser look for the place on the page where it was, and it may scroll.
+      await t.c("Fetch.enable", { patterns: [{ resourceType: "Image" }] });
       await t.reload();
       await t.until(DRAWN);
+      await t.c("Fetch.disable");
+      await t.until(`document.readyState === "complete"`);
       await wait(1500);
       ok(await t.js(`tops.size === 1`), "many disks: the apps do not jump when the figures come", await t.js(`[...tops]`));
     },

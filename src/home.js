@@ -2212,7 +2212,8 @@ var GS = (function () {
     for (i = have.length; i < left; i++) {
       f = el("gs-fill");
       f.setAttribute("aria-hidden", "true");
-      box.append(f);
+      /* Before the cards, after a reload as on the first visit. When a reload has ended, the browser looks for the element it showed before by its number among its neighbours: with another order it finds another one and scrolls to it. */
+      box.prepend(f);
     }
   }
   /* Before the figures come, the same cards as the last time stand empty: nothing jumps when they do. */

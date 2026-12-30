@@ -25,6 +25,7 @@ To see first what would go, without deleting: `sudo /etc/tidyhome/tidyhome tidy 
 
 - A new widget, Tidy: when the last night was, how much was freed so far, and why something was left alone. A message tells of the clean-up until somebody presses "Got it".
 - Every user who is signed in to ZimaOS can see that. The reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own.
+- The page no longer slides down by itself after a reload when the icons of the apps load slowly.
 
 **For who looks after the server**
 
