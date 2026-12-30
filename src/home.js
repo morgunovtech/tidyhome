@@ -211,9 +211,10 @@ var GS = (function () {
         return r.success === 200 ? r.data : Promise.reject(new Error(String(r.message)));
       });
   }
-  function read() {
+  /* As it lies in the profile: what nobody has set is not there. */
+  function raw() {
     return call().then(function (s) {
-      return s && s.v === 1 ? clean(s) : first();
+      return s && s.v === 1 ? s : { v: 1 };
     });
   }
   /* What the profile holds; the page shows it unless a newer change is on its way. An answer older than the last one is dropped. */
@@ -278,25 +279,25 @@ var GS = (function () {
         .catch(function () {})
         .then(function () {
           var n = sent;
-          return read().then(function (s) {
+          return raw().then(function (s) {
             Z.known = true;
-            take(n, s);
+            take(n, clean(s));
           });
         });
     },
-    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back. */
-    save: function (change) {
+    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back. "bare": only the change is added, so that the usual layout is not written down for a person who has set nothing and never gets a later one. */
+    save: function (change, bare) {
       var n = ++sent;
       Z.now = clean(Object.assign({}, Z.now, change));
       keep();
       apply();
       line = line
         .catch(function () {})
-        .then(read)
+        .then(raw)
         .then(function (s) {
-          s = clean(Object.assign({}, s, change));
-          return call(JSON.stringify(s)).then(function () {
-            take(n, s);
+          s = Object.assign({}, s, change);
+          return call(JSON.stringify(bare ? s : clean(s))).then(function () {
+            take(n, clean(s));
           });
         })
         .catch(function (e) {
@@ -1016,7 +1017,7 @@ var GS = (function () {
   function added(k) {
     return k.kind !== "sys";
   }
-  /* A verdict: words, level, what the line on a phone has room to add, and what to do about it. */
+  /* A verdict: words, level, what the line on a phone has room to add, what to do about it, and whether the words begin with a name. */
   function disks(list, n) {
     var count = {};
     list.forEach(function (k) {
@@ -1529,6 +1530,7 @@ var GS = (function () {
         ],
         about: [
           (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps, and what has lain long enough in the network trash.",
+          news && untouched(t.since) && "Nothing leaves the network trash before " + untouched(t.since) + ".",
           t.state !== "off" && "To switch it off: sudo tidyhome tidy off",
         ],
       });
@@ -1555,8 +1557,8 @@ var GS = (function () {
         busy: OK,
         off: ["Off", "grey", "", "To switch it on: sudo tidyhome tidy on"],
         unknown: ["Not finished", "warn", "", t.why || "To look at it: sudo tidyhome tidy"],
-        down: about("Down", "bad", t.down, " did not come back after the night. Look at the log in ZimaOS."),
-        stale: about("Behind", "warn", t.stale, " runs an older version than it should. Look at it in ZimaOS."),
+        down: about("down", "bad", t.down, " did not come back after the night. Look at the log in ZimaOS."),
+        stale: about("behind", "warn", t.stale, " runs an older version than it should. Look at it in ZimaOS."),
       };
     if (!Object.prototype.hasOwnProperty.call(say, t.state)) {
       return [SILENT];
@@ -1565,14 +1567,20 @@ var GS = (function () {
       Boolean,
     );
   }
-  /* One app by its name; of several the number, and the names under it. */
+  /* The network trash is left alone for 30 days after installation: the day when they end; "" when they are over. */
+  function untouched(since) {
+    var end = since + 30 * 86400;
+    return since > 0 && end > today() ? day(new Date(end * 1000)) || "tonight" : "";
+  }
+  /* One app by its name, which keeps its letters in the line above the grid; of several the number, and the names under it. */
   function about(word, level, ids, what) {
     var names = (ids || []).map(app);
     return [
-      word + ": " + (names.length === 1 ? names[0] : names.length ? names.length + " apps" : "an app"),
+      (names.length > 1 ? names.length + " apps are " : (names[0] || "An app") + " is ") + word,
       level,
       "",
       (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
+      names.length === 1,
     ];
   }
   /* A night may free little: megabytes are said here, too. */
@@ -1643,7 +1651,7 @@ var GS = (function () {
       return;
     }
     function low(x) {
-      return x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
+      return x.v[4] ? x.v[0] : x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
     }
     function told(x) {
       return x.name + ": " + low(x);
@@ -2359,7 +2367,7 @@ var GS = (function () {
       .then(function () {
         return (
           !GS.now.told &&
-          GS.save({ told: true }).then(function () {
+          GS.save({ told: true }, true).then(function () {
             return true;
           })
         );
@@ -2378,13 +2386,12 @@ var GS = (function () {
       .catch(function () {});
   }
   function firstWord(since) {
-    var end = since + 30 * 86400;
+    var till = untouched(since);
     return (
       "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps. From the network trash " +
-      (since > 0 && end <= today()
+      (since > 0 && !till
         ? "it takes only what has lain there long enough"
-        : "nothing goes " +
-          (since > 0 ? "before " + (day(new Date(end * 1000)) || "today") + ", 30 days after installation" : "in the first 30 days after installation")) +
+        : "nothing goes " + (till ? "before " + till + ", 30 days after installation" : "in the first 30 days after installation")) +
       ". To switch it off: sudo tidyhome tidy off"
     );
   }

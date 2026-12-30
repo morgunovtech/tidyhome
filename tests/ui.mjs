@@ -28,8 +28,10 @@ async function server(env) {
 const browser = spawn(chrome, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 const debug = await new Promise((r) => browser.stderr.on("data", (d) => /ws:\/\/127\.0\.0\.1:(\d+)/.test(d) && r(RegExp.$1)));
 
+// One after another: Chrome resets the connection when dozens of tabs are asked for at once.
+let opened = Promise.resolve();
 async function tab(url, { width = 1280, height = 720, scale = 1.5, mobile = false, init = "", locale = "" } = {}) {
-  const t = await (await fetch(`http://127.0.0.1:${debug}/json/new?about:blank`, { method: "PUT" })).json();
+  const t = await (opened = opened.then(async () => (await fetch(`http://127.0.0.1:${debug}/json/new?about:blank`, { method: "PUT" })).json()));
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
   const waiting = {};
@@ -222,7 +224,8 @@ async function phone() {
   const tops = `["now", "cpu", "net"].map((id) => { const r = document.querySelector('[data-gs-tile="' + id + '"]').getBoundingClientRect(); return [r.top + scrollY, r.width] })`;
   const usual = await t.js(tops);
   ok(usual[0][0] < usual[1][0] && usual[0][1] > 340, "phone: the answer about a restart comes first, over the whole row", usual);
-  ok(await t.js(`${PROFILE}.then((d) => !d || (d.order.join() === GS.now.order.join() && GS.usual() && !Object.keys(d.at).length))`), "phone: and the layout in the profile stays the usual one");
+  const written = await t.js(`${PROFILE}.then((d) => Object.keys(d || {}).filter((k) => k !== "v" && k !== "told").join())`);
+  ok(written === "", "phone: and nothing of the layout is written into the profile for that", written);
   await t.shot("phone");
   ok(!t.errors.length, "phone: no errors of ours", t.errors);
   // A layout that somebody made is the same everywhere.
@@ -692,6 +695,7 @@ const many = () =>
 // The night clean-up. One tab, whose figures change on their way as on a server from night to night.
 const NIGHT = { at: ago(3 * 3600), state: "ok", moving: null, down: [], stale: [], skipped: [], freed: 1.2e9, since: ago(40 * 86400), left: [], why: "" };
 const date = (s) => `${new Date(s * 1000).getDate()} ${new Date(s * 1000).toLocaleString("en", { month: "short" })}`;
+const MONTH = 30 * 86400, YOUNG = ago(2 * 86400);
 const twist = (t, tidy) => t.js(`window.twist = (d) => { ${tidy === undefined ? "delete d.tidy" : `d.tidy = ${JSON.stringify(tidy)}`} }`);
 const TIDY = `document.querySelector('[data-gs-tile="tidy"]')`;
 const LEVEL = `${TIDY}?.querySelector(".gs-dot")?.className.replace(/.*gs-(ok|grey|warn|bad).*/, "$1")`;
@@ -700,16 +704,18 @@ const HTML = `<img src=x onerror="window.hurt=1">`;
 const NIGHTS = [
   ["a good night", {}, /^Tidy$/, "ok", /^$/, new RegExp(`Last night[\\s\\S]*\\d\\d:\\d\\d[\\s\\S]*Freed since ${date(NIGHT.since)}[\\s\\S]*1\\.2 GB[\\s\\S]*sudo tidyhome tidy off`)],
   ["a good night that freed little", { freed: 34.4e6 }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+34 MB/],
-  ["a good night with nothing to free", { freed: 0 }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
+  ["a good night with nothing to free, an hour after the 30 days", { freed: 0, since: ago(MONTH + 3600) }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
+  ["the trash still waits", { since: YOUNG }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
   ["something was left alone", { left: ["Old images are left alone: a list is not clear", "The network trash is left alone"] }, /^Tidy ?2 left alone$/, "grey", /^$/, /Old images are left alone: a list is not clear\s*\n\s*The network trash is left alone/],
   ["no news", null, /^Tidy ?No news$/, "grey", /^$/, /two days/],
   ["a word of a later version", { state: "dancing" }, /^Tidy ?No news$/, "grey", /^$/, /two days/],
-  ["switched off", { state: "off" }, /^Tidy ?Off$/, "grey", /^$/, /sudo tidyhome tidy on[\s\S]*When it is on, it clears/],
+  ["switched off", { state: "off", since: YOUNG }, /^Tidy ?Off$/, "grey", /^$/, /sudo tidyhome tidy on[\s\S]*When it is on, it clears/],
   ["a night cut off", { state: "unknown", why: "The disk did not answer" }, /^Tidy ?Not finished$/, "warn", /^Tidy: not finished$/, /The disk did not answer/],
-  ["an app that did not come back", { state: "down", down: ["demo3"] }, /^Tidy ?Down: Photos$/, "bad", /^Tidy: down: Photos$/, /Down: Photos[\s\S]*log in ZimaOS/],
-  ["an app that stays behind", { state: "stale", stale: ["demo5"] }, /^Tidy ?Behind: Music$/, "warn", /^Tidy: behind: Music$/, /Behind: Music/],
-  ["at work", { state: "busy" }, /^Tidy$/, "ok", /^$/, /at work/],
-  ["HTML in a name", { state: "down", down: [HTML] }, /Down: <img src=x/, "bad", /<img src=x/, /<img src=x onerror="window\.hurt=1">/],
+  ["an app that did not come back", { state: "down", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*log in ZimaOS/],
+  ["an app that stays behind", { state: "stale", stale: ["demo5"] }, /^Tidy ?Music is behind$/, "warn", /^Tidy: Music is behind$/, /Music is behind/],
+  ["two apps that did not come back", { state: "down", down: ["demo3", "demo5"] }, /^Tidy ?2 apps are down$/, "bad", /^Tidy: 2 apps are down$/, /Photos, Music: each did not come back/],
+  ["at work, an hour before the 30 days", { state: "busy", since: ago(MONTH - 3600) }, /^Tidy$/, "ok", /^$/, /at work[\s\S]*Nothing leaves the network trash before (tonight|\d)/],
+  ["HTML in a name", { state: "down", down: [HTML] }, /<img src=x.* is down$/, "bad", /<img src=x/, /<img src=x onerror="window\.hurt=1">/],
   ["HTML in a reason", { state: "unknown", why: HTML, left: [HTML] }, /Not finished$/, "warn", /not finished/, /<img src=x onerror="window\.hurt=1">[\s\S]*<img src=x onerror="window\.hurt=1">/],
 ];
 const nights = async (screen) => {
@@ -724,6 +730,9 @@ const nights = async (screen) => {
     const opened = await t.until(`${panel}.test(${PANEL})`, 4000), words = await t.js(PANEL);
     ok(tile.test(said[0]) && said[1] === level && alerts.test(said[2]) && opened, `${on}Tidy, ${what}: a ${level} dot, its words, its panel`, [...said, words]);
     ok(words && !/\bupdate/i.test(said.join() + words), `${on}Tidy, ${what}: nothing about updates`, words);
+    ok((said[2].match(/:/g) || []).length <= 1, `${on}Tidy, ${what}: one colon at most in the alarm`, said[2]);
+    const waits = !!tidy && tidy.state !== "off" && tidy.since > ago(MONTH);
+    ok(/Nothing leaves/.test(words) === waits, `${on}Tidy, ${what}: ${waits ? "the panel tells from which day the trash goes" : "no day of the trash in the panel"}`, words);
     await t.js(`document.querySelector("dialog.gs-details")?.close()`);
     if (screen) await sound(t, `phone, Tidy, ${what}`);
   }
@@ -738,6 +747,7 @@ const nights = async (screen) => {
   t.close(), s.stop();
 };
 // What it does at night is told once: not after a reload, not on another device.
+const EMPTY = `GS.known && GS.now.told && GS.usual() && GS.now.names && GS.now.size === "m" && !GS.now.hide.length && !GS.now.off.length && !GS.now.place`;
 const word = async () => {
   const since = ago(2 * 86400);
   const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, since } }) }), t = await tab(s.url);
@@ -745,12 +755,14 @@ const word = async () => {
   ok(await t.until(`!!document.querySelector(".gs-word")`, 5000), "the first word about the clean-up is there");
   const said = await t.js(WORD);
   ok(/night/.test(said) && said.includes(`before ${date(since + 30 * 86400)}`) && /sudo tidyhome tidy off/.test(said) && !/\bupdate/i.test(said), "it tells what is done, from which day the network trash is, how to switch it off", said);
-  ok(await t.js(`${PROFILE}.then((d) => d.told === true)`), "the profile knows that it was told");
+  const noted = await t.js(`${PROFILE}.then((d) => JSON.stringify(d))`);
+  ok(noted === '{"v":1,"told":true}', "the profile knows that it was told, and nothing else is written", noted);
   await t.shot("tidy-word");
   const other = await tab(s.url, PHONE);
   await other.until(DRAWN);
   await wait(2500);
   ok(await other.js(`!!${TIDY} && !document.querySelector(".gs-word")`), "another device: it is not told again");
+  ok(await other.js(EMPTY), "another device: a profile that holds only that loads like an empty one", await other.js(`JSON.stringify(GS.now)`));
   other.close();
   await t.js(`document.querySelector(".gs-word button")?.click()`);
   ok(said && (await t.js(`!document.querySelector(".gs-word")`)), "Got it: the word goes");
@@ -758,6 +770,9 @@ const word = async () => {
   await t.until(DRAWN);
   await wait(2500);
   ok(await t.js(`!!${TIDY} && !document.querySelector(".gs-word")`), "after a reload: it is not told again");
+  ok(await t.js(EMPTY), "after a reload: a profile that holds only that loads like an empty one", await t.js(`JSON.stringify(GS.now)`));
+  await t.js(`${TIDY}?.click()`);
+  ok(await t.until(`(${PANEL}).includes("before ${date(since + MONTH)}")`, 4000), "after a reload: the panel still tells the day", await t.js(PANEL));
   ok(!t.errors.length, "the first word: no errors of ours", t.errors);
   t.close(), s.stop();
 };
@@ -782,7 +797,8 @@ const settled = async (screen) => {
   const name = screen ? "phone, a saved layout" : "a saved layout";
   const places = `JSON.stringify([...document.querySelectorAll(".gs-box [data-gs-tile]")].filter((e) => e.dataset.gsTile !== "tidy").map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.gsTile, Math.round(r.left), Math.round(r.top + scrollY)] }))`;
   await t.until(DRAWN);
-  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, order: ["clock", "net", "cpu", "ram", "own", "disks", "ups", "backup", "now"], join: ["ram", "own", "backup"], off: ["ups"] }) }).then(() => 1)`);
+  const saved = { v: 1, order: ["clock", "net", "cpu", "ram", "own", "disks", "ups", "backup", "now"], join: ["ram", "own", "backup"], off: ["ups"] };
+  await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: ${JSON.stringify(JSON.stringify(saved))} }).then(() => 1)`);
   await t.reload();
   await t.until(DRAWN.replace("5", "4"));
   await wait(1500);
@@ -793,6 +809,9 @@ const settled = async (screen) => {
   ok((await t.js(places)) === before, `${name}: nobody's widget moved`, [before, await t.js(places)]);
   const last = `[...document.querySelectorAll(".gs-box [data-gs-tile]")].pop().dataset.gsTile`;
   ok((await t.js(last)) === "tidy", `${name}: the new one is the last`, await t.js(last));
+  await t.until(`!!document.querySelector(".gs-word")`, 5000);
+  const kept = await t.js(`${PROFILE}.then((d) => JSON.stringify(d))`);
+  ok(kept === JSON.stringify({ ...saved, told: true }), `${name}: the profile keeps it as it was, and that the clean-up was told`, kept);
   await sound(t, name);
   t.close(), s.stop();
 };
