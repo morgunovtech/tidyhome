@@ -153,9 +153,11 @@ own_boxes() { # APP, after read_spec -> its containers in JSON, those too that o
   all="$(described container)" && jq -c --arg dir "$APPS/$1" --slurpfile s "$SPEC" "$WORDS"'
     [.[] | select(labelled("project.working_dir") == $dir or labelled("project") == $s[0].name)]' <<<"$all" 2>/dev/null
 }
-holds() { # SENTENCE PROGRAM CONTAINERS APP: is it so of the containers ($mine), with the spec in $s? 1: no, and WHY is the sentence
+holds() { # SENTENCE PROGRAM CONTAINERS APP: is it so of the containers ($mine), with the spec in $s? 1: no, and WHY is the sentence, or
+  # that it cannot be told
   is_true --arg dir "$APPS/$4" --slurpfile s "$SPEC" "$WORDS"' $s[0] as $s | . as $mine | '"$2" <<<"$3" && return
-  WHY="$1"; return 1
+  [ $? = 1 ] && WHY="$1" || WHY="$UNCLEAR"
+  return 1
 }
 runs() { # APP: every container of it is there and runs. An update must not start what a person stopped
   local mine
@@ -163,11 +165,13 @@ runs() { # APP: every container of it is there and runs. An update must not star
   mine="$(own_boxes "$1")" || { WHY="Docker does not answer"; return 1; }
   holds "it is switched off" 'all($s.services | keys[]; . as $n | any($mine[]; labelled("service") == $n)) and all($mine[]; .State.Status == "running")' "$mine" "$1"
 }
-made_of() { # CONTAINERS -> the same, each with the settings of the image it was made from as .Made. 1: one of the images is gone
+made_of() { # CONTAINERS -> the same, each with the settings of the image it was made from as .Made. 1: one of the images is gone; 2: jq has failed
   local ids images
-  mapfile -t ids < <(jq -r '.[].Image // "-"' <<<"$1" 2>/dev/null)
-  images="$(dock 60 image inspect "${ids[@]}")" && jq -ces 'if (.[0] | length) == (.[1] | length)
-    then .[1] as $i | .[0] | to_entries | map(.value + {Made: ($i[.key].Config // {})}) else error("another number") end' <<<"$1$images" 2>/dev/null
+  ids="$(jq -r 'length, (.[].Image // "-")' <<<"$1" 2>/dev/null)" && [ -n "$ids" ] || return 2
+  mapfile -t ids <<<"$ids"
+  images="$(dock 60 image inspect "${ids[@]:1}")" || return 1
+  jq -ces 'if (.[0] | length) == (.[1] | length)
+    then .[1] as $i | .[0] | to_entries | map(.value + {Made: ($i[.key].Config // {})}) else error("another number") end' <<<"$1$images" 2>/dev/null || return 2
 }
 # Is one container as the file says? $v is its service there. Compose writes a command and an entrypoint as a list, whatever the
 # file has; an empty command means the one of the image. A variable without a value is one the container must not have.
@@ -201,7 +205,7 @@ faithful() { # APP: what runs is what the files say. Else to make it anew would 
   local mine zone
   read_spec "$1" || return 1
   mine="$(own_boxes "$1")" || { WHY="Docker does not answer"; return 1; }
-  mine="$(made_of "$mine")" || { WHY="$APART"; return 1; }
+  mine="$(made_of "$mine")" || { [ $? = 1 ] && WHY="$APART" || WHY="$UNCLEAR"; return 1; }
   ! as_said "$1" "$mine" || { WHY=""; return 0; }
   # ZimaOS reads the time zone when it starts, and an app keeps the one it was made with. So the server may have another one by now.
   while IFS= read -r -u 3 zone; do
@@ -296,7 +300,7 @@ lies() { # PATH, after "mounts" -> REAL, where on a disk it really is. 1: that i
     "$ROOT/media/"?*) top="${1#"$ROOT/media/"}"; top="$ROOT/media/${top%%/*}" ;;
     *) WHY="it writes into the system itself"; return 1 ;;
   esac
-  REAL="$(realpath -e -- "$1" 2>/dev/null)" && base="$(realpath -e -- "$top" 2>/dev/null)" || { WHY="one of its folders is missing"; return 1; }
+  REAL="$(realpath -e -- "$1" 2>/dev/null)" && base="$(realpath -e -- "$top" 2>/dev/null)" || { WHY="one of its folders is missing"; [ ! -e "$1" ] || WHY="$UNCLEAR"; return 1; }
   # The name of a disk may be a link, /media/ZimaOS-HD is one to /DATA. Below it nothing may be.
   disk="${base#"$ROOT"}"
   [ "$REAL" = "$base${1#"$top"}" ] && { [ "$disk" = /DATA ] || [[ "$disk" = /media/* && "${disk#/media/}" != */* ]]; } ||
@@ -753,13 +757,13 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
   esac || return 1
   echo "$n"
 }
-importing() { # APP: Calibre has files waiting in the folder it takes books from. A folder that cannot be looked through could hold some
+importing() { # APP: Calibre has files waiting in the folder it takes books from. 1: none; 2: jq has failed, or the folder cannot be looked through
   local from out
   [ "$(own_kind "$1")" = calibre ] && read_spec "$1" || return 1
-  from="$(jq -r "$WORDS"'first(.services[].volumes[]? | select(.type == "bind" and (.target | said | clean) == "/cwa-book-ingest")) | .source | said' "$SPEC" 2>/dev/null)" || return 0
+  from="$(jq -r "$WORDS"'first(.services[].volumes[]? | select(.type == "bind" and (.target | said | clean) == "/cwa-book-ingest")) | .source | said' "$SPEC" 2>/dev/null)" || return 2
   [ -n "$from" ] || return 1
-  out="$(set -o pipefail; timeout "$LOOK" find "$from" -type f ! -name '.*' 2>/dev/null | head -c 1)" && [ -z "$out" ] || return 0
-  return 1
+  out="$(set -o pipefail; timeout "$LOOK" find "$from" -type f ! -name '.*' 2>/dev/null | head -c 1)" || [ -n "$out" ] || return 2
+  [ -n "$out" ]
 }
 
 # The containers for the shell: the lines "box" and "health" of an answer, and for each one that runs

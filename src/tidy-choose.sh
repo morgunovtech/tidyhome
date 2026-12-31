@@ -66,9 +66,9 @@ old_lines() { # APP REPO -> what next_tag is to pass over
   [ -e "$(state old-lines)" ] || return 0
   while IFS=$'\t' read -r app name; do [ "$app" != "$1" ] || [ "${name%:*}" != "$2" ] || echo "<=$name"; done <"$(state old-lines)"
 }
-of_the_past() { # APP REPO@DIGEST: it is written down as no next version. A list that is there and cannot be read may name it
+of_the_past() { # APP REPO@DIGEST: it is written down as no next version. 2: the list is there and cannot be read
   local text=""
-  [ ! -e "$(state old-lines)" ] || text="$(cat "$(state old-lines)" 2>/dev/null)" || return 0
+  [ ! -e "$(state old-lines)" ] || text="$(cat "$(state old-lines)" 2>/dev/null)" || return 2
   [[ $'\n'"$text"$'\n' = *$'\n'"$1"$'\t'"$2"$'\n'* ]]
 }
 old_line() { # APP REPO:TAG. 1: it could not be written down
@@ -94,8 +94,8 @@ failed_here() { # APP VERSION, one that is refused: by a night, and not by a per
 # --- how a look at an app ends. Each tells the list
 goes_on() { app_done "$1"; return 0; }   # APP: there is nothing for it now, and that is well
 fails() { app_failed "$1" "$WHY" "${2:-0}"; return 1; }   # APP [UNREACHED]: WHY may be another one tomorrow. Who fails for long is shown
-stays() { # APP: WHY lasts, or a person has to do something. Docker that is silent says nothing about the app
-  [ "$WHY" != "$SILENT" ] || { fails "$1"; return; }
+stays() { # APP: WHY lasts, or a person has to do something. Docker that is silent says nothing about the app, nor does a tool that has failed
+  [[ "$WHY" != "$SILENT" && "$WHY" != "$UNCLEAR" ]] || { fails "$1"; return; }
   app_skipped "$1" "$WHY"; return 1
 }
 unanswered() { # APP, after tags or digest_of
@@ -186,6 +186,7 @@ unused() { # APP [IMAGES]: what was fetched for APP and is not of IMAGES goes, a
     case $? in
       0) lines[i]="$app"$'\t'"$name"$'\t'used; continue ;;
       3) refused "$app" "$(version_of "$name")" || { lines[i]="$app"$'\t'"$name"$'\t'used; continue; } ;;
+      2) journal "$app: an image that was fetched for it stays, for something names it or that cannot be told: $name" ;;
       1) dock 300 rmi "$name" >/dev/null ;;   # by name and without -f: Docker refuses once more what is in use
     esac
     ! gone "$name" || unset "lines[i]"
@@ -257,19 +258,23 @@ named_image() { jq -r --arg m "$1" "$WORDS"'.services[$m].image | said' "$SPEC" 
 
 # --- which version. 0 with IMAGES, for "move", VERSION and ID. Else the look is over: 1 is a 0 of update_app, and 2 its 1
 newer_tag() { # APP IMAGE RUNNING: a tag with a version in it
-  local repo="${2%:*}" tag="${2##*:}" new one failed=0 tries=0 looks=0 was no=() nights=() said="$NEWEST"
+  local repo="${2%:*}" tag="${2##*:}" new one next failed=0 tries=0 looks=0 was no=() nights=() said="$NEWEST"
   desk && tags "$2" >"$DESK/.tags" || { unanswered "$1"; return 2; }
   mapfile -t no < <(old_lines "$1" "$repo")
   about "$3"; was=$BUILT
   while read -r one; do
     if failed_here "$1" "$one"; then nights+=("$one"); continue; fi
-    no+=("$one"); [ "$(next_tag "$2" <<<"$one")" != "$one" ] || said="$NEWEST_HERE"
+    no+=("$one"); next="$(next_tag "$2" <<<"$one")" || { WHY="$UNCLEAR"; fails "$1"; return 2; }
+    [ "$next" != "$one" ] || said="$NEWEST_HERE"
   done < <(refusals "$1")
   # One that lies behind what runs by now, or behind one that a person has sent back, says nothing any more.
-  for one in ${nights[@]+"${nights[@]}"}; do [ "$(next_tag "$2" ${no[@]+"${no[@]}"} <<<"$one")" != "$one" ] || failed=1; done
+  for one in ${nights[@]+"${nights[@]}"}; do
+    next="$(next_tag "$2" ${no[@]+"${no[@]}"} <<<"$one")" || { WHY="$UNCLEAR"; fails "$1"; return 2; }
+    [ "$next" != "$one" ] || failed=1
+  done
   no+=(${nights[@]+"${nights[@]}"})
   while :; do
-    new="$(next_tag "$2" ${no[@]+"${no[@]}"} <"$DESK/.tags")"
+    new="$(next_tag "$2" ${no[@]+"${no[@]}"} <"$DESK/.tags")" || { WHY="$UNCLEAR"; fails "$1"; return 2; }
     [ -n "$new" ] || { nothing_new "$1" $failed "$said"; return $(($? + 1)); }
     # Whether that one is of an older line could not be told afterwards.
     if [ "$was" = - ] && far_apart "$tag" "$new"; then nothing_new "$1" $failed "the next version there is lies too far ahead"; return $(($? + 1)); fi
@@ -310,7 +315,8 @@ newer_digest() { # APP IMAGE RUNNING ALL-RUNNING: a tag that moves
   while read -r one; do
     if [[ "$one" = sha256:* ]] && failed_here "$1" "$one"; then nothing_new "$1" 1 ""; return 2; fi
   done < <(refusals "$1")
-  if of_the_past "$1" "$repo@$VERSION"; then nothing_new "$1" 0 "$NOT_NEXT"; return 1; fi
+  one=0; of_the_past "$1" "$repo@$VERSION" || one=$?
+  case $one in 0) nothing_new "$1" 0 "$NOT_NEXT"; return 1 ;; 2) WHY="$UNCLEAR"; fails "$1"; return 2 ;; esac
   # By its digest: no tag moves on this server before the new version has proved itself.
   IMAGES="$(next_images "$1" "$repo@$VERSION")" || { WHY="${IMAGES#*$'\t'}"; stays "$1"; return 2; }
   fetch "$1" "$IMAGES" && ID="$(image_id "$repo@$VERSION")" && [ -n "$ID" ] || { unfetched "$1"; return 2; }
@@ -343,7 +349,7 @@ update_app() { # APP
 }
 may_move() { # APP. Also for a dry run: the one place that knows the order. 0: MOVERS has the services; 1: ENDS says how a real look ends, the
   # name of a function from above, or empty: nothing is told
-  local list
+  local list rc=0
   MOVERS="" ENDS=""
   # Who is down is looked after by finish_all and by a person.
   ! is_down "$1" || { WHY="it is down after an update"; return 1; }
@@ -352,7 +358,8 @@ may_move() { # APP. Also for a dry run: the one place that knows the order. 0: M
   ENDS=stays; runs "$1" && faithful "$1" && called_right "$1" || return 1
   list="$(data_of "$1")" && MOVERS="$(movers "$1")" || { list="${MOVERS:-$list}"; WHY="${list#*$'\t'}"; return 1; }
   ENDS=goes_on; ! lately "$1" || { WHY="less than a week has passed since its last update was begun"; return 1; }
-  ENDS=fails; ! importing "$1" || { WHY="it is taking in books just now"; return 1; }
+  ENDS=fails; importing "$1" || rc=$?
+  case $rc in 1) ;; 2) WHY="$UNCLEAR"; return 1 ;; *) WHY="it is taking in books just now"; return 1 ;; esac
 }
 attempt() { # APP
   local list moving image tag running id was rc=0 MOVERS ENDS IMAGES="" VERSION="" ID="" BUILT="" SAYS="" AWAY="" KEYS=()

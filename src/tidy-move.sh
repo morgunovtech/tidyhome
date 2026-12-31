@@ -141,7 +141,8 @@ bury() { # NAME in $COPIES, "kept/APP" for instance: it goes. First in one piece
 }
 new_aside() { # APP -> ASIDE, a new folder for what is set aside now
   local name n=1
-  name="$(date +%Y-%m-%d-%H%M%S)" ASIDE="$COPIES/aside/$1/$name"
+  printf -v name '%(%Y-%m-%d-%H%M%S)T' -1   # Bash itself, here and for each mark: when "date" fails, no app stands still for it
+  ASIDE="$COPIES/aside/$1/$name"
   while [ -e "$ASIDE" ] || [ -L "$ASIDE" ]; do n=$((n + 1)); ASIDE="$COPIES/aside/$1/$name-$n"; done
   folder_in "$COPIES/aside/$1"
 }
@@ -154,7 +155,8 @@ read_kept() { # APP -> KEPT and MOVING, the services that move. 1: that is no co
   KEPT="$COPIES/kept/$1" MOVING=()
   named "$1" && copies_ready "$KEPT" || return 1
   WHY="its copy was made by another version of TidyHome"
-  [ "$(cat "$KEPT/format" 2>/dev/null)" = "$FORM" ] || return 1
+  n="$(cat "$KEPT/format" 2>/dev/null)" || [ ! -e "$KEPT/format" ] || { WHY="$UNCLEAR"; return 1; }
+  [ "$n" = "$FORM" ] || return 1
   WHY="$TORN"
   [ -s "$KEPT/whole" ] && [ -f "$KEPT/docker-compose.yml" ] && [ -f "$KEPT/new.yml" ] && [ -f "$KEPT/folders" ] && [ -s "$KEPT/images" ] &&
     [ -s "$KEPT/boxes" ] && [ -s "$KEPT/binds" ] && [ -s "$KEPT/answer" ] && [ -s "$KEPT/values" ] && [ -f "$KEPT/places" ] && [ -s "$KEPT/amount" ] || return 1
@@ -181,11 +183,13 @@ amount() { # FOLDER with a copy -> how many files and bytes are in it
     [[ "$files $size" =~ ^[0-9]+\ [0-9]+$ ]] && echo "$files $size"
 }
 disk_of() { # PATH -> by what its disk is known again. Of other file systems the number changes with each start
-  case "$(stat -f -c %T -- "$1" 2>/dev/null)" in ext2/ext3|ext4|btrfs) stat -f -c '%T-%i' -- "$1" | tr '/ ' '--' ;; "") return 1 ;; *) echo any ;; esac
+  local said
+  said="$(stat -f -c '%T-%i' -- "$1" 2>/dev/null)" && [[ "$said" = ?*-?* ]] || return 1
+  case "$said" in ext2/ext3-*|ext4-*|btrfs-*) echo "${said//[\/ ]/-}" ;; *) echo any ;; esac
 }
 of_kind() { if [ "$1" = d ]; then [ -d "$2" ]; else [ -f "$2" ]; fi; }   # d|f PATH
 at_home() { # after read_kept: every folder and file of the app is there, where it was. If not, an app would start on an empty folder
-  local n kind from it disk top
+  local n kind from it disk top now
   mounts || { WHY="which disks are there cannot be told"; return 1; }
   while IFS=$'\t' read -r -u 3 n kind from; do
     # A disk that does not come back would keep the app waiting for ever, so these two sentences name it, and what a person can do.
@@ -196,7 +200,8 @@ at_home() { # after read_kept: every folder and file of the app is there, where 
     while IFS=$'\t' read -r -u 4 at it disk; do [ "$at" != "$n" ] || break; it="" disk=""; done 4<"$KEPT/places"
     WHY="one of its folders is not where it was"
     [ "$REAL" = "$from" ] && of_kind "$it" "$from" || return 1
-    [ "$disk" = any ] || [ "$disk" = "$(disk_of "$from")" ] || { WHY="another disk than before the update is at $top: $WAYS_OUT"; return 1; }
+    [ "$disk" = any ] || now="$(disk_of "$from")" || { WHY="$UNCLEAR"; return 1; }
+    [ "$disk" = any ] || [ "$disk" = "$now" ] || { WHY="another disk than before the update is at $top: $WAYS_OUT"; return 1; }
     [ "$kind" != copy ] || of_kind "$it" "$KEPT/data/$n" || return 1
   done 3<"$KEPT/folders"
   WHY=""
@@ -308,7 +313,7 @@ is_image() { # NAME ID: the name stands for this image. 1: it does not; 2: not k
   [ "$now" = "$2" ]
 }
 stands() { # APP, after read_kept -> STAND, a line for each of its containers. 1: that cannot be told, or there are some that are not of the app as it was
-  local all
+  local all known images
   STAND=""
   in_time && read_spec "$1" || return 1
   WHY="$SILENT"
@@ -316,10 +321,11 @@ stands() { # APP, after read_kept -> STAND, a line for each of its containers. 1
   # Another project may have the same name, and "own_boxes" shows its containers too: nothing of them is ours to stop or to start.
   WHY="$FOREIGN"
   is_true --arg dir "$APPS/$1" "$WORDS"' all(.[]; labelled("project.working_dir") == $dir)' <<<"$all" || { [ $? = 1 ] || WHY="$UNCLEAR"; return 1; }
+  WHY="$UNCLEAR"; known="$(cut -f1 "$KEPT/boxes" 2>/dev/null)" && [ -n "$known" ] && images="$(cat "$KEPT/images" 2>/dev/null)" && [ -n "$images" ] || return 1
   WHY="it has a container now that it did not have before the update"
-  is_true --arg known "$(cut -f1 "$KEPT/boxes")" "$WORDS"' ($known | split("\n")) as $k | all(.[]; labelled("service") as $n | any($k[]; . == $n))' <<<"$all" || { [ $? = 1 ] || WHY="$UNCLEAR"; return 1; }
-  WHY="$SILENT"
-  STAND="$(jq -r --arg images "$(cat "$KEPT/images")" "$WORDS$POLICY$STANDS" <<<"$all" 2>/dev/null)" || return 1
+  is_true --arg known "$known" "$WORDS"' ($known | split("\n")) as $k | all(.[]; labelled("service") as $n | any($k[]; . == $n))' <<<"$all" || { [ $? = 1 ] || WHY="$UNCLEAR"; return 1; }
+  WHY="$UNCLEAR"
+  STAND="$(jq -r --arg images "$images" "$WORDS$POLICY$STANDS" <<<"$all" 2>/dev/null)" && [ -n "$STAND" ] || [ "$all" = "[]" ] || return 1
   WHY=""
 }
 these() { # SIDE [RAN [STATE]] -> the ids of those containers in STAND. Patterns of Bash, no other program: that none is there decides much, and one that fails would say so
@@ -502,12 +508,13 @@ as_kept() { # APP, after read_kept -> SIDE: old, new, or other when a person has
   read_spec "$1" || return 1
   # Anything else in the file is its owner's business and stays; other folders would not fit the copy.
   WHY="$UNCLEAR"
-  now="$(jq -Sc "$BINDS" "$SPEC" 2>/dev/null)" && [ -n "$now" ] && was="$(cat "$KEPT/binds")" || return 1
-  WHY=""
-  [ "$now" = "$was" ] || return 0
-  now="$(jq -r --arg images "$(cat "$KEPT/images")" "$WORDS"' .services as $s | [$images | split("\n")[] | split("\t") | . as $i | ($s[$i[0]].image // "" | said) as $has
+  now="$(jq -Sc "$BINDS" "$SPEC" 2>/dev/null)" && [ -n "$now" ] && was="$(cat "$KEPT/binds")" && [ -n "$was" ] || return 1
+  [ "$now" = "$was" ] || { WHY=""; return 0; }
+  was="$(cat "$KEPT/images")" && [ -n "$was" ] || return 1
+  now="$(jq -r --arg images "$was" "$WORDS"' .services as $s | [$images | split("\n")[] | split("\t") | . as $i | ($s[$i[0]].image // "" | said) as $has
     | if $i[3] | contains("@") then (if $has == $i[1] then "same" else "other" end) elif $has == $i[1] then "old" elif $has == $i[3] then "new" else "other" end]
-    | unique - ["same"] | if . == [] then "old" elif length == 1 then .[0] else "other" end' "$SPEC" 2>/dev/null)" || { WHY="its docker-compose.yml cannot be read"; return 1; }
+    | unique - ["same"] | if . == [] then "old" elif length == 1 then .[0] else "other" end' "$SPEC" 2>/dev/null)" && [ -n "$now" ] || return 1
+  WHY=""
   [ "$now" != other ] || return 0
   stands "$1" || return 1
   [ -z "$(these other)" ] || now=other
@@ -541,7 +548,7 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
   WHY="its data could not be copied"
   while IFS=$'\t' read -r n kind from; do
     it=d; [ -d "$from" ] || it=f
-    printf '%s\t%s\t%s\n' "$n" "$it" "$(disk_of "$from")" || return 1
+    was="$(disk_of "$from")" && printf '%s\t%s\t%s\n' "$n" "$it" "$was" || return 1
   done <"$3/folders" >"$3/places"
   amount "$3" >"$3/amount" || return 1
   cp -p -- "$APPS/$1/docker-compose.yml" "$3/docker-compose.yml" 2>/dev/null && jq -Sc "$BINDS" "$SPEC" >"$3/binds" && cat "$DESK/$1.values" >"$3/values" && echo "$FORM" >"$3/format" && alone "$1"
@@ -628,7 +635,8 @@ move() { # APP IMAGES
   WHY="there is no new version for it"; [ -n "$2" ] || return 4
   WHY="its last update is not finished"; ! unfinished "$1" || return 4
   runs "$1" && faithful "$1" && called_right "$1" || return 4
-  WHY="it is taking in new books"; ! importing "$1" || return 4
+  WHY="it is taking in new books"; importing "$1" || rc=$?
+  case $rc in 1) rc=0 ;; 2) WHY="$UNCLEAR"; return 4 ;; *) return 4 ;; esac
   there="$(settled_answer "$1" here "$known")" || { WHY="${there#*$'\t'}"; return 4; }
   new="$(not_asked "$there")"; [ -z "$new" ] || journal "$1: these pages prove nothing and are not compared: $new"
   # The copy once more, over the one of the rehearsal: only what differs. Last of all, so that little is lost if the old version comes back.
@@ -640,12 +648,12 @@ move() { # APP IMAGES
     at_step older && mv -T -- "$at" "$COPIES/kept/$1" 2>/dev/null && sync "$COPIES" "$COPIES/kept" 2>/dev/null && read_kept "$1" || { wipe "$at"; older_back "$1"; return 4; }
   at_step copied
   # On the disk before the file or a tag changes: without this mark the app is as it was.
-  mark started "$(date +%s)-$RANDOM$RANDOM" || { drop "$1"; WHY="its copy cannot be written to"; return 4; }
+  mark started "$EPOCHSECONDS-$RANDOM$RANDOM" || { drop "$1"; WHY="its copy cannot be written to"; return 4; }
   at_step started
   put "$APPS/$1/docker-compose.yml" "$KEPT/new.yml" "$KEPT/docker-compose.yml" || rc=$?
   [ $rc != 3 ] || { drop "$1"; WHY="$HAND"; return 4; }   # nothing of the app was changed yet
   WHY="its docker-compose.yml could not be changed"
-  if ! { [ $rc = 0 ] && at_step filed && tags_to 5 && at_step changed && mark begun "$(date +%s)"; }; then
+  if ! { [ $rc = 0 ] && at_step filed && tags_to 5 && at_step changed && mark begun "$EPOCHSECONDS"; }; then
     why="$WHY" rc=0
     stands "$1" || return 2
     never_ran || rc=$?
@@ -687,12 +695,13 @@ returns() { # APP: WHY says what is wrong with its new version. That one is refu
   esac
 }
 still_works() { # APP SINCE, see the head of this file
-  local at all now is rc=0
+  local at all now is rc=0 good="$COPIES/kept/$1/good"
   on_guard
-  WHY="it was not called good in this night"
+  WHY="it was not called good in this night"; [ -e "$good" ] || return 4
   # By the second of the mark. One that lies ahead is of a clock that was wrong.
-  at="$(stat -c %Y -- "$COPIES/kept/$1/good" 2>/dev/null)" && [[ "${2:-}" =~ ^[0-9]{1,15}$ ]] && [ "$at" -ge "$2" ] && [ "$at" -le "$(date +%s)" ] && ! unfinished "$1" || return 4
-  read_kept "$1" || return 4
+  at="$(stat -c %Y -- "$good" 2>/dev/null)" && [[ "$at" =~ ^[0-9]{1,15}$ ]] || { KEPT="$COPIES/kept/$1" WHY="$UNCLEAR"; looked_again "$1"; return; }
+  [[ "${2:-}" =~ ^[0-9]{1,15}$ ]] && [ "$at" -ge "$2" ] && [ "$at" -le "$EPOCHSECONDS" ] && ! unfinished "$1" || return 4
+  read_kept "$1" || { [ "$WHY" = "$UNCLEAR" ] || return 4; looked_again "$1"; return; }
   WHY="$TORN"; [ -s "$KEPT/ran" ] || return 4
   as_kept "$1" || { looked_again "$1"; return; }
   [ "$SIDE" = new ] || [[ "$SIDE" = old && -z "$(pairs)" ]] || { WHY="$HAND"; return 4; }
@@ -721,7 +730,7 @@ still_works() { # APP SINCE, see the head of this file
     *) WHY="whether it has fallen cannot be told"; looked_again "$1"; return ;;   # an awk that fails says nothing about the app
   esac
   all="$WHY"; journal "$1: after its update: $WHY"
-  rm -f "${KEPT:?}/halted" "${KEPT:?}/set-aside" && mark back "$(date +%s) bad" && unmark good || { looked_again "$1"; return; }
+  rm -f "${KEPT:?}/halted" "${KEPT:?}/set-aside" && mark back "$EPOCHSECONDS bad" && unmark good || { looked_again "$1"; return; }
   WHY="$all" rc=0
   returns "$1" || rc=$?
   case $rc in 2) unsure "$1" "$WHY" ;; 3) fallen "$1" "$WHY" ;; esac
@@ -831,8 +840,8 @@ data_back() { # APP, all of it stands still: its folders become what they were. 
   WHY=""
 }
 tell_aside() { # APP -> ASIDE, all folders this way back has filled, "A and B". The journal and the state name them
-  local path at line list="" name
-  ASIDE="" at="$(head -c 15 "$KEPT/started" | sed 's/-.*//')"
+  local path at="" line list="" name
+  ASIDE=""; read -r at 2>/dev/null <"$KEPT/started"; at="${at%%-*}"; whole_numbers "$at" 0 || at=0
   while IFS= read -r path; do
     [ -d "$path" ] && [ -n "$(ls -A "$path/data" 2>/dev/null)" ] || continue
     ASIDE+="${ASIDE:+ and }$path" list+="$1"$'\t'"$at"$'\t'"$path"$'\n'
@@ -842,7 +851,8 @@ tell_aside() { # APP -> ASIDE, all folders this way back has filled, "A and B". 
     IFS=$'\t' read -r name _ path <<<"$line"
     [ -n "$name" ] && [ -d "$path" ] && [[ $'\n'"$list" != *$'\n'"$line"$'\n'* ]] && list+="$line"$'\n'
   done < <(cat "$(state set-aside)" 2>/dev/null)
-  journal "$1: what was written since $(date -d "@$at" '+%Y-%m-%d %H:%M') is in $ASIDE, for 30 days"
+  printf -v name '%(%Y-%m-%d %H:%M)T' "$at"
+  journal "$1: what was written since $name is in $ASIDE, for 30 days"
   keep set-aside "${list%$'\n'}" || journal "$1: that something was set aside could not be written down"
 }
 back() { # APP [cut]: the version before with its data. 0: it is there and works, and the copy is gone. 1: it is not, the copy stays. 2: not known yet.
@@ -852,7 +862,7 @@ back() { # APP [cut]: the version before with its data. 0: it is there and works
   way_open "$1" || { silent; return; }
   in_time || return 2
   local GIVE_UP=""   # from here on it is carried through: an app that stands still would do so every night if its files take longer than there is time
-  unmark data-back && mark back "$(date +%s) ${2:-bad}" || return 1
+  unmark data-back && mark back "$EPOCHSECONDS ${2:-bad}" || return 1
   at_step back
   for _ in 1 2 3; do
     halt "$1" || { silent; return; }
@@ -1033,7 +1043,7 @@ back_app() { # APP [--yes]
   if [ $half = 0 ]; then
     # First the new mark, then the old one goes: from then on finish_all brings this to its end.
     if [ -e "$KEPT/good" ]; then rm -f "${KEPT:?}/halted" "${KEPT:?}/set-aside"; fi
-    mark back "$(date +%s) bad" && unmark good || { echo "It is not possible to go back: $WHY. Nothing was changed."; return 2; }
+    mark back "$EPOCHSECONDS bad" && unmark good || { echo "It is not possible to go back: $WHY. Nothing was changed."; return 2; }
   fi
   echo "This takes some minutes."
   ASIDE=""

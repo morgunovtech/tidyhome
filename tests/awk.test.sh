@@ -120,6 +120,7 @@ now=$'cc\tweb\tnew\tran\trunning\ts2\tno\tweb-web-1\tsha256:new\nbb\tdb\t-\tran\
 printf '%s\n' "$first" >"$KEPT/data-back"
 said() { local rc=0; WHY=""; "$@" >/dev/null 2>&1 || rc=$?; echo "$rc${WHY:+ $WHY}"; }   # COMMAND: its code and the sentence
 good=$'box\tweb\truns\t0\taa@1\tmain\nhealth\tweb\thealthy'
+eval "true_$(declare -f stands)"
 stands() { STAND="$SEEN"; }
 verdicts() { # the same questions with any awk, each with an answer that is good and one that is not
   STAND="$first"; is "$1: the new version has never run" "$(said never_ran)" "$2"
@@ -150,7 +151,7 @@ is "no container is left over" "$(said leftover web)" 1; is "without jq that is 
 read_spec() { :; }; mkdir -p "$APPS/web"; : >"$APPS/web/docker-compose.yml"
 is "without jq nobody has changed its file" "$(without jq as_kept web)" "1 $UNCLEAR"
 WHY="$UNCLEAR"; is "and that is no word about the app" "$(silent; echo $?)" 2
-is "without jq it may be taking in books" "$(own_kind() { echo calibre; }; without jq importing web)" 0
+is "without jq it is not known whether it takes in books" "$(own_kind() { echo calibre; }; without jq importing web)" 2
 printf 'always\ta/web:3\n' >"$T/state/refused-web"
 is "refused" "$(said refused web a/web:3) $(said refused web a/web:4) $(said refused web '')" "0 1 1"; is "without grep it is refused too" "$(without grep refused web a/web:3)" 0
 is "and by a person" "$(said failed_here web a/web:3) $(without grep failed_here web a/web:3)" "1 1"
@@ -158,4 +159,44 @@ printf 'web\ta/web@sha256:x\n' >"$T/state/old-lines"
 is "a digest of the past" "$(said of_the_past web a/web@sha256:x) $(said of_the_past web a/web@sha256:y) $(without grep of_the_past web a/web@sha256:x)" "0 1 0"
 is "nobody is steady of whom nothing is known" "$(started() { :; }; TIDYHOME_SECOND_LOOK=0; said steady web)" 1
 ill="$good"$'\nown\tromm\tno'; is "without grep what is ill is not in order" "$(without grep in_order "$ill")" "1 the check made for this app does not pass"
+# --- a program that has failed is named as that, and never as a fault of the app
+for i in cat cut tr stat date find; do mkdir -p "$T/no-$i"; printf '#!/bin/sh\nexit 2\n' >"$T/no-$i/$i"; chmod +x "$T/no-$i/$i"; done
+is "what is not so is told" "$(said holds "it is switched off" false '[]' web)" "1 it is switched off"
+is "without jq nobody says that it is switched off" "$(without jq holds "it is switched off" true '[]' web)" "1 $UNCLEAR"
+is "without jq nobody says that it runs otherwise than its file" "$(own_boxes() { echo '[{"Image": "sha256:old"}]'; }; without jq faithful web)" "1 $UNCLEAR"
+is "its disk is the same without tr" "$(without tr disk_of /; PATH="$T/no-tr:$WAS"; disk_of /)" "0"$'\n'"$(disk_of /)"
+is "its name has no blank and no line" "$(stat() { echo "ext2/ext3-1a b"; }; disk_of /)" "ext2-ext3-1a-b"
+home() { # COMMAND: at_home, with this as "disk_of"
+  ( mounts() { :; }; lies() { REAL="$1"; }; eval "disk_of() { $1; }"; printf '1\tcopy\t%s\n' "$T/root/DATA" >"$KEPT/folders"; printf '1\td\text4-1\n' >"$KEPT/places"; mkdir -p "$KEPT/data/1"; said at_home )
+}
+is "it is on its disk" "$(home 'echo ext4-1')" 0; is "on another one" "$(home 'echo ext4-2' | cut -c1-14)" "1 another disk"; is "or that is not known" "$(home 'return 1')" "1 $UNCLEAR"
+stood() { # TOOL: "stands" itself, without that program
+  ( in_time() { :; }; own_boxes() { jq -c --arg d "$APPS/web" '[.[] | .Config.Labels["com.docker.compose.project.working_dir"] = $d | .Config.Image = "a/web:1"]' <<<"[$web]"; }
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$(type -P "$1")" >"$T/no-$1/false"; if [ "${2:-}" = fails ]; then own_boxes "" >"$T/boxed"; own_boxes() { printf '%s\n' "$BOXED"; }; BOXED="$(cat "$T/boxed")"; without "$1" true_stands web; else said true_stands web; fi )
+}
+is "its containers are known" "$(stood cut)" 0
+is "without cut nobody finds a new one among them" "$(stood cut fails)" "1 $UNCLEAR"
+is "nor does an image count as another without cat" "$(stood cat fails)" "1 $UNCLEAR"
+is "without find it is not known whether it takes in books" "$(own_kind() { echo calibre; }; echo '{"services": {"web": {"volumes": [{"type": "bind", "source": "/x", "target": "/cwa-book-ingest"}]}}}' >"$T/books"; SPEC="$T/books"; without find importing web)" 2
+is "without cat what is of the past is not known" "$(without cat of_the_past web a/web@sha256:y)" 2
+is "without stat an app is asked again in the next night" "$(PATH="$T/no-stat:$WAS"; look "$web" "$db" "$side")" "not known: $UNCLEAR 2"
+is "what cannot be told is a failure, and one that lasts is shown" "$(app_failed() { echo "failed: $2"; }; app_skipped() { echo "skipped: $2"; }; WHY="$UNCLEAR"; stays web; WHY="it is switched off"; stays web)" "failed: $UNCLEAR"$'\n'"skipped: it is switched off"
+# the choice of a version: no list of versions, no refused one and no night that failed makes "newest" of an awk that has failed
+picked() { # AWK REFUSED [a night's]: what newer_tag says
+  ( tags() { echo 1.2.4; }; about() { BUILT=- SAYS=-; }; old_lines() { :; }; refusals() { printf %s "${R:+$R$'\n'}"; }; failed_here() { [ -n "$NIGHTS" ]; }; far_apart() { return 1; }; too_soon() { return 0; }
+    app_failed() { echo "failed: $2"; }; app_done() { echo "well: $WHY"; }; R="${2:-}" NIGHTS="${3:-}" UNREACHED=0
+    [ -z "$1" ] || PATH="$T/$1:$WAS"
+    newer_tag web a/web:1.2.3 sha256:old ) 2>/dev/null
+}
+is "a newer version is seen" "$(picked "")" "well: a big step waits for a week"
+is "with an awk that fails there is no newest version" "$(picked mute)" "failed: $UNCLEAR"
+is "nor with a refused one" "$(picked mute 1.2.5)" "failed: $UNCLEAR"
+is "nor with one that a night has refused" "$(picked mute 1.2.5 1)" "failed: $UNCLEAR"
+printf 'web\ta/web:9\n' >"$T/state/fetched"
+is "an image that stays because nobody knows is told" "$(journal() { echo "$1"; }; use_of() { return 2; }; gone() { return 1; }; refused() { return 1; }; unused web)" "web: an image that was fetched for it stays, for something names it or that cannot be told: a/web:9"
+# the way back needs no "date"
+is "the folder for what is set aside has a name without date" "$(folder_in() { :; }; PATH="$T/no-date:$WAS"; new_aside web; [[ "$ASIDE" =~ /web/20[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] && echo yes)" yes
+is "no mark of the way back asks it" "$(grep -c 'date +' src/tidy-move.sh)" 0
+printf '%s-12345\n' 1700000000 >"$KEPT/started"; mkdir -p "$T/aside/data/1"; echo "$T/aside" >"$KEPT/set-aside"
+is "nor what is said of it" "$(journal() { echo "$1"; }; keep() { :; }; PATH="$T/no-date:$WAS"; TZ=UTC tell_aside web)" "web: what was written since 2023-11-14 22:13 is in $T/aside, for 30 days"
 exit $bad
