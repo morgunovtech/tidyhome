@@ -816,8 +816,6 @@ group_night() { # whole nights, by the command that the unit starts: the update 
   rest_of() { in_it "$1" sh -c 'docker ps -aq --filter label=tidyhome.rehearsal; ls -d /DATA/.tidyhome/try /run/tidyhome-tidy.lock-apps /etc/tidyhome/state/frozen 2>/dev/null; true' | grep . || echo nothing; }
   for n in n p; do
     machine "$n" && in_it "$n" app_at 1.0.0 || return 1
-    # A stand-in until src/tidy-move.sh has its own.
-    in_it "$n" sh -c 'grep -q "^still_works()" /etc/tidyhome/tidy-move.sh || echo "still_works() { return 0; }" >>/etc/tidyhome/tidy-move.sh'
   done
   app="$(in_it n docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)"
   is "the first night touches no app" "$(tidy n 0 run | grep -c 'No app is updated yet') $(word n) $(in_it n docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)" "1 ok null 000 $app"
@@ -843,6 +841,9 @@ group_night() { # whole nights, by the command that the unit starts: the update 
   is "nothing is left but the copy" "$(rest_of n) $(in_it n ls /DATA/.tidyhome/kept)" "nothing probe"
   is "the journal has a line for it" "$(in_it n grep -c 'tidyhome-tidy: probe: it has a new version$' /var/log/messages)" 1
   is "a week of rest" "$(tidy n 3 run | grep -c '^  probe: .*less than a week') $(in_it n version_now)" "1 1.1.0"
+  # What "check" tells people to do when the clock was wrong. With these files the mark of the update goes too, and the app has other start times by now.
+  in_it n sh -c 'cd /etc/tidyhome/state && rm clock last since; docker restart -t 1 probe' >/dev/null; app="$(in_it n data_sum)"
+  is "the mark is lost, the app was restarted: it was not updated tonight and does not go back" "$(tidy n 4 run | grep -c '^  probe: ') $(in_it n version_now) $(in_it n ls /DATA/.tidyhome) $(in_it n data_sum)" "1 1.1.0 kept $app"
 
   # The plug is pulled when the new version has just been started. After the start of the server nobody waits for the night, whatever the settings say.
   in_it p docker pull -q 127.0.0.1:5000/probe:1.1.0 >/dev/null; in_it p sh -c 'echo TIDY=0 >/etc/tidyhome/settings.conf'

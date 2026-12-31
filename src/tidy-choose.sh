@@ -3,7 +3,9 @@
 # Read by src/tidy after src/tidy-update.sh; functions only. Whoever calls it holds the lock, has called finish_rest and read_clock,
 # and keeps the WHY of the clock for itself.
 #   update_app APP    0: it has the newest version it can have now; 1: it has not. WHY says in both cases what became of it, a sentence
-#                     like all others here: no name, no full stop. The list of the apps has been told
+#                     like all others here: no name, no full stop. The list of the apps has been told. MOVED is 1 if a new version was put
+#                     in place by this very call and works, else empty
+#   may_move APP      0: a new version of it may be looked for. 1: not, and WHY says why. It asks no registry and changes nothing in the app
 # Of src/tidy-move.sh it needs
 #   move APP IMAGES   0: the new version works; 1: the old one is back, the new one refused; 2: not known yet; 3: neither works;
 #                     4: nothing was changed
@@ -318,20 +320,27 @@ unfetched() { [ -n "$WHY" ] || WHY="$SILENT"; if [ "$WHY" = "$NO_MEMORY" ]; then
 # --- the whole of it
 update_app() { # APP
   local rc=0 SPENT=""   # 1: what was fetched for it is used by now, or not wanted
-  WHY="" UNREACHED=0
+  WHY="" UNREACHED=0 MOVED=""
   attempt "$1" || rc=1
   unused "${SPENT:+$1}"
   return $rc
 }
-attempt() { # APP
-  local list moving image tag running id was rc=0 IMAGES="" VERSION="" ID="" BUILT="" SAYS="" AWAY="" KEYS=()
+may_move() { # APP. Also for a dry run: the one place that knows the order. 0: MOVERS has the services; 1: ENDS says how a real look ends, the
+  # name of a function from above, or empty: nothing is told
+  local list
+  MOVERS="" ENDS=""
   # Who is down is looked after by finish_all and by a person.
   ! is_down "$1" || { WHY="it is down after an update"; return 1; }
-  ! unfinished "$1" || { WHY="its last update is not finished yet"; fails "$1"; return; }
-  runs "$1" && faithful "$1" || { stays "$1"; return; }
-  list="$(data_of "$1")" && moving="$(movers "$1")" || { list="${moving:-$list}"; WHY="${list#*$'\t'}"; stays "$1"; return; }
-  if lately "$1"; then WHY="less than a week has passed since its last update was begun"; goes_on "$1"; return; fi
-  if importing "$1"; then WHY="it is taking in books just now"; fails "$1"; return; fi
+  ENDS=fails; ! unfinished "$1" || { WHY="its last update is not finished yet"; return 1; }
+  ENDS=stays; runs "$1" && faithful "$1" || return 1
+  list="$(data_of "$1")" && MOVERS="$(movers "$1")" || { list="${MOVERS:-$list}"; WHY="${list#*$'\t'}"; return 1; }
+  ENDS=goes_on; ! lately "$1" || { WHY="less than a week has passed since its last update was begun"; return 1; }
+  ENDS=fails; ! importing "$1" || { WHY="it is taking in books just now"; return 1; }
+}
+attempt() { # APP
+  local list moving image tag running id was rc=0 MOVERS ENDS IMAGES="" VERSION="" ID="" BUILT="" SAYS="" AWAY="" KEYS=()
+  may_move "$1" || { [ -n "$ENDS" ] && "$ENDS" "$1"; return; }
+  moving="$MOVERS"
 
   image="$(named_image "${moving%%$'\n'*}")" && running="$(runs_on "$1" "$moving")" && [ -n "$image" ] && [ -n "$running" ] || { WHY="$SILENT"; fails "$1"; return; }
   id="$(awk -F '\t' -v m="${moving%%$'\n'*}" '$1 == m { print $2 }' <<<"$running")"
@@ -358,7 +367,7 @@ attempt() { # APP
   WHY=""
   move "$1" "$IMAGES" || rc=$?
   case $rc in
-    0) app_done "$1"; WHY="it has a new version" ;;
+    0) MOVED=1; app_done "$1"; WHY="it has a new version" ;;
     1) since_when updated "$1" "$was"; turned_down "$1" ;;
     3) app_down "$1"; WHY="${WHY:-it does not work, and the version before does not either}" ;;
     4) since_when updated "$1" "$was"; wipe "$COPIES/try"; fails "$1" ;;

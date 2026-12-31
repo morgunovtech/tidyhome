@@ -1486,7 +1486,7 @@ note() { echo "$*" >>"$T/steps"; }
 finish_rest() { note "rest${1:+ $1}"; [ ! -e "$T/rest.fails" ] || { WHY="it is paused, and Docker does not let it go on"; return 1; }; }
 finish_all() { note "all${1:+ $1}"; [ ! -e "$T/all.does" ] || . "$T/all.does"; }
 update_app() { local rc=0; WHY="it has the newest version" UNREACHED=0; note "$1"; [ ! -e "$T/does.$1" ] || . "$T/does.$1" || rc=$?; [ $rc != 0 ] || app_done "$1"; return $rc; }
-still_works() { note "still $1"; [ ! -e "$T/still.$1" ] || . "$T/still.$1"; }
+still_works() { note "still $1"; [[ "${2:-}" =~ ^[0-9]{9,}$ && "$2" -le "$EPOCHSECONDS" ]] || note "without the second at which the night began"; [ ! -e "$T/still.$1" ] || . "$T/still.$1"; }
 unused() { note "unused [$1]"; }
 clean_one() { note clean; printf '1000\timage\tx\n'; }
 X
@@ -1495,7 +1495,7 @@ did() { hour "$@" >/dev/null; called; }
 journaled() { cat "$T/journal" 2>/dev/null; rm -f "$T/journal"; }
 anew() { rm -rf "${S:?}" "$COPIED" "$T"/{does,still}.* "$T"/{all.does,rest.fails,journal,docker.silent} "$H"/{settings.conf,from-module}; docks; for i in a b c; do app "$i" </dev/null; done; at 0; did >/dev/null; at "$DAY"; rm -f "$T/journal"; }
 word_of() { awk -F'\t' -v n="$1" '$1 == n { print $2, $5 }' "$S/apps"; }
-moved() { printf 'since_when updated "%s" "$CLOCK"; WHY="it has a new version"\n' "$1" >"$T/does.$1"; }
+moved() { printf 'since_when updated "%s" "$CLOCK"; MOVED=1 WHY="it has a new version"\n' "$1" >"$T/does.$1"; }
 steps="clean_one clean_fetched"
 
 # --- a day of grace, then all in their order
@@ -1566,6 +1566,7 @@ at $((2 * DAY)); rm "$T/does.b"; is "the night after: not again" "$(did)" "rest 
 anew; moved b; echo 'WHY="it falls again and again"; return 1' >"$T/still.b"; hour >/dev/null
 is "it has fallen since: that is what the list says" "$(word_of b) $(grep -c b "$S/seen-updated")" "failed it falls again and again 0"
 is "and the journal" "$(journaled | grep '^b' | tail -n 1)" "b: it falls again and again"
+anew; echo 'since_when updated b' >"$T/does.b"; is "the mark of its update was lost and begins anew: it was not updated, and is not looked at" "$(did)" "rest all a b c clean unused [] "
 for k in 2 3 4; do anew; moved b; echo "return $k" >"$T/still.b"; hour >/dev/null; is "still_works says $k: it has seen to that itself" "$(word_of b)" "ok "; done
 anew; mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; echo ': >"$TIDYHOME_COPIES/kept/a/good"' >"$T/all.does"
 is "an update that was only finished in this night is looked at too" "$(did)" "rest all a b c clean unused [] still a "
@@ -1697,7 +1698,7 @@ anew; for i in off nodata down week late; do app "$i" </dev/null; done; printf '
 hour 'read_clock; DRY=0; record down down "$CLOCK" 0 x; since_when untried week "$CLOCK"; since_when updated late "$CLOCK"' >/dev/null
 cut_up; app fine </dev/null; at $((2 * DAY)); was="$(files_of "$S")"; mkdir "$T/lock-apps"; : >"$T/lock-apps/of a night"
 is "dry run: no registry, nothing is finished" "$(hour tidy_dry) $(called)" "0 "
-for i in "a|is left alone: its last update was cut off" "b|is left alone: UPDATE_SKIP" "off|is left alone: it is switched off" "nodata|is left alone: its data are not in folders" \
+for i in "a|is left alone: its last update is not finished yet" "b|is left alone: UPDATE_SKIP" "off|is left alone: it is switched off" "nodata|is left alone: its data are not in folders" \
   "down|is left alone: it is down" "week|is left alone: it could not be tried" "late|is left alone: less than a week"; do
   is "dry run: ${i%%|*}" "$(says "^  ${i%%|*} ${i#*|}")" 1
 done
