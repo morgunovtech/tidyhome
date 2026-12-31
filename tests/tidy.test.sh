@@ -798,6 +798,25 @@ X
     "$(of state) $(of freed) $(says '^Not all old files in the trash on /DATA could be looked at\.$') $(cat "$T/lost")" "unknown 100 1 ./b"
   rm -f "$T/lost"
 
+  # What only comes out when the rm fails.
+  firm() { # PLACE WHAT: the rm of old files on this place fails, and WHAT happens then
+    printf '#!/bin/bash\nif [[ "$*" = "-f -- ./"* && "$PWD" = */%s/* ]]; then\n%s\nexit 1; fi\nexec /bin/rm "$@"\n' "$1" "$2" >"$T/bin/rm"; chmod +x "$T/bin/rm"; hash -r; }
+  soft() { /bin/rm "$T/bin/rm"; hash -r; }
+  ro="The network trash of a disk is left alone: the disk can only be read now"
+  place; disk b /media/Stick ext4; disk c /media/Next ext4; for i in Stick Next; do file 400 "/media/$i/.trash/smb/s/a"; hollow "/media/$i/.trash/smb/one"; done; nights 0 27
+  firm Stick "sed -i '/tidyb1/s/rw,relatime/ro,relatime/' '$T/proc/mounts'"; nights 30 30; soft
+  is "trash ($n): a disk turns read-only during the rm: it is said, once" \
+    "$(says '^The disk at /media/Stick can only be read now\.$') $(grep -c "$ro" "$S/left-alone") $(of state) $(cat "$S/why")" "1 1 unknown it stopped at the network trash, something could not be deleted there"
+  is "trash ($n): a disk turns read-only during the rm: nothing more is tried on it, the next disk is done" \
+    "$(ls "$R/media/Stick/.trash/smb" | xargs) $(in_trash /media/Stick) $(ls "$R/media/Next/.trash/smb" | xargs) $(in_trash /media/Next)" "one s a s "
+  place; file 400 /DATA/.trash/smb/s/a; nights 0 27; firm DATA :; nights 30 30; soft
+  is "trash ($n): the rm fails on a disk that can be written: not a word of read-only" "$(says 'can only be read') $(in_trash /DATA) $(cat "$S/why")" "0 a it stopped at the network trash, something could not be deleted there"
+  both="it stopped at the network trash, something could not be checked and something could not be deleted there"
+  place; disk b /media/Stick ext4; for i in /DATA /media/Stick; do file 400 "$i/.trash/smb/s/a"; done; nights 0 27; rm "$R/dev/disk/by-uuid/0000-b"; firm DATA :; nights 30 30; soft
+  is "trash ($n): one disk cannot be checked, on another a file cannot be deleted: both are said" "$(of state) $(in_trash /DATA) $(in_trash /media/Stick) $(cat "$S/why")" "unknown a a $both"
+  place; disk b /media/Stick ext4; for i in /DATA /media/Stick; do file 400 "$i/.trash/smb/s/a"; done; nights 0 27; firm DATA "/bin/rm '$T/proc/mounts'"; nights 30 30; soft
+  is "trash ($n): a file cannot be deleted, and then the night has to stop: both are said" "$(of state) $(in_trash /DATA) $(in_trash /media/Stick) $(cat "$S/why")" "unknown a a $both"
+
   # The disks change while the night is at work: that trash is left alone, and the next night looks anew.
   while IFS='|' read -r i when trap words; do
     place; disk b /media/Stick ext4; disk c /media/Next ext4; file 400 /media/Stick/.trash/smb/s/a; nights 0 27; echo "$trap" >"$T/$when"; nights 30 30

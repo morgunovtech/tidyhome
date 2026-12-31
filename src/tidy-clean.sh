@@ -350,6 +350,11 @@ mounted_in() { # PLACE: is something mounted in its trash? Then it is told, and 
   done
   return 1
 }
+only_read() { # PLACE: can its disk only be read now? Linux does that to a disk with errors. Then it is told. The answers of mounted_in
+  [ "${READONLY[$1]:-0}" != 0 ] || return 1
+  note "The disk at ${1//[[:cntrl:]]/?} can only be read now."
+  leave trash "The network trash of a disk is left alone: the disk can only be read now" || return 2
+}
 changed() { # PLACE DEVICE ID NUMBER: is this no longer the disk that was looked at, or not its trash? The answers of mounted_in
   local rc=0
   mounts || return 2
@@ -358,11 +363,9 @@ changed() { # PLACE DEVICE ID NUMBER: is this no longer the disk that was looked
     leave trash "The network trash of a disk is left alone: it is not the same disk any more" || return 2
     return 0
   fi
-  if [ "${READONLY[$1]}" != 0 ]; then   # Linux does that to a disk with errors
-    note "The disk at ${1//[[:cntrl:]]/?} can only be read now."
-    leave trash "The network trash of a disk is left alone: the disk can only be read now" || return 2
-    return 0
-  fi
+  only_read "$1" || rc=$?
+  [ "$rc" = 1 ] || return "$rc"
+  rc=0
   mounted_in "$1" || rc=$?
   return "$rc"
 }
@@ -427,6 +430,8 @@ sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths
 swept() { # CODE WHAT: tells what "sweep" could not do in the trash that clean_trash is at
   [ $(($1 & 1)) = 0 ] || { rc=1; note "Not all $2 in the trash on ${at//[[:cntrl:]]/?} could be looked at."; }
   [ $(($1 & 2)) = 0 ] || { stuck=1; note "Not all $2 in the trash on ${at//[[:cntrl:]]/?} could be deleted."; }
+  # Often it is the rm itself that meets the error for which Linux makes the disk read-only. This looks only for the words, and once.
+  [ "${READONLY[$at]:-1}" != 0 ] || { mounts && [ "${DEVICE[$at]:-}" = "${devs[i]}" ] && only_read "$at"; }
 }
 
 # A file goes when the clean-up has seen it in the trash for TRASH_DAYS days, and its ctime is as old. The ctime is the day of the move,
@@ -474,7 +479,7 @@ clean_trash() {
   for i in "${!known[@]}"; do
     at="${known[i]}" trash="$ROOT${known[i]}/.trash/smb" old=()
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
-    [ $? = 1 ] || return 1
+    [ $? = 1 ] || { rc=1; break; }
     recall_packed "files-${ids[i]}"
     while IFS= read -r -d '' file; do
       seen "${file@Q}"   # size, date and path: another file under the same name is a new one
@@ -483,11 +488,11 @@ clean_trash() {
     done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
     wait $! || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; continue; }
     # Without these marks nobody would know tomorrow what is new: this trash waits for a night with room, the others do not.
-    remember_packed "files-${ids[i]}" || { leave trash "The network trash of a disk is left alone: $LOST" || return 1; continue; }
+    remember_packed "files-${ids[i]}" || { leave trash "The network trash of a disk is left alone: $LOST" || { rc=1; break; }; continue; }
     [ "${due[i]}" = 1 ] || continue
     # To look through a big trash takes time. So the disk is looked at anew right before something is deleted.
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
-    [ $? = 1 ] || return 1
+    [ $? = 1 ] || { rc=1; break; }
     out="$(sweep f "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "old files"
     read -r sum n <<<"$out"
     if [ "${n:-0}" != 0 ]; then
@@ -498,6 +503,7 @@ clean_trash() {
     old=()
     while IFS= read -r -d '' file; do old+=("${file#"$trash"}"); done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0)
     wait $! || swept 1 "folders left empty"
+    [ "${READONLY[$at]:-1}" = 0 ] || continue   # "swept" has looked anew: the disk can only be read now, or is gone
     out="$(sweep d "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "folders left empty"
     read -r _ n <<<"$out"   # a folder has a size of its own, but that is no file of anybody: it counts as nothing
     if [ "${n:-0}" != 0 ]; then
@@ -505,6 +511,9 @@ clean_trash() {
       printf '0\ttrash\t%s (%s empty %s)\n' "${at//[[:cntrl:]]/?}" "$n" "$file"
     fi
   done
-  [ "$rc$stuck" != 01 ] || { printf 'why\tsomething could not be deleted there\n'; return 1; }
-  return "$rc"
+  case "$rc$stuck" in
+    01) printf 'why\tsomething could not be deleted there\n' ;;
+    11) printf 'why\tsomething could not be checked and something could not be deleted there\n' ;;
+  esac
+  return $((rc | stuck))
 }
