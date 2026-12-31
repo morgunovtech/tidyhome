@@ -17,7 +17,8 @@ var GS = (function () {
     sent = 0,
     last = 0,
     line = Promise.resolve(),
-    held = null;
+    held = null,
+    missed = [];
   function place(p) {
     var lat = p && Number(p.lat),
       lon = p && Number(p.lon);
@@ -124,9 +125,9 @@ var GS = (function () {
       return null;
     }
   }
-  function keep() {
+  function keep(s) {
     try {
-      localStorage.setItem(KEEP, JSON.stringify(Z.now));
+      localStorage.setItem(KEEP, JSON.stringify(s));
     } catch (e) {}
   }
   /* Nobody has moved a widget yet, or the layout was reset. */
@@ -250,7 +251,11 @@ var GS = (function () {
       return s && s.v === 1 ? s : { v: 1 };
     });
   }
-  /* What the profile holds; the page shows it unless a newer change is on its way. An answer older than the last one is dropped. */
+  /* One change laid over what the profile holds. */
+  function lay(s, c) {
+    return Object.assign({}, s, typeof c.change === "function" ? c.change(clean(s)) : c.change);
+  }
+  /* What the profile holds; the page shows it, with what is still unsaved, unless a newer change is on its way. An answer older than the last one is dropped. */
   function take(n, s) {
     if (n < last) {
       return;
@@ -258,8 +263,8 @@ var GS = (function () {
     last = n;
     held = s;
     if (n === sent) {
-      Z.now = s;
-      keep();
+      Z.now = clean(missed.reduce(lay, s));
+      keep(s);
       apply();
     }
   }
@@ -328,30 +333,45 @@ var GS = (function () {
           });
         });
     },
-    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back. */
+    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back, unless "stay" is set: then it is shown on, and goes out before the next change of this person. By itself nothing is sent again. */
     /* A change that is a function gets what the profile holds and says what to change: so a list grows by one app, and is not written over with the one that this window knows. "bare": only the change is added, so that the usual layout is not written down for a person who has set nothing and never gets a later one. */
-    save: function (change, bare) {
-      var n = ++sent;
-      function lay(s) {
-        return Object.assign({}, s, typeof change === "function" ? change(clean(s)) : change);
-      }
-      Z.now = clean(lay(Z.now));
-      keep();
+    save: function (change, bare, stay) {
+      var n = ++sent,
+        mine = { change: change, bare: bare };
+      Z.now = clean(lay(Z.now, mine));
+      keep(Z.now);
       apply();
       line = line
         .catch(function () {})
         .then(raw)
         .then(function (s) {
-          s = lay(s);
-          return call(JSON.stringify(bare ? s : clean(s))).then(function () {
+          var all = missed.concat(mine);
+          s = all.reduce(lay, s);
+          return call(
+            JSON.stringify(
+              all.every(function (c) {
+                return c.bare;
+              })
+                ? s
+                : clean(s),
+            ),
+          ).then(function () {
+            missed = [];
             take(n, clean(s));
           });
         })
         .catch(function (e) {
+          if (stay) {
+            missed.push(mine);
+          }
           take(n, held);
           throw e;
         });
       return line;
+    },
+    /* Is something still unsaved? With an app: is it so of the choice to leave that app out? */
+    unsaved: function (id) {
+      return missed.length > 0 && (id === undefined || held.skip.indexOf(id) < 0 !== Z.now.skip.indexOf(id) < 0);
     },
   };
   held = Z.now;
@@ -3266,7 +3286,8 @@ var GS = (function () {
   var win = null,
     note = null,
     rows = [],
-    saving = 0;
+    saving = 0,
+    UNSAVED = "Not saved: the server did not take it. It is sent again with your next change here.";
   var NAMES = GS.names;
   function el(tag, cls, text, kids) {
     var e = document.createElement(tag);
@@ -3291,7 +3312,7 @@ var GS = (function () {
     var n = ++saving,
       b;
     tell("Saving…");
-    GS.save(change, bare).then(
+    GS.save(change, bare, true).then(
       function () {
         if (n === saving) {
           tell(said || "Saved for every device");
@@ -3305,20 +3326,7 @@ var GS = (function () {
       },
       function (e) {
         if (n === saving && win) {
-          var all = function () {
-              return [].slice.call(win.querySelectorAll("button,input"));
-            },
-            held = all().indexOf(document.activeElement);
-          fill();
-          tell(
-            e && e.message === "401"
-              ? "Not saved: your sign-in ran out. Close this window, and the page signs in again."
-              : "Not saved: the server did not take it, so it is as it was.",
-            true,
-          );
-          if (held >= 0) {
-            (all()[held] || win.querySelector("button")).focus();
-          }
+          tell(e && e.message === "401" ? "Not saved: your sign-in ran out. Close this window, and the page signs in again." : UNSAVED, true);
         }
       },
     );
@@ -3546,8 +3554,10 @@ var GS = (function () {
       }),
       input = box.querySelector("input");
     function say() {
-      var v = unmoved(id);
-      why.textContent = v[0];
+      var v = unmoved(id),
+        open = GS.unsaved(id);
+      why.textContent = open ? "Not saved yet: it is sent again with your next change here." : v[0];
+      why.classList.toggle("gs-notsaved", open);
       input.checked = !!v[1] || GS.now.skip.indexOf(id) >= 0;
       input.disabled = !!v[1];
     }
@@ -3710,6 +3720,9 @@ var GS = (function () {
       about(),
       note,
     );
+    if (GS.unsaved()) {
+      tell(UNSAVED, true);
+    }
   }
   /* The version, where the project lives, and the way to ZimaOS's own page. */
   function about() {

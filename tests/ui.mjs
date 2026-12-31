@@ -884,6 +884,7 @@ const openUpdates = async (t) => {
   await t.until(`!!document.querySelector(".gs-window .gs-about")`);
   await t.js(`${SECTION}?.scrollIntoView()`);
 };
+const UNSAVED = (on) => `${on}|false|Not saved yet: it is sent again with your next change here.`;
 const choices = async (screen) => {
   const on = screen ? `${screen.width} pixels, ` : "";
   const odd = { demo7: "there is no way to tell whether it works", demo8: HTML, "no-tile": "it is switched off", constructor: "it is switched off", demo9: undefined };
@@ -949,10 +950,10 @@ const choices = async (screen) => {
     await t.until(`GS.tidy?.at === ${read.at}`, 6000);
     await openUpdates(t);
     ok((await t.js(ROWOF("Files"))) === "true|true|Another user left it out of the updates.", "updates: a night later it still is left out, so it is another user's choice", await t.js(ROWOF("Files")));
-    // A choice that was not saved goes back.
+    // A choice that was not saved is marked as such.
     await t.js(`window.plain = fetch; ${REFUSED("POST")}`);
     await t.js(`${ROW("Recipes")}.querySelector("input").click()`);
-    ok(await t.until(`/Not saved/.test(document.querySelector(".gs-window .gs-status").textContent) && ${ROWOF("Recipes")}.startsWith("false|false|")`, 5000), "updates: a choice that was not saved is taken back, and it is said", await t.js(ROWOF("Recipes")));
+    ok(await t.until(`/Not saved/.test(document.querySelector(".gs-window .gs-status").textContent) && ${ROWOF("Recipes")} === ${JSON.stringify(UNSAVED(true))}`, 5000), "updates: a choice that was not saved is marked, and it is said", await t.js(ROWOF("Recipes")));
     await t.js(`window.fetch = plain`);
     for (const [what, change, words] of [
       ["the updates are off", { update: 0 }, /Updates are switched off: UPDATE=0 in \/etc\/tidyhome\/settings\.conf on the server\./],
@@ -1006,6 +1007,83 @@ const windows = async () => {
   ok(await kept(`d.skip.join() === "demo12" && Object.keys(d.unskipped).sort().join() === "demo3,demo5,demo8"`), "three clicks in a row: all of them count", await b.js(PROFILE));
   ok(!a.errors.length && !b.errors.length, "two windows: no errors of ours", [...a.errors, ...b.errors]);
   a.close(), b.close(), s.stop();
+};
+// The server refuses some of the changes: what is not in the profile never looks saved, and goes out with the next change.
+const STATUS = `document.querySelector(".gs-window .gs-status")?.textContent`;
+const unsaved = async () => {
+  const MINE = "true|false|You left it out of the updates.", SAVED = "Saved for every device";
+  const start = async (skip) => {
+    const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), t = await ready(s, { v: 1, told: true, toldUpdates: true, ...(skip && { skip }) });
+    // The answers in turn: 1 lets a change through, 0 refuses it. A little late, so that the next click comes before.
+    await t.js(`(() => { const ask = fetch; window.turns = []; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u) || o?.method !== "POST") return ask(u, o); window.posts++; const go = turns.shift(); await new Promise((r) => setTimeout(r, 300)); return go === 0 ? new Response("{}", { status: 500 }) : ask(u, o); }; })()`);
+    await openUpdates(t);
+    return [t, async (turns, ...names) => {
+      const before = await t.js(`window.turns = [${turns}], posts`);
+      for (const x of names) await tick(t, x);
+      ok(await t.until(`posts === ${before + names.length} && !/Saving/.test(${STATUS})`, 6000), `unsaved, ${turns}, ${names}: an answer comes`, await t.js(STATUS));
+      await wait(1000);
+      ok((await t.js(`posts`)) === before + names.length, `unsaved, ${turns}, ${names}: nothing is sent again by itself`, await t.js(`posts`));
+    }, () => { ok(!t.errors.length, "unsaved: no errors of ours", t.errors); t.close(), s.stop(); }];
+  };
+  const look = async (t, what, skip, status, rows) => {
+    const p = await t.js(PROFILE), said = await t.js(STATUS), seen = [];
+    for (const x of Object.keys(rows)) seen.push(await t.js(ROWOF(x)));
+    ok((p.skip || []).slice().sort().join() === skip, `${what}: the profile holds "${skip}"`, p);
+    ok(status === SAVED ? said === SAVED : /^Not saved: /.test(said) && (await t.js(`document.querySelector(".gs-status").classList.contains("gs-notsaved")`)), `${what}: the window says ${status}`, said);
+    ok(seen.join() === Object.values(rows).join(), `${what}: the boxes tell the truth`, seen);
+    return p;
+  };
+  await Promise.all([
+    (async () => {
+      const [t, go, end] = await start();
+      await go([0, 1], "Photos", "Music");
+      await look(t, "only the first refused", "demo3,demo5", SAVED, { Photos: MINE, Music: MINE });
+      end();
+    })(),
+    (async () => {
+      const [t, go, end] = await start();
+      await go([1, 0], "Photos", "Music");
+      await look(t, "only the second refused", "demo3", "Not saved", { Photos: MINE, Music: UNSAVED(true) });
+      end();
+    })(),
+    (async () => {
+      const [t, go, end] = await start();
+      await go([0, 0], "Photos", "Music");
+      await look(t, "both refused", "", "Not saved", { Photos: UNSAVED(true), Music: UNSAVED(true) });
+      await openUpdates(t);
+      await t.shot("updates-unsaved");
+      await look(t, "both refused, the window opened again", "", "Not saved", { Photos: UNSAVED(true), Music: UNSAVED(true) });
+      await go([1], "Notes");
+      await look(t, "both refused, then a third choice", "demo3,demo5,demo8", SAVED, { Photos: MINE, Music: MINE, Notes: MINE });
+      end();
+    })(),
+    (async () => {
+      const [t, go, end] = await start();
+      await go([0, 1], "Photos", "Photos");
+      await look(t, "ticked and refused, then emptied", "", SAVED, { Photos: "false|false|" });
+      await go([1, 0], "Photos", "Photos");
+      await look(t, "ticked, then emptied and refused", "demo3", "Not saved", { Photos: UNSAVED(false) });
+      await go([1], "Music");
+      const p = await look(t, "an emptied box goes out with the next choice", "demo5", SAVED, { Photos: "false|false|", Music: MINE });
+      ok(p.unskipped?.demo3 > 0, "an emptied box goes out with the next choice: and since when", p);
+      end();
+    })(),
+    (async () => {
+      const [t, go, end] = await start(["demo3"]);
+      await go([0, 1], "Photos", "Photos");
+      const p = await look(t, "emptied and refused, then ticked", "demo3", SAVED, { Photos: MINE });
+      ok(!p.unskipped?.demo3, "emptied and refused, then ticked: it is not noted as taken off", p);
+      end();
+    })(),
+    (async () => {
+      const [t, go, end] = await start();
+      await t.js(`window.turns = [0], document.querySelector(".gs-window input[type=checkbox]").click()`);
+      ok(await t.until(`/^Not saved: /.test(${STATUS}) && !document.querySelector(".gs-window input[type=checkbox]").checked`, 4000), "another setting that was refused: it is said, and the box keeps the choice", await t.js(STATUS));
+      await go([1], "Photos");
+      ok(await t.until(`${PROFILE}.then((d) => d.names === false && d.skip.join() === "demo3")`, 3000) && (await t.js(STATUS)) === SAVED, "another setting that was refused goes out with the tick, too", await t.js(PROFILE));
+      end();
+    })(),
+  ]);
 };
 // While a night is at work nobody can say whether it has read a choice; at its end "skipped" is true for the time "at".
 const NEXT = "Your choice counts from the next night on.";
@@ -1309,7 +1387,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atWork(), rare()],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), unsaved(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
   news: () => [news(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],
