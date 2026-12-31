@@ -811,7 +811,8 @@ group_needed() { # who needs a refused image: a container, a file of another app
 group_night() { # whole nights, by the command that the unit starts: the update from 1.0.0 to 1.1.0, one that is told to stop, and a power cut in the change
   local now n run app
   now="$(date +%s)"
-  tidy() { in_it "$1" env TIDYHOME_NOW=$((now + $2 * 86400)) TIDYHOME_PATIENCE=12 TIDYHOME_SECOND_LOOK="${LATER:-2}" bash /etc/tidyhome/tidyhome tidy "${@:3}"; }   # NAME DAYS COMMAND
+  # The computer under the machine may have been started a moment ago: the quarter of an hour is not waited for here.
+  tidy() { in_it "$1" env TIDYHOME_WARM=0 TIDYHOME_NOW=$((now + $2 * 86400)) TIDYHOME_PATIENCE=12 TIDYHOME_SECOND_LOOK="${LATER:-2}" bash /etc/tidyhome/tidyhome tidy "${@:3}"; }   # NAME DAYS COMMAND
   word() { in_it "$1" jq -r '"\(.state) \(.moving) \(.down | length)\(.stale | length)\(.skipped | length)"' /etc/tidyhome/state/status.json; }
   rest_of() { in_it "$1" sh -c 'docker ps -aq --filter label=tidyhome.rehearsal; ls -d /DATA/.tidyhome/try /run/tidyhome-tidy.lock-apps /etc/tidyhome/state/frozen 2>/dev/null; true' | grep . || echo nothing; }
   for n in n p; do
