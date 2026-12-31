@@ -6,7 +6,7 @@
 # shellcheck disable=SC2016,SC2030,SC2031  # words of other shells; a group and a check may have a T of their own
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-GROUPS_ALL="ages back begin file finish hand move parts person tag"
+GROUPS_ALL="ages back begin file finish hand move parts person tag together"
 [ "${TIDYHOME_TEST:-0}" = 1 ] || { echo "It starts privileged containers. On a Linux you can throw away: TIDYHOME_TEST=1 bash tests/move.test.sh" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run it as root" >&2; exit 1; }
 for i in /etc/tidyhome /var/lib/casaos; do [ ! -e "$i" ] || { echo "$i is there: this is somebody's server" >&2; exit 1; }; done
@@ -328,6 +328,38 @@ hand_case() { # what a person, or anything else, has changed while an update was
   gone "$n"
 }
 
+group_together() { side_by_side together_case versions digests; }
+together_case() { # what chooses the version, tries it and moves the app, one after the other as in a night
+  local n="$1" old bad="1: it does not answer as it did before | failed it does not answer as it did before"
+  if [ "$n" = versions ]; then
+    installed "$n" || return 1
+    is "$n: a good one, chosen, tried and put in place" "$(night "$n" 'for i in 1.6.0 1.5.0 1.4.0 1.3.0 1.2.0 2.0.0; do refuse probe $i; done; tonight 0')" "0: it has a new version | ok"
+    is "$n: it works, with its data, and a copy is kept" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(night "$n" marks_left)" "1.1.0, whole, step 2, probe:good,started"
+    is "$n: a week of rest" "$(night "$n" tonight 3) $(in_it "$n" version_now)" "0: it was updated less than a week ago | ok 1.1.0"
+    old="$(in_it "$n" data_sum)"
+    is "$n: 1.6.0 is good on a copy, and bad in its place" "$(night "$n" tonight 8)" "$bad"
+    is "$n: the one before is back with its data" "$(in_it "$n" version_now) $(in_it "$n" data_sum) $(policy "$n")" "1.1.0 $old always"
+    is "$n: the bad one is refused, by its image too" "$(night "$n" 'refusals probe | cut -c1-7 | sort -u | xargs')" "1.6.0 sha256:"
+    is "$n: its image is not kept" "$(in_it "$n" docker image ls -q "127.0.0.1:5000/probe:1.6.0" | wc -l)" 0
+  else
+    machine "$n" && in_it "$n" app_at latest && answers "$n" || return 1
+    in_it "$n" latest_is 1.1.0
+    is "$n: the tag has moved" "$(night "$n" tonight 0) $(in_it "$n" version_now)" "0: it has a new version | ok 1.1.0"
+    like "$n: a person sends it back" "$(night "$n" 'back_app probe --yes')" "probe works again with"
+    # The same image under another digest: the manifest is written in another way.
+    in_it "$n" python3 -c 'import urllib.request as u
+at = "http://127.0.0.1:5000/v2/probe/manifests/"; kind = "application/vnd.docker.distribution.manifest.v2+json"
+m = u.urlopen(u.Request(at + "1.1.0", headers={"Accept": kind})).read(); u.urlopen(u.Request(at + "latest", m + b"\n", {"Content-Type": kind}, method="PUT"))'
+    old="$(in_it "$n" data_sum)"
+    night "$n" tonight 9 >"$T/$GROUP.$n.said"
+    is "$n: it does not return under another digest" "$(in_it "$n" version_now) $(in_it "$n" data_sum)" "1.0.0 $old"
+    is "$n: that was looked at" "$(cut -d: -f1 "$T/$GROUP.$n.said") $(night "$n" 'days 9 refusals probe | grep -c "^sha256:"')" "1 3"
+    in_it "$n" latest_is 1.1.0
+    night "$n" tonight 400 >/dev/null
+    is "$n: nor ever" "$(in_it "$n" version_now) $(in_it "$n" data_sum)" "1.0.0 $old"
+  fi
+  gone "$n"
+}
 group_person() {
   local old said
   installed u || return 1

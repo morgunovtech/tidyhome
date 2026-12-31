@@ -19,7 +19,7 @@ sudo TIDYHOME_TEST=1 bash tests/install.test.sh
 
 ```bash
 sudo TIDYHOME_TEST=1 bash tests/update.test.sh          # all groups at the same time; or name one: answers, bad, good, late, power
-sudo TIDYHOME_TEST=1 bash tests/move.test.sh            # the same; ages, back, begin, file, finish, hand, move, parts, person, tag
+sudo TIDYHOME_TEST=1 bash tests/move.test.sh            # the same; ages, back, begin, file, finish, hand, move, parts, person, tag, together
 ```
 
 It takes its containers and images away at the end; the build cache of Docker, some hundred megabytes, stays (`docker builder prune` clears it, and that of everybody else); `TIDYHOME_BENCH_KEEP=1` leaves the image of the machine for the next run. What a test can ask of a machine: `tests/update/bench.sh` and `inside.sh`, and for `move.test.sh` also `moves.sh`.

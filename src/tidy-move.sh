@@ -393,15 +393,15 @@ kb() { local n; n="$(set -o pipefail; timeout 1800 du -sk -- "$1" 2>/dev/null | 
 room_back() { # after read_kept: there is room to bring the data back and to set aside what is there now. Both lie on the disk together
   local n kind from size has here="" free margin=$((SPARE / 30)) need=0 sum rc=0 both=()
   here="$(stat -c %d -- "$COPIES")" || return 1
-  local -A want=()
+  local -A asked=()
   while IFS=$'\t' read -r -u 3 n kind from; do
     [ "$kind" = copy ] || continue
     size="$(kb "$KEPT/data/$n")" && has="$(kb "$from")" || return 1
     # On the disk of the copies the old files only change their place; from another disk they are copied there.
-    if [ "$(stat -c %d -- "$from")" = "$here" ]; then want["$COPIES"]=$((${want["$COPIES"]:-0} + size))
-    else want["$COPIES"]=$((${want["$COPIES"]:-0} + has)) want["$from"]=$size; fi
+    if [ "$(stat -c %d -- "$from")" = "$here" ]; then asked["$COPIES"]=$((${asked["$COPIES"]:-0} + size))
+    else asked["$COPIES"]=$((${asked["$COPIES"]:-0} + has)) asked["$from"]=$size; fi
   done 3<"$KEPT/folders"
-  for from in ${want[@]+"${!want[@]}"}; do free="$(free_at "$from")" || return 1; [ "$free" -ge $((want["$from"] + margin)) ] || rc=1; done
+  for from in ${asked[@]+"${!asked[@]}"}; do free="$(free_at "$from")" || return 1; [ "$free" -ge $((asked["$from"] + margin)) ] || rc=1; done
   [ $rc != 0 ] || return 0
   # Not for all of it. Mostly little has changed since, so it is looked at more closely.
   while IFS=$'\t' read -r -u 3 n kind from; do
