@@ -58,10 +58,19 @@ free_at() { # PATH -> how many KB are free on its disk
 files_at() { # PATH -> how many files its disk has room for; nothing where there is no such limit
   timeout 10 stat -f -c '%c %d' -- "$1" 2>/dev/null | awk '$1 > 0 { print $2 }'
 }
+# $SECONDS of Bash moves with the clock: a limit would come an hour late when somebody sets it back. So each "end" here is one of these
+ticks() { local up; read -r up _ <"$PROC/uptime"; echo "${up%%.*}"; }   # -> seconds since the server was started
+booted() { awk '$1 == "btime" { print $2 }' "$PROC/stat" 2>/dev/null; }   # -> when the server was started, by its clock of now
+clock_moved() { # BOOTED before: the clock was set since then. By a second that number moves by itself. Not known is moved
+  local now
+  now="$(booted)"
+  [[ "$1" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] && [ $((now - $1)) -le 2 ] && [ $(($1 - now)) -le 2 ] && return 1
+  return 0
+}
 measured() { # PATH END -> "KB<TAB>files<TAB>KB of the largest file". The app works meanwhile, and a file that goes away just then is an error for du: so three times
   local size files big left _
   for _ in 1 2 3; do
-    left=$(($2 - SECONDS)); [ "$left" -gt 0 ] || return 1
+    left=$(($2 - $(ticks))); [ "$left" -gt 0 ] || return 1
     size="$(set -o pipefail; timeout "$left" du -sk -- "$1" 2>/dev/null | cut -f1)" && files="$(set -o pipefail; timeout "$left" du -s --inodes -- "$1" 2>/dev/null | cut -f1)" &&
       big="$(timeout "$left" find "$1" -type f -exec stat -c %b {} + 2>/dev/null | awk '$1 + 0 > max { max = $1 + 0 } END { printf "%.0f\n", max / 2 + 1 }')" &&
       [[ "$size $files $big" =~ ^[0-9]{1,15}\ [0-9]{1,15}\ [0-9]{1,15}$ ]] && { printf '%s\t%s\t%s\n' "$size" "$files" "$big"; return; }
@@ -92,11 +101,11 @@ let_go() {
 }
 left() { # SECONDS -> as many, or fewer if finish_rest was given less time. Never 0, for that is "no limit" to timeout
   local most="$1"
-  [ -z "$GIVE_UP" ] || [ $((GIVE_UP - SECONDS)) -ge "$most" ] || most=$((GIVE_UP - SECONDS))
+  [ -z "$GIVE_UP" ] || [ $((GIVE_UP - $(ticks))) -ge "$most" ] || most=$((GIVE_UP - $(ticks)))
   [ "$most" -gt 0 ] || most=1
   echo "$most"
 }
-late() { [ -n "$GIVE_UP" ] && [ "$SECONDS" -ge "$GIVE_UP" ]; }
+late() { [ -n "$GIVE_UP" ] && [ "$(ticks)" -ge "$GIVE_UP" ]; }
 thaw() { # what we have paused goes on. The file "frozen" in the state names it, so this works in the next night too. 1: something is still paused
   local id ids=() all i rest
   [ -e "$(state frozen)" ] || return 0
@@ -119,7 +128,7 @@ thaw() { # what we have paused goes on. The file "frozen" in the state names it,
 }
 # shellcheck disable=SC2120 # the unit of the night gives it a limit, after a night that was killed
 finish_rest() { # [SECONDS]
-  local GIVE_UP="${1:+$((SECONDS + ${1:-0}))}"
+  local GIVE_UP="${1:+$(($(ticks) + ${1:-0}))}"
   thaw || return 1
   try_down || return 1
   [ ! -e "$COPIES/try" ] && [ ! -L "$COPIES/try" ] || wipe "$COPIES/try" || { WHY="the folder for the copies is not as it was made"; return 1; }
@@ -176,7 +185,7 @@ heard() { # SECONDS PROGRAM…: runs it so that a signal is heard at once, and n
 }
 flushed() { # LIST END: what is in memory is written to the disks of the data
   local n kind from
-  while IFS=$'\t' read -r -u 3 n kind from; do [ "$kind" != copy ] || heard $(($2 - SECONDS)) sync -f -- "$from" || return 1; done 3<<<"$1"
+  while IFS=$'\t' read -r -u 3 n kind from; do [ "$kind" != copy ] || heard $(($2 - $(ticks))) sync -f -- "$from" || return 1; done 3<<<"$1"
 }
 # The files whose content may have changed though size and time say no, as a list for rsync: FOLDER SECOND MAPPED LIST. The kernel gives a
 # file that a program writes to through its memory a new time only at the first write to a clean page. So the time of the last
@@ -188,7 +197,7 @@ flushed() { # LIST END: what is in memory is written to the disks of the data
 RECENT='set -o pipefail; cd "$1" && find . -type f -exec stat --printf "%Y %Z %i %n\0" {} + | tr "\n\0" "\001\n" |
   awk -v since="$2" "FNR == NR { mapped[\$1]; next } \$1 >= since || \$2 >= since || \$3 in mapped { sub(/^[^ ]+ [^ ]+ [^ ]+ /, \"\"); print }" "$3" - |
   tr "\001\n" "\n\0" >"$4"'
-copied() { # LIST FOLDER END SINCE [still|OPTION]: one pass over all of it, up to the second END. 23 or 24: some files could not be copied, or
+copied() { # LIST FOLDER END SINCE [still|OPTION]: one pass over all of it, up to END, see "ticks". 23 or 24: some files could not be copied, or
   # went away meanwhile. SINCE: the files of RECENT are compared by content; empty for a new copy. "still": the app is paused
   local n kind from to rc=0 one how=() first=() still=""
   [ "${5:-}" != still ] || still=1
@@ -201,25 +210,26 @@ copied() { # LIST FOLDER END SINCE [still|OPTION]: one pass over all of it, up t
     [ -n "$still" ] || [ -z "${5:-}" ] || how=("$5")
     # The times of other file systems may be coarse, or come from somebody else's clock.
     [ -z "$still" ] || case "$(stat -f -c %T -- "$from" 2>/dev/null)" in ext2/ext3|ext4|btrfs|xfs) ;; *) how=(--checksum) ;; esac
-    if [ -n "$4" ] && [ "${#how[@]}" = 0 ]; then
-      if [ ! -d "$from" ] || [ "$(date +%s)" -lt "$4" ]; then how=(--checksum); else
-        heard $(($3 - SECONDS)) ${first[@]+"${first[@]}"} bash -c "$RECENT" _ "$from" "$4" "$DESK/.mapped" "$DESK/.recent" || one=$?
-        [ $one != 0 ] || [ ! -s "$DESK/.recent" ] ||
-          heard $(($3 - SECONDS)) ${first[@]+"${first[@]}"} rsync -aHAXS --numeric-ids --checksum --from0 --files-from="$DESK/.recent" -- "$from" "$to" || one=$?
-        [ $one = 0 ] || { [ -z "$still" ] && [ $one != 124 ]; } || return $one
-        [ $one = 0 ] || rc=23 one=0   # while the app runs a file may go away between the list and the copying
-      fi
-    fi
+    [ -z "$4" ] || { [ -d "$from" ] && [ "$(date +%s)" -ge "$4" ]; } || how=(--checksum)
     # -A -X -H -S: rights, attributes, files under two names and files with holes stay what they are. Times are compared to the
     # nanosecond: a database writes twice in a second to a file whose size does not change. What is gone goes first, for the room.
-    heard $(($3 - SECONDS)) ${first[@]+"${first[@]}"} rsync -aHAXS --numeric-ids --delete-before --modify-window=-1 ${how[@]+"${how[@]}"} -- "$from" "$to" || one=$?
+    heard $(($3 - $(ticks))) ${first[@]+"${first[@]}"} rsync -aHAXS --numeric-ids --delete-before --modify-window=-1 ${how[@]+"${how[@]}"} -- "$from" "$to" || one=$?
     case $one in 0) ;; 23) rc=23 ;; 24) [ $rc = 23 ] || rc=24 ;; *) return $one ;; esac
+    # Only after that the files of RECENT: an app may have replaced all of its files, and there is no room for the old and the new ones.
+    [ -n "$4" ] && [ "${#how[@]}" = 0 ] || continue
+    one=0
+    heard $(($3 - $(ticks))) ${first[@]+"${first[@]}"} bash -c "$RECENT" _ "$from" "$4" "$DESK/.mapped" "$DESK/.recent" || one=$?
+    # While the app runs a file may go away between the look and the list, or between the list and the copying.
+    if [ $one != 0 ]; then [ -z "$still" ] && [ $one != 124 ] || return $one; rc=23; continue; fi
+    [ -s "$DESK/.recent" ] || continue
+    heard $(($3 - $(ticks))) ${first[@]+"${first[@]}"} rsync -aHAXS --numeric-ids --checksum --from0 --files-from="$DESK/.recent" -- "$from" "$to" || one=$?
+    case $one in 0) ;; 23|24) rc=23 ;; *) return $one ;; esac
   done 3<<<"$1"
   return $rc
 }
 how_they_are() { dock 30 inspect -f '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$@"; }   # CONTAINERS
 take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were asked for just now. 1: there is no copy, and the app runs as before
-  local list ids=() were n kind from size files big need=0 count=0 large=0 have=0 room began now since="" rc again=() copy=0 end=$((SECONDS + COPYING))
+  local list ids=() were n kind from size files big need=0 count=0 large=0 have=0 room began now booted since="" rc again=() copy=0 end=$(($(ticks) + COPYING))
   runs "$1" && copies_ready "$2" || return 1
   WHY="its data cannot be copied whole here"
   [ "$2" != "$COPIES" ] && list="$(rsync --version 2>/dev/null)" && [[ "$list" = *ACLs* && "$list" != *"no ACLs"* && "$list" = *xattrs* && "$list" != *"no xattrs"* ]] || return 1
@@ -252,17 +262,18 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
     n="$(awk -F '\t' -v n="${from##*/}" '$1 == n && $2 == "copy" { print $3; exit }' <<<"$list")"
     [ -n "$n" ] && { { [ -d "$n" ] && [ -d "$from" ]; } || { [ -f "$n" ] && [ -f "$from" ]; }; } && [ ! -L "$from" ] || wipe "$from" || { torn "$2"; return 1; }
   done
+  booted="$(booted)"   # before the first look at the clock
   # While the app runs: until little is left to do, three times at most. Files may come and go meanwhile.
   for _ in 1 2 3; do
     [ $copy = 1 ] || break
     # In this order: the time, the flush, the pass. A page that is clean after the flush gives its file a new time when it is written to.
-    began=$SECONDS now=$(($(date +%s) - 2)) rc=0
+    began=$(ticks) now=$(($(date +%s) - 2)) rc=0
     echo 0 >"$DESK/.mapped"
     flushed "$list" "$end" || { torn "$2"; return 1; }
     copied "$list" "$2" "$end" "$since" ${again[@]+"${again[@]}"} || rc=$?
     # After 23 it is not known what was compared, so the next pass begins where this one did.
     case $rc in 0|24) again=() since=$now ;; 23) since="${since:-$now}" ;; *) torn "$2"; return 1 ;; esac
-    [ $rc = 23 ] || [ $((SECONDS - began)) -gt 5 ] || break
+    [ $rc = 23 ] || [ $(($(ticks) - began)) -gt 5 ] || break
   done
   [ ${#again[@]} = 0 ] || [ $copy = 0 ] || { torn "$2"; return 1; }   # not every byte was compared
   if [ $copy = 1 ]; then
@@ -276,7 +287,9 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
       # The numbers of all files that somebody on the server has mapped to write to them: more than those of the app, and that does no harm.
       # The names there are those inside the containers. 0 is no file.
       { echo 0; LC_ALL=C grep -hsE '^[^ ]+ .w.s ' "$PROC"/[0-9]*/maps | awk '{ print $5 }'; } >"$DESK/.mapped"
-      copied "$list" "$2" $((SECONDS + STILL)) "$since" still || rc=$?   # nothing may go away now, so 23 and 24 are errors
+      # The times of the files and S are then not of the same clock, so S is 0: everything is compared by content, now and in the next night.
+      ! clock_moved "$booted" || since=0
+      copied "$list" "$2" $(($(ticks) + STILL)) "$since" still || rc=$?   # nothing may go away now, so 23 and 24 are errors
       WHY="its data could not be copied"; [ $rc != 124 ] || WHY="its data change too much to be copied while it is paused"
       # A person, or a program that watches over apps, may have started it again meanwhile.
       [ $rc != 0 ] || [ "$(how_they_are "${ids[@]}")" = "${were// running / paused }" ] || { rc=1; WHY="it was started again while its data were copied"; }
@@ -285,8 +298,9 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
     [ $rc = 0 ] || { torn "$2"; return 1; }
     WHY="its data could not be copied"
   fi
+  ! clock_moved "$booted" || since=0
   # On the disk before it is called whole: a power cut, or an error of the disk that is told late.
-  heard $((end > SECONDS ? end - SECONDS + STILL : STILL)) sync -f -- "$2" && [ ! -e "$DESK/.full" ] && echo "${since:-0}" 2>/dev/null >"$2/whole" && sync "$2/whole" "$2" 2>/dev/null || { torn "$2"; return 1; }
+  rc=$((end - $(ticks))); heard $((rc > 0 ? rc + STILL : STILL)) sync -f -- "$2" && [ ! -e "$DESK/.full" ] && echo "${since:-0}" 2>/dev/null >"$2/whole" && sync "$2/whole" "$2" 2>/dev/null || { torn "$2"; return 1; }
   unwatch
   HALF="" FOLDERS="$list" WHY=""
 }
@@ -489,8 +503,8 @@ try_up() { # APP IMAGES FOLDER: the return codes of rehearse
   for net in "${list[@]}"; do [[ $'\n'"$moving"$'\n' = *$'\n'"$net"$'\n'* ]] || others+=("$net"); done
   if [ "${#others[@]}" != 0 ]; then
     try_start "${others[@]}" || return $?
-    end=$((SECONDS + 120))
-    while [ "$SECONDS" -lt "$end" ]; do
+    end=$(($(ticks) + 120))
+    while [ "$(ticks)" -lt "$end" ]; do
       ! full || return 2
       revive || return $?
       all="$(described container)" && is_true --arg trial "$TRIAL" "$WORDS"'any(.[]; labelled("project") == $trial and .State.Health.Status == "starting")' <<<"$all" || break
@@ -500,9 +514,9 @@ try_up() { # APP IMAGES FOLDER: the return codes of rehearse
   try_start || return $?
   WHY=""
 }
-first_word() { # APP [OLD]: waits for the first good answer. Only until then may something end and be started again: after it "works" and
-  # "settled_answer" are strict. The return codes of rehearse
-  local now rc end=$((SECONDS + PATIENCE))
+first_word() { # APP [OLD]: waits for the first good answer, and starts again what has ended. "works" and "settled_answer" bear only what
+  # Docker itself starts again, and in a rehearsal it does not: for them one that has ended has fallen. The return codes of rehearse
+  local now rc end=$(($(ticks) + PATIENCE))
   while :; do
     ! full || return 2
     revive || return $?
@@ -513,7 +527,7 @@ first_word() { # APP [OLD]: waits for the first good answer. Only until then may
       ! same_answer "$2" "$now" || return 0
       WHY="$FELL"; boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
     fi
-    [ "$SECONDS" -lt "$end" ] || { [ $rc != 2 ] || return 2; return 1; }
+    [ "$(ticks)" -lt "$end" ] || { [ $rc != 2 ] || return 2; return 1; }
     nap_short
   done
 }
@@ -523,7 +537,8 @@ last_words() { # -> $DESK/.try.log: what its containers said last, for the perso
   ( umask 077; for id in $ids; do timeout 30 docker logs --tail 10 "$id" </dev/null 2>&1; done | LC_ALL=C tr -c '\n -~' '?' | cut -c1-200 >"$DESK/.try.log" )
 }
 rehearse() { # APP IMAGES FOLDER [OLD]: without OLD its lasting answer goes to ANSWER; with OLD it must answer as well as that
-  local rc=0 said ids began="$SECONDS" patience="$PATIENCE"
+  local rc=0 said ids began patience="$PATIENCE"
+  began="$(ticks)"
   ANSWER=""
   desk && copies_ready "$3" && nobody_else || return 2
   local TMPDIR="$DESK"   # as in "take"
@@ -533,7 +548,7 @@ rehearse() { # APP IMAGES FOLDER [OLD]: without OLD its lasting answer goes to A
   try_up "$1" "$2" "$3" && first_word "$1" ${4+"$4"} || rc=$?
   if [ $rc = 0 ]; then
     # Both have one time limit together, but for the second look.
-    patience=$((patience - (SECONDS - began))); [ $patience -ge $((3 * SECOND_LOOK)) ] || patience=$((3 * SECOND_LOOK))
+    patience=$((patience - ($(ticks) - began))); [ $patience -ge $((3 * SECOND_LOOK)) ] || patience=$((3 * SECOND_LOOK))
     local PATIENCE="$patience"
     if [ $# -gt 3 ]; then works "$1" try "$4" || rc=$?
     else ANSWER="$(settled_answer "$1" try)" || { rc=$?; WHY="${ANSWER#*$'\t'}" ANSWER=""; }; fi
@@ -560,7 +575,7 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   local TMPDIR="$DESK"   # as in "take"
   aloud "Copying its data. It is paused for a moment at the end of that."
   take "$1" "$at" || return 2
-  aloud "Trying its present version on the copy, to know what to compare with. This takes a minute at least, and ten at most."
+  aloud "Trying its present version on the copy, to know what to compare with. This takes two minutes at least, and ten or more if it is slow."
   rehearse "$1" "" "$at" || rc=$?
   if [ $rc != 0 ]; then
     [ $rc = 2 ] || [ "$WHY" = "$NO_PROOF" ] || WHY="its present version does not work on a copy, so there is nothing to compare with"

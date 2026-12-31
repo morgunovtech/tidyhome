@@ -351,7 +351,7 @@ group_spoil() {
   gone s
 }
 group_person() { # tidyhome tidy try
-  local first=$'Copying its data. It is paused for a moment at the end of that.\nTrying its present version on the copy, to know what to compare with. This takes a minute at least, and ten at most.'
+  local first=$'Copying its data. It is paused for a moment at the end of that.\nTrying its present version on the copy, to know what to compare with. This takes two minutes at least, and ten or more if it is slow.'
   machine p || return 1
   in_it p app_at 1.0.0
   is "a new version" "$(night p 'try_app probe $IMAGE:1.4.0; echo $?')" "Fetching 127.0.0.1:5000/probe:1.4.0.
@@ -460,7 +460,12 @@ group_whole() { # a copy is whole, or there is none
   # written to the disk. "closed": it lets go of the file just before the app is paused; "between":
   # after the first of two passes; "later": after a copy that is there already, and is brought up to date. "sync" of the night
   # itself does nothing here, as if the state lay on another disk: else it would write out this page too, and hide the fault.
-  for i in open closed between later; do
+  # "back": as "closed", and the clock was 4 seconds ahead until then; "behind": as "later", and the clock was set back in the first of
+  # the two nights. There the copies do lie on another disk.
+  local clock='date() { if [ "$*" = +%s ] && [ ! -e /run/back ]; then echo $(($(command date +%s) + 4)); else command date "$@"; fi; }; back() { : >/run/back; echo "btime 1796" >/run/stat; };'
+  in_it h sh -c 'echo "btime 1800" >/run/stat; mount --bind /run/stat /proc/stat; mkdir /else; mount -t tmpfs none /else'
+  for i in open closed between later back behind; do
+    in_it h sh -c 'rm -f /run/back; echo "btime 1800" >/run/stat'
     in_it h sh -c 'rm -rf /run/close /run/at /DATA/.tidyhome/try /DATA/AppData/probe/data/count; sync'
     in_it h python3 -c 'import mmap, os, struct, subprocess, time
 i = subprocess.check_output(["docker", "inspect", "-f", "{{.Id}}", "probe"], text=True).strip(); p = "/DATA/AppData/probe/data/count"
@@ -475,31 +480,37 @@ m.close(); f.close(); open("/run/closed", "w").close()' >/dev/null 2>"$T/count" 
       between) sum='before copied; copied() { [ -e /run/close ] && { real_copied "$@"; return; }
         real_copied "$@"; sleep 0.2; : >/run/close; sleep 6; }' ;;
       later) sum='before thaw; thaw() { real_thaw; sleep 0.2; : >/run/close; sleep 0.3; }; take probe $T; sleep 3; thaw() { real_thaw; }' ;;
+      back) sum="$clock"' before keep; keep() { : >/run/close; back; sleep 4; real_keep "$@"; }' ;;
+      behind) sum="$clock"' COPIES=/else/.tidyhome T=/else/.tidyhome/try; before keep; keep() { back; real_keep "$@"; }; before thaw; thaw() { real_thaw; sleep 0.2; : >/run/close; sleep 0.3; }
+        take probe $T; sleep 5; thaw() { real_thaw; }; keep() { real_keep "$@"; }' ;;
       *) sum='before keep; keep() { [ '$i' = open ] || { : >/run/close; sleep 0.3; }; real_keep "$@"; }; before thaw; thaw() { [ -e /run/at ] || cat /DATA/AppData/probe/data/count >/run/at; real_thaw; }' ;;
     esac
     is "written through the memory, $i" "$(night h 'sync() { :; }; before flushed; flushed() { real_flushed "$@"; sleep 0.1; }; '"$sum"'
-      said take probe $T; [ -e /run/at ] || cat /DATA/AppData/probe/data/count >/run/at; cmp /run/at $T/data/1/count && echo equal')" $'yes\nequal'
+      said take probe $T; [ -e /run/at ] || cat /DATA/AppData/probe/data/count >/run/at; cmp /run/at $T/data/1/count && echo equal
+      [ '"$i"' = open ] || rsync -nciaHAXS --delete /DATA/AppData/probe/data/ $T/data/1/')" $'yes\nequal'
     in_it h touch /run/close; for _ in {1..50}; do in_it h test -e /run/closed && break; sleep 0.1; done
     in_it h rm -f /run/closed
   done
-  cat "$T/count"
+  cat "$T/count"; in_it h umount /proc/stat
   is "odd names in the list of those" "$(night h 'cd /DATA/AppData/probe/data; find ./files -type f -exec touch {} +; said take probe $T; [ -s $DESK/.recent ] && comm -z -23 <(find ./files -type f -print0 | sort -z) <(sort -z $DESK/.recent) | wc -c'
     in_it h data_sum /DATA/.tidyhome/try/data/1)" "yes
 0
 $(in_it h data_sum)"
   is "started again while it is copied" "$(night h 'wipe $T; before copied; copied() { [ "${5:-}" != still ] || { docker unpause probe; docker restart -t 0 probe; } >/dev/null; real_copied "$@"; }; said take probe $T; ls $COPIES')" "1: it was started again while its data were copied"
+  is "the limit holds when the clock is set back" "$(night h 'touch /DATA/AppData/probe/data/count; STILL=3; before heard; heard() { [ ! -e "$(state frozen)" ] || { sleep 1.6; SECONDS=$((SECONDS - 1000)); }; real_heard "$@"; }
+    said take probe $T')" "1: its data change too much to be copied while it is paused"
   is "too many files" "$(night h 'SPARE_FILES=999999999999; said take probe $T')" "1: there is not enough free room for a copy of its data"
 
   # A small disk, with a second copy of everything that is changed. What counts is how much was free at the worst moment.
   in_it h sh -c 'rm -rf /DATA/.tidyhome/try; mkdir -p /small /opt/bin; mount -t tmpfs -o size=140m none /small; head -c 60000000 /dev/urandom >/DATA/AppData/probe/data/base
     printf "%s\n" "#!/bin/sh" "exec /usr/bin/rsync --bwlimit=\${SLOW:-20000} \"\$@\"" >/opt/bin/rsync; chmod 755 /opt/bin/rsync'
   sum='COPIES=/small/.tidyhome T=/small/.tidyhome/try SPARE=3000 SPARE_FILES=10;'
-  least() { # COMMAND: runs it, and then says whether the free room was ever less than 1000 KB
+  least() { # COMMAND [KB]: runs it, and then says whether the free room was ever less than KB, else 1000
     in_it h rm -f /run/enough
-    in_it h python3 -c 'import os, time
+    in_it h python3 -c 'import os, sys, time
 least = 1 << 60
 while not os.path.exists("/run/enough"): v = os.statvfs("/small"); least = min(least, v.f_bavail * v.f_bsize // 1024); time.sleep(0.005)
-print("room" if least >= 1000 else "%d KB" % least)' >"$T/least" &
+print("room" if least >= int(sys.argv[1]) else "%d KB" % least)' "${2:-1000}" >"$T/least" &
     i=$!; night h "$sum $1"; in_it h touch /run/enough; wait "$i"; cat "$T/least"
   }
   is "the first copy" "$(least 'said take probe $T')" $'yes\nroom'
@@ -509,6 +520,11 @@ print("room" if least >= 1000 else "%d KB" % least)' >"$T/least" &
   in_it h sh -c 'head -c 35000000 /dev/zero >/small/other'
   is "a byte more in the last pass" "$(least 'export SLOW=100000 PATH=/opt/bin:$PATH; before keep; keep() { printf x >>/DATA/AppData/probe/data/base; real_keep "$@"; }; said take probe $T; ls /small/.tidyhome')" $'1: there is not enough free room for a copy of its data\nroom'
   is "when the reckoning is wrong, somebody watches" "$(least 'SPARE=90000; measured() { printf -- "-1000000\t1\t1\n"; }; PATH=/opt/bin:$PATH; head -c 45000000 /dev/zero >/small/more; said take probe $T; ls /small/.tidyhome')" $'1: there is not enough free room for a copy of its data\nroom'
+  # An app that has replaced all its files since the last copy: what is gone must go before the new ones come.
+  in_it h sh -c 'rm -rf /small/other /small/more /small/.tidyhome /DATA/AppData/probe/data/base; cd /DATA/AppData/probe/data; for i in 0 1 2 3 4 5 6 7 8 9; do head -c 8000000 /dev/urandom >old$i; done'
+  is "ten files" "$(least 'SPARE=20000; said take probe $T')" $'yes\nroom'
+  in_it h sh -c 'cd /DATA/AppData/probe/data; for i in 0 1 2 3 4 5 6 7 8 9; do rm old$i; head -c 8000000 /dev/urandom >new$i; done'
+  is "and ten others" "$(least 'export SLOW=50000 PATH=/opt/bin:$PATH; SPARE=20000; said take probe $T; rsync -nciaHAXS --delete /DATA/AppData/probe/data/ $T/data/1/' 20000)" $'yes\nroom'
   is "nobody is left who watches" "$(in_it h sh -c 'sleep 1; ps ax -o args | grep -c "[/]etc/tidyhome/tidy"')" 0
   gone h
 }
