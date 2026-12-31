@@ -882,6 +882,11 @@ const STATUS = `document.querySelector(".gs-window .gs-status")?.textContent`, W
 const space = async (t) => {
   for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32, text: type === "keyDown" ? " " : undefined });
 };
+// Enter held for a moment, then pressed once more.
+const enterTwice = async (t) => {
+  const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, down = { ...key, type: "keyDown", text: "\r" };
+  for (const e of [down, { ...down, autoRepeat: true }, { ...down, autoRepeat: true }, { ...key, type: "keyUp" }, down, { ...key, type: "keyUp" }]) await t.c("Input.dispatchKeyEvent", e);
+};
 const openUpdates = async (t) => {
   await t.js(`document.querySelector(".gs-window")?.close()`);
   await t.until(`!document.querySelector(".gs-window")`);
@@ -1248,8 +1253,8 @@ const reset = async () => {
       await go("a reset before the keyboard", [1], "Reset layout");
       for (const turn of [0, 1]) {
         await t.js(`document.querySelector(".gs-status button").focus()`);
-        await answered(t, `Undo by the keyboard, ${turn}`, [turn], () => space(t));
-        ok((await t.js(`document.activeElement.textContent`)) === "Reset layout", `Undo by the keyboard, ${turn}: the focus goes to "Reset layout"`, await t.js(`document.activeElement.tagName`));
+        await answered(t, `Undo by the keyboard, ${turn}`, [turn], () => enterTwice(t));
+        ok(await t.js(`document.activeElement.matches(".gs-status")`), `Undo by the keyboard, ${turn}: the focus goes to the sentence, where a second Enter does nothing`, await t.js(`document.activeElement.outerHTML.slice(0, 80)`));
       }
       ok(await mine(), "Undo by the keyboard: the own layout is back", await t.js(PROFILE));
     }),

@@ -3322,9 +3322,9 @@ var GS = (function () {
         ),
       );
     }
-    /* The button under the focus is gone. */
+    /* The button under the focus is gone. Not to "Reset layout": a second Enter would reset it again. */
     if (here) {
-      win.querySelector(".gs-reset").focus();
+      note.focus();
     }
   }
   /* "more": the words after a success (said), what undoes it (undo), what is offered until a refused one is saved (again), bare as in GS.save. */
@@ -3391,7 +3391,7 @@ var GS = (function () {
     return GS.absent.indexOf(id) < 0;
   }
   function layout() {
-    var back = el("button", "gs-reset", "Reset layout"),
+    var back = el("button", "", "Reset layout"),
       was = null;
     function undo() {
       save("layout", "Layout", was, { again: undo });
@@ -3713,6 +3713,7 @@ var GS = (function () {
     });
     note = el("p", "gs-status");
     note.setAttribute("role", "status");
+    note.tabIndex = -1;
     win.replaceChildren(el("header", "", "", [el("h2", "", "Home screen"), x]));
     if (!GS.known) {
       win.append(
