@@ -659,7 +659,8 @@ group_choose() { # who is left alone, the week between two updates, the week of 
   is "its image is gone" "$(images_of a)" 1.0.0
   is "the next nights none before it is tried: it goes on failing, and nothing is fetched" "$(tonight a 1; night a 'cat /run/pulls 2>/dev/null; echo none')" \
     $'1: a newer version did not work here | failed a newer version did not work here\nnone'
-  is "nor one of the same line when the next major version did not work" "$(forget a; tonight a 0 'refuse probe 2.0.0;')" "1: a newer version did not work here | failed a newer version did not work here"
+  is "but one of the running line is when the next major version did not work" "$(forget a; tonight a 0 'refuse probe 2.0.0;' | sed -n 2p)" "move $at:1.6.0"
+  is "or when a person has sent that one back" "$(forget a; tonight a 0 'refuse probe 2.0.0 always;' | sed -n 2p)" "move $at:1.6.0"
   is "one that lies behind what runs says nothing any more" "$(forget a; tonight a 0 'tags() { echo 1.0.0; }; refuse probe 0.9.0;')" "$newest"
   is "but a newer one is tried" "$(forget a; tonight a 0 'refuse probe 1.5.0;' | sed -n 2p)" "move $at:1.6.0"
   forget a; tonight a 0 'PASSES=1;' >/dev/null

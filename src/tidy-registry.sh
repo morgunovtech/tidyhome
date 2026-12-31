@@ -213,8 +213,9 @@ floating() { local LC_ALL=C; registry_tag "$1" && ! [[ "$1" =~ [0-9]+\.[0-9]+\.[
 # The version only grows. Where it is equal, a higher build is newer (-3, -r2, -ls321), another distribution is not; of several
 # tags of the version chosen that with the distribution of now goes first.
 # The newest within the major version; if there is none, the newest of the next one there is. A refused tag is passed over, and all that
-# is older: who sent one back did not ask for the one before it, which may well have the same fault. But a major version whose tags are
-# all refused is not jumped over: an app may only be able to read the data of the one before it.
+# is older within its major version: who sent one back did not ask for the one before it, which may well have the same fault. The mends
+# of a lower major version, that of now above all, go on. But a major version whose tags are all refused is not jumped over: an app may
+# only be able to read the data of the one before it.
 # "=TAG" is passed over by itself. Those under "<=" are as if they were not there: they are no versions of this line at all.
 # Numbers are compared as text, by length and then by letters: awk would round the long ones.
 next_tag() { # CURRENT [REFUSED…], tags on stdin
@@ -268,8 +269,8 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
       }
       return 0
     }
-    function behind(   i, c) { # is the tag just cut no newer than a refused one
-      for (i = 1; i <= backs; i++) {
+    function behind(   i, c) { # is the tag just cut no newer than a refused one of its major version
+      for (i = 1; i <= backs; i++) if (!order(major, back_major[i])) {
         c = compare(version, back_version[i])
         if (c < 0 || c == 0 && flavour == back_flavour[i] && compare(build, back_build[i]) <= 0) return 1
       }
@@ -292,7 +293,7 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
       now_form = form(now); now_before = before; now_major = major; now_version = version
       now_flavour = flavour; now_build = build; now_distro = distro
       for (i = 1; i <= n; i++) if (list[i] !~ /^<?=/ && cut(list[i]) && before == now_before && dated(major) == dated(now_major)) {
-        back_version[++backs] = version; back_build[backs] = build; back_flavour[backs] = flavour
+        back_version[++backs] = version; back_major[backs] = major; back_build[backs] = build; back_flavour[backs] = flavour
       }
     }
     length($0) <= 128 && form($0) == now_form && cut($0) && before == now_before && flavour == now_flavour {
