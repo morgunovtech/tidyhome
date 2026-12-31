@@ -19,7 +19,7 @@ UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these four: another place on
 STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps are nobody else's business
 LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
 STAMP="${TIDYHOME_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-tidy.timer}"
-RELEASED=1798588800                               # 2026-12-30 00:00 UTC, the day of the release: a clock that shows less is wrong
+RELEASED=1798675200                               # 2026-12-31 00:00 UTC, the day of the release: a clock that shows less is wrong
 AGAIN="sudo /etc/tidyhome/tidyhome tidy"
 
 # What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it
@@ -66,10 +66,11 @@ write_status() { # ok|busy|down|stale|off|unknown. "last_night" of src/tidyhome 
   local freed since
   [ "$1" != off ] || rm -f "${STATE:?}/left-alone" || return 1
   freed="$(number freed)" since="$(number since)"
-  printf '{"at":%s,"state":"%s","moving":null,"down":[],"stale":[],"skipped":[],"freed":%s,"since":%s}\n' \
-    "$(now)" "$1" "${freed:-0}" "${since:-0}" | keep status.json
+  printf '{"at":%s,"state":"%s","moving":null,"down":[],"stale":[],"skipped":[],"freed":%s,"since":%s,"days":%s}\n' \
+    "$(now)" "$1" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" | keep status.json
 }
 # What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
+# "last_night" of src/tidyhome reads it for the page, and the file "why" too: who changes their form changes it there as well.
 left_alone() { cat "$(state left-alone)" 2>/dev/null; }
 told() { # at|state -> what the last night wrote
   local s=""
@@ -96,7 +97,9 @@ read_clock() { # NOW; CLOCK: the same without the days jumped over; WHY; NOTE: t
     seen="${BASH_REMATCH[1]}" SKIPPED="${BASH_REMATCH[2]}" JUMPED="${BASH_REMATCH[3]}" ahead="${BASH_REMATCH[4]}" COUNTED=1
   elif [ "$last" != 0 ]; then seen="$last"; else seen="$NOW"; fi
   if [ "$NOW" -lt "$RELEASED" ]; then WHY="the clock of the server is wrong"
-  elif [ "$NOW" -lt "$last" ] || [ "$NOW" -lt "$seen" ]; then WHY="the clock of the server went back"
+  # The right clock may be the one behind: the first one was far ahead. No night can tell which, so what ends it is told.
+  elif [ "$NOW" -lt "$last" ] || [ "$NOW" -lt "$seen" ]; then
+    WHY="the clock of the server went back. If it shows the right time and the next nights say this too, delete the files clock, last and since in /etc/tidyhome/state"
   elif [ $((NOW - seen)) -le "$JUMP" ]; then NOTE="$NOW $SKIPPED $JUMPED 0"
   elif [ "$ahead" != 0 ] && [ $((NOW - ahead)) -ge "$SETTLE" ] && [ $((NOW - ahead)) -le "$JUMP" ]; then
     SKIPPED=$((SKIPPED + NOW - seen)) JUMPED="$NOW" NOTE="$NOW $SKIPPED $NOW 0"
@@ -126,12 +129,13 @@ stopped() { # STEP WHAT: adds to REASON where the night ended
   REASON="${REASON:+$REASON, and }it stopped$at, $2"
 }
 steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something, REASON says which
-  local s b kind name sum rc
+  local s b kind name sum rc why
   TOTAL=0 TAKEN=0 REASON=""
   for s in ${STEPS[@]+"${STEPS[@]}"}; do
-    sum=0
+    sum=0 why=""
     while IFS=$'\t' read -r b kind name; do
       if [ "$b" = room ] && [[ "$kind" =~ ^-?[0-9]{1,15}$ ]]; then TAKEN=$((TAKEN + kind)); continue; fi
+      if [ "$b" = why ]; then why="$kind"; continue; fi   # in words, if the step knows more than that it failed
       [[ "$b" =~ ^[0-9]{1,15}$ ]] || continue
       sum=$((sum + 10#$b))
       # A file may be called anything: what would speak to the terminal is taken out.
@@ -144,7 +148,7 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
       { stopped "$s" "what was freed could not be written down"; return 1; }
     [ "$rc" = 0 ] || {
       [ "$s" != clean_builds ] || { REASON="the build cache could not be cleaned"; continue; }
-      stopped "$s" "something could not be checked there"; return 1; }
+      stopped "$s" "${why:-something could not be checked there}"; return 1; }
   done
   [ -z "$REASON" ] || { REASON="$REASON, the rest went on without it"; return 1; }
 }
@@ -164,7 +168,7 @@ tidy_run() {
   # a night cut off by a power loss must not leave the good word of the one before it.
   # Marks of an age without the clock they were made by could be from before a jump: they begin anew.
   rm -f "${STATE:?}/left-alone" && { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
-    { [ -n "$WHY" ] || [ -n "$(number since)" ] || now | keep since; } &&
+    { [ -n "$WHY" ] || [ -n "$(number since)" ] || { rm -f "${STATE:?}/freed" && now | keep since; }; } &&   # "freed since": both begin together
     echo "${WHY:-it is still at work or was cut off}" | keep why && write_status unknown ||
     { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
   if [ -n "$WHY" ]; then echo "Nothing was deleted: $WHY."; return; fi
@@ -246,7 +250,8 @@ tidy_status() {
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings
-# If memory runs out, this program is stopped first, with all it starts, and not somebody's app: started by hand too, without its unit.
+# If memory runs out, the kernel ends one process at a time: this program and what it starts, which inherits the number, come before
+# anybody's app. Set here, for whoever starts it by hand has no unit that would.
 echo 1000 2>/dev/null >/proc/self/oom_score_adj
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check"

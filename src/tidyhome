@@ -14,7 +14,7 @@
 #   tidyhome uninstall   takes everything away: both services, the files, the saved layouts
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.3.1
+VERSION=1.3.2
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
@@ -376,9 +376,11 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   s="${s%$'\n'}"
   name='"([^"\\[:cntrl:]]|\\(["\\/bfnrt]|u[0-9a-fA-F]{4}))*"' num='(0|[1-9][0-9]{0,15})'
   names="\[($name(,$name)*)?\]"
-  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num\}$"
+  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3}))?\}$"
+  # Without "days" it is of a version before 1.3.2: after an update the last night is still told.
   [[ "$s" =~ $line ]] || return 0
   state="${BASH_REMATCH[2]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
+  whole "$s" || s="${s//[^ -~]/?}"   # the night matters more than the letters of a name
   # Switched off stays so, however long ago. Any other word is about one night: after two days without a new one, or if it
   # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now.
   [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || return 0
@@ -390,6 +392,14 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   text=""; [ "$state" != unknown ] || { IFS= read -r text <"$STATE/why"; } 2>/dev/null
   sentence; why="$text"
   night="${s%\}},\"left\":[$left],\"why\":\"$why\"}"
+}
+whole() { # is every letter of it whole UTF-8? What is not is the same list as in "quote"; no program is started here either
+  local LC_ALL=C s="$1" t=$'\x80'-$'\xBF'
+  # The longest first. A space stays for each letter: bytes from its two sides must not become a letter.
+  s="${s//[$'\xF1'-$'\xF3'][$t][$t][$t]/ }" s="${s//$'\xF0'[$'\x90'-$'\xBF'][$t][$t]/ }" s="${s//$'\xF4'[$'\x80'-$'\x8F'][$t][$t]/ }"
+  s="${s//[$'\xE1'-$'\xEC'$'\xEE'$'\xEF'][$t][$t]/ }" s="${s//$'\xE0'[$'\xA0'-$'\xBF'][$t]/ }" s="${s//$'\xED'[$'\x80'-$'\x9F'][$t]/ }"
+  s="${s//[$'\xC2'-$'\xDF'][$t]/ }"
+  [[ "$s" != *[$'\x80'-$'\xFF']* ]]
 }
 sentence() { # makes "text" fit for the JSON: plain English letters, no more than 300, cut before a quote gets its backslash
   text="${text:0:300}"; text="${text//[^ -~]/?}"
@@ -738,11 +748,17 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
   return 1
 }
 root() { [ "$(id -u)" = 0 ] || { echo "This needs root: sudo $0 $1" >&2; exit 1; }; }
+checked() { # what "check" says, in one piece: a reader that stops early, as "| head -3", is told nothing of a broken pipe
+  local text answer
+  text="$(check)"; answer=$?
+  printf '%s\n' "$text" 2>/dev/null
+  return $answer
+}
 on() {
   systemctl enable "$UNIT" 2>/dev/null; systemctl reset-failed "$UNIT" 2>/dev/null   # asked by hand: earlier failures do not count
   systemctl restart "$UNIT" || { echo "The service did not start: systemctl status $UNIT"; return 1; }
   for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; if check >/dev/null || [ -f "$RUN/native" ]; then break; fi; done
-  check
+  checked
 }
 off() {
   systemctl disable --now "$UNIT" 2>/dev/null
@@ -779,7 +795,7 @@ uninstall() {
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 settings
 case "${1:-}" in
-  check) check ;;
+  check) checked ;;
   on|off|uninstall) root "$1"; "$1" ;;
   figures) root figures; RUN="$(mktemp -d)"; trap 'rm -rf "$RUN"' EXIT; live once ;;
   lay|live|bare) "$1" ;;

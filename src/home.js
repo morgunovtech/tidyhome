@@ -1519,6 +1519,7 @@ var GS = (function () {
       }
       var t = d.tidy || {},
         says = nights(t),
+        till = untouched(t),
         news = says[0] !== SILENT && t.state !== "off";
       hear("tidy", {
         name: "Tidy",
@@ -1529,8 +1530,9 @@ var GS = (function () {
           news && ["Freed" + (t.since > 0 ? " since " + (day(new Date(t.since * 1000)) || "today") : ""), freed(t.freed)],
         ],
         about: [
-          (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps, and what has lain long enough in the network trash.",
-          news && untouched(t.since) && "Nothing leaves the network trash before " + untouched(t.since) + ".",
+          (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps" +
+            (t.days === 0 ? "." : ", and what has lain long enough in the network trash."),
+          news && till && "Nothing leaves the network trash before " + till + ".",
           t.state !== "off" && "To switch it off: sudo /etc/tidyhome/tidyhome tidy off",
         ],
       });
@@ -1567,21 +1569,30 @@ var GS = (function () {
       Boolean,
     );
   }
-  /* The network trash is left alone for 30 days after installation: the day when they end; "" when they are over. */
-  function untouched(since) {
-    var end = since + 30 * 86400;
-    return since > 0 && end > today() ? day(new Date(end * 1000)) || "tonight" : "";
+  /* The network trash is left alone for as many days as settings.conf says, and never for less than 30 after installation. */
+  /* A service before 1.3.2 does not tell the days. */
+  function month(t) {
+    return Math.max(t.days === undefined ? 30 : t.days, 30);
   }
-  /* One app by its name, which keeps its letters in the line above the grid; of several the number, and the names under it. */
+  /* The day when they end; "" when they are over, or when the trash is never touched. About a year ahead it needs its year, or it reads as an earlier day. */
+  function untouched(t) {
+    var end = t.since + month(t) * 86400,
+      d = new Date(end * 1000),
+      far = end - today() > 335 * 86400 && d.getFullYear() !== new Date(today() * 1000).getFullYear();
+    return t.days !== 0 && t.since > 0 && end > today() ? (day(d) || "tonight") + (far ? " " + d.getFullYear() : "") : "";
+  }
+  /* One app by its name; of several the number, and the names under it. "named": the words begin with a name, the line above the grid keeps its letters. */
   function about(word, level, ids, what) {
     var names = (ids || []).map(app);
-    return [
-      (names.length > 1 ? names.length + " apps are " : (names[0] || "An app") + " is ") + word,
-      level,
-      "",
-      (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
-      names.length === 1,
-    ];
+    return Object.assign(
+      [
+        (names.length > 1 ? names.length + " apps are " : (names[0] || "An app") + " is ") + word,
+        level,
+        "",
+        (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
+      ],
+      { named: names.length === 1 },
+    );
   }
   /* A night may free little: megabytes are said here, too. */
   function freed(b) {
@@ -1633,7 +1644,7 @@ var GS = (function () {
         .map(function (id) {
           var v = worst.apply(null, heard[id].says);
           /* Without the degrees: they change all the time, and the line would be read out anew each time. */
-          return { id: id, name: heard[id].name, v: v && [v[0].replace(/, \d+ °C$/, "")].concat(v.slice(1)) };
+          return { id: id, name: plain(heard[id].name), v: v && [v[0].replace(/, \d+ °C$/, "")].concat(v.slice(1)), named: !!v && v.named };
         })
         .filter(function (x) {
           return x.v && (x.v[1] === "bad" || (x.v[1] === "warn" && x.id !== "cpu")) && x.id !== "ram";
@@ -1650,8 +1661,12 @@ var GS = (function () {
       }
       return;
     }
+    /* A name may have a colon of its own; the line has one, after the name. The panel tells the name as it is. */
+    function plain(name) {
+      return name.replace(/\s*:\s*/g, " ").trim();
+    }
     function low(x) {
-      return x.v[4] ? x.v[0] : x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
+      return x.named ? plain(x.v[0]) : x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
     }
     function told(x) {
       return x.name + ": " + low(x);
@@ -1793,7 +1808,7 @@ var GS = (function () {
           })
           .map(function (v) {
             var d = el("gs-fault", "", [el("gs-badge gs-dot gs-" + v[1]), el("", v[0])]);
-            return el("", "", [d, v[3] && el("gs-hint", v[3])]);
+            return el("", "", [d, v[3] && el(v[3].indexOf("\n") < 0 ? "gs-hint" : "gs-hint gs-lines", v[3])]);
           })
           .concat(
             f.rows.map(function (r) {
@@ -2212,7 +2227,7 @@ var GS = (function () {
     for (i = have.length; i < left; i++) {
       f = el("gs-fill");
       f.setAttribute("aria-hidden", "true");
-      /* Before the cards, after a reload as on the first visit. When a reload has ended, the browser looks for the element it showed before by its number among its neighbours: with another order it finds another one and scrolls to it. */
+      /* Before the cards, after a reload as on the first visit. After a reload Chrome brought the page to another place when the order was another one; it seems to look for the element it showed before by its number among its neighbours. */
       box.prepend(f);
     }
   }
@@ -2367,7 +2382,7 @@ var GS = (function () {
     }
     if (unread && GS.known && GS.now.told) {
       if (!word) {
-        word = el("gs-word", "", [el("", firstWord(t.since)), button("gs-got", "Got it", got)]);
+        word = el("gs-word", "", [el("", firstWord(t)), button("gs-got", "Got it", got)]);
         word.setAttribute("role", "status");
         document.body.append(word);
       }
@@ -2414,14 +2429,17 @@ var GS = (function () {
       }
     } catch (e) {}
   }
-  function firstWord(since) {
-    var till = untouched(since);
+  function firstWord(t) {
+    var till = untouched(t),
+      first = month(t) + " days after installation",
+      trash =
+        t.since > 0 && !till
+          ? "it takes what has lain there long enough, and empty folders"
+          : "nothing goes " + (till ? "before " + till + ", " : "in the first ") + first;
     return (
-      "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps. From the network trash " +
-      (since > 0 && !till
-        ? "it takes what has lain there long enough, and empty folders"
-        : "nothing goes " + (till ? "before " + till + ", 30 days after installation" : "in the first 30 days after installation")) +
-      ". To switch it off: sudo /etc/tidyhome/tidyhome tidy off"
+      "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps." +
+      (t.days === 0 ? "" : " From the network trash " + trash + ".") +
+      " To switch it off: sudo /etc/tidyhome/tidyhome tidy off"
     );
   }
   function hush() {

@@ -18,6 +18,8 @@ left() { # what must not be there after "uninstall"
   ls -d $DIR $DIR.new $DIR.old /etc/systemd/system/tidyhome* /etc/systemd/system/*/tidyhome* /run/tidyhome* /var/lib/systemd/timers/stamp-tidyhome* /var/lib/casaos/*/tidyhome*.json 2>/dev/null
   grep tidyhome /proc/self/mountinfo; systemctl list-units --all --plain --no-legend 'tidyhome*' | grep -v tidyhome-module
 }
+# shellcheck disable=SC2329
+empty() { local l; l="$(left)"; [ -z "$l" ] || { echo "$l"; return 1; }; }   # it says what is there
 before="$(sum)" bench="$(left)"   # the bench puts one saved layout there
 
 cp /etc/os-release /tmp/os-real
@@ -189,7 +191,7 @@ $G on >/dev/null
 echo "the end of a log" | gzip >$S/log-app.gz   # it goes with the rest
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
-t "uninstall: no files, no service, no layouts, no mounts, no night" test -z "$(left)"
+t "uninstall: no files, no service, no layouts, no mounts, no night" empty
 # An unknown page from the start: all is there, only the screen waits.
 a="$(find $WWW/assets -name 'Home-*.js' | head -1)"; mount --bind /tmp/home.js "$a"
 bash install.sh --yes >/tmp/gs-on 2>&1; t "an unknown page: installs, no error" test $? = 0
@@ -250,13 +252,17 @@ if [ -f $G ]; then
   t "the screen on again" $G on
 fi
 # An update and the room in /etc: a disk as small as that of ZimaOS. Until the folders are swapped the state lies there twice.
+# The real /etc again, also when the test is broken off.
+uncover() { trap - EXIT; systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload; }
 # shellcheck disable=SC2329
-small_etc() { # /etc on a disk of its own: 77 MB, and what lies in /etc here, in the 4 KB pages of tmpfs. Only a whole copy covers /etc
+small_etc() { # /etc on a disk of its own, with 77 MB free as on ZimaOS: so large is it, and what lies in /etc here on top, in the 4 KB
+  # pages of tmpfs. "files" is how many files it can hold: those of /etc and 1000 more. Only a whole copy covers /etc
   local kb files
   read -r kb files < <(find /etc -printf '%s\n' | awk '{ p += int(($1 + 4095) / 4096) } END { print p * 4 + 77 * 1024, NR + 1000 }')
   mkdir /tmp/gs-etc; mount -t tmpfs -o "size=${kb}k,nr_inodes=$files,mode=755" none /tmp/gs-etc || { rmdir /tmp/gs-etc; return 1; }
-  if cp -a /etc/. /tmp/gs-etc/ 2>/tmp/gs-cp && mount --bind /tmp/gs-etc /etc; then small=1; umount /tmp/gs-etc; return; fi
-  echo "a disk of $kb KB for $files files:"; head -3 /tmp/gs-cp; umount /tmp/gs-etc; rmdir /tmp/gs-etc; return 1
+  # Once more, if a file went away while it was copied: that says nothing about the room.
+  if { cp -a /etc/. /tmp/gs-etc/ 2>/dev/null || cp -a /etc/. /tmp/gs-etc/ 2>/tmp/gs-cp; } && trap uncover EXIT && mount --bind /tmp/gs-etc /etc; then small=1; umount /tmp/gs-etc; return; fi
+  trap - EXIT; echo "a disk of $kb KB for $files files:"; head -3 /tmp/gs-cp; umount /tmp/gs-etc; rmdir /tmp/gs-etc; return 1
 }
 room() { echo $(($(stat -f -c '%a * %S' /etc))); }
 leave() { rm -f /etc/gs-ballast; head -c $(($(room) - $1)) /dev/zero >/etc/gs-ballast; }   # BYTES that stay free
@@ -313,7 +319,7 @@ if [ $small = 1 ]; then
   t "TERM after the swap: the new version stays, with its state" test -f $DIR/tidyhome -a "$(content)" = "$had" -a ! -e $DIR.new -a ! -e $DIR.old
   rm -r /tmp/gs-bin; t "and the next installation is a whole one" bash install.sh --yes
   t "with its state" test "$(content)" = "$had"; t "and on" $G check
-  systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload
+  uncover
   t "the disk of before: the screen on again" $G on
 fi
 # Nothing may begin while the files go: the lock is held until they are gone.
@@ -324,7 +330,7 @@ t "uninstall in the middle of a night" env PATH="/tmp/gs-bin:$PATH" $G uninstall
 t "waited for its end" test -e /tmp/gs-night
 t "no night can begin while the files are removed" test -e /tmp/gs-locked
 /bin/rm -rf /tmp/gs-night /tmp/gs-locked /tmp/gs-bin
-t "and left nothing" test -z "$(left)"
+t "and left nothing" empty
 # As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
 M=/usr/share/tidyhome
 mkdir $M; cp -R src install.sh $M/; bash src/tidyhome version >$M/VERSION; cp module/tidyhome-module.service /run/systemd/system/; systemctl daemon-reload
@@ -352,7 +358,7 @@ t "then the module does not decide" test ! -e $DIR/from-module -a "$($G version)
 bash $M/install.sh --dry-run >/tmp/gs-on; t "the module over the script: says before what changes" grep -q 'until now they came with install.sh, from now on they come with the module' /tmp/gs-on
 t "uninstall names the module that stays" bash -c "$G uninstall | grep -q 'zpkg remove tidyhome'"
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
-t "uninstall: nothing is left" test -z "$(left)"
+t "uninstall: nothing is left" empty
 rm -r $M /run/systemd/system/tidyhome-module.service; systemctl daemon-reload
 umount /etc/os-release; rm -f /tmp/gs-out /tmp/gs-on /tmp/gs-cp /tmp/other.html /tmp/home.js /tmp/os-real
 exit $bad
