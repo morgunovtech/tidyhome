@@ -15,7 +15,7 @@ no() { echo "FAIL  $1${2:+: $2}"; bad=1; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "wanted «$3», got «$(head -c 300 <<<"$2")»"; fi; }   # WHAT GOT WANTED
 
 if [ "${TIDYHOME_ONLINE:-0}" = 1 ]; then
-  T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+  T="$(mktemp -d)" || exit 1; trap 'rm -rf "$T"' EXIT
   for i in nextcloud:latest ghcr.io/immich-app/immich-server:release lscr.io/linuxserver/qbittorrent:latest quay.io/prometheus/prometheus:latest; do
     at=$SECONDS
     if tags "$i" >"$T/tags" && [ "$(wc -l <"$T/tags")" -gt 100 ]; then ok "$i: $(wc -l <"$T/tags") tags, $((SECONDS - at)) s"; else no "$i: tags" "$WHY"; fi
@@ -104,7 +104,8 @@ next 1.2.5 1.2.3 "1.2.4 1.2.5" "<=1.2.4"
 next 2.0.0 1.2.3 "1.2.4 1.2.5 2.0.0" "<=1.2.5"
 next 5.0.0-r1-ls9 4.0.0-r1-ls5 "5.0.0-r1-ls8 5.0.0-r1-ls9" "<=5.0.0-r1-ls8"
 next 6.0.0-ls1 4.0.0-ls5 "5.0.0-ls9 6.0.0-ls1" "<=5.0.0"
-printf '%s\n' '1.2.4$(touch hacked)' '1.2.5;id' '`id`1.2.6' '../1.2.7' '1.2.8 1.2.9' '-1.2.9' $'1.2.9\r' '1.2.4' >"${T:=$(mktemp -d)}/nasty"
+T="$(mktemp -d)" || exit 1
+printf '%s\n' '1.2.4$(touch hacked)' '1.2.5;id' '`id`1.2.6' '../1.2.7' '1.2.8 1.2.9' '-1.2.9' $'1.2.9\r' '1.2.4' >"$T/nasty"
 is "names with letters of the shell are not versions" "$(next_tag 1.2.3 <"$T/nasty")" 1.2.4
 is "a tag longer than a tag can be" "$(printf '1.2.%0130d\n1.2.4\n' 9 | next_tag 1.2.3)" 1.2.4
 is "a current tag that is none" "$(echo 1.2.4 | next_tag '1.2.3$(id)'; echo 1.2.4 | next_tag '')" ""

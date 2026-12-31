@@ -10,7 +10,8 @@ cd "$(dirname "$0")/.." || exit 1
 
 # What every group starts with: a folder of its own, the made-up docker and systemctl, and the words of the checks.
 setup() {
-T="$(mktemp -d)"; mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; chattr -Rf -i "$T" 2>/dev/null; rm -rf "$T"' EXIT
+T="$(mktemp -d)" || exit 1
+mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; chattr -Rf -i "$T" 2>/dev/null; rm -rf "$T"' EXIT
 H="$T/home" S="$T/home/state" DAY=86400
 mkdir -p "$T/bin" "$T/units" "$T/module" "$H"
 cp src/tidyhome src/tidy src/tidy-clean.sh src/tidyhome-tidy.service src/tidyhome-tidy.timer "$H/"
@@ -1200,9 +1201,17 @@ is "what was freed cannot be written down: the night stops, and says so" "$(of s
 
 # The longest first, so that they begin first.
 ALL="many_files trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
-for g; do case " $ALL " in *" $g "*) ;; *) echo "There is no group \"$g\". The groups: $ALL" >&2; exit 2 ;; esac; done
+# A group that is not in the list would never run, and one without its function would check nothing.
+there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
+[ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }
+for g; do   # one name each: two in one word are in the list too
+  no="There is no group \"$g\". The groups: $ALL"
+  case "$g" in '' | *[!a-z_]*) echo "$no" >&2; exit 2 ;; esac
+  case " $ALL " in *" $g "*) ;; *) echo "$no" >&2; exit 2 ;; esac
+done
 if [ $# = 0 ]; then read -ra groups <<<"$ALL"; else groups=("$@"); fi
-out="$(mktemp -d)"; trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$out"' EXIT
+out="$(mktemp -d)" || exit 1
+trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$out"' EXIT
 trap 'exit 130' INT TERM
 cpus="$(nproc)"
 for g in "${groups[@]}"; do

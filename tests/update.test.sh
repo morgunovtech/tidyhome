@@ -116,7 +116,7 @@ group_power() {
   gone a; is "a machine that is gone leaves nothing" "$(docker ps -aq --filter "name=$(box a)")" ""
 }
 
-T="$(mktemp -d)"
+T="$(mktemp -d)" || exit 1
 trap 'jobs -p | xargs -r kill 2>/dev/null; wait; bench_close; rm -rf "$T"' EXIT
 trap 'exit 130' INT TERM
 bench_open || { echo "FAIL  the image of the machine could not be made"; exit 1; }

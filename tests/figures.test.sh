@@ -4,7 +4,7 @@
 # shellcheck disable=SC2016,SC2034,SC1091
 set -u
 cd "$(dirname "$0")/.." || exit 1
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)" || exit 1; trap 'rm -rf "$T"' EXIT
 export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_WWW="$T/www" TIDYHOME_OS="$T/os" TIDYHOME_STATE="$T/state" PATH="$T/bin:$PATH"
 mkdir -p "$T/bin" "$T/run" "$T/state" "$T/sys/block/sda/queue" "$T/sys/block/nvme0n1/queue" "$T/sys/block/mmcblk0/device" "$T/sys/block/md0/md"
 echo 1 >"$T/sys/block/sda/queue/rotational"; echo 0 >"$T/sys/block/nvme0n1/queue/rotational"

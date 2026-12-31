@@ -7,7 +7,9 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 { [ -n "${EPOCHREALTIME:-}" ] && command -v flock jq >/dev/null; } || { echo "skip  what an app is: it needs Bash 5, flock and jq"; exit 0; }
 WAS="$PATH"
-T="$(cd -P "$(mktemp -d)" && pwd)"; made=0
+T="$(mktemp -d)" || exit 1
+T="$(cd -P "$T" && pwd)" || exit 1
+made=0
 bye() { [ "$made" = 0 ] || real_gone; rm -rf "${T:?}"; }
 trap bye EXIT
 R="$T/root" D="$T/docker.has"
