@@ -337,7 +337,7 @@ hand_case() { # what a person, or anything else, has changed while an update was
 }
 
 # Is the version before really back? Only then its copy may go.
-group_proof() { side_by_side proof_case door gone down side anchor disk lost elsewhere names silence half amount; }
+group_proof() { side_by_side proof_case door gone down side anchor disk lost elsewhere names silence half amount image-gone; }
 proof_case() {
   local n="$1" old was file=/var/lib/casaos/apps/probe/docker-compose.yml kept=/DATA/.tidyhome/kept/probe
   installed "$n" || { is "$n: a machine" no yes; return; }
@@ -409,10 +409,20 @@ proof_case() {
       in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose up --no-start && docker rename probe 0123456789ab_probe' >/dev/null 2>&1
       is "$n: it was so" "$(in_it "$n" docker ps -a --format '{{.Names}} {{.Image}}')" "0123456789ab_probe 127.0.0.1:5000/probe:1.0.0"
       is "$n: it has its own name again" "$(night "$n" night) $(in_it "$n" docker ps -a --format '{{.Names}}') $(in_it "$n" data_sum)" "yes probe $old" ;;
+    image-gone) # a part that stays is taken away with its image, and nobody has that any more
+      with_side "$n"
+      in_it "$n" sh -c 'docker commit side mine:1 && cd /var/lib/casaos/apps/probe && sed -i "s/image: side:1/image: mine:1/" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+      stop_at "$n" up move_to 1.6.0; in_it "$n" sh -c 'docker rm -f side; docker rmi mine:1' >/dev/null 2>&1
+      for i in first second; do
+        is "$n: the $i night: the old version works with its data, the sentence says what is missing, the copy stays" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" \
+          "1: one of its containers is missing, and the image it was made from is not on this server any more 1.0.0 $old probe:back,data-back,started"
+      done
+      in_it "$n" sed -i '/^  side:/,/^networks:/{/^networks:/!d}' "$file"
+      is "$n: its owner takes it out of the file: then nothing is missing" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "yes 1.0.0 $old none" ;;
     silence) # the way back is done but for its last step, and Docker does not answer once
       stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'
       is "$n: not known is not spoilt" "$(night "$n" 'before spoilt; spoilt() { own_boxes() { return 1; }; real_spoilt "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(in_it "$n" version_now)" "1: Docker does not answer dear 1.0.0"
-      is "$n: nor is it when only the question for a tag has no answer" "$(night "$n" 'before turned; turned() { known_image() { return 2; }; real_turned "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary)" "1: Docker does not answer dear"
+      is "$n: nor is it when only the question for a tag has no answer" "$(night "$n" 'before turned; turned() { known_image() { return 2; }; real_turned "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary)" "1: Docker answers, but cannot tell its image dear"
       is "$n: what was written since stays in the app" "$(night "$n" night) $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(night "$n" marks_left)" "yes dear none" ;;
     half) # a person asks for a way back that has brought the data back already
       stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'
@@ -431,7 +441,7 @@ proof_case() {
 }
 
 # What a person does while an update or a way back is at work, and what is not of the app
-group_meanwhile() { side_by_side meanwhile_case away edited back-edited edited-late foreign beside older closed limit slow fell again renamed policies both panel; }
+group_meanwhile() { side_by_side meanwhile_case away edited back-edited edited-late foreign beside older closed limit slow fell again renamed renamed-late silent-up policies both panel; }
 meanwhile_case() {
   local n="$1" old was apps=/var/lib/casaos/apps file=/var/lib/casaos/apps/probe/docker-compose.yml
   installed "$n" || { is "$n: a machine" no yes; return; }
@@ -560,6 +570,19 @@ meanwhile_case() {
       is "$n: met on the way back it is right under either name" "$(night "$n" 'called_right() { :; }; move_to 1.6.0') $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "1: it does not answer as it did before 1.0.0 $old none"
       in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && sed -i "/container_name:/d" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
       is "$n: the name Compose makes up is right too" "$(in_it "$n" docker ps -a --format '{{.Names}}') $(night "$n" move_to 1.1.0)" "probe-probe-1 yes" ;;
+    renamed-late) # by a person, after its copy was made
+      stop_at "$n" started move_to 1.1.0; in_it "$n" docker rename probe my-probe
+      is "$n: before anything was changed: the night is done with it, and it keeps the name" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" docker ps -a --format '{{.Names}}') $(night "$n" marks_left)" "yes 1.0.0 my-probe none"
+      in_it "$n" docker rename my-probe probe
+      stop_at "$n" up move_to 1.6.0; in_it "$n" docker rename probe my-probe
+      is "$n: the new version: the old one is back" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "yes 1.0.0 $old none"
+      in_it "$n" sh -c 'docker rename my-probe probe 2>/dev/null; rm -rf /etc/tidyhome/state/refused-probe'
+      stop_at "$n" woken move_to 1.6.0; in_it "$n" docker rename probe my-probe
+      is "$n: the old version when it is back" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "yes 1.0.0 $old none" ;;
+    silent-up) # Docker does not answer once, just when the new version has been started
+      is "$n: that is not known, and no word about the new version" "$(night "$n" 'before at_step; at_step() { real_at_step "$@"; [ "$1" != up ] || : >/run/silent; }
+        before own_boxes; own_boxes() { [ ! -e /run/silent ] || { rm /run/silent; return 1; }; real_own_boxes "$@"; }; move_to 1.1.0') $(night "$n" 'refused probe 1.1.0 && echo refused') $(night "$n" marks_left)" "2: Docker does not answer  probe:started"
+      is "$n: the next night finds it good" "$(night "$n" night) $(in_it "$n" version_now) $(night "$n" marks_left)" "yes 1.1.0 probe:good,started" ;;
     policies) # Docker is silent just when it is asked for them
       with_side "$n"
       is "$n: not known is not done" "$(night "$n" 'before policies; before dock; before described; dock() { real_dock "$@"; }; described() { real_described "$@"; }
@@ -581,7 +604,7 @@ meanwhile_case() {
 }
 
 group_words() { # what is written into the journal and the state
-  local x
+  local x was
   installed w || return 1
   has w 1.1.0
   in_it w sh -c "sed -i 's|^    command: .*|    entrypoint: [/bin/app-that-is-not-there, --token=S3CRET-EP]|' /var/lib/casaos/apps/probe/docker-compose.yml"
@@ -608,11 +631,26 @@ open(p, "w").write(t)'
   for x in 'Gäste-Secret-42' $'tab\tSecretAfterTab' 'UrlSecret77' 'bob:UrlSecret77@db:5432' 'CommaSecret55' 'SecretLine2' 'Dollar$Secret' 'LogSecret-9' 'LabelSecret-1' 'there --token=S3C'; do
     is "not written: ${x//$'\t'/ }" "$(in_it w env X="$x" bash /bench/moves.sh 'printf "Error: bad %s here\n" "$X" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose could not start it. See: docker logs probe"
   done
+  # A line that is held back: its cause, if it is a known one. What everybody may know holds nothing back
+  while IFS='|' read -r x was; do
+    is "told in our own words: $was" "$(in_it w env X="$x UrlSecret77" bash /bench/moves.sh 'echo "$X" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose could not start it: $was. See: docker logs probe"
+  done <<'X'
+Error: mkdir /DATA/x: no space left on device|there is no room left on the disk
+Error: listen tcp 0.0.0.0:80: bind: address already in use|its port is taken
+Error: No such image: a/b:1|its image is not on this server
+Error: error gathering device information while adding custom device|a device it needs is not there
+Error: mkdir /DATA/x: Permission denied|a permission is missing
+X
+  in_it w sh -c 'cd /var/lib/casaos/apps && cp -a probe jellyfin && sed -i -e "s|      icon:.*|      icon: https://cdn.example.org/Apps/jellyfin/icon.png|" -e "s|      TZ: .*|&\n      MYSQL_DATABASE: jellyfin|" jellyfin/docker-compose.yml'
+  is "the address of its icon and its own name hold nothing back" "$(in_it w bash /bench/moves.sh 'echo "Error: mkdir /DATA/AppData/jellyfin/config: no space left on device" >/run/said; KEPT=/run/kept MOVING=(probe); spoken jellyfin /run/said')" "Compose said: Error: mkdir /DATA/AppData/jellyfin/config: no space left on device … See: docker logs probe"
+  is "another part of it does" "$(in_it w bash /bench/moves.sh 'echo "Error: jellyfin LabelSecret-1" >/run/said; KEPT=/run/kept MOVING=(probe); spoken jellyfin /run/said')" "Compose could not start it. See: docker logs probe"
   is "what is of no value is" "$(night w 'echo "Error: no such network" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose said: Error: no such network … See: docker logs probe"
   like "a port that Docker itself holds" "$(night w 'echo "Bind for 0.0.0.0:8080 failed: port is already allocated" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "port is already allocated … If no other app has this port, Docker itself holds it after a power cut: then a restart of the server helps"
   is "the status says so too" "$(night w 'copies_ready; compose() { echo "Bind for 0.0.0.0:8080 failed: port is already allocated" >&2; return 1; }; KEPT=/run/kept MOVING=(probe); said up probe')" "1: its port is taken; if no other app has it, a restart of the server helps"
   # An image that is gone, and a Docker that does not say whether it is
   is "there, gone, not known" "$(night w 'known_image "$IMAGE:1.1.0" | cut -c1-7; known_image "$IMAGE:7.0.0"; echo $?; timeout() { return 124; }; known_image "$IMAGE:7.0.0"; echo $?; said is_image "$IMAGE:1.1.0" x' | xargs)" "sha256: 1 2 2: Docker does not answer"
+  is "it answers, and cannot tell an image" "$(night w 'docker() { [ "$1" != image ] || { echo "Error response from daemon: layer does not exist" >&2; return 1; }; command docker "$@"; }
+    timeout() { shift; "$@"; }; said is_image "$IMAGE:1.1.0" x; WHY="$UNTOLD"; silent; echo $?' | xargs)" "2: Docker answers, but cannot tell its image 2"
   # Versions that are refused
   is "an app called x.new keeps its own" "$(night w 'refuse x.new 1.0.0 always; refuse x 2.0.0; refusals x.new')" 1.0.0
   is "seven days begin when the clock is right" "$(night w 'export TIDYHOME_NOW=1000; CLOCK=1000 NOW=1000; refuse probe 3.0.0; refusals probe'; night w days 1 refusals probe; night w days 7 refusals probe; night w days 9 refusals probe)" $'3.0.0\n3.0.0\n3.0.0'
