@@ -352,6 +352,9 @@ MOUNTS=' def unclean: explode | any(.[]; . < 32 or . == 127);
   | if any($s.services[]; (.network_mode // "") | startswith("service:") or startswith("container:")) then "why\tit lives in the network of another container"
     elif any($all[]; (.HostConfig.NetworkMode // "") as $m | any($mine[]; $m == "container:" + .Id or $m == "container:" + (.Name // "/")[1:]))
       then "why\tanother container lives in its network"
+    elif any($s.services[]; .pid, .ipc | (. // "") | startswith("service:") or startswith("container:")) then "why\tit shares the processes or the memory of another container"
+    elif any($all[]; (.HostConfig.PidMode // ""), (.HostConfig.IpcMode // "") | . as $m | any($mine[]; $m == "container:" + .Id or $m == "container:" + (.Name // "/")[1:]))
+      then "why\tanother container shares its processes or its memory"
     elif any($s.services | keys[]; . as $n | any($mine[]; labelled("service") == $n and (.State.Pid // 0) > 0) | not) then "why\tit is switched off"
     elif any($v[]; .type == "volume" or .type == "cluster") or any($has[]; .Type == "cluster" or (.Type == "volume" and .Driver != "local"))
       then "why\tits data lies in a Docker volume"

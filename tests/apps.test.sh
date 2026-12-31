@@ -348,6 +348,19 @@ no "in the network of another container" '{"web":{"image":"x/y:1.0.0","network_m
 app a "$(one '/DATA/AppData/a|/config')"; app b '{"web":{"image":"x/y:1.0.0"}}'; change '(.[] | select(.Id == "id-b-web")).HostConfig.NetworkMode = "container:id-a-web"'
 is "data: another app lives in its network" "$(data)" "why another container lives in its network;"
 alone
+for i in pid ipc; do
+  no "$i of another part" '{"web":{"image":"x/y:1.0.0","'$i'":"service:db"},"db":{"image":"x/z:1.0.0"}}' "it shares the processes or the memory of another container"
+  no "$i of another container" '{"web":{"image":"x/y:1.0.0","'$i'":"container:db"}}' "it shares the processes or the memory of another container"
+done
+for i in PidMode IpcMode; do for f in id-a-web a-web; do
+  app a "$(one '/DATA/AppData/a|/config')"; app b '{"web":{"image":"x/y:1.0.0"}}'
+  change '(.[] | select(.Id == "id-a-web")).Name = "/a-web" | (.[] | select(.Id == "id-b-web")).HostConfig.'$i' = "container:'$f'"'
+  is "data: $i of another app is that of $f" "$(data)" "why another container shares its processes or its memory;"
+done; done
+alone
+app a "$(one '/DATA/AppData/a|/config' | jq -c '.web += {pid: "host", ipc: "shareable"}')"; change '(.[] | select(.Id == "id-a-web")).HostConfig.PidMode = "host"'
+is "data: the processes of the server are no other container" "$(data)" "$fine"
+alone
 app a "$(one '/DATA/AppData/a|/config')"; change '.[0].Mounts += [{Type: "bind", Source: "/DATA/AppData/b", Destination: "/more", RW: true}]'
 is "data: the container has a folder the file does not know" "$(data)" "why $APART;"
 app a "$(one '/DATA/AppData/a|/config' | jq -c '.db = {image: "z/db:1"}')"; change '(.[] | select(.Id == "id-a-db")).Mounts = [{Type: "bind", Source: "/x", Destination: "/config", RW: true}]'
