@@ -16,11 +16,11 @@ jobs:
       - run: gh release download "$ZIMAOS" -R IceWhaleTech/ZimaOS -p 'zimaos-x86_64-*_installer.iso' -O /tmp/zimaos.iso
         env: { GH_TOKEN: "${{ github.token }}", ZIMAOS: "${{ inputs.zimaos || '1.8.1' }}" }
       - run: sudo bash tests/vm.sh /tmp/zimaos.iso
-  # Real apps of its store there: a night with updates and the way back, for three small ones and for a large one; a try of the large one; a power cut in the middle.
+  # Real apps of its store there: a night with updates and the way back, for small ones, for two in whose files ZimaOS fills in values and for a large one; a try of the large one; a power cut in the middle.
   apps:
-    strategy: { fail-fast: false, matrix: { part: [small, try, large, cut] } }
+    strategy: { fail-fast: false, matrix: { part: [small, filled, try, large, cut] } }
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf p7zip-full squashfs-tools >/dev/null

@@ -1,14 +1,14 @@
 #!/bin/bash
 # The updates of real apps on a real ZimaOS in a virtual machine: four apps of its store, each in an older version, a night, the way back of
-# one, and a power cut in the middle of a change. It has four parts, each with a machine of its own, for together they take too long. What happens in the machine is in tests/vm-apps-inside.sh.
+# each, and a power cut in the middle of a change. It has five parts, each with a machine of its own, for together they take too long. What happens in the machine is in tests/vm-apps-inside.sh.
 # On a Linux you can throw away, with KVM (GitHub's runners have it); .github/workflows/vm.yml does it all.
-#   sudo bash tests/vm-apps.sh the-installer-of-zimaos.iso small      # or try, large, cut
+#   sudo bash tests/vm-apps.sh the-installer-of-zimaos.iso small      # or filled, try, large, cut
 # ZimaOS and the files of its store are taken from IceWhale's own places and never stored in this repository.
 # Lines that begin with RESULT say what became of an app, those with ANSWER what ZimaOS does; neither is a failure. FAIL is one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ISO="$(realpath "$1")" PART="${2:-}"
-[[ " small try large cut " = *" $PART "* && "$PART" ]] || { echo "which part: small, try, large or cut?" >&2; exit 2; }
+[[ " small filled try large cut " = *" $PART "* && "$PART" ]] || { echo "which part: small, filled, try, large or cut?" >&2; exit 2; }
 [ "$(id -u)" = 0 ] && [ -e /dev/kvm ] || { echo "needs root and /dev/kvm" >&2; exit 2; }
 # The disk of the machine grows to some 20 GB: it goes where there is most room.
 roomy=/tmp; ! mountpoint -q /mnt || [ "$(df --output=avail /mnt | tail -1)" -lt "$(df --output=avail /tmp | tail -1)" ] || roomy=/mnt
@@ -36,6 +36,19 @@ for line in "${OLDER[@]}"; do
   sed -i -E "s|^( *image: *)$image:[^ ]+|\1$image:$tag|" "$file"
   grep -q "image: $image:$tag\$" "$file" || { echo "FAIL  the file of $app in the store has no image $image" >&2; exit 1; }
 done
+# As the store has them these two are left alone, and the part "try" looks at that: Jellyfin names devices that hardly a server has and a folder of
+# the system, to Syncthing all of /DATA is open. Here they are without that, as somebody has them who has taken it out: all the rest, with the names ZimaOS fills in, stays.
+if [ "$PART" = filled ]; then
+  python3 - "$W/web/apps" <<'P'
+import re, sys
+for app, gone in ("jellyfin", ["    devices:\n(?:      - /dev/.*\n)+", "      - type: bind\n        source: /opt/vc/lib\n.*\n"]), ("syncthing", ["      - type: bind\n        source: /DATA\n.*\n"]):
+    path = f"{sys.argv[1]}/{app}.yml"; text = open(path).read()
+    for part in gone:
+        text, n = re.subn(part, "", text)
+        if n != 1: sys.exit(f"FAIL  the file of {app} in the store is another one: {part!r}")
+    open(path, "w").write(text)
+P
+fi
 bash scripts/pack.sh; cp dist/tidyhome.raw "$W/web/"
 machine_web
 
@@ -48,7 +61,7 @@ tail -f -n +1 --pid=$vm "$W/serial" | tr -d '\r' &
   timeout 100 node tests/vm-apps-page.mjs http://127.0.0.1:8088 || echo "FAIL  the page in the browser: exit code $?" | tee "$W/page.bad"
   touch "$W/web/page.done"; } & page=$!
 cut=0
-for _ in $(seq 4800); do   # 20 minutes
+for _ in $(seq 7200); do   # 30 minutes
   kill -0 $vm 2>/dev/null || break
   if [ $cut = 0 ] && grep -aq '^PULL THE PLUG' "$W/serial"; then
     # The memory of the machine is gone with it, and what it had not written yet.
@@ -59,7 +72,7 @@ for _ in $(seq 4800); do   # 20 minutes
   fi
   sleep 0.25
 done
-late=0; ! kill -9 $vm 2>/dev/null || { late=1; echo "FAIL  the machine did not end by itself in 20 minutes"; }
+late=0; ! kill -9 $vm 2>/dev/null || { late=1; echo "FAIL  the machine did not end by itself in 30 minutes"; }
 wait $vm || true; vm=""; kill $page 2>/dev/null || true; sleep 1
 # All that counts once more, in one piece.
 echo; echo "== in short"

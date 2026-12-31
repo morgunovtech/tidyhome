@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs inside the virtual ZimaOS of tests/vm-apps.sh, once at each start. Which part of the test it is, that script has said:
-#   small          three apps: tidy try for each, a night with updates, what ZimaOS shows then, the way back of one
-#   try            Immich, four containers with a database: only tidy try
+#   small          an app: tidy try, a night with updates, what ZimaOS shows then, the way back
+#   filled         two apps in whose files ZimaOS fills in the user and the time zone; the server gets another zone before the night. The way back of both
+#   try            Immich, four containers with a database: only tidy try. And two as the store has them, which must be left alone
 #   large          Immich: the same as small, without tidy try
 #   cut            the plug is pulled in the middle of a change, and the machine is started again
 # Never on a server you need: it installs apps, updates them, and makes a night believe that a day has passed.
@@ -9,7 +10,7 @@
 set -u
 S=/mnt/overlay/vm-state G=/etc/tidyhome/tidyhome STATE=/etc/tidyhome/state FROM=http://10.0.2.2:8099
 APPS=/var/lib/casaos/apps COPIES=/DATA/.tidyhome N=tidyhome-tidy
-names_of() { case "$1" in small) echo vaultwarden jellyfin syncthing ;; try|large) echo immich ;; cut) echo vaultwarden ;; esac; }   # PART
+names_of() { case "$1" in small) echo vaultwarden ;; filled) echo jellyfin syncthing ;; try) echo immich jellyfin syncthing ;; large) echo immich ;; cut) echo vaultwarden ;; esac; }   # PART
 declare -A PORT=([vaultwarden]=10380 [jellyfin]=8097 [syncthing]=8384 [immich]=2283)
 declare -A ALIVE=([vaultwarden]=/alive [jellyfin]=/health [syncthing]=/rest/noauth/health [immich]=/api/server/ping)
 declare -A IMAGE=([vaultwarden]=vaultwarden/server [jellyfin]=linuxserver/jellyfin [syncthing]=linuxserver/syncthing [immich]=ghcr.io/immich-app/immich-server)
@@ -54,6 +55,7 @@ runs_tag() { docker inspect -f '{{.Config.Image}}' "$(main_box "$1")" 2>/dev/nul
 runs_right() { # NAME TAG: the container has the very image that this tag stands for
   local id want; id="$(main_box "$1")" && want="$(docker image inspect -f '{{.Id}}' "${IMAGE[$1]}:$2" 2>/dev/null)" && [ "$(docker inspect -f '{{.Image}}' "$id")" = "$want" ]
 }
+given() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(main_box "$1")" | grep -E '^(PUID|PGID|TZ)=' | sort | paste -sd ' ' -; }   # NAME: what ZimaOS has filled in, and no other value
 alive() { [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT[$1]}${ALIVE[$1]}")" = 200 ]; }   # NAME
 place_of() { docker inspect -f '{{range .Mounts}}{{.Destination}}{{"\t"}}{{.Source}}{{"\n"}}{{end}}' "$(main_box "$1")" | awk -F '\t' -v d="${KEEPS[$1]}" '$1 == d { print $2 }'; }   # NAME
 by_hand() { # NAME: what ZimaOS would have done, if it does not take the app from here
@@ -90,7 +92,7 @@ why_not() { # NAME: what there is to see when it does not come up
 # --- a little data in each app, made through the app itself, and one word that says whether they are there
 ask() { curl -s -m 20 -H 'Content-Type: application/json' "$@"; }   # an app
 fill() { # NAME
-  local at="http://127.0.0.1:${PORT[$1]}" token hash key
+  local at="http://127.0.0.1:${PORT[$1]}" token hash key _
   case "$1" in
     vaultwarden)   # an account with a number of rounds that nobody else has: whoever signs in is told it. Without a mail server the word it sends by mail is in the answer
       hash="$(printf %s "$SECRET" | base64)"
@@ -100,6 +102,8 @@ fill() { # NAME
         userAsymmetricKeys: {publicKey: "AAAA", encryptedPrivateKey: "2.AAAAAAAAAAAAAAAAAAAAAA==|AAAAAAAAAAAAAAAAAAAAAA==|AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}' |
         ask -o /dev/null -w 'its account: %{http_code}\n' "$at/identity/accounts/register/finish" -d @- | says ;;
     jellyfin)   # what its first screens ask
+      # It says that it is well before it answers these.
+      for _ in $(seq 60); do [ "$(ask -o /dev/null -w '%{http_code}' "$at/Startup/Configuration")" != 200 ] || break; sleep 1; done
       ask -o /dev/null "$at/Startup/Configuration" -d '{"ServerName":"tidyhome-test","UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}'
       ask -o /dev/null "$at/Startup/User"   # it makes the first user when it is asked for it
       ask -o /dev/null -w 'its user: %{http_code}\n' "$at/Startup/User" -d "{\"Name\":\"tester\",\"Password\":\"$SECRET\"}" | says
@@ -144,7 +148,7 @@ only_images() { # NAME: its file differs from the one of the installation in lin
   local f; f="$APPS/$(dir_of "$1")/docker-compose.yml"
   [ "$(grep -vE '^ *image:' "$S/$1.before" | sha256sum)" = "$(grep -vE '^ *image:' "$f" | sha256sum)" ] && [ "$(wc -l <"$S/$1.before")" = "$(wc -l <"$f")" ] && return
   # Which lines, by their first word only: there may be a password in one.
-  diff "$S/$1.before" "$f" | sed -nE 's/^([<>]) *(- *)?([A-Za-z0-9_-]*).*/\1 \3/p' | head -12 | says
+  comm -3 <(sort "$S/$1.before") <(sort "$f") | sed -E 's/^\t?( *)(- *)?([A-Za-z0-9_-]*).*/\3/' | head -12 | says
   return 1
 }
 untouched() { [ "$(sha256sum <"$S/$1.before")" = "$(sha256sum <"$APPS/$(dir_of "$1")/docker-compose.yml")" ]; }   # NAME: its file is as at first, to the byte
@@ -169,10 +173,46 @@ probe() { # what of ZimaOS this rests on: if a later version does it in another 
   [ -e $b ] || b="$(command -v casaos-app-management)"
   say "its app management: $b, at $(cat /run/casaos/app-management.url 2>&1)" | says
   say "the ways it knows: $(grep -aoE '/(zimaapps?|compose|installed|apps|web/appgrid)(/[a-zA-Z0-9_:{}-]+){0,6}' "$b" 2>/dev/null | sort -u | head -90 | tr '\n' ' ')" | fold -w 390 | says
-  say "missing of what this test uses: $(for tool in base64 curl diff docker flock fold jq paste realpath systemctl; do command -v $tool >/dev/null || echo "$tool"; done | tr '\n' ' ')" | says
+  say "missing of what this test uses: $(for tool in base64 comm curl docker flock fold jq paste realpath systemctl; do command -v $tool >/dev/null || echo "$tool"; done | tr '\n' ' ')" | says
   say "its tools: $(for tool in awk sed find; do echo "$tool is $(realpath "$(command -v $tool)"), $($tool --version 2>&1 | head -1);"; done | tr '\n' ' ')" | says
   docker version -f 'Docker {{.Server.Version}}' 2>&1 | says; docker compose version 2>&1 | says
   df -h /DATA /etc | says; free -m | says
+}
+options() { # every way src/ calls a program that a small ZimaOS may have in a smaller form: it must know the words, and do what they say
+  local d="$S/options" n=0 what call out; rm -rf "$d"; mkdir -p "$d/a/empty" "$d/b"; printf 'one\ttwo\n' >"$d/a/f"; cp "$d/a/f" "$d/a/g"; ln -s f "$d/a/link"
+  touch -d "2 days ago" "$d/a/g"; truncate -s 100 "$d/a/f"
+  while IFS='|' read -r what call; do
+    [ -n "$call" ] || continue; n=$((n + 1))
+    out="$(cd "$d" && bash -c "$call" 2>&1 </dev/null | tr '\0\n' '  ')"; [ "$out" = "$what" ] || ok 1 "ZimaOS: $call: says: ${out:0:200}, and not: $what"
+  done <<'E'
+./a/empty |find ./a -mindepth 1 -xdev -type d -empty -cmin -60 -print0
+|find ./a -mindepth 1 -xdev -type d -empty -cmin +60 -print0
+./a/g |find ./a -xdev -type f -mtime +0
+./a/f |find ./a -type f -mmin -30
+./a/f |find ./a -type f -size +15c ! -name '.*' -print
+100 ./a/f |find ./a/f -maxdepth 0 -exec stat --printf '%s %n\0' {} +
+./a/empty |find ./a -depth -type d -name 'emp*' -print
+./a/f ./a/g |find ./a \( -name f -o -iname G \) -print | sort
+./a/f ./a/g |find ./a -path ./a/empty -prune -o -type f -print | sort
+same |cat a/f | cmp -s - a/f && echo same
+other |cmp -s a/f a/g || echo other
+two |printf 'one\ttwo\n' | awk -F '\t' -v OFS='\t' -v s=one '$1 == s { print $2 }'
+b |awk 'match($0, /b+/) { print substr($0, RSTART, RLENGTH) }' <<<abc
+x3 |awk '{ gsub(/[^0-9]/, ""); a["x", $0]; for (i in a) { split(i, p, SUBSEP); print p[1] p[2] } }' <<<"a 3"
+5000000000 |awk 'BEGIN { printf "%.0f\n", 5000000 * 1000 }'
+b |sed -nE 's|^a(b) *$|\1|p' <<<ab
+idle |ionice -c 2 -n 0 echo idle
+well |mkdir c && rsync -aHAXS --numeric-ids --delete-before --checksum a/ c/ && rsync -aHAXS --numeric-ids --delete-before --modify-window=-1 a/ c/ && echo well
+0 |rsync -naHAXS --numeric-ids --checksum --stats --no-human-readable -- a/ c/ | sed -n 's/^Total transferred file size: \([0-9]*\) .*/\1/p'
+well |printf './f\0' >list && rsync -aHAXS --numeric-ids --checksum --from0 --files-from=list -- a/ b/ && rsync -aHAXSm --numeric-ids --checksum --compare-dest="$PWD/c/" -- a/ e/ && [ -s b/f ] && echo well
+well |cp --preserve=all --sparse=always -- a/f c/f && sync -f -- c && sync c/f && echo well
+5 |du -s --inodes -- a | cut -f1
+well |[ "$(du -sb -- a | cut -f1)" -gt 0 ] && [ "$(stat -f -c '%a %S' . | wc -w)" = 2 ] && [ "$(df -P -k -- . | wc -l)" = 2 ] && echo well
+well |chown --reference=a/f -- a/g && mv -T -- a/g a/h && install -m 700 a/f a/i && rm -rf --one-file-system -- a/h && echo well
+well |[ "$(realpath -mz -- a/none | tr -d '\0')" = "$PWD/a/none" ] && [ "$(realpath -e -- a/link)" = "$PWD/a/f" ] && echo well
+E
+  ok 0 "ZimaOS was asked for $n ways to call a program; any it does not know is a FAIL above"
+  rm -rf "$d"
 }
 wait_for() { # NAME UNTIL (seconds since the start): it stands, and gets its data. 1: not in time, and it is not looked at any more
   local dir t0; t0=$(up)
@@ -184,6 +224,7 @@ wait_for() { # NAME UNTIL (seconds since the start): it stands, and gets its dat
   data "$1" >"$S/$1.data"
   { [ -s "$S/$1.data" ] && ! grep -qE 'null|pictures: 0|pictures: $|done: false|folders: $' "$S/$1.data"; } || say "NOT LOOKED AT: $1: data of its own, they could not be made. Only the file in its folder is looked after"
   says <"$S/$1.data"
+  given "$1" >"$S/$1.given"; say "what ZimaOS has filled in: $(cat "$S/$1.given")" | says
   cp "$APPS/$dir/docker-compose.yml" "$S/$1.before"; tag_of "$1" >"$S/$1.old"
   HERE+=("$1")
 }
@@ -196,17 +237,25 @@ patient() { # SECONDS COMMAND…, what it says goes to $S/said. A registry that 
   done
   return $rc
 }
+same_given() { local now; now="$(given "$1")"; [ "$now" = "$(cat "$S/$1.given")" ]; ok $? "$1: $2 it has the user and the time zone from before: $now"; }   # NAME WHEN
+declare -A WHY_NOT=([jellyfin]="a device its docker-compose.yml names is not there" [syncthing]="a whole disk is open to it")
+left_alone() { # NAME: as the store has it, it is not touched, for just this reason
+  local dir was; dir="$(dir_of "$1")"; was="$(sign "$dir")"
+  patient 300 $G tidy try "$dir"; says <"$S/said"
+  grep -qF "Nothing was tried: ${WHY_NOT[$1]}" "$S/said"; ok $? "$1: as the store has it, it is left alone: ${WHY_NOT[$1]}"
+  [ "$(sign "$dir")" = "$was" ]; ok $? "$1: nothing of it has changed"
+}
 rehearse() { # NAME: "tidy try", and nothing of the app has changed
   local dir was rc t0; dir="$(dir_of "$1")" t0=$(up); was="$(sign "$dir")"
   patient 900 $G tidy try "$dir"; rc=$?
   grep -viE 'password|secret|token' "$S/said" | says
   case $rc in
     0) say "RESULT $1: tidy try: the new version works on a copy (in $(($(up) - t0)) s)" ;;
-    1|2) say "RESULT $1: tidy try: $([ $rc = 1 ] && echo "it does not work on a copy" || echo "not tried"): $(grep -E 'does not pass|could not be tried|Nothing was tried' "$S/said" | tail -1)" ;;
+    1|2) ok 1 "$1: tidy try: $([ $rc = 1 ] && echo "it does not work on a copy" || echo "not tried"): $(grep -E 'does not pass|could not be tried|Nothing was tried' "$S/said" | tail -1)" ;;
     124) say "NOT LOOKED AT: $1: tidy try to its end. It was broken off after 15 minutes"; CUT_OFF=1 ;;
     *) ok 1 "$1: tidy try ended with $rc" ;;
   esac
-  [ "$(sign "$dir")" = "$was" ]; ok $? "$1: after the try nothing of it has changed, and it was not started anew" || diff <(echo "$was") <(sign "$dir") | says
+  [ "$(sign "$dir")" = "$was" ]; ok $? "$1: after the try nothing of it has changed, and it was not started anew" || { echo "before:"; echo "$was"; echo "after:"; sign "$dir"; } | says
   within 30 "$1: after the try it answers" alive "$1"
   has_data "$1" "after the try"
 }
@@ -218,12 +267,12 @@ after_night() { # NAME SINCE
   within 60 "$1: after the night it answers" alive "$1"
   has_data "$1" "after the night"
   only_images "$1"; ok $? "$1: in its file nothing but the line of the image has changed"
-  counted "$1" "after the night"
+  counted "$1" "after the night"; same_given "$1" "after the night"
   runs_right "$1" "$new"; ok $? "$1: what runs is what its file names: $(runs_tag "$1")"
   if [ "$new" != "$old" ]; then
     say "RESULT $1: updated from $old to $new"; UPDATED+=("$1")
   else
-    say "RESULT $1: not updated from $old: ${said:-nothing was said about it}"
+    ok 1 "$1: not updated from $old: ${said:-nothing was said about it}"
     untouched "$1"; ok $? "$1: its file is as it was, to the byte"
     [ -n "$said" ]; ok $? "$1: the journal says why it was not updated"
   fi
@@ -233,12 +282,12 @@ zimaos_says() { # NAME: every place in the answers of ZimaOS that names the old 
   local dir old new path what; dir="$(dir_of "$1")" old="$(number_in "$(cat "$S/$1.old")")" new="$(number_in "$(tag_of "$1")")"
   # A look of its page first, so that nothing old is told.
   for path in "/compose/$dir" /installed/list /zimaapp/v2app/images/drift/list "/zimaapp/updates?locale=en_US" /apps/upgradable; do
-    what="$(asks GET "$path" | jq -r --arg o "$old" --arg n "$new" '[paths(scalars) as $p | select(all($p[]; tostring | test("environment|env_file"; "i") | not)) | (getpath($p) | tostring) as $v
+    what="$(asks GET "$path" | jq -r --arg o "$old" --arg n "$new" '[paths(scalars) as $p | select(all($p[]; tostring | ascii_downcase | contains("environment") or contains("env_file") | not)) | (getpath($p) | tostring) as $v
       | select(($v | length) < 200 and (($v | contains($o)) or ($v | contains($n)))) | "\($p | map(tostring) | join("."))=\($v)"] | .[:14][]' 2>/dev/null)"
     say "ANSWER $1, $old to $new, GET $path: $(tr '\n' ' ' <<<"${what:-names neither of them}" | cut -c1-900)"
   done
   say "ANSWER $1, its settings as ZimaOS gives them out: $(asks GET "/compose/$dir" -H 'Accept: application/yaml' | grep -E '^ *image:' | tr -s ' ' | tr '\n' ' ')"
-  say "ANSWER $1, how ZimaOS calls it: $(asks GET /installed/list | jq -c --arg d "$dir" '[.. | objects | select(any(.[]?; . == $d)) | with_entries(select(.key | test("^(id|name|app_?id|zimaapp_id|key|store_app_id|status|version|app_type|type)$")))] | .[:3]' 2>/dev/null)"
+  say "ANSWER $1, how ZimaOS calls it: $(asks GET /installed/list | jq -c --arg d "$dir" '[.. | objects | select(any(.[]?; . == $d)) | with_entries(select(.key | IN("id", "name", "appid", "app_id", "zimaapp_id", "key", "store_app_id", "status", "version", "app_type", "type")))] | .[:3]' 2>/dev/null)"
 }
 labels() {
   local dir
@@ -278,7 +327,7 @@ E
   for _ in $(seq 45); do [ -z "$(docker ps -q --filter name=tidyhome-dollar)" ] || break; sleep 1; done
   f="$(grep -lsE 'traefik/whoami' "$APPS"/*/docker-compose.yml | head -1)"
   say "ANSWER a \$ in the file of an app (POST: $code). In the file of ZimaOS: $(grep -E 'ONE|TWO|THREE|source:|name:' "${f:-/dev/null}" | tr -s ' ' | tr '\n' ',')"
-  say "ANSWER a \$ in the container: $(docker inspect tidyhome-dollar 2>/dev/null | jq -c '[.[0].Config.Env[] | select(test("^(ONE|TWO|THREE)="))] + [.[0].Mounts[].Source]')"
+  say "ANSWER a \$ in the container: $(docker inspect tidyhome-dollar 2>/dev/null | jq -c '[.[0].Config.Env[] | select(startswith("ONE=") or startswith("TWO=") or startswith("THREE="))] + [.[0].Mounts[].Source]')"
   for f in "$APPS"/*/docker-compose.yml; do   # of the four: the names, never the values
     say "ANSWER lines with a \$ in the file of $(basename "${f%/*}"): $(grep -F '$' "$f" | sed -E 's/^ *(- *)?([A-Za-z0-9_-]+)[:=].*/\2/' | sort | uniq -c | tr -s ' \n' ' ')"
   done
@@ -299,7 +348,7 @@ go_back() { # NAME
   local dir rc old new at; dir="$(dir_of "$1")" old="$(cat "$S/$1.old")" new="$(tag_of "$1")" at="$(cat "$S/$1.place")"
   head_of "the way back of $1"
   echo "from after" >"$at/tidyhome-after.txt"
-  TIDYHOME_SECOND_LOOK=$LOOK timeout 400 $G tidy back "$dir" --yes >"$S/said" 2>&1; rc=$?
+  TIDYHOME_SECOND_LOOK=$LOOK timeout 600 $G tidy back "$dir" --yes >"$S/said" 2>&1; rc=$?
   says <"$S/said"
   ok $rc "$1: tidy back" || { diary "$dir" "$BEGAN" | says; return; }
   say "RESULT $1: went back from $new to $(tag_of "$1")"
@@ -309,7 +358,7 @@ go_back() { # NAME
   has_data "$1" "after the way back"
   ! ls "$at/tidyhome-after.txt" >/dev/null 2>&1; ok $? "$1: its data are those of before the update"
   [ -n "$(find $COPIES/aside -name tidyhome-after.txt 2>/dev/null)" ]; ok $? "$1: what was written since is set aside"
-  counted "$1" "after the way back"; nothing_left "after the way back"
+  counted "$1" "after the way back"; same_given "$1" "after the way back"; nothing_left "after the way back"
 }
 settings() { printf 'TIDY_AT=%(%H:%M)T\n' $((EPOCHSECONDS + 43200)) >/etc/tidyhome/settings.conf; }   # no night begins by itself: it is twelve hours from now
 plug() { # NAME: the change of one app, and in the middle of it the plug
@@ -343,7 +392,7 @@ first() {
   within 100 "TidyHome is on, $($G version 2>&1)" there
   settings
   [ -e /etc/tidyhome/tidy-move.sh ] && grep -q 'tidy_back' /etc/tidyhome/tidy; ok $? "this version of TidyHome updates apps" || finish
-  probe
+  probe; [ "$PART" != small ] || options
 
   mkdir -p /etc/tidyhome; [ -d $STATE ] || mkdir -m 700 $STATE
   # The first day after the installation no app is updated: that day is over.
@@ -353,13 +402,21 @@ first() {
   for name in "${NAMES[@]}"; do install "$name"; done
   for name in "${NAMES[@]}"; do
     wait_for "$name" 500 || { ok 1 "$name: installed"; why_not "$name"; continue; }
-    case "$PART" in small|try) head_of "tidy try $name"; rehearse "$name" ;; esac   # the others are still being fetched meanwhile
+    case "$PART-$name" in   # the others are still being fetched meanwhile
+      try-jellyfin|try-syncthing) head_of "$name as the store has it"; left_alone "$name" ;;
+      small-*|try-*) head_of "tidy try $name"; rehearse "$name" ;;
+    esac
   done
   if [ "$PART" = cut ]; then [ ${#HERE[@]} = 0 ] || plug "${HERE[0]}"; finish; fi
   [ -n "$CUT_OFF" ] || nothing_left "after the tries"
   $G tidy --dry-run 2>&1 | says
   [ "$PART" != try ] || finish
 
+  # shellcheck disable=SC2046  # names of images
+  say "ANSWER images with a digest in the file: $(docker image inspect $(docker ps -a --format '{{.Image}}') 2>/dev/null | jq -c '[.[] | [.RepoTags, .RepoDigests]] | unique'), the files name: $(grep -hoE '@sha256:[0-9a-f]+' "$APPS"/*/docker-compose.yml | tr '\n' ' ')"
+  if [ "$PART" = filled ]; then
+    ln -sfn ../usr/share/zoneinfo/Asia/Tokyo /etc/localtime; say "the server has another time zone now: $(readlink /etc/localtime)" | says
+  fi
   head_of "a night with updates"
   t0=$EPOCHSECONDS
   patient 900 $G tidy run; rc=$?
@@ -367,15 +424,14 @@ first() {
   says <$STATE/status.json; $G tidy status 2>&1 | says
   for name in ${HERE[@]+"${HERE[@]}"}; do after_night "$name" "$t0"; done
   nothing_left "after the night"
-  # Immich may be refused, and that is a result. Vaultwarden has nothing for which it could be: without it this test would prove little.
-  if [ "$PART" = small ] || [ ${#UPDATED[@]} != 0 ]; then test -n "${UPDATED[*]}"; ok $? "at least one app was updated: ${UPDATED[*]:-none}"; fi
 
   head_of "what ZimaOS makes of it"
   sleep 5
   for name in ${UPDATED[@]+"${UPDATED[@]}"}; do zimaos_says "$name"; done
   labels
   [ "$PART" != small ] || { head_of "the questions"; dollar; browser; }
-  if [ ${#UPDATED[@]} = 0 ]; then say "NOT LOOKED AT: the way back, for no app was updated"; else go_back "${UPDATED[0]}"; fi
+  [ ${#UPDATED[@]} != 0 ] || say "NOT LOOKED AT: the way back, for no app was updated"
+  for name in ${UPDATED[@]+"${UPDATED[@]}"}; do go_back "$name"; done
   finish
 }
 second() {
