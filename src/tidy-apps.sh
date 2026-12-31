@@ -959,23 +959,36 @@ check_ahead() { # ANSWER -> DUE: within how many seconds the last of the health 
     SOUND+="${SOUND:+$'\n'}$line"
   done <<<"$1"
 }
-more_time() { # SENTENCE [SECONDS after it]: that check is all that is missing, so "end" of the loop that asks is moved, once. WHY is the sentence, or
-  # UNCHECKED if the check comes too late even so ("due" is "cut"): then nothing is known
-  local n until
+more_time() { # SENTENCE [SECONDS after it]: that check is all that is missing, so "end" of the loop that asks is a later one, reckoned once. WHY is
+  # the sentence, or UNCHECKED if the check comes too late even so ("due" is "cut"): then nothing is known
+  local n
   [ "$due" = cut ] && WHY="$UNCHECKED" || WHY="$1"
-  [ -z "$due" ] || return 0
-  n="$(left "$CHECK_WAIT")" due=waits
-  [ "$DUE" -le "$n" ] || DUE="$n" due=cut WHY="$UNCHECKED"
-  until=$(($(ticks) + DUE + ${2:-0}))
-  [ "$until" -le "$end" ] || end="$until"
+  if [ -z "$due" ]; then
+    n="$(left "$CHECK_WAIT")" due=waits
+    [ "$DUE" -le "$n" ] || DUE="$n" due=cut WHY="$UNCHECKED"
+    usual="$end" later=$(($(ticks) + DUE + ${2:-0}))
+    [ "$later" -ge "$end" ] || later="$end"
+  fi
+  end="$later"
   [ -z "${UNTIL:-}" ] || UNTIL="$end"
+}
+no_more_time() { # something else is wrong with the app: from now on it has no more time than any other
+  [ -z "$due" ] || end="$usual"
+  [ -z "${UNTIL:-}" ] || UNTIL="$end"
+}
+first_check() { # CONTAINERS in JSON -> within how many seconds the first health check of each has ended, counted from its start. 0: none has one, or nobody knows
+  local n
+  n="$(jq -r 'def seconds($n; $usual): if ($n // 0) > 0 then $n / 1000000000 | ceil else $usual end;
+    [.[].Config.Healthcheck // {} | select((.Test // [])[0] // "NONE" | . != "NONE") | seconds(.StartInterval; 5) as $soon
+      | (if seconds(.StartPeriod; 0) > $soon then $soon else [seconds(.Interval; 30), seconds(.StartInterval; 0)] | max end) + seconds(.Timeout; 30) + 5] | max // 0' <<<"$1" 2>/dev/null)"
+  [[ "$n" =~ ^[0-9]{1,9}$ ]] && echo "$n" || echo 0
 }
 settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starting" is no answer yet
   # Lasting is what two looks in a row, a minute apart, have in common to the letter; in a rehearsal three, for its containers are
   # new, and a page that only says "starting" may stay for a minute. If an app says something else each time, three looks must
   # differ in the same places, and those are left out. A page with an error of the server (5xx) is waited for till the end, and is
   # then no proof of anything. So is a main service with nothing to show: it may open its page later than the others.
-  local end=$(($(ticks) + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who fixed="${3:-}" why="$SILENT" rc chance="" due="" DUE SOUND
+  local end=$(($(ticks) + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who fixed="${3:-}" why="$SILENT" rc chance="" due="" usual later DUE SOUND
   [ "$2" != try ] || need=2
   while :; do
     rc=0; now="$(answer "$@")" || rc=$?
@@ -993,7 +1006,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
       if ! in_order "$now"; then
         last="" both="" held="" agreed=0 why="$WHY"
         check_ahead "$now"
-        if [ "$DUE" != 0 ] && in_order "$SOUND"; then more_time "$why" $((3 * SECOND_LOOK)); why="$WHY"; fi
+        if [ "$DUE" != 0 ] && in_order "$SOUND"; then more_time "$why" $((3 * SECOND_LOOK)); why="$WHY"; else no_more_time; fi
       else
         [ -n "$good" ] || [ "$(speaker "$now")" != main ] || good="$(boxes_in "$now")"
         why="$NO_PROOF" held=""
@@ -1025,7 +1038,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
 works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were made or started a moment ago.
   # "still": they have run for longer, after a power cut for instance. How often Docker had to start them before this look does not
   # count then, nor do the books: since OLD was written down, some may have been deleted on purpose.
-  local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc due="" DUE SOUND UNTIL=""
+  local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc due="" usual later steady="" DUE SOUND UNTIL=""
   WHY="$UNCLEAR"; now="$(speaker "$want")" || return 2
   WHY="$NO_PROOF"; [ -n "$now" ] || return 1
   if [ "${4:-}" = still ]; then WHY="$UNCLEAR"; want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")" && [ -n "$want" ] || return 2; fi
@@ -1037,11 +1050,15 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
     if [ $rc = 0 ]; then
       if [ -z "$first" ]; then first=$(ticks); [ "${4:-}" != still ] || before="$(boxes_in "$now")"; fi
       [ -n "$minute" ] || [ $(($(ticks) - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
-      unbroken "" "$before" "$now" "$minute" || return
+      unbroken "$steady" "$before" "$now" "$minute" || return
       ! same_answer "$want" "$now" || break
       WHY="$FELL"; ! all_run "$now" || WHY="$DIFFERS"
       check_ahead "$now"
-      if [ "$DUE" != 0 ] && same_answer "$want" "$SOUND"; then more_time "$DIFFERS"; fi
+      if [ "$DUE" != 0 ] && same_answer "$want" "$SOUND"; then
+        more_time "$DIFFERS"
+        # It is as before but for that check, and the minutes of its start are over: whatever stops now has fallen.
+        [ -z "$minute" ] || [ -n "$steady" ] || steady="$(boxes_in "$now")"
+      else no_more_time; fi
     else
       WHY="${now#*$'\t'}"
     fi
