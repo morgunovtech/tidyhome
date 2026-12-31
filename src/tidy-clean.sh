@@ -367,37 +367,61 @@ here() { # FOLDER NUMBER: does one stand in this folder now, on the disk of this
   # Bash only remembers where it went, and "cd" or "-ef" would follow a link that has the name by now.
   [ "$(stat -c %d .; readlink -n /proc/self/cwd; echo .)" = "$2"$'\n'"$1." ]
 }
+absent() { # NAME...: is none of them there? 1: one is, or the disk does not say
+  local line said
+  said="$(LC_ALL=C "$stat" -- "$@" 2>&1 >/dev/null)"
+  [ "$(grep -c . <<<"$said")" = $# ] || return 1
+  while IFS= read -r line; do [[ "$line" = *": No such file or directory" || "$line" = *": Not a directory" ]] || return 1; done <<<"$said"
+}
+vanished() { # NAME...: find failed on them. Is it only because some are gone by now? 1: no, or it is not known
+  local name gone=1
+  for name; do
+    if absent "$name"; then gone=0; else "$stat" -- "$name" >/dev/null 2>&1 || return 1; fi
+  done
+  return "$gone"
+}
 # Everybody in the house may write to the trash. While it is looked through, a folder may become a link that leads elsewhere, or be taken out
 # of the trash, and who stands in it goes with it. So nothing is deleted by its path: first into the folder, then a look at the bare names, and
 # before every single rm the question where that is. If the folder has moved away, it is somebody's again: the night leaves it and goes on with the others.
+# That it was left is said, without its name.
 # What stays open: if a folder is moved at the very moment of an rm, the names given to this one rm may still go, so it gets few of them.
 sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths below HOME go -> sum and number of what is gone. Runs in a subshell
-  local kind="$1" home="$2" number="$3" key file i k all mine names found sizes tests remove batch=100 sum=0 n=0 rc=0
+  # Returns 1 if something could not be looked at, 2 if something is still there, 3 if both
+  local kind="$1" home="$2" number="$3" key file i k all mine names lost found sizes tests remove batch=100 sum=0 n=0 blind=0 stuck=0 away=0
   local -A in=()
   shift 3; all=("$@")
   # Not a folder made within the hour: a file may be on its way into it.
   if [ "$kind" = f ]; then tests=(-type f -ctime "$limit") remove=(rm -f); else tests=(-type d -empty -cmin +60) remove=(rmdir); fi
   for i in "${!all[@]}"; do key="$home${all[i]%/*}"; in[$key]+=" $i"; done
   for key in "${!in[@]}"; do
-    cd -P "$key" 2>/dev/null && [ "$PWD" = "$key" ] || continue
+    if cd -P "$key" 2>/dev/null; then [ "$PWD" = "$key" ] || { away=1; continue; }
+    elif absent "$key" || { { [ -e "$key" ] || [ -L "$key" ]; } && [ ! -d "$key" ]; }; then away=1; continue
+    else blind=1; continue; fi
     read -ra mine <<<"${in[$key]}"
     for ((k = 0; k < ${#mine[@]}; k += batch)); do
-      names=() found=() sizes=()
-      for i in "${mine[@]:k:batch}"; do file="./${all[i]##*/}"; [ ! -e "$file" ] || names+=("$file"); done
+      names=() lost=() found=() sizes=()
+      for i in "${mine[@]:k:batch}"; do file="./${all[i]##*/}"; if [ -e "$file" ] || [ -L "$file" ]; then names+=("$file"); else lost+=("$file"); fi; done
+      # What somebody took away meanwhile is no trouble. What a disk that does not answer hides looks the same to Bash.
+      [ "${#lost[@]}" = 0 ] || absent "${lost[@]}" || blind=1
       [ "${#names[@]}" != 0 ] || continue
       while IFS= read -r -d '' file; do sizes+=("${file%% *}") found+=("${file#* }")
       done < <(find "${names[@]}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +)
-      wait $! || rc=1
+      wait $! || vanished "${names[@]}" || blind=1
       [ "${#found[@]}" != 0 ] || continue
-      here "$key" "$number" || break
+      here "$key" "$number" || { if stat -c %d . >/dev/null 2>&1; then away=1; else blind=1; fi; break; }
       [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null
       for i in "${!found[@]}"; do   # freed is only what is gone, and only what is still there is a failure
-        if [ "$DRY" != 1 ] && { [ -e "${found[i]}" ] || [ -L "${found[i]}" ]; }; then rc=1; else sum=$((sum + sizes[i])) n=$((n + 1)); fi
+        if [ "$DRY" != 1 ] && { [ -e "${found[i]}" ] || [ -L "${found[i]}" ]; }; then stuck=2; else sum=$((sum + sizes[i])) n=$((n + 1)); fi
       done
     done
   done
+  [ "$away" = 0 ] || note "Something in the trash on ${at//[[:cntrl:]]/?} is left alone: its folder is no longer where it was."
   echo "$sum $n"
-  return "$rc"
+  return $((blind + stuck))
+}
+swept() { # CODE WHAT: tells what "sweep" could not do in the trash that clean_trash is at
+  [ $(($1 & 1)) = 0 ] || { rc=1; note "Not all $2 in the trash on ${at//[[:cntrl:]]/?} could be looked at."; }
+  [ $(($1 & 2)) = 0 ] || { stuck=1; note "Not all $2 in the trash on ${at//[[:cntrl:]]/?} could be deleted."; }
 }
 
 # A file goes when the clean-up has seen it in the trash for TRASH_DAYS days, and its ctime is as old. The ctime is the day of the move,
@@ -405,7 +429,7 @@ sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths
 # And nothing goes in the first month after the installation, or of a disk that is new here, however short TRASH_DAYS is:
 # whoever installs this must have the time to look.
 clean_trash() {
-  local at dev trash id key days since out sum n file limit stat home number rc=0 i old seconds=$((TRASH_DAYS * 86400)) month=$((30 * 86400))
+  local at dev trash id key days since out sum n file limit stat home number rc=0 stuck=0 i old seconds=$((TRASH_DAYS * 86400)) month=$((30 * 86400))
   local known=() devs=() ids=() numbers=() homes=() due=()
   local LC_ALL=C
   local -A had=()
@@ -452,14 +476,14 @@ clean_trash() {
       file="${file#* }"
       [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#"$trash"}")
     done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
-    wait $! || { rc=1; continue; }
+    wait $! || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; continue; }
     # Without these marks nobody would know tomorrow what is new: this trash waits for a night with room, the others do not.
     remember_packed "files-${ids[i]}" || { leave trash "The network trash of a disk is left alone: $LOST" || return 1; continue; }
     [ "${due[i]}" = 1 ] || continue
     # To look through a big trash takes time. So the disk is looked at anew right before something is deleted.
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
     [ $? = 1 ] || return 1
-    out="$(sweep f "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || { rc=1; note "Not all old files in the trash on ${at//[[:cntrl:]]/?} could be deleted."; }
+    out="$(sweep f "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "old files"
     read -r sum n <<<"$out"
     if [ "${n:-0}" != 0 ]; then
       [ "$n" = 1 ] && file="file" || file="files"
@@ -468,13 +492,14 @@ clean_trash() {
     [ -d "$trash" ] || continue   # somebody may have taken the whole trash away meanwhile
     old=()
     while IFS= read -r -d '' file; do old+=("${file#"$trash"}"); done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0)
-    wait $! || rc=1
-    out="$(sweep d "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || rc=1
+    wait $! || swept 1 "folders left empty"
+    out="$(sweep d "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "folders left empty"
     read -r _ n <<<"$out"   # a folder has a size of its own, but that is no file of anybody: it counts as nothing
     if [ "${n:-0}" != 0 ]; then
       [ "$n" = 1 ] && file="folder" || file="folders"
       printf '0\ttrash\t%s (%s empty %s)\n' "${at//[[:cntrl:]]/?}" "$n" "$file"
     fi
   done
+  [ "$rc$stuck" != 01 ] || { printf 'why\tsomething could not be deleted there\n'; return 1; }
   return "$rc"
 }

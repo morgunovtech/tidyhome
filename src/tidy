@@ -128,12 +128,13 @@ stopped() { # STEP WHAT: adds to REASON where the night ended
   REASON="${REASON:+$REASON, and }it stopped$at, $2"
 }
 steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something, REASON says which
-  local s b kind name sum rc
+  local s b kind name sum rc why
   TOTAL=0 TAKEN=0 REASON=""
   for s in ${STEPS[@]+"${STEPS[@]}"}; do
-    sum=0
+    sum=0 why=""
     while IFS=$'\t' read -r b kind name; do
       if [ "$b" = room ] && [[ "$kind" =~ ^-?[0-9]{1,15}$ ]]; then TAKEN=$((TAKEN + kind)); continue; fi
+      if [ "$b" = why ]; then why="$kind"; continue; fi   # in words, if the step knows more than that it failed
       [[ "$b" =~ ^[0-9]{1,15}$ ]] || continue
       sum=$((sum + 10#$b))
       # A file may be called anything: what would speak to the terminal is taken out.
@@ -146,7 +147,7 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
       { stopped "$s" "what was freed could not be written down"; return 1; }
     [ "$rc" = 0 ] || {
       [ "$s" != clean_builds ] || { REASON="the build cache could not be cleaned"; continue; }
-      stopped "$s" "something could not be checked there"; return 1; }
+      stopped "$s" "${why:-something could not be checked there}"; return 1; }
   done
   [ -z "$REASON" ] || { REASON="$REASON, the rest went on without it"; return 1; }
 }

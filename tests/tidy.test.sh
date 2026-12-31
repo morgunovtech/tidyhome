@@ -585,12 +585,14 @@ exit $rc
 X
 # Traps in the middle of a night, each once: $T/asked-b when the disk tidyb is asked whether it sleeps, so after /DATA was looked at;
 # $T/walk when the first files are looked at by their whole path, $T/batch when by their bare names.
+# As long as $T/dead is there, the folder that the night stands in does not answer.
 cat >"$T/bin/stat" <<'X'
 #!/bin/bash
 if [[ "$1 $3" = --printf\ * ]]; then
   i="$T/walk"; [[ "$3" != ./* ]] || i="$T/batch"
   [ ! -e "$i" ] || { . "$i"; rm "$i"; }
 fi
+[ ! -e "$T/dead" ] || [ "${!#}" != . ] || { echo "stat: cannot statx '.': Input/output error" >&2; exit 1; }
 exec "$STAT" "$@"
 X
 cat >"$T/bin/smartctl" <<'X'
@@ -672,6 +674,8 @@ for FIND in "$real" "busybox find"; do
   echo "[[ \"\$3 \$4\" = *./hollow* ]] || exec \"\$STAT\" \"\$@\"; : >'$R/DATA/.trash/smb/hollow2/late'" >"$T/batch"; at $((32 * DAY)); night tidy_run >/dev/null
   is "trash ($n): empty folders: only those that are gone are counted" \
     "$(of state) $(says '/DATA (1 empty folder)$') $(says 'empty folder') $(cd "$R/DATA/.trash/smb" && ls -d hollow* hollow2/late | xargs) $(ls "$T/batch" 2>/dev/null)" "unknown 1 1 hollow2 hollow2/late "
+  is "trash ($n): empty folders: one is still there: the night says that, and not that it could not look" \
+    "$(says '^Not all folders left empty in the trash on /DATA could be deleted\.$') $(cat "$S/why")" "1 it stopped at the network trash, something could not be deleted there"
 
   # Folders with odd names too.
   place; for i in $'/two\nlines' "/[0]] \$(touch x)" "/'\"\\*" /-rf/@; do file 400 "/DATA/.trash/smb/s$i/a b"; done; nights 0 30
@@ -751,12 +755,24 @@ for FIND in "$real" "busybox find"; do
       "$(of state) $(sums | cmp - "$T/sums" 2>&1) $(ls "$T/batch" 2>/dev/null) $(ls -d "$R"/DATA/.trash/smb/*/a "$R"/media/Next/.trash/smb/s/a 2>/dev/null)" "ok   "
     is "trash ($n): $i: freed is what the night deleted" "$(of freed) $([ "$left" -lt 1100 ] && echo some)" "$(((1105 - left) * 100)) some"
     is "trash ($n): $i: its empty folders stay, and none is named" "$("$real" "$R/DATA/moved" -name 'hollow?' | wc -l) $(says 'empty folder')" "2 0"
+    is "trash ($n): $i: it is said once, without its name" "$(says '^Something in the trash on /DATA is left alone: its folder is no longer where it was\.$') $(says smb/s)" "1 0"
   done <<'X'
 a folder is taken out between two batches|.trash/smb/s|-e "$T/first"
 the whole trash is taken out between two batches|.trash|-e "$T/first"
 a folder is taken out before its empty folders go|.trash/smb/s|"$3" = ./hollow* || "$4" = ./hollow*
 the whole trash is taken out before the empty folders go|.trash|"$3" = ./hollow* || "$4" = ./hollow*
 X
+
+  # A file that somebody takes away while it is looked at is no trouble of the night. A disk that stops answering is.
+  place; for i in a b; do file 400 "/DATA/.trash/smb/s/$i"; done; nights 0 27; echo "/bin/rm '$R/DATA/.trash/smb/s/b'" >"$T/batch"; nights 30 30
+  is "trash ($n): a file is taken away while it is looked at: the night is fine, the other one is counted" \
+    "$(of state) $(of freed) $(says '/DATA (1 file)$') $(in_trash /DATA) $(ls "$T/batch" 2>/dev/null)" "ok 100 1  "
+  place; for i in a b; do file 400 "/DATA/.trash/smb/s/$i"; done; nights 0 27; echo "exit 1" >"$T/batch"; nights 30 30; rm "$T/batch"
+  is "trash ($n): the files cannot be looked at, though all are there: unknown, nothing goes, and it is said" \
+    "$(of state) $(in_trash /DATA) $(says '^Not all old files in the trash on /DATA could be looked at\.$') $(cat "$S/why")" "unknown a b 1 it stopped at the network trash, something could not be checked there"
+  place; file 400 /DATA/.trash/smb/s/a; nights 0 27; : >"$T/dead"; nights 30 30; rm "$T/dead"
+  is "trash ($n): the disk stops answering before the first file goes: unknown, nothing goes, and it is said" \
+    "$(of state) $(in_trash /DATA) $(says '^Not all old files in the trash on /DATA could be looked at\.$')" "unknown a 1"
 
   # The disks change while the night is at work: that trash is left alone, and the next night looks anew.
   while IFS='|' read -r i when trap words; do
@@ -1034,7 +1050,7 @@ rm -f "$T/bin/df" "$T/df"; hash -r
 
 # A find that fails: said, and what is not sure stays.
 export FIND="$real"; place; file 31 /DATA/.trash/smb/s/a; nights 0 27; FIND=false; nights 30 30
-is "trash: it cannot be looked through: unknown" "$(of state) $(in_trash /DATA)" "unknown a"
+is "trash: it cannot be looked through: unknown, and it is said" "$(of state) $(in_trash /DATA) $(says '^The trash on /DATA could not be looked through\.$')" "unknown a 1"
 FIND="$real"; rm "$T/proc/mounts"; nights 31 31
 is "trash: no list of the disks: unknown" "$(of state) $(in_trash /DATA)" "unknown a"
 
