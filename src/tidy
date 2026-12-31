@@ -19,7 +19,7 @@ UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these four: another place on
 STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps are nobody else's business
 LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
 STAMP="${TIDYHOME_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-tidy.timer}"
-RELEASED=1798588800                               # 2026-12-30 00:00 UTC, the day of the release: a clock that shows less is wrong
+RELEASED=1798675200                               # 2026-12-31 00:00 UTC, the day of the release: a clock that shows less is wrong
 AGAIN="sudo /etc/tidyhome/tidyhome tidy"
 
 # What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it

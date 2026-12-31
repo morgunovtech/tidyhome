@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.2 — 2026-12-31
+
+**The night clean-up now says more exactly what it did and what it left alone.** What it deletes has not changed.
+
+- If you set other days for the network trash, the first word about the clean-up now names the day from which it really empties the trash. With `TRASH_DAYS=0` it does not promise to empty it at all.
+- If some container logs were emptied and others were left alone, the widget no longer says that all of them were left alone.
+- A file that somebody takes out of the trash during the clean-up no longer stops the night. If something in the trash could not be looked at or could not be deleted, the widget says which of the two it was.
+- A disk that turned read-only during the clean-up is told as such. Before, it was "not the same disk any more".
+- When the clock of the server went back, the reason now says what to do if the clock is right after all.
+- If the build cache cannot be cleaned, the reason includes the first line of what Docker answered. Every user who is signed in to ZimaOS can see it.
+- If the name of an app has a colon, the line of the alarm no longer has two of them.
+- A broken letter in the name of an app that did not come back after the night no longer keeps the page from reading the figures. The letter is shown as `?`.
+- `tidyhome check | head` ends without an error message.
+
 ## 1.3.1 — 2026-12-31
 
 **The night clean-up now gets to its end.** In 1.3.0 it stopped after the old images on real servers with ZimaOS: the build cache, the container logs and the network trash were not cleaned, and the widget said that the night did not come to its end. Nothing wrong was deleted.
