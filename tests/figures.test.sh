@@ -195,13 +195,17 @@ rm "$T/proc/vmstat"
 is "the kernel does not tell what waits: not known, so no go-ahead" "$(PROC="$T/proc" usbs_dev="" plain_dev=" sda1 "; moved && echo told || echo null)" null
 # How the night went: what the night service left in its state, as one value of the line of figures.
 # The line as "write_status" of src/tidy writes it: AGE in seconds, STATE, and the names in "down".
-status() { printf '{"at":%s,"state":"%s","moving":null,"down":[%s],"stale":[],"skipped":[],"freed":5,"since":7}\n' $((EPOCHSECONDS - $1)) "$2" "${3:-}"; }
+# DAYS: the days of the trash, not told before 1.3.2.
+status() { printf '{"at":%s,"state":"%s","moving":null,"down":[%s],"stale":[],"skipped":[],"freed":5,"since":7%s}\n' $((EPOCHSECONDS - $1)) "$2" "${3:-}" "${4+,\"days\":$4}"; }
 tells() { status "$@" >"$T/state/status.json"; asked; }
 asked() { night=nothing; last_night; echo "$night"; }
 short() { sed -E 's/"at":[0-9]+/"at":N/; s/,"moving".*"since":7//' <<<"$1"; }
-json() { if ! command -v jq >/dev/null; then echo 1; else jq -s length <<<"$1" 2>/dev/null || echo broken; fi; } # how many values it is
+json() { jq -s length <<<"$1" 2>/dev/null || echo broken; } # how many values it is
+command -v jq >/dev/null || { echo "skip  whether it is one value of JSON: it needs jq"; json() { echo 1; }; }
 is "no night yet" "$(asked)" null
 is "a good night comes whole" "$(tells 60 ok | sed -E 's/"at":[0-9]+/"at":N/')" '{"at":N,"state":"ok","moving":null,"down":[],"stale":[],"skipped":[],"freed":5,"since":7,"left":[],"why":""}'
+for i in 0 7 9999; do is "the days of the trash come with it: $i" "$(tells 60 ok "" $i | sed 's/.*"since":7,//')" "\"days\":$i,\"left\":[],\"why\":\"\"}"; done
+for i in 007 10000 -1 '"7"' null '7,"x":1'; do is "days that are none: $i" "$(tells 60 ok "" "$i")" null; done
 is "47 hours ago is still the last night" "$(short "$(tells $((47 * 3600)) ok)")" '{"at":N,"state":"ok","left":[],"why":""}'
 is "49 hours ago: nobody knows how it is now" "$(tells $((49 * 3600)) ok)" null
 is "switched off stays switched off, however long ago" "$(short "$(tells $((90 * 86400)) off)")" '{"at":N,"state":"off","left":[],"why":""}'
@@ -235,7 +239,10 @@ is "why it is not known how the night went" "$(tells 60 unknown | sed 's/.*"sinc
 is "the reason of an earlier night is not told with a good one" "$(tells 60 ok | sed 's/.*"since":7,//')" '"left":[],"why":""}'
 rm "$T/state/why"; is "not known, and no reason" "$(tells 60 unknown | sed 's/.*"since":7,//')" '"left":[],"why":""}'
 # The writer itself: what it writes is what is read here.
-bash -c '. src/tidy; write_status "$1"' _ off >/dev/null 2>&1; is "as src/tidy writes it" "$(asked | grep -o '"state":"[a-z]*"')" '"state":"off"'
+for i in ok busy down stale off unknown; do
+  bash -c '. src/tidy; EPOCHSECONDS=$2 TRASH_DAYS=90; write_status "$1"' _ $i "$EPOCHSECONDS" >/dev/null 2>&1
+  is "as src/tidy writes it: $i" "$(asked | sed 's/"at":[0-9]*,//')" "{\"state\":\"$i\",\"moving\":null,\"down\":[],\"stale\":[],\"skipped\":[],\"freed\":0,\"since\":0,\"days\":90,\"left\":[],\"why\":\"\"}"
+done
 rm -f "$T/state/status.json"
 
 # Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.

@@ -94,7 +94,7 @@ is "only root can read the state" "$(stat -c %a "$S" "$S"/* | sort -u | xargs)" 
 is "nothing half written is left" "$(find "$S" -name '*.new')" ""
 is "a control character in a name does not reach the terminal" "$(grep -c $'\a' "$T/said")" 0
 if command -v jq >/dev/null; then
-  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since"
+  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days"
   is "status.json: three lists" "$(jq -c '[.down,.stale,.skipped]' "$S/status.json")" "[[],[],[]]"
 else echo "skip  the form of status.json: it needs jq"; fi
 at $DAY
@@ -211,6 +211,8 @@ is "all of them" "$(got 'TIDY=0\nTIDY_AT=03:15\nTRASH_DAYS=90\nTRASH_SKIP=/media
 is "written on Windows" "$(got 'TIDY_AT=23:59\r\nTRASH_DAYS=0\r')" "1 23:59 0 "
 for i in 24:00 4:30 04:60 04:30:00 '*' '04:30;reboot' ''; do is "TIDY_AT=$i: the usual hour" "$(got "TIDY_AT=$i")" "1 04:30 30 "; done
 is "days that cannot be read: the trash is left alone" "$(got 'TRASH_DAYS=90 days')" "1 04:30 0 "
+told_days() { echo "$1" >"$H/settings.conf"; night write_status ok >/dev/null; rm "$H/settings.conf"; of days; }
+is "the days of the trash are told to the screen" "$(told_days TRASH_DAYS=90) $(told_days TRASH_DAYS=0) $(told_days '# nothing')" "90 0 30"
 is "TIDY=no: does nothing" "$(got 'TIDY=no')" "0 04:30 30 "
 is "TRASH_SKIP in two lines, with blanks: both count" "$(got 'TRASH_SKIP=/media/a\n TRASH_SKIP =/media/b')" "1 04:30 30 /media/a,/media/b"
 is "days with a blank before them: never, not the usual 30" "$(got 'TRASH_DAYS = 60')" "1 04:30 0 "
@@ -860,7 +862,7 @@ steps="clean_images clean_builds clean_logs clean_trash"
 whole; rm -r "${T:?}/root/var/lib/casaos/apps"; nights 0 27; at $((30 * DAY))
 is "no folder of the apps: the night ends without an error" "$(night tidy_run)" 0
 is "no folder of the apps: images stay, build cache and trash go" "$(of state) $(left) $(says 'build cache') $(in_trash /DATA)" "ok $all 1 "
-is "status.json: no other shape for it" "$(jq -c '[keys_unsorted, .skipped]' "$S/status.json")" '[["at","state","moving","down","stale","skipped","freed","since"],[]]'
+is "status.json: no other shape for it" "$(jq -c '[keys_unsorted, .skipped]' "$S/status.json")" '[["at","state","moving","down","stale","skipped","freed","since","days"],[]]'
 is "one reason: a line of its own" "$(line)" "on, the last night (less than an hour ago) went well.
 $apps"
 is "the status shows it" "$(night tidy_status) $(says "^$apps\$")" "0 1"

@@ -1519,6 +1519,7 @@ var GS = (function () {
       }
       var t = d.tidy || {},
         says = nights(t),
+        till = untouched(t),
         news = says[0] !== SILENT && t.state !== "off";
       hear("tidy", {
         name: "Tidy",
@@ -1529,8 +1530,9 @@ var GS = (function () {
           news && ["Freed" + (t.since > 0 ? " since " + (day(new Date(t.since * 1000)) || "today") : ""), freed(t.freed)],
         ],
         about: [
-          (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps, and what has lain long enough in the network trash.",
-          news && untouched(t.since) && "Nothing leaves the network trash before " + untouched(t.since) + ".",
+          (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps" +
+            (t.days === 0 ? "." : ", and what has lain long enough in the network trash."),
+          news && till && "Nothing leaves the network trash before " + till + ".",
           t.state !== "off" && "To switch it off: sudo /etc/tidyhome/tidyhome tidy off",
         ],
       });
@@ -1567,10 +1569,15 @@ var GS = (function () {
       Boolean,
     );
   }
-  /* The network trash is left alone for 30 days after installation: the day when they end; "" when they are over. */
-  function untouched(since) {
-    var end = since + 30 * 86400;
-    return since > 0 && end > today() ? day(new Date(end * 1000)) || "tonight" : "";
+  /* The network trash is left alone for as many days as settings.conf says, and never for less than 30 after installation. */
+  /* A service before 1.3.2 does not tell the days. */
+  function month(t) {
+    return Math.max(t.days === undefined ? 30 : t.days, 30);
+  }
+  /* The day when they end; "" when they are over, or when the trash is never touched. */
+  function untouched(t) {
+    var end = t.since + month(t) * 86400;
+    return t.days !== 0 && t.since > 0 && end > today() ? day(new Date(end * 1000)) || "tonight" : "";
   }
   /* One app by its name, which keeps its letters in the line above the grid; of several the number, and the names under it. */
   function about(word, level, ids, what) {
@@ -2367,7 +2374,7 @@ var GS = (function () {
     }
     if (unread && GS.known && GS.now.told) {
       if (!word) {
-        word = el("gs-word", "", [el("", firstWord(t.since)), button("gs-got", "Got it", got)]);
+        word = el("gs-word", "", [el("", firstWord(t)), button("gs-got", "Got it", got)]);
         word.setAttribute("role", "status");
         document.body.append(word);
       }
@@ -2414,14 +2421,17 @@ var GS = (function () {
       }
     } catch (e) {}
   }
-  function firstWord(since) {
-    var till = untouched(since);
+  function firstWord(t) {
+    var till = untouched(t),
+      first = month(t) + " days after installation",
+      trash =
+        t.since > 0 && !till
+          ? "it takes what has lain there long enough, and empty folders"
+          : "nothing goes " + (till ? "before " + till + ", " : "in the first ") + first;
     return (
-      "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps. From the network trash " +
-      (since > 0 && !till
-        ? "it takes what has lain there long enough, and empty folders"
-        : "nothing goes " + (till ? "before " + till + ", 30 days after installation" : "in the first 30 days after installation")) +
-      ". To switch it off: sudo /etc/tidyhome/tidyhome tidy off"
+      "Tidy cleans up at night: old Docker images, build leftovers and very large logs of apps." +
+      (t.days === 0 ? "" : " From the network trash " + trash + ".") +
+      " To switch it off: sudo /etc/tidyhome/tidyhome tidy off"
     );
   }
   function hush() {

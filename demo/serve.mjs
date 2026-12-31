@@ -113,7 +113,7 @@ function figures() {
     now: { at: t, jobs: [], macs: 0, ota: "idle", lost: false, moving: 0, usb: "free", ...now },
     ups: { status: "OL", charge: 100, load: 12, volt: 230, since: 0 },
     // As if the night service had put things in order at night, three hours ago.
-    tidy: { at: Math.floor(t / 1e6) - 3 * 3600, state: "ok", moving: null, down: [], stale: [], skipped: [], freed: 1.2e9, since: Math.floor(t / 1e6) - 30 * 86400, left: [], why: "" },
+    tidy: { at: Math.floor(t / 1e6) - 3 * 3600, state: "ok", moving: null, down: [], stale: [], skipped: [], freed: 1.2e9, since: Math.floor(t / 1e6) - 30 * 86400, days: 30, left: [], why: "" },
     page: "",
     ...other,
   };

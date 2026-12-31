@@ -715,6 +715,9 @@ const NIGHTS = [
   ["a good night that freed little", { freed: 34.4e6 }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+34 MB/],
   ["a good night with nothing to free, an hour after the 30 days", { freed: 0, since: ago(MONTH + 3600) }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
   ["the trash still waits", { since: YOUNG }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
+  ["the trash waits longer by the settings", { since: ago(MONTH), days: 90 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(ago(MONTH) + 90 * 86400)}\\.`)],
+  ["the trash waits a month, however short the settings", { since: YOUNG, days: 7 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
+  ["the settings leave the trash alone", { since: YOUNG, days: 0 }, /^Tidy$/, "ok", /^$/, /old Docker images, build leftovers and very large logs of apps\./],
   ["something was left alone", { left: ["Old images are left alone: a list is not clear", "The network trash is left alone"] }, /^Tidy ?2 left alone$/, "grey", /^$/, /Old images are left alone: a list is not clear\s*\n\s*The network trash is left alone/],
   ["no news", null, /^Tidy ?No news$/, "grey", /^$/, /two days\. To look at it: sudo \/etc\/tidyhome\/tidyhome tidy$/m],
   ["a word of a later version", { state: "dancing" }, /^Tidy ?No news$/, "grey", /^$/, /two days/],
@@ -744,8 +747,9 @@ const nights = async (screen) => {
     if (screen === SMALL && what === "a good night") await t.shot("tidy-panel-320");
     ok(words && !/\bupdate/i.test(said.join() + words), `${on}Tidy, ${what}: nothing about updates`, words);
     ok((said[2].match(/:/g) || []).length <= 1, `${on}Tidy, ${what}: one colon at most in the alarm`, said[2]);
-    const waits = !!tidy && tidy.state !== "off" && tidy.since > ago(MONTH);
+    const waits = !!tidy && tidy.state !== "off" && tidy.days !== 0 && tidy.since > ago(Math.max(tidy.days ?? 30, 30) * 86400);
     ok(/Nothing leaves/.test(words) === waits, `${on}Tidy, ${what}: ${waits ? "the panel tells from which day the trash goes" : "no day of the trash in the panel"}`, words);
+    ok(/network trash/.test(words) === (tidy?.days !== 0), `${on}Tidy, ${what}: ${tidy?.days === 0 ? "not a word on the trash" : "what goes from the trash is told"}`, words);
     await t.js(`document.querySelector("dialog.gs-details")?.close()`);
     if (screen) await sound(t, `${on}Tidy, ${what}`);
   }
@@ -800,6 +804,19 @@ const word = async () => {
   const now = await l.js(WORD);
   ok(/From the network trash it takes what has lain there long enough, and empty folders\./.test(now), "after the first 30 days: it tells what goes from the network trash, the empty folders too", now);
   l.close(), later.stop();
+  // The days are those of settings.conf; a service from before 1.3.2 does not tell them, that is the case above.
+  for (const [what, tidy, told] of [
+    ["90 days in the settings", { since, days: 90 }, `nothing goes before ${date(since + 90 * 86400)}, 90 days after installation.`],
+    ["7 days in the settings", { since, days: 7 }, `nothing goes before ${date(since + MONTH)}, 30 days after installation.`],
+    ["90 days, the day of the installation is not known", { since: 0, days: 90 }, "nothing goes in the first 90 days after installation."],
+    ["the trash is left alone", { since, days: 0 }, "very large logs of apps. To switch it off"],
+  ]) {
+    const x = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...tidy } }) }), y = await tab(x.url);
+    await y.until(`!!document.querySelector(".gs-word")`, 5000);
+    const text = await y.js(WORD);
+    ok(text.includes(told) && /trash/.test(text) === (tidy.days !== 0), `the first word, ${what}`, text);
+    y.close(), x.stop();
+  }
 };
 // The first word stays until it is read: an outage and a page that loads itself again only put it off.
 const SAID = `!!document.querySelector(".gs-word")`;
