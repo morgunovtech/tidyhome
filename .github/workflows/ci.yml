@@ -14,14 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo bash tests/${{ matrix.name }}.test.sh
-  lint:   # a merge waits for this name. So it also answers for the long scripts: a job that is skipped would count as a good one
-    needs: script
+  lint:   # a merge waits for this name. So it also answers for the jobs that no merge waits for: one that is skipped would count as a good one
+    needs: [script, update, move, module]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: The long scripts have passed
-        run: test "${{ needs.script.result }}" = success
+      - name: The long scripts, the updates and the module have passed
+        run: test "${{ needs.script.result }} ${{ needs.update.result }} ${{ needs.move.result }} ${{ needs.module.result }}" = "success success success success"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-*.sh tests/*.sh tests/update/*.sh tests/update/systemctl tests/update/probe/run.sh tests/update/probe/index.cgi scripts/*.sh
       - run: node --check src/home.js && node --check demo/serve.mjs && node --check tests/ui.mjs
