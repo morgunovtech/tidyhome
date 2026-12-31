@@ -1,5 +1,5 @@
 #!/bin/bash
-# A bench for the updates: machines in containers, each with a Docker and a registry of its own. Read by tests/update.test.sh.
+# A bench for the updates: machines in containers, each with a Docker and a registry of its own. Read by tests/update.test.sh, which has a folder $T.
 #   machine NAME       starts one, ready to use         in_it NAME CMD…   runs a command or a function of inside.sh in it
 #   power_cut NAME     pulls the plug and starts it     gone NAME         takes it away
 # A power cut is a kill of all its processes at once: nothing gets to finish or to tidy up. The kernel under it lives on,
@@ -14,10 +14,12 @@ start() { # NAME IMAGE
   docker run -d --name "$(box "$1")" --hostname "$1" --label "tidyhome.bench=$BENCH" --init --privileged --cgroupns private \
     --tmpfs /run --tmpfs /tmp --tmpfs /root:ro -v /DATA "$2" >/dev/null && in_it "$1" ready
 }
-in_it() { # a step that hangs is ended after 9 minutes, before GitHub ends the job without a word
-  local rc=0
-  timeout 540 docker exec "$(box "$1")" bash /bench/inside.sh "${@:2}" || rc=$?
-  [ $rc != 124 ] || echo "FAIL  no end in 9 minutes: $*" >&2
+STEP=240   # seconds a step may take. One that hangs is ended then, long before GitHub ends the job without a word
+in_it() { # Many steps run where nobody asks how they ended, so one that hung leaves a file in $T, and that fails the whole run
+  local rc=0 from=$SECONDS
+  timeout "$STEP" docker exec "$(box "$1")" bash /bench/inside.sh "${@:2}" || rc=$?
+  # The night service has limits of its own that end with 124 too: only the time tells whose it was.
+  [ $rc != 124 ] || [ $((SECONDS - from)) -lt "$STEP" ] || { echo "FAIL  no end in $STEP seconds: $*" >&2; : >"$T/hung"; }
   return $rc
 }
 machine() { # NAME
@@ -26,10 +28,12 @@ machine() { # NAME
 power_cut() { docker kill "$(box "$1")" >/dev/null && docker start "$(box "$1")" >/dev/null && in_it "$1" ready; }
 gone() { docker rm -f -v "$(box "$1")" >/dev/null; }
 
-# The image is made once and shared by runs side by side: whoever uses it holds a shared lock, the last one takes it away.
+# The image is made once and shared by runs side by side: whoever uses it holds a shared lock, the last one takes it away. Each tag
+# has locks of its own, or a run with other files would keep this image from going. Their names do not begin like those of
+# the program: the test of an install looks for what that has left behind.
 # TIDYHOME_BENCH_KEEP=1 leaves it for the next run.
 bench_open() {
-  exec 7>/run/tidyhome-bench.lock 6>/run/tidyhome-bench.build
+  exec 7>"/run/bench-of-updates.${IMAGE#*:}.lock" 6>"/run/bench-of-updates.${IMAGE#*:}.build"
   flock -s 7; flock 6
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     docker build -q -t "$IMAGE-empty" tests/update >/dev/null && start maker "$IMAGE-empty" && in_it maker make_versions &&

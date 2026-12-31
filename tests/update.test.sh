@@ -3,7 +3,7 @@
 # Without a GROUP all of them run at the same time. Needs root, Docker and the internet (once, to make the image of the machine).
 # The bench proves itself first: every version of its app is as bad as it is said to be, and a power cut is one.
 # Then the parts of the updates are tried on it: "answers" is whether an app works, before and after.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC2030,SC2031  # words of other shells; a group and a check may have a T of their own
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 GROUPS_ALL="answers bad good late power"
@@ -46,6 +46,8 @@ group_good() {
   is "no folder, no checksum" "$(in_it a data_sum /DATA/nowhere 2>/dev/null || echo "none, $?")" "none, 1"
   is "no machine, no checksum" "$(in_it nobody data_sum 2>/dev/null || echo "none, $?")" "none, 1"
   is "two empty answers are not equal" "$(is x "" "" | cut -c1-4) $(differs x 1 "" | cut -c1-4) $(differs x "" 1 | cut -c1-4)" "FAIL FAIL FAIL"
+  is "a limit of the step itself is no hang" "$(in_it a timeout 1 sleep 9 2>&1; echo "$?") $(ls "$T/hung" 2>/dev/null)" "124 "
+  is "a step that hangs fails the run" "$(T="$T/files" STEP=1; in_it a sleep 3 2>&1; ls "$T/hung")" "FAIL  no end in 1 seconds: a sleep 3"$'\n'"$T/files/hung"
   in_it a docker restart probe >/dev/null; in_it a app_at 1.0.0
   is "after a restart it works" "$(in_it a version_now)" 1.0.0
   is "a restart changes no data" "$(in_it a data_sum)" "$sum"
@@ -241,4 +243,5 @@ done
 wait
 # shellcheck disable=SC2086
 for i in ${1:-$GROUPS_ALL}; do cat "$T/$i"; [ "$(cat "$T/$i.rc")" = 0 ] || rc=1; done
+[ ! -e "$T/hung" ] || { echo "FAIL  a step did not end, see above"; rc=1; }
 exit $rc
