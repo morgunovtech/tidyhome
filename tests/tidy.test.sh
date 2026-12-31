@@ -80,7 +80,7 @@ steps="one two"
 night() { # the script anew, as at every start; prints the exit code
   rm -f "$T/steps" "$T/docker.asked" "$T/systemctl.asked"
   # shellcheck disable=SC2206
-  # The updates have the group "order"; to all others they would only write lines about apps that are made up.
+  # The updates have the groups "order" and "hand"; to all others they would only write lines about apps that are made up.
   ( . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || update_apps() { :; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
 }
 of() { grep -oE "\"$1\":(\"[a-z]*\"|[0-9]+|null)" "$S/status.json" | head -1 | cut -d: -f2 | tr -d '"'; }
@@ -361,7 +361,7 @@ is "on: starts with the server" "$(ls "$T/enabled")" "$T/enabled"
 rm "$H/settings.conf"; : >"$T/stamp"
 is "off" "$(night tidy_off)" 0
 is "off: told to the screen" "$(of state)" off
-is "off: only the night service was spoken to" "$(grep -vcE '^(disable --now|stop|is-enabled) tidyhome-tidy\.(timer|service)$' "$T/systemctl.asked")" 0
+is "off: only the night service was spoken to" "$(grep -vcE '^(disable --now|stop|is-enabled) tidyhome-tidy\.(timer|service)( tidyhome-finish\.service)?$' "$T/systemctl.asked")" 0
 is "off: the missed nights are not made up for later" "$(ls "$T/stamp" 2>/dev/null)" ""
 is "off: said in words, with the way back" "$(line | grep -c 'switched off. Back: sudo /etc/tidyhome/tidyhome tidy on')" 1
 night tidy_on >/dev/null; is "on again: the word off is gone" "$(ls "$S/status.json" 2>/dev/null)" ""
@@ -1607,8 +1607,53 @@ is "it is told to stop: all is put back, no other app, no desk" "$rc $(tail -n 1
 is "and the status is not a good one" "$(of state) $(cat "$S/why")" "busy it is still at work or was cut off"
 }
 
+group_hand() { # what a person asks for an app. The rehearsal and the way back themselves have tests/update.test.sh and tests/move.test.sh
+updates=1; docks; COPIED="$T/copies"; export TIDYHOME_COPIES="$COPIED"
+printf '%s\n' '#!/bin/bash' 'echo "${*:4}" >>"$T/journal"' >"$T/bin/logger"; chmod +x "$T/bin/logger"
+cat >"$T/pieces" <<'X'
+note() { echo "$*" >>"$T/steps"; }
+finish_rest() { note "rest${1:+ $1}"; [ ! -e "$T/rest.fails" ] || { WHY="it is paused, and Docker does not let it go on"; return 1; }; rm -f "$STATE/frozen"; }
+finish_all() { note all; [ ! -e "$T/all.does" ] || . "$T/all.does"; }
+clean_one() { printf '1000\timage\tx\n'; }
+runs() { WHY="it is switched off"; [ "$1" != off ]; }
+faithful() { return 0; }
+data_of() { [ "$1" != nodata ] || { printf 'why\tits data are not in folders\n'; return 1; }; echo /DATA/x; }
+movers() { echo app; }
+importing() { return 1; }
+copies_ready() { return 0; }
+read_spec() { return 0; }
+named_image() { echo repo/x:1.0.0; }
+runs_on() { printf 'app\tsha256:1\n'; }
+next_images() { printf 'app\t%s\n' "$2"; }
+newer_tag() { note "asks a registry for $1"; [ ! -e "$T/newer.does" ] || { . "$T/newer.does"; return; }; IMAGES=$'app\trepo/x:1.1.0' VERSION=1.1.0 ID=2; }
+unused() { note "unused [$1]"; }
+try_app() { note "try $*"; UNTRIED=0; [ ! -e "$T/try.does" ] || . "$T/try.does"; }
+back_app() { note "back $*"; trap -p HUP >"$T/hup"; [ ! -e "$T/back.does" ] || . "$T/back.does"; }
+X
+hour() { night eval '. "$T/pieces"; '"$*"; }
+did() { hour "$@" >/dev/null; called; }
+anew() { rm -rf "${S:?}" "$COPIED" "$T"/*.does "$T"/{rest.fails,journal,docker.silent} "$H/settings.conf"; docks; for i in a b; do app "$i" </dev/null; done; at "$DAY"; mkdir -p "$S"; echo "$base" >"$S/updates-since"; echo "$((base + DAY)) 0 0 0" >"$S/clock"; night write_status ok >/dev/null; }
+cut_up() { mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; }
+steps=clean_one
+
+# --- off, and before everything is removed
+anew; is "off: nothing was cut off" "$(hour tidy_off) $(called) $(of state)" "0  off"
+anew; cut_up; echo ': >"$COPIES/kept/a/good"; app_done a' >"$T/all.does"
+is "off: what was cut off is finished, and it says so first" "$(hour tidy_off) $(called) $(of state) $(grep -n 'may take many minutes' "$T/said" | cut -d: -f1)" "0 rest all  off 1"
+anew; cut_up; echo 'mkdir -p "$COPIES/aside/a"; mv "$COPIES/kept/a" "$COPIES/aside/a/2026-01-01-000000"' >"$T/all.does"
+is "off: it was changed by hand meanwhile: that is said, and where its data are" "$(hour tidy_off) $(says "^  a: .*by hand.* are in $COPIED/aside/a\.")" "0 1"
+anew; cut_up; is "off: it cannot be finished: off all the same, and where the data are" "$(hour tidy_off) $(of state) $(says "$COPIED/kept/a\.")" "1 off 1"
+leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave ); }
+is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a\.")" "1 1"
+is "leave: only for who has the lock" "$(hour tidy_leave 9>&-) $(called)" "1 "
+# Whether that folder can be trusted is asked of a real disk: tests/update.test.sh.
+anew; mkdir -p "$COPIED"/{kept,gone,aside/a}; is "leave: empty folders go" "$(leave) $(ls -d "$COPIED" 2>/dev/null)" "0 "
+anew; mkdir -p "$COPIED"/{kept,gone,aside/a/2026-01-01-000000}; echo x >"$COPIED/aside/a/2026-01-01-000000/x"
+is "leave: data of apps stay" "$(leave) $(cd "$COPIED" && find . -type f)" "0 ./aside/a/2026-01-01-000000/x"
+}
+
 # The longest first, so that they begin first.
-ALL="many_files told finished order left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
+ALL="many_files told finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
 # A group that is not in the list would never run, and one without its function would check nothing.
 there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
 [ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }

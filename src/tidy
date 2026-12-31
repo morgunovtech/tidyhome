@@ -27,7 +27,7 @@ set -u
 # shellcheck source=src/tidy-choose.sh
 . "$HERE/tidy-choose.sh"
 
-TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer
+TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer TIDY_FINISH=tidyhome-finish.service
 UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these five: another place only for a test
 STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps are nobody else's business
 LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
@@ -526,6 +526,29 @@ put_right() { # what an update that was cut off has left. First of all and whate
   finish_all   # it tells the list and the journal of each app
   for dir in ${open[@]+"${open[@]}"}; do [ ! -e "$COPIES/kept/$dir/good" ] || FRESH[$dir]=-; done
 }
+for_a_person() { # as "begin_work", for what changes an app: a lost connection ends nothing, and who breaks it off is told what that leaves
+  begin_work
+  trap '' HUP
+  trap '! cut_off || echo "Broken off in the middle. The next night or the next start of the server finishes it, or now: $AGAIN finish"; exit 130' INT
+}
+put_right_aloud() { # the same for a person who waits. 1: something of it is still to be done
+  local dir app name was said open=()
+  cut_off || return 0
+  echo "An update of an app was cut off. It is finished first, and that may take many minutes."
+  for_a_person
+  for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || open+=("${dir##*/}"); done
+  put_right
+  read_records
+  for app in ${open[@]+"${open[@]}"}; do
+    dir="" said=""
+    for name in ${RECORDS[@]+"${RECORDS[@]}"}; do [ "${name%%$'\t'*}" != "$app" ] || IFS=$'\t' read -r _ was _ _ said <<<"$name"; done
+    if unfinished "$app"; then dir=" It is not finished. Its data from before are in $COPIES/kept/$app."
+    elif [ ! -e "$COPIES/kept/$app" ]; then said="it was removed or changed by hand meanwhile, and is left as it is" dir=" Its data from before are in $COPIES/aside/$app."; fi
+    echo "  $app: ${said:-its update is finished}.$dir"
+  done
+  [ ! -e "$(state frozen)" ] || echo "  An app is still paused. To let it go on: docker unpause, or a restart of the server."
+  ! cut_off
+}
 in_turn() { # the names of the apps, first the one whose last look is the longest ago
   local dir app
   marks_of looked
@@ -659,13 +682,16 @@ the_night() {
     keep why "$REASON" && write_status unknown
   fi
 }
-tidy_finish() { # soon after the start of the server, by tidyhome-finish.service: an app that stands still in the middle of an update does not wait for the night
+tidy_finish() { # by hand too. Soon after the start of the server, by tidyhome-finish.service: an app that stands still in the middle of an update does not wait for the night
+  local rc=0
   cut_off || return 0
   take_lock "${TIDYHOME_WAIT:-3600}" || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
   cut_off || return 0   # who had the lock has done it
   begin_work
-  forget_gone; put_right
+  forget_gone
+  if [ -n "${JOURNAL_STREAM:-}" ]; then put_right; else put_right_aloud || rc=1; fi   # in the unit the journal has it already
   write_status again
+  return $rc
 }
 tidy_rest() { # after the end of every night, however it came, by ExecStopPost in its unit: after a KILL an app may be paused, and a rehearsal runs on.
   # In 80 seconds at most, less than the unit allows. Whoever has the lock looks after that himself; what is not done now the next night does.
@@ -702,13 +728,26 @@ tidy_on() {
 
 tidy_off() {
   systemctl disable --now "$TIDY_TIMER" 2>/dev/null
-  systemctl stop "$TIDY_SERVICE" 2>/dev/null
-  flock -w "${TIDYHOME_WAIT:-60}" "$LOCK" true || { echo "A night is still at work. Try again in a minute." >&2; return 1; }
+  systemctl stop "$TIDY_SERVICE" "$TIDY_FINISH" 2>/dev/null
+  take_lock "${TIDYHOME_WAIT:-60}" || { echo "A night is still at work. Try again in a minute." >&2; return 1; }
   [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" != enabled ] || { echo "systemd did not switch the timer off." >&2; return 1; }
   # Without this mark systemd does not make up for the missed night at the moment of "on".
   rm -f "${STAMP:?}"
   write_status off
+  # A night that was stopped in the middle of a change leaves the app standing still, and no other night will come.
+  put_right_aloud || { echo "The night service is off, but an update is not finished. The next start of the server tries it again, or now: $AGAIN finish" >&2; return 1; }
   echo "The night service is off. The home screen stays as it is. Back: $AGAIN on"
+}
+
+tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands it on. 1: an update cannot be finished, and nothing may be removed
+  local dir
+  [ "/proc/self/fd/9" -ef "$LOCK" ] && flock -n 9 || { echo "This is a part of: sudo /etc/tidyhome/tidyhome uninstall" >&2; return 1; }
+  if cut_off; then put_right_aloud || return 1
+  else begin_work; finish_rest 60; finish_all; fi   # a rehearsal, or the rest of a copy that was being deleted
+  # What was kept or set aside are data of apps: they stay. Only empty folders go.
+  { [ -d "$COPIES" ] && copies_ready; } || return 0
+  for dir in "$COPIES"/aside/* "$COPIES"/{aside,kept,gone} "$COPIES"; do [ ! -d "$dir" ] || [ -L "$dir" ] || rmdir -- "$dir" 2>/dev/null; done
+  return 0
 }
 
 ago() { # SECONDS
@@ -795,5 +834,6 @@ case "${1:-status}" in
   --dry-run) root "$1"; tidy_dry ;;
   finish|rest) root "$1"; "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; "tidy_${1:-status}" ;;
+  leave) root "$1"; tidy_leave ;;   # for "tidyhome uninstall"
   *) echo "usage: tidyhome tidy [run|--dry-run|on|off|status]" >&2; exit 2 ;;
 esac

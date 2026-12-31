@@ -274,6 +274,19 @@ if [ -f $G ]; then
   umount /run/tidyhome/held
   t "the screen on again" $G on
 fi
+# With an app in the middle of an update. The mark is made up, and of a form that no version knows: it can never be finished.
+C=/DATA/.tidyhome/kept/app; mkdir -p /var/lib/casaos/apps/app; echo 'services: {}' >/var/lib/casaos/apps/app/docker-compose.yml; had_copies="$(ls -d /DATA/.tidyhome 2>/dev/null)"
+mkdir -p $C; chmod 700 /DATA/.tidyhome; echo 1 >$C/started; echo 99 >$C/format
+# shellcheck disable=SC2329
+marks() { [ "$(cd "$C" && head -v -n 9 -- * | xargs)" = "==> format <== 99 ==> started <== 1" ]; }
+t "installed while an update is unfinished" bash install.sh --yes
+cp /tmp/gs-out /tmp/gs-on; t "it says so, and how it is finished" grep -q 'was cut off before.*tidyhome tidy finish' /tmp/gs-on
+t "its copy and its marks are as they were" marks; t "and the state came along" kept
+t "it cannot be finished: uninstall is refused" not $G uninstall
+cp /tmp/gs-out /tmp/gs-on; t "uninstall says why, and names the folder" bash -c "grep -q 'nothing was removed' /tmp/gs-on && grep -q '$C' /tmp/gs-on"
+t "after that all is there: the page, the marks, the night service" bash -c "$G check >/dev/null && [ -f $C/started ]"
+t "and the timer" timer
+rm -r /DATA/.tidyhome /var/lib/casaos/apps/app; [ -z "$had_copies" ] || mkdir -m 700 /DATA/.tidyhome
 # An update and the room in /etc: a disk as small as that of ZimaOS. Until the folders are swapped the state lies there twice.
 # The real /etc again, also when the test is broken off.
 uncover() { trap - EXIT; systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload; }
