@@ -245,12 +245,13 @@ var GS = (function () {
   /* Puts entries on a list or takes them off; what another window put there stays. */
   function flip(key, ids, on) {
     return function (s) {
-      var out = {};
-      out[key] = s[key]
-        .filter(function (x) {
-          return ids.indexOf(x) < 0;
-        })
-        .concat(on ? ids : []);
+      var out = {},
+        without = function (all, some) {
+          return all.filter(function (x) {
+            return some.indexOf(x) < 0;
+          });
+        };
+      out[key] = on ? s[key].concat(without(ids, s[key])) : without(s[key], ids);
       return out;
     };
   }
@@ -335,9 +336,25 @@ var GS = (function () {
         .then(function (s) {
           held = clean(s);
           s = lay(s, change);
-          return call(JSON.stringify(bare ? s : clean(s))).then(function () {
-            held = clean(s);
-          });
+          return call(JSON.stringify(bare ? s : clean(s))).then(
+            function () {
+              held = clean(s);
+            },
+            function (e) {
+              /* It may be saved, and only the answer was lost: the profile is read once more. A change that would change nothing there is saved. */
+              return raw().then(
+                function (p) {
+                  held = clean(p);
+                  if (JSON.stringify(clean(lay(p, change))) !== JSON.stringify(held)) {
+                    throw e;
+                  }
+                },
+                function () {
+                  throw e;
+                },
+              );
+            },
+          );
         })
         .finally(function () {
           done++;
@@ -3255,7 +3272,7 @@ var GS = (function () {
     note = null,
     rows = [],
     saving = 0,
-    /* What was not saved: told until it is, or the window is shut. */
+    /* What was not saved, [its name, what is offered for it]: told until it is, or the window is shut. */
     refused = {},
     signedOut = false;
   var NAMES = GS.names;
@@ -3275,22 +3292,42 @@ var GS = (function () {
     return e;
   }
   function tell(text, undo) {
-    var names = Object.keys(refused).map(function (x) {
+    var all = Object.keys(refused).map(function (x) {
         return refused[x];
       }),
+      names = all.map(function (x) {
+        return x[0];
+      }),
       what = signedOut ? "Your sign-in ran out. Close this window, and the page signs in again." : names[1] ? "Set them again." : "Set it again.",
-      b = undo && el("button", "", "Undo");
-    note.replaceChildren(text);
-    if (b) {
+      here = note.contains(document.activeElement);
+    function offer(words, go) {
+      var b = el("button", "", words);
       b.type = "button";
-      b.addEventListener("click", undo);
-      note.append(b);
+      b.addEventListener("click", go);
+      return b;
+    }
+    note.replaceChildren(text);
+    if (undo) {
+      note.append(offer("Undo", undo));
     }
     if (names.length) {
-      note.append(el("span", "gs-notsaved", "Not saved: " + names.join(", ") + ". " + what));
+      note.append(
+        el(
+          "span",
+          "gs-notsaved",
+          "Not saved: " + names.join(", ") + ". " + what,
+          all.map(function (x) {
+            return x[1] && offer("Undo the reset", x[1]);
+          }),
+        ),
+      );
+    }
+    /* The button under the focus is gone. */
+    if (here) {
+      win.querySelector(".gs-reset").focus();
     }
   }
-  /* "more": the words after a success (said), what undoes it (undo) or a refusal (again), bare as in GS.save. */
+  /* "more": the words after a success (said), what undoes it (undo), what is offered until a refused one is saved (again), bare as in GS.save. */
   function save(key, name, change, more) {
     var n = ++saving,
       m = more || {};
@@ -3305,9 +3342,9 @@ var GS = (function () {
         end(m.said || "Saved for every device", m.undo);
       },
       function (e) {
-        refused[key] = name;
+        refused[key] = [name, m.again || (refused[key] || [])[1]];
         signedOut = !!e && e.message === "401";
-        end("", m.again);
+        end("");
       },
     );
   }
@@ -3354,7 +3391,7 @@ var GS = (function () {
     return GS.absent.indexOf(id) < 0;
   }
   function layout() {
-    var back = el("button", "", "Reset layout"),
+    var back = el("button", "gs-reset", "Reset layout"),
       was = null;
     function undo() {
       save("layout", "Layout", was, { again: undo });
@@ -3527,12 +3564,12 @@ var GS = (function () {
             t = GS.tidy;
           save(
             "skip:" + id,
-            name,
+            "updates of " + name,
             function (s) {
               var back = s.unskipped;
               /* What a night has read since then is of no use any more. */
               Object.keys(back).forEach(function (x) {
-                if (x === id || (t && back[x] < t.at && !atWork(t))) {
+                if (x === id ? on : t && back[x] < t.at && !atWork(t)) {
                   delete back[x];
                 }
               });
@@ -3601,7 +3638,12 @@ var GS = (function () {
     go.type = "submit";
     none.type = "button";
     none.addEventListener("click", function () {
+      /* The button goes. By the pointer the focus stays away from the field: a phone would open its keyboard. */
+      var keys = none.matches(":focus-visible");
       save("place", "City", { place: null });
+      if (keys) {
+        field.focus();
+      }
     });
     find.append(field, go, none);
     find.addEventListener("submit", function (e) {

@@ -879,6 +879,9 @@ const ROW = (name) => `[...document.querySelectorAll(".gs-window [data-gs-sectio
 const ROWOF = (name) => `(() => { const e = ${ROW(name)}, i = e?.querySelector("input"), n = i && document.getElementById(i.getAttribute("aria-describedby")); return e ? [i.checked, i.disabled, n?.textContent || ""].join("|") : "no row" })()`;
 // What the window says of the last change, and in it the changes that were not saved.
 const STATUS = `document.querySelector(".gs-window .gs-status")?.textContent`, WORDS = `(document.querySelector(".gs-window .gs-status .gs-notsaved")?.textContent ?? null)`;
+const space = async (t) => {
+  for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32, text: type === "keyDown" ? " " : undefined });
+};
 const openUpdates = async (t) => {
   await t.js(`document.querySelector(".gs-window")?.close()`);
   await t.until(`!document.querySelector(".gs-window")`);
@@ -926,10 +929,7 @@ const choices = async (screen) => {
   await t.shot(`updates-settings${screen ? "-" + screen.width : ""}`);
   // By the keyboard: the space bar on the box of an app.
   await t.js(`${ROW("Files")}.querySelector("input").focus()`);
-  const space = async () => {
-    for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32, text: type === "keyDown" ? " " : undefined });
-  };
-  await space();
+  await space(t);
   ok(await t.until(`${ROWOF("Files")} === "true|false|You left it out of the updates."`, 3000), `${on}updates: a box ticked by the keyboard says whose choice it is`, await t.js(ROWOF("Files")));
   ok(await t.until(`${PROFILE}.then((d) => d.skip.join() === "demo2" && d.size === "l" && !d.order && !d.join && !d.names)`, 3000), `${on}updates: it is kept in the profile as "skip", the rest stays, and the usual layout is not written down`, await t.js(PROFILE));
   ok(await t.js(`${ROW("Files")}.contains(document.activeElement)`), `${on}updates: the focus stays on the box`);
@@ -954,7 +954,7 @@ const choices = async (screen) => {
     // A choice that was not saved goes back, and it is said which one.
     await t.js(`window.plain = fetch; ${REFUSED("POST")}`);
     await t.js(`${ROW("Recipes")}.querySelector("input").click()`);
-    ok(await t.until(`${WORDS} === "Not saved: Recipes. Set it again." && ${ROWOF("Recipes")}.startsWith("false|false|")`, 5000), "updates: a choice that was not saved goes back, and it is said", [await t.js(WORDS), await t.js(ROWOF("Recipes"))]);
+    ok(await t.until(`${WORDS} === "Not saved: updates of Recipes. Set it again." && ${ROWOF("Recipes")}.startsWith("false|false|")`, 5000), "updates: a choice that was not saved goes back, and it is said", [await t.js(WORDS), await t.js(ROWOF("Recipes"))]);
     await t.js(`window.fetch = plain`);
     for (const [what, change, words] of [
       ["the updates are off", { update: 0 }, /Updates are switched off: UPDATE=0 in \/etc\/tidyhome\/settings\.conf on the server\./],
@@ -988,7 +988,8 @@ const ready = async (s, profile = { v: 1, told: true, toldUpdates: true }, scree
   await t.until(DRAWN);
   return t;
 };
-const tick = (t, name) => t.js(`${ROW(name)}.querySelector("input").click()`);
+// Several boxes in one go: on a slow computer an answer would come between two clicks.
+const tick = (t, ...names) => t.js(names.map((x) => `${ROW(x)}.querySelector("input").click()`).join(";"));
 // The same person with two windows open: neither writes down its own old list.
 const windows = async () => {
   const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), a = await ready(s), b = await ready(s);
@@ -1014,14 +1015,14 @@ const SAVED = "Saved for every device", MINE = "true|false|You left it out of th
 // The boxes of a section by their words; the sizes, too.
 const BOX = (section, name) => `[...[...document.querySelectorAll(".gs-window section")].find((e) => e.querySelector("h3").textContent === ${JSON.stringify(section)}).querySelectorAll("label")].find((e) => e.textContent.trim() === ${JSON.stringify(name)}).querySelector("input")`;
 const click = (t, section, name) => t.js(`${BOX(section, name)}.click()`);
-// The answers in turn: 1 lets a change through, 0 refuses it, 401 says that the sign-in ran out. A little late, so that the next click comes before.
-const TURNS = `(() => { const ask = fetch; window.turns = []; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u) || o?.method !== "POST") return ask(u, o); window.posts++; const go = turns.shift(); await new Promise((r) => setTimeout(r, 300)); return go === 0 || go > 1 ? new Response("{}", { status: go || 500 }) : ask(u, o); }; })()`;
+// The answers in turn: 1 lets a change through, 0 refuses it, 401 says that the sign-in ran out, -1 saves it and loses the answer, 503 refuses the next reading, too. A little late, so that the next click comes before.
+const TURNS = `(() => { const ask = fetch; window.turns = []; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u)) return ask(u, o); if (o?.method !== "POST") { const deaf = window.deaf; window.deaf = false; return deaf ? new Response("{}", { status: 503 }) : ask(u, o); } window.posts++; const go = turns.shift(); await new Promise((r) => setTimeout(r, 300)); window.deaf = go === 503; if (go < 0) { await ask(u, o); throw new TypeError("the answer was lost"); } return go === 0 || go > 1 ? new Response("{}", { status: go || 500 }) : ask(u, o); }; })()`;
 const answered = async (t, what, turns, ...clicks) => {
   const before = await t.js(`window.turns = [${turns}], posts`);
   for (const x of clicks) await x();
-  ok(await t.until(`posts === ${before + clicks.length} && !/Saving/.test(${STATUS})`, 6000), `${what}: an answer comes`, await t.js(STATUS));
+  ok(await t.until(`posts === ${before + turns.length} && !/Saving/.test(${STATUS})`, 6000), `${what}: an answer comes`, await t.js(STATUS));
   await wait(700);
-  ok((await t.js(`posts`)) === before + clicks.length, `${what}: nothing is sent again by itself`, await t.js(`posts`));
+  ok((await t.js(`posts`)) === before + turns.length, `${what}: nothing is sent again by itself`, await t.js(`posts`));
 };
 const says = async (t, what, saved, words) => {
   const said = await t.js(STATUS);
@@ -1033,7 +1034,7 @@ const unsaved = async () => {
     const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), t = await ready(s, { v: 1, told: true, toldUpdates: true, ...(skip && { skip }) });
     await t.js(TURNS);
     await openUpdates(t);
-    return [t, (turns, ...names) => answered(t, `unsaved, ${turns}, ${names}`, turns, ...names.map((x) => () => tick(t, x))), () => { ok(!t.errors.length, "unsaved: no errors of ours", t.errors); t.close(), s.stop(); }];
+    return [t, (turns, ...names) => answered(t, `unsaved, ${turns}, ${names}`, turns, () => tick(t, ...names)), () => { ok(!t.errors.length, "unsaved: no errors of ours", t.errors); t.close(), s.stop(); }];
   };
   const look = async (t, what, skip, saved, words, rows) => {
     const p = await t.js(PROFILE), seen = [];
@@ -1048,26 +1049,26 @@ const unsaved = async () => {
     (async () => {
       const [t, go, end] = await start();
       await go([0, 1], "Photos", "Music");
-      await look(t, "only the first refused", "demo5", SAVED, "Not saved: Photos. Set it again.", { Photos: FREE, Music: MINE });
+      await look(t, "only the first refused", "demo5", SAVED, "Not saved: updates of Photos. Set it again.", { Photos: FREE, Music: MINE });
       end();
     })(),
     (async () => {
       const [t, go, end] = await start();
       await t.js(`${ROW("Music")}.querySelector("input").focus()`);
       await go([1, 0], "Photos", "Music");
-      await look(t, "only the second refused", "demo3", "", "Not saved: Music. Set it again.", { Photos: MINE, Music: FREE });
+      await look(t, "only the second refused", "demo3", "", "Not saved: updates of Music. Set it again.", { Photos: MINE, Music: FREE });
       ok(await t.js(`${ROW("Music")}.contains(document.activeElement)`), "only the second refused: the focus stays on the box");
       end();
     })(),
     (async () => {
       const [t, go, end] = await start();
       await go([0, 0], "Photos", "Music");
-      await look(t, "both refused", "", "", "Not saved: Photos, Music. Set them again.", { Photos: FREE, Music: FREE });
+      await look(t, "both refused", "", "", "Not saved: updates of Photos, updates of Music. Set them again.", { Photos: FREE, Music: FREE });
       await go([1], "Notes");
-      await look(t, "both refused, then a third choice", "demo8", SAVED, "Not saved: Photos, Music. Set them again.", { Photos: FREE, Music: FREE, Notes: MINE });
+      await look(t, "both refused, then a third choice", "demo8", SAVED, "Not saved: updates of Photos, updates of Music. Set them again.", { Photos: FREE, Music: FREE, Notes: MINE });
       await t.shot("updates-unsaved");
       await go([1], "Photos");
-      await look(t, "both refused, then one of them again", "demo3,demo8", SAVED, "Not saved: Music. Set it again.", { Photos: MINE, Music: FREE, Notes: MINE });
+      await look(t, "both refused, then one of them again", "demo3,demo8", SAVED, "Not saved: updates of Music. Set it again.", { Photos: MINE, Music: FREE, Notes: MINE });
       await openUpdates(t);
       await look(t, "both refused, the window opened again", "demo3,demo8", "", "", { Photos: MINE, Music: FREE, Notes: MINE });
       end();
@@ -1078,19 +1079,18 @@ const unsaved = async () => {
       ok((await t.js(PROFILE)).skip.length === 0 && (await t.js(ROWOF("Photos"))).startsWith(FREE), "ticked and refused, then emptied: it is not left out", await t.js(PROFILE));
       await says(t, "ticked and refused, then emptied", SAVED);
       await go([1, 0], "Photos", "Photos");
-      await look(t, "ticked, then emptied and refused", "demo3", "", "Not saved: Photos. Set it again.", { Photos: MINE });
+      await look(t, "ticked, then emptied and refused", "demo3", "", "Not saved: updates of Photos. Set it again.", { Photos: MINE });
       await go([1], "Music");
-      await look(t, "an emptied box that was refused does not go out later", "demo3,demo5", SAVED, "Not saved: Photos. Set it again.", { Photos: MINE, Music: MINE });
+      await look(t, "an emptied box that was refused does not go out later", "demo3,demo5", SAVED, "Not saved: updates of Photos. Set it again.", { Photos: MINE, Music: MINE });
       end();
     })(),
     (async () => {
       const [t, , end] = await start();
-      await t.js(`window.turns = [0]`);
-      await tick(t, "Photos");
+      await t.js(`window.turns = [0], ${ROW("Photos")}.querySelector("input").click(), document.querySelector(".gs-window").close()`);
       await openUpdates(t);
-      await look(t, "refused while the window was shut", "", "", "Not saved: Photos. Set it again.", { Photos: FREE });
+      await look(t, "refused while the window was shut", "", "", "Not saved: updates of Photos. Set it again.", { Photos: FREE });
       await answered(t, "the sign-in ran out", [401], () => tick(t, "Music"));
-      await look(t, "the sign-in ran out", "", "", "Not saved: Photos, Music. Your sign-in ran out. Close this window, and the page signs in again.", { Photos: FREE, Music: FREE });
+      await look(t, "the sign-in ran out", "", "", "Not saved: updates of Photos, updates of Music. Your sign-in ran out. Close this window, and the page signs in again.", { Photos: FREE, Music: FREE });
       end();
     })(),
     (async () => {
@@ -1109,6 +1109,37 @@ const unsaved = async () => {
       await go([1], "Photos");
       const p = await t.js(PROFILE);
       ok(p.names !== false && p.size !== "l" && !p.off?.length && !p.hide?.length && p.skip.join() === "demo3", "every kind of setting refused: none goes out with the tick", p);
+      end();
+    })(),
+    (async () => {
+      const [t, go, end] = await start();
+      await answered(t, "an app hidden and its tick, both refused", [0, 0], () => click(t, "Apps on the screen", "Photos"), () => tick(t, "Photos"));
+      await says(t, "an app hidden and its tick, both refused", "", "Not saved: Photos, updates of Photos. Set them again.");
+      await go([1], "Photos");
+      await says(t, "an app hidden and its tick, the tick again", SAVED, "Not saved: Photos. Set it again.");
+      end();
+    })(),
+    (async () => {
+      const [t, go, end] = await start(["demo5"]);
+      await go([-1], "Photos");
+      await look(t, "ticked, and the answer was lost", "demo3,demo5", SAVED, "", { Photos: MINE, Music: MINE });
+      await go([-1], "Music");
+      await look(t, "emptied, and the answer was lost", "demo3", SAVED, "", { Photos: MINE, Music: FREE });
+      await answered(t, "a size, and the answer was lost", [-1], () => click(t, "Tile size", "Large"));
+      ok((await t.js(PROFILE)).size === "l" && (await t.js(`${BOX("Tile size", "Large")}.checked`)), "a size, and the answer was lost: it is there, and it shows", await t.js(PROFILE));
+      await says(t, "a size, and the answer was lost", SAVED);
+      end();
+    })(),
+    (async () => {
+      const [t, , end] = await start(), at = `[document.activeElement.type, document.activeElement.textContent].join("|")`;
+      await t.js(`GS.save({ place: { lat: 1, lon: 2, name: "Somewhere" } })`);
+      for (const go of [0, 1]) {
+        await t.until(`[...document.querySelectorAll(".gs-window button")].some((b) => b.textContent === "No weather" && !b.hidden)`);
+        await t.js(`[...document.querySelectorAll(".gs-window button")].find((b) => b.textContent === "No weather").focus()`);
+        await answered(t, `No weather by the keyboard, ${go}`, [go], () => space(t));
+        ok((await t.js(at)) === "search|", `No weather by the keyboard, ${go}: the focus goes to the city field`, await t.js(at));
+      }
+      ok(!(await t.js(PROFILE)).place, "No weather by the keyboard: it is saved", await t.js(PROFILE));
       end();
     })(),
   ]);
@@ -1196,9 +1227,15 @@ const reset = async () => {
     start(async (t, mine, go, buttons) => {
       await go("a reset", [1], "Reset layout");
       await go("an Undo refused", [0], "Undo");
-      ok(!(await mine()) && (await buttons()) === "Undo", "an Undo refused: it is offered once more", await t.js(STATUS));
+      ok(!(await mine()) && (await buttons()) === "Undo the reset", "an Undo refused: it is offered once more", await t.js(STATUS));
+      await answered(t, "an Undo refused, then a tick", [1], () => tick(t, "Photos"));
+      await says(t, "an Undo refused, then a tick: it is still offered", SAVED, `${NOT}Undo the reset`);
+      await t.shot("undo-unsaved");
+      await go("an Undo refused, then a reset refused", [503], "Reset layout");
+      await says(t, "an Undo refused, then a reset refused: it is still offered", "", `${NOT}Undo the reset`);
       await go("an Undo refused, then again", [1], "Undo");
       ok(await mine(), "an Undo refused, then again: the own layout is back", await t.js(PROFILE));
+      await says(t, "an Undo refused, then again", SAVED);
       await go("two resets in a row", [1, 1], "Reset layout", "Reset layout");
       await go("two resets in a row, the Undo", [1], "Undo");
       ok(await mine(), "two resets in a row: Undo gives the own layout back, not the usual one", await t.js(PROFILE));
@@ -1206,6 +1243,15 @@ const reset = async () => {
       await says(t, "two resets, the first refused", DONE);
       await go("two resets, the first refused, the Undo", [1], "Undo");
       ok(await mine(), "two resets, the first refused: Undo gives the own layout back", await t.js(PROFILE));
+    }),
+    start(async (t, mine, go) => {
+      await go("a reset before the keyboard", [1], "Reset layout");
+      for (const turn of [0, 1]) {
+        await t.js(`document.querySelector(".gs-status button").focus()`);
+        await answered(t, `Undo by the keyboard, ${turn}`, [turn], () => space(t));
+        ok((await t.js(`document.activeElement.textContent`)) === "Reset layout", `Undo by the keyboard, ${turn}: the focus goes to "Reset layout"`, await t.js(`document.activeElement.tagName`));
+      }
+      ok(await mine(), "Undo by the keyboard: the own layout is back", await t.js(PROFILE));
     }),
   ]);
 };
