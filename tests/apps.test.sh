@@ -498,13 +498,26 @@ app a "$(film /data '{}')"; is "own data: the films of Jellyfin are not searched
 for i in '{"environment":{"JELLYFIN_DATA_DIR":"/data"}}' '{"environment":{"X":"/data/"}}' '{"environment":{"X":"/data/deep/er"}}' '{"environment":{"X":"sqlite:////data/x.db?a=b"}}' '{"environment":{"X":"/tmp:/data:/x"}}' \
   '{"command":["--datadir","/data"]}' '{"command":["--datadir=\u0027/data\u0027"]}' '{"entrypoint":["sh","-c","exec x -d //data/./x"]}'; do no "Jellyfin that is told of it: $i" "$(film /data "$i")" "$searched"; done
 for i in /media '"/media/"' /media/films /media/films/more; do no "Jellyfin, a folder above it or in it: $i" "$(film /media/films "$(jq -nc --arg i "$i" '{command: ["-d", $i]}')")" "$searched"; done
-for i in / /media/filmsx /media/film /media/films.old /media/music /x/media/films media/films https://example.org/x; do
+for i in -d/data '-xd /tmp -d/data/x' --dir=/data -d/config/../data /config/../data /config/x/.././../data/y '/a:/config/../data:/b' '"/x/.."/data' /data/x/..:/y /../data '/my place/../data' '/data x/../y'; do
+  no "Jellyfin, a path in another form: $i" "$(film /data "$(jq -nc --arg i "$i" '{environment: {X: $i}}')")" "$searched"; done
+no "Jellyfin, a path that sticks to an option" "$(film /data '{"command":["-d/data"]}')" "$searched"; no "Jellyfin, a folder above it in that form" "$(film /media/films '{"command":["-d/media"]}')" "$searched"
+for i in / /media/filmsx /media/film /media/films.old /media/music /x/media/films media/films x-d/media/films /x/-d/media/films /media/films/../music /media/films/..x/../../music /media/filmsx/..-/films https://example.org/x; do
   app a "$(film /media/films "$(jq -nc --arg i "$i" '{environment: {X: $i}}')")"; is "own data: another place than the films: $i" "$(data)" "$left"
 done
 app a "$(film '/my films' '{"command":["-d","/my films/x"]}')"; is "own data: a name with a blank" "$(data)" "why $searched;"
 app a "$(film /data '{}')"; change 'map(.Config.Env += ["JELLYFIN_DATA_DIR=/config", "JELLYFIN_CACHE_DIR=/cache", "JELLYFIN_WEB_DIR=/jellyfin/jellyfin-web"])'
 is "own data: what the image says of other places" "$(data)" "$left"
-change 'map(.Config.Env += ["STHOMEDIR=/data"])'; is "own data: the image names it" "$(data)" "why $searched;"
+change 'map(.Config.Env += ["STHOMEDIR=/data"])'; is "own data: a variable from nowhere names it" "$(data)" "why $searched;"
+# What the image says of itself: Syncthing lives in /var/syncthing, and that says nothing about the folders beside its own.
+says_image() { jq --arg e "$1" '.[0].Config.Env = ["PATH=/bin", $e]' "$D/image.json" >"$D/new" && mv "$D/new" "$D/image.json"; change "map(.Config.Env += [\"$1\"])"; }
+phone() { sync '/DATA/AppData/a|/var/syncthing/config' '/media/Films/rich|/var/syncthing/phone' | jq -c --argjson more "$1" '.web += $more'; }
+app a "$(phone '{}')"; says_image HOME=/var/syncthing; is "own data: the image names a folder above it" "$(data)" "$left"
+app a "$(phone '{"environment":{"HOME":"/var/syncthing"}}')"; is "own data: the file says the same" "$(data)" "why $searched;"
+app a "$(phone '{}')"; change 'map(.Config.Env += ["HOME=/var/syncthing", "X=/var/syncthing"])'; is "own data: something else says it too" "$(data)" "why $searched;"
+app a "$(phone '{}')"; mv "$D/image.json" "$D/away"; change 'map(.Config.Env += ["HOME=/var/syncthing"])'; is "own data: the image is gone, so nobody knows who says it" "$(data)" "why $searched;"; mv "$D/away" "$D/image.json"
+for i in /var/syncthing/phone /var/syncthing/phone/db /var/syncthing/x/../phone; do app a "$(phone '{}')"; says_image "HOME=$i"; is "own data: the image names it: $i" "$(data)" "why $searched;"; done
+app a "$(phone '{"command":["/var/syncthing"]}')"; is "own data: a command names a folder above it" "$(data)" "why $searched;"
+says_image A=1
 app a "$(film /data '{}' | jq -c '.db = {image: "x/y:1", environment: {X: "/data"}}')"; is "own data: another service names it" "$(data)" "$left"
 rm -rf "${rich:?}"
 alone; clear_desk

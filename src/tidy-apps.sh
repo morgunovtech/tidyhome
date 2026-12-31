@@ -225,16 +225,35 @@ own_place() { # TARGET KIND: may its own data lie there? It is one of these fold
   for t in $(own_data "$2"); do ! inside "$1" "$t" && ! inside "$t" "$1" || return 0; done
   return 1
 }
-# Is a folder of a container ($pid sees it at $to) named in its environment, its command or its entrypoint, or one in it, or one
-# above it? It prints true when none is, and false also when the container is not there. "/data" is not named by "/mnt/data" nor by "/database".
+# The settings of a container (in $c, with those of its image as .Made) name the folder it sees at $to, or one in it, or one above it. Of what
+# the image says of itself one above it does not count: HOME=/var/syncthing says nothing about the folders somebody has put there.
+# What the file has too, and what is not known to be of the image, counts as said by the file. "/data" is not named by "/mnt/data" nor by
+# "/database", but by "-d/data": a path may stick to an option. "/config/../data" is "/data". Where a name with a blank or a sign goes
+# away with "..", it may have been two words, and the text is looked at as it stands too.
 NAMED=' def letter: . == 45 or . == 46 or . == 95 or (. >= 48 and . <= 57) or (. >= 65 and . <= 90) or (. >= 97 and . <= 122) or . >= 128;
-  def one_way: split("/") | (.[:1] + (.[1:] | map(select(. != "" and . != ".")))) | join("/");
+  def option: explode as $e | ([range($e | length) | select($e[.] | letter | not)] | last // -1) as $i | $e[$i + 1] == 45 and ($i < 0 or $e[$i] != 47);
+  def readings: split("/") as $x | reduce $x[1:][] as $n ({way: $x[:1], odd: false};
+      if $n == "" or $n == "." then .
+      elif ($n | startswith("..")) and ($n | explode | length == 2 or (.[2] | letter | not)) then
+        (if (.way | length) == 1 then . else {way: .way[:-1], odd: (.odd or (.way[-1] | explode | all(.[]; letter) | not))} end)
+        | .way = .way[:-1] + [.way[-1] + $n[2:]]
+      else .way += [$n] end)
+    | (.way | join("/")), (if .odd then $x[:1] + ($x[1:] | map(select(. != "" and . != "."))) | join("/") else empty end);
   def names($at; $above): split($at) as $x | any(range(1; $x | length); . as $i
-    | ($x[$i - 1] | if . == "" then $i == 1 else explode[-1] | letter | not end)
+    | ($x[$i - 1] | if . == "" then $i == 1 else (explode[-1] | letter | not) or option end)
       and ($x[$i] | if $above then ltrimstr("/") else . end | if . == "" then ($above | not) or $i == ($x | length) - 1 else explode[0] | letter | not end));
-  ($to | clean) as $t | ($t | split("/")[1:]) as $p
-  | [.[] | select(.State.Pid == ($pid | tonumber)) | [.Config | (.Env, .Cmd, .Entrypoint) // [] | .[] | one_way]]
-  | length == 1 and (.[0] | any(.[]; names($t; false) or (. as $said | any(range(1; $p | length); ("/" + ($p[:.] | join("/"))) as $a | $said | names($a; true)))) | not)'
+  ($to | clean) as $t | ($t | split("/")[1:]) as $p | ($s[0].services[$of].environment // {} | keys) as $file
+  | if length != 1 then true else .[0] as $c
+    | [$c.Config.Env // [] | .[] | . as $e | {said: $e, own: (any($c.Made.Env // [] | .[]; . == $e) and (any($file[]; . as $k | $e == $k or ($e | startswith($k + "="))) | not))}]
+      + [$c.Config | (.Cmd, .Entrypoint) // [] | .[] | {said: ., own: false}]
+    | any(.[]; .own as $own | .said | readings
+      | names($t; false) or ($own | not) and (. as $said | any(range(1; $p | length); ("/" + ($p[:.] | join("/"))) as $a | $said | names($a; true)))) end'
+told_of() { # SERVICE PROCESS TARGET CONTAINERS: its settings name that folder, or it cannot be told
+  local mine made
+  mine="$(jq -c --arg pid "$2" '[.[] | select(.State.Pid == ($pid | tonumber))]' <<<"$4" 2>/dev/null)"
+  made="$(made_of "$mine")" || made="$mine"
+  [ "$(jq --arg of "$1" --arg to "$3" --slurpfile s "$SPEC" "$WORDS$NAMED" <<<"$made" 2>/dev/null)" != false ]
+}
 lies() { # PATH, after "mounts" -> REAL, where on a disk it really is. 1: that is no plain place on a disk, and WHY says what is wrong
   local top base disk at
   case "$1/" in
@@ -415,7 +434,7 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
         # Of the seven it is known where their data lie: films, or pictures fetched from the internet, are not searched. That is
         # known of the program itself, not of a database that somebody runs beside it, and only as long as no setting names the folder:
         # it may have moved the data there.
-        if [ -n "$known" ] && [ "${of[i]}" = "$main" ] && ! own_place "${tos[i]}" "$known" && is_true --arg pid "${pids[i]}" --arg to "${tos[i]}" "$WORDS$NAMED" <<<"$all"; then
+        if [ -n "$known" ] && [ "${of[i]}" = "$main" ] && ! own_place "${tos[i]}" "$known" && ! told_of "$main" "${pids[i]}" "${tos[i]}" "$all"; then
           out+=("${nums[i]}"$'\t'"out"$'\t'"$REAL"); continue
         fi
         [ $shared = 0 ] && t="a large folder outside /DATA/AppData" || t="a folder that another app uses too"
