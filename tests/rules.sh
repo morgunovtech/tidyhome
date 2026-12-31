@@ -1,14 +1,25 @@
 #!/bin/bash
 # The rules of CONTRIBUTING.md that a machine can check.
 set -u
+asks=src/tidy-registry.sh   # the one file that may ask somebody outside, see below
 cd "$(dirname "$0")/.." || exit 1
 bad=0
 no() { echo "FAIL  $1"; bad=1; }
-[ -z "$(awk 'length > 400 { print FILENAME ":" FNR }' src/home.js src/home.css src/tidyhome src/tidy src/tidy-clean.sh src/*.service src/*.timer install.sh)" ] || no "a line over 400 characters: code that cannot be read"
+[ -z "$(awk 'length > 400 { print FILENAME ":" FNR }' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh)" ] || no "a line over 400 characters: code that cannot be read"
 ! grep -nE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function' src/home.js || no "text put into the page as code or HTML"
-hosts="$(grep -hoE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhome src/tidy src/tidy-clean.sh src/*.service src/*.timer install.sh | sort -u | grep -vE '^https?://(github\.com|127\.0\.0\.1|www\.w3\.org|(api|geocoding-api)\.open-meteo\.com|open-meteo\.com)$')"
+hosts="$(grep -oE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh | grep -v "^$asks:" | cut -d: -f2- | sort -u | grep -vE '^https?://(github\.com|127\.0\.0\.1|www\.w3\.org|(api|geocoding-api)\.open-meteo\.com|open-meteo\.com)$')"
 [ -z "$hosts" ] || no "an address that was not there before: $hosts"
-! grep -hnE '\b(curl|wget)\b' src/tidyhome src/tidy src/tidy-clean.sh src/*.service src/*.timer | grep -v '127\.0\.0\.1' | grep -vE '^[0-9]+: *#' || no "a service asks somebody outside this server"
-! grep -nE 'sudo tidyhome( |$)' src/home.js src/home.css src/tidyhome src/tidy src/tidy-clean.sh src/*.service src/*.timer install.sh || no "a command nobody has: it lies in no PATH, its name is /etc/tidyhome/tidyhome"
+# The night service asks registries of images which version there is, and nobody else. Who is asked stands in one line of one
+# file, and that file speaks in one place, by https; 127.0.0.1 is the test bench. The service of the screen asks nobody at all.
+rest=(); for i in src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer; do [ "$i" = $asks ] || rest+=("$i"); done
+! grep -hnE '\b(curl|wget)\b|/dev/(tcp|udp)/' "${rest[@]}" | grep -v '127\.0\.0\.1' | grep -vE '^[0-9]+: *#' || no "a service asks somebody outside this server"
+[ "$(grep -E '^ *REGISTRIES\+?=' $asks)" = 'REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"' ] || no "the list of registries is not the one agreed on"
+hosts="$(grep -vE '^ *#' $asks | grep -oE '\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(io|com|org|net|dev|tech|app|sh|me)\b' | sort -u | grep -vxE '((registry-1|auth|index)\.)?docker\.io|(ghcr|lscr|quay)\.io')"
+hosts+="$(grep -oE 'https?://[A-Za-z0-9.-]+' $asks | sort -u | grep -vxE 'https://(auth\.docker|ghcr)\.io|http://127\.0\.0\.1')"
+[ -z "$hosts" ] || no "a registry that is not on the list: $hosts"
+# shellcheck disable=SC2016  # the words of the file itself
+[ "$(grep -vE '^ *#' $asks | grep -cE '\b(curl|wget)\b|/dev/(tcp|udp)/')" = 1 ] && grep -qF 'curl -q -s -g --proto "$only" --proto-redir "$only"' $asks || no "the registries are asked in more than one place, or not by https alone"
+! grep -nE -- '--insecure|--location|curl.* -[A-Za-z]*[kL]' $asks || no "a registry is believed without its certificate, or followed elsewhere"
+! grep -nE 'sudo tidyhome( |$)' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh || no "a command nobody has: it lies in no PATH, its name is /etc/tidyhome/tidyhome"
 [ $bad = 0 ] && echo "ok    the rules"
 exit $bad
