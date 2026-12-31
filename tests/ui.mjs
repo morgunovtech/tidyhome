@@ -617,12 +617,12 @@ const SCREENS = [
 const width = async ([name, screen], demo) => {
   const s = await server({ DEMO: demo });
   const t = await tab(s.url, screen);
-  await t.until(DRAWN.replace("5", "4"));
+  ok(await t.until(DRAWN.replace("5", "4")), `${demo}, ${name}: the widgets are drawn`);
   for (const size of ["m", "s", "l"]) {
     if (size !== "m") {
       await sized(t, size);
       await t.reload();
-      await t.until(`document.documentElement.dataset.gsSize === "${size}" && ${DRAWN.replace("5", "4")}`);
+      ok(await t.until(`document.documentElement.dataset.gsSize === "${size}" && ${DRAWN.replace("5", "4")}`), `${demo}, ${name}: the size is ${size}`);
     }
     await wait(400);
     await sound(t, `${demo}, ${name}, ${size}`);
@@ -691,9 +691,9 @@ const many = () =>
       // The icons come last, as on a slow machine: only when all is loaded does the browser look for the place on the page where it was, and it may scroll.
       await t.c("Fetch.enable", { patterns: [{ resourceType: "Image" }] });
       await t.reload();
-      await t.until(DRAWN);
+      ok(await t.until(DRAWN), "many disks: the widgets are drawn before the icons come");
       await t.c("Fetch.disable");
-      await t.until(`document.readyState === "complete"`);
+      ok(await t.until(`document.readyState === "complete"`), "many disks: the page is loaded to the end, the icons too");
       await wait(1500);
       ok(await t.js(`tops.size === 1`), "many disks: the apps do not jump when the figures come", await t.js(`[...tops]`));
     },
@@ -726,6 +726,7 @@ const NIGHTS = [
   ["a night cut off without a reason", { state: "unknown" }, /^Tidy ?Not finished$/, "warn", /^Tidy: not finished$/, /To look at it: sudo \/etc\/tidyhome\/tidyhome tidy$/m],
   ["an app that did not come back", { state: "down", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*log in ZimaOS/],
   ["an app that stays behind", { state: "stale", stale: ["demo5"] }, /^Tidy ?Music is behind$/, "warn", /^Tidy: Music is behind$/, /Music is behind/],
+  ["an app with a colon in its name", { state: "down", down: ["App: beta"] }, /^Tidy ?App: beta is down$/, "bad", /^Tidy: App beta is down$/, /App: beta is down[\s\S]*App: beta did not come back/],
   ["two apps that did not come back", { state: "down", down: ["demo3", "demo5"] }, /^Tidy ?2 apps are down$/, "bad", /^Tidy: 2 apps are down$/, /Photos, Music: each did not come back/],
   ["at work, an hour before the 30 days", { state: "busy", since: ago(MONTH - 3600) }, /^Tidy$/, "ok", /^$/, /at work[\s\S]*Nothing leaves the network trash before (tonight|\d)/],
   ["HTML in a name", { state: "down", down: [HTML] }, /<img src=x.* is down$/, "bad", /<img src=x/, /<img src=x onerror="window\.hurt=1">/],
@@ -746,6 +747,10 @@ const nights = async (screen) => {
     ok(words && !wider.length, `${on}Tidy, ${what}: the panel holds its words`, wider);
     if (screen === SMALL && what === "a good night") await t.shot("tidy-panel-320");
     ok(words && !/\bupdate/i.test(said.join() + words), `${on}Tidy, ${what}: nothing about updates`, words);
+    if (tidy?.left?.length > 1) {
+      const lines = await t.js(`[...document.querySelectorAll("dialog.gs-details .gs-hint")].filter((e) => e.textContent.includes("\\n")).map((e) => getComputedStyle(e).whiteSpace).join()`);
+      ok(lines === "pre-line", `${on}Tidy, ${what}: one reason to a line`, lines);
+    }
     ok((said[2].match(/:/g) || []).length <= 1, `${on}Tidy, ${what}: one colon at most in the alarm`, said[2]);
     const waits = !!tidy && tidy.state !== "off" && tidy.days !== 0 && tidy.since > ago(Math.max(tidy.days ?? 30, 30) * 86400);
     ok(/Nothing leaves/.test(words) === waits, `${on}Tidy, ${what}: ${waits ? "the panel tells from which day the trash goes" : "no day of the trash in the panel"}`, words);
@@ -754,6 +759,12 @@ const nights = async (screen) => {
     if (screen) await sound(t, `${on}Tidy, ${what}`);
   }
   ok(await t.js(`window.hurt === undefined && !document.querySelector('.gs-box img[src="x"], .gs-details img')`), `${on}Tidy: HTML stays text`);
+  // An app that does not answer now stands in the line by its own name.
+  await t.js(`window.twist = (d) => { delete d.tidy; d.down = ["App: beta"] }`);
+  ok(await t.until(`/^App beta: no answer/.test(${ALERTS})`, 6000), `${on}an app with a colon in its name does not answer: one colon in the alarm`, await t.js(ALERTS));
+  await t.js(`document.querySelector(".gs-alert")?.click()`);
+  ok(await t.until(`/^App: beta/.test(${PANEL})`, 4000), `${on}and its panel has the whole name`, await t.js(PANEL));
+  await t.js(`document.querySelector("dialog.gs-details")?.close()`);
   // An older service under this page tells nothing of the nights.
   await twist(t, undefined);
   ok(await t.until(`!${TIDY} && !!document.querySelector('[data-gs-tile="net"]')`, 6000), `${on}no figures of the nights: no widget`);

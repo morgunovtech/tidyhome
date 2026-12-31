@@ -1151,11 +1151,12 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   padding-left: 1.25rem;
   color: #b9b4aa;
 }
-/* One reason to a line; a name may be one long word. */
+/* In every panel: a name may be one long word. */
 :is(.gs-fault, .gs-fault + .gs-hint) {
   overflow-wrap: anywhere;
 }
-.gs-fault + .gs-hint {
+/* Several reasons, one to a line. */
+.gs-lines {
   white-space: pre-line;
 }
 /* What was looked at and what was not: under the figures. */

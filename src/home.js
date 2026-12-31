@@ -1579,16 +1579,18 @@ var GS = (function () {
     var end = t.since + month(t) * 86400;
     return t.days !== 0 && t.since > 0 && end > today() ? day(new Date(end * 1000)) || "tonight" : "";
   }
-  /* One app by its name, which keeps its letters in the line above the grid; of several the number, and the names under it. */
+  /* One app by its name; of several the number, and the names under it. "named": the words begin with a name, the line above the grid keeps its letters. */
   function about(word, level, ids, what) {
     var names = (ids || []).map(app);
-    return [
-      (names.length > 1 ? names.length + " apps are " : (names[0] || "An app") + " is ") + word,
-      level,
-      "",
-      (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
-      names.length === 1,
-    ];
+    return Object.assign(
+      [
+        (names.length > 1 ? names.length + " apps are " : (names[0] || "An app") + " is ") + word,
+        level,
+        "",
+        (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
+      ],
+      { named: names.length === 1 },
+    );
   }
   /* A night may free little: megabytes are said here, too. */
   function freed(b) {
@@ -1640,7 +1642,7 @@ var GS = (function () {
         .map(function (id) {
           var v = worst.apply(null, heard[id].says);
           /* Without the degrees: they change all the time, and the line would be read out anew each time. */
-          return { id: id, name: heard[id].name, v: v && [v[0].replace(/, \d+ °C$/, "")].concat(v.slice(1)) };
+          return { id: id, name: plain(heard[id].name), v: v && [v[0].replace(/, \d+ °C$/, "")].concat(v.slice(1)), named: !!v && v.named };
         })
         .filter(function (x) {
           return x.v && (x.v[1] === "bad" || (x.v[1] === "warn" && x.id !== "cpu")) && x.id !== "ram";
@@ -1657,8 +1659,12 @@ var GS = (function () {
       }
       return;
     }
+    /* A name may have a colon of its own; the line has one, after the name. The panel tells the name as it is. */
+    function plain(name) {
+      return name.replace(/\s*:\s*/g, " ").trim();
+    }
     function low(x) {
-      return x.v[4] ? x.v[0] : x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
+      return x.named ? plain(x.v[0]) : x.v[0].charAt(0).toLowerCase() + x.v[0].slice(1);
     }
     function told(x) {
       return x.name + ": " + low(x);
@@ -1800,7 +1806,7 @@ var GS = (function () {
           })
           .map(function (v) {
             var d = el("gs-fault", "", [el("gs-badge gs-dot gs-" + v[1]), el("", v[0])]);
-            return el("", "", [d, v[3] && el("gs-hint", v[3])]);
+            return el("", "", [d, v[3] && el(v[3].indexOf("\n") < 0 ? "gs-hint" : "gs-hint gs-lines", v[3])]);
           })
           .concat(
             f.rows.map(function (r) {
@@ -2219,7 +2225,7 @@ var GS = (function () {
     for (i = have.length; i < left; i++) {
       f = el("gs-fill");
       f.setAttribute("aria-hidden", "true");
-      /* Before the cards, after a reload as on the first visit. When a reload has ended, the browser looks for the element it showed before by its number among its neighbours: with another order it finds another one and scrolls to it. */
+      /* Before the cards, after a reload as on the first visit. After a reload Chrome brought the page to another place when the order was another one; it seems to look for the element it showed before by its number among its neighbours. */
       box.prepend(f);
     }
   }
