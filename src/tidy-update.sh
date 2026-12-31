@@ -402,6 +402,11 @@ cast_images() { # APP IMAGES -> $DESK/.try.images, "service<TAB>image<TAB>id" fo
     printf '%s\t%s\t%s\n' "$service" "$image" "$id"
   done 3<<<"$list" >"$DESK/.try.images"
 }
+outline() { # FOLDER NEW: the folders in it down to the second level, and of files only the small hidden ones in it and in those of the first.
+  # By such files some apps know that a folder is their own: Immich ends at once where it does not find its ".immich". What cannot be
+  # read in time is missing there: at worst the present version does not work on the copy, and the app stays as it is
+  timeout "$LOOK" rsync -rptgoAXx --numeric-ids --max-size=1k --include='/*/' --include='/*/*/' --include='/.*' --include='/*/.*' --exclude='*' -- "$1/" "$2/" </dev/null >/dev/null 2>&1 || :
+}
 cast_folders() { # FOLDER, after read_spec -> $DESK/.try.folders, "number<TAB>source<TAB>ro|rw" for each folder of the app that the rehearsal gets
   local list n mode from real at number kind path seen=" "
   WHY="its folders cannot be told"
@@ -421,8 +426,9 @@ cast_folders() { # FOLDER, after read_spec -> $DESK/.try.folders, "number<TAB>so
       [ -e "$at" ] && copies_ready "$at" || { WHY="its data could not be copied"; return 1; }
     done <"$1/folders"
     if [ -n "$at" ]; then :
-    elif [ -d "$real" ]; then   # it finds an empty folder there, with the same rights
+    elif [ -d "$real" ]; then   # it finds an empty folder there, with the same rights; of one of its own that was left out the outline
       at="$1/empty/$n"; ( umask 077; mkdir -p -- "$at" ) && chown --reference="$real" -- "$at" && chmod --reference="$real" -- "$at" || return 1
+      ! awk -F '\t' -v real="$real" '$2 == "out" && $3 == real { found = 1 } END { exit !found }' "$1/folders" || outline "$real" "$at"
     else   # a file of the system it reads, as the time zone. Nothing of the disks: what is not copied stays unseen
       ! inside "$from" "$ROOT/DATA" && ! inside "$real" "$ROOT/DATA" && ! inside "$from" "$ROOT/media" && ! inside "$real" "$ROOT/media" || continue
       case "$mode ${from#"$ROOT"}" in ro\ *|*\ /etc/localtime|*\ /etc/timezone|*\ /etc/TZ) ;; *) continue ;; esac
@@ -656,7 +662,7 @@ try_app() { # APP [IMAGE]: the rehearsal alone. 0: it works; 1: it does not; 2: 
       [ ! -s "$DESK/.try.log" ] || { echo "The last it said:"; sed 's/^/  /' "$DESK/.try.log"; } ;;
     *) echo "It could not be tried: $WHY." ;;
   esac
-  [ $rc = 2 ] || ! grep -q $'\tout\t' <<<"$FOLDERS" || echo "One of its folders was left out, for it is large or another app uses it too: the rehearsal found it empty."
+  [ $rc = 2 ] || ! grep -q $'\tout\t' <<<"$FOLDERS" || echo "One of its folders was left out, for it is large or another app uses it too: the rehearsal saw no more of it than its first folders."
   if [ -e "$(state frozen)" ]; then still_paused
   else echo "The app itself stays as it is."; fi
   wipe "$COPIES/try"; clear_desk

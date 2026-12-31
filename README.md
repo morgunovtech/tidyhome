@@ -132,7 +132,7 @@ All of it is in `/DATA/.tidyhome`, which only root can open.
 
 A copy is as large as the data of the app. An update is begun only if there is room for one with 3 GB to spare, and the change is made only if there would be room for a way back too: that is about twice the data of the app. A trial also needs as much free memory as the app uses, and 512 MB more. If something of that is missing, the app stays as it is.
 
-A folder outside `/DATA/AppData` is copied up to 5 GB. A larger one, or one that another app uses too, such as your films, is left out if no database is found in it. The trial sees it empty, and **what the new version changes there does not come back**.
+A folder outside `/DATA/AppData` is copied up to 5 GB. A larger one, or one that another app uses too, such as your films, is left out if no database is found in it. The trial sees only its first folders and the small hidden files in them, and **what the new version changes there does not come back**.
 
 ### By hand
 

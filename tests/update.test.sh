@@ -408,7 +408,7 @@ group_parts() { # an app of two services with much that a rehearsal must not hav
   machine m || return 1
   # As on a server whose router gives it a domain: each container gets these lines too.
   in_it m sh -c 'sed "/^search/d; /^options/d" /etc/resolv.conf >/run/r; printf "search lan\noptions ndots:1\n" >>/run/r; cat /run/r >/etc/resolv.conf'
-  in_it m bash -c 'mkdir -p /var/lib/casaos/apps/pair /DATA/AppData/pair/{app,db} /DATA/Films; echo film >/DATA/Films/one; echo UTC >/etc/zone; cat >/var/lib/casaos/apps/pair/docker-compose.yml <<"X"
+  in_it m bash -c 'mkdir -p /var/lib/casaos/apps/pair /DATA/AppData/pair/{app,db} /DATA/Films; echo film >/DATA/Films/one; cd /DATA/Films; mkdir -p new/deep .own; echo mark | tee .mark new/.mark new/deep/.mark .own/file >new/two; head -c 2000 /dev/zero >new/.large; ln -s one .link; chown 1000:1001 new new/.mark; echo UTC >/etc/zone; cat >/var/lib/casaos/apps/pair/docker-compose.yml <<"X"
 name: pair
 services:
   app:
@@ -434,7 +434,8 @@ X
   is "no rights, devices, ports" "$(in_it m sh -c "docker inspect -f '{{.HostConfig.Privileged}} {{.HostConfig.CapAdd}} {{len .HostConfig.Devices}} {{.HostConfig.PortBindings}}' $one tidyhome-try-db-1 | uniq")" "false [] 0 map[]"
   is "its folders" "$(in_it m sh -c "docker inspect -f '{{range .Mounts}}{{.Source}} {{.Destination}} {{.RW}}{{println}}{{end}}' $one | grep . | sort")" \
     $'/DATA/.tidyhome/try/data/1 /data true\n/DATA/.tidyhome/try/empty/2 /films true\n/etc/zone /etc/zone false'
-  is "the films are not seen" "$(in_it m docker exec "$one" ls -A /films | wc -l)" 0
+  # By small hidden files in its folders an app like Immich knows that they are its own, and without them it does not start.
+  is "of the films only the outline is seen" "$(in_it m docker exec "$one" sh -c 'cd /films && find . | sort | xargs; cat new/.mark; stat -c "%u %g" new new/.mark | xargs')" $'. ./.mark ./.own ./new ./new/.mark ./new/deep\nmark\n1000 1001 1000 1001'
   is "a word with a dollar, and the old name of the other service" "$(in_it m docker exec "$one" sh -c 'echo "$WORD$VIRTUAL_HOST"; getent hosts pair-db >/dev/null && echo found; nslookup pair-db >/dev/null 2>&1 && echo "found again"')" $'a$b c\nfound\nfound again'
   wait   # for the last word of the night there: only then is all of it taken away
   is "it works" "$(cat "$T/m")" $'yes\ncopy\t/DATA/AppData/pair/app\nout\t/DATA/Films\ncopy\t/DATA/AppData/pair/db\nyes'
