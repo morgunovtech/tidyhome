@@ -577,6 +577,16 @@ ask_app() { # http|https ADDRESS PORT PATH [OPTION…]: the one place where an a
   { [ "$2" = 127.0.0.1 ] || private "$2"; } && printf 'url = "%s"\n' "$1://$2:$3$4" |
     curl -q -s -k -g -m "$(within 10)" --noproxy '*' "${@:5}" -K - 2>/dev/null
 }
+# What curl itself writes at its end, whatever became of the question. Without it curl was killed or never ran, and that is no word about the app.
+OVER="=asked="
+told() { # ADDRESS PORT PATH [OPTION…] -> SAID, what the app answers there. 1: nothing, or an error. 2: curl or a tool has failed, so nobody knows
+  local how
+  SAID="$(ask_app http "$1" "$2" "$3" -f -w "$OVER" "${@:4}" | head -c 262144 | LC_ALL=C tr -d '\000'; printf '\n%s' "${PIPESTATUS[*]}")"
+  how="${SAID##*$'\n'}" SAID="${SAID%$'\n'*}"
+  [ "${how#* }" = "0 0" ] && [[ "$SAID" = *"$OVER" ]] || return 2
+  SAID="${SAID%"$OVER"}"
+  [ "${how%% *}" = 0 ]
+}
 sockets() { # CONTAINER -> the numbers of all sockets its processes have open
   local list
   mapfile -t list < <(grep -lF -- "$1" "$PROC"/[0-9]*/cgroup 2>/dev/null)
@@ -646,19 +656,21 @@ PAGE_WORDS='def digit: . >= 48 and . <= 57;
   | (if $code | startswith("3") then first(($h[1:][] | select(ascii_downcase | startswith("location:")) | .[9:]), "") else "" end) as $to
   | "\($code)\t=\($to | redirect)\t=\($b[$i + 1:] | join("\n\n") | title)"
     + (if any("301", "302", "303", "307", "308"; . == $code) then $to | followed | if . == "" then . else "\t" + . end else "" end)'
-page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of its first page; nothing if nobody speaks HTTP there. 1: what it said could not be read
-  local scheme said rc code to title go path led found="" page="" UNTIL=$(($(ticks) + $(within 30)))
+page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of its first page; nothing if nobody speaks HTTP there. 1: nobody knows, for curl or a tool has failed
+  local scheme said rc over code to title go path led found="" page="" UNTIL=$(($(ticks) + $(within 30)))
   local -a name
   for scheme in http https; do
     path=/ led="=" name=() found=""
     for _ in 0 1 2 3 4 5; do   # a redirect says nothing yet: what lies behind it may be broken
       while :; do
-        # No more than 256 KB are read, whatever comes. How the asking ended is the last line.
-        said="$(ask_app "$scheme" "$1" "$2" "$path" -i ${name[@]+"${name[@]}"} | head -c 262144 | LC_ALL=C tr -d '\000\r' |
-          jq -Rrs --arg scheme "$scheme" --arg host "$1" --arg port "$2" "$PAGE_WORDS" 2>/dev/null; echo "${PIPESTATUS[*]}")"
+        # No more than 256 KB are read, whatever comes. The first line says whether curl came to its end, the last one how the asking ended.
+        said="$(ask_app "$scheme" "$1" "$2" "$path" -i -w "$OVER" ${name[@]+"${name[@]}"} | head -c 262144 | LC_ALL=C tr -d '\000\r' |
+          jq -Rrs --arg scheme "$scheme" --arg host "$1" --arg port "$2" --arg over "$OVER" "endswith(\$over), (rtrimstr(\$over) | $PAGE_WORDS)" 2>/dev/null; echo "${PIPESTATUS[*]}")"
         rc="${said##*$'\n'}" said="${said%"$rc"}" said="${said%$'\n'}"
         [ "${rc#* }" = "0 0 0" ] || return 1
-        rc="${rc%% *}"
+        rc="${rc%% *}" over="${said%%$'\n'*}" said="${said#"$over"}" said="${said#$'\n'}"
+        # Of a page that is longer curl cannot write the end any more: 0, 23, or 141 for the signal. That page is an answer all the same.
+        [ "$over" = true ] || { [ "$over" = false ] && [ -n "$said" ] && [[ "$rc" = @(0|23|141) ]]; } || return 1
         # Some answer 400 or 421 to whoever asks for them by a name they do not know, before they have looked at anything.
         case "$said" in 400$'\t'*|421$'\t'*) [ "${#name[@]}" = 0 ] || break; name=(-H "Host: localhost") ;; *) break ;; esac
       done
@@ -675,10 +687,14 @@ page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of 
   [ -z "$page" ] || printf '%s\n' "$page"
 }
 
-count_books() { # FOLDER of the library of Calibre -> how many books its database holds, if it is whole
-  local said
-  said="$(timeout "$(within 60)" sqlite3 -readonly -cmd '.timeout 5000' "$1/metadata.db" 'PRAGMA trusted_schema=OFF; PRAGMA quick_check; SELECT count(*) FROM books' </dev/null 2>/dev/null)" &&
-    [[ "$said" =~ ^ok$'\n'([0-9]{1,9})$ ]] && echo "${BASH_REMATCH[1]}"
+count_books() { # FOLDER of the library of Calibre -> how many books its database holds, if it is whole. 2: nobody knows
+  local said rc=0
+  said="$(timeout "$(within 60)" sqlite3 -readonly -cmd '.timeout 5000' "$1/metadata.db" 'PRAGMA trusted_schema=OFF; PRAGMA quick_check; SELECT count(*) FROM books' </dev/null 2>/dev/null)" || rc=$?
+  ! broke $rc "$said" || return 2
+  [ $rc = 0 ] && [[ "$said" =~ ^ok$'\n'([0-9]{1,9})$ ]] && echo "${BASH_REMATCH[1]}"
+}
+broke() { # CODE SAID: a program that was to say something ended so. Did it fail itself? It was killed, never ran, or ended well and said nothing
+  [ "$1" -ge 125 ] || { [ "$1" = 0 ] && [ -z "$2" ]; }
 }
 is_true() { # [OPTION…] QUESTION, JSON on stdin. 1: no; 2: jq has said neither. "jq -e" is no judge: for an empty answer version 1.6 says yes
   case "$(jq "$@" 2>/dev/null)" in true) ;; false) return 1 ;; *) return 2 ;; esac
@@ -693,12 +709,13 @@ hung() { # CODE CONTAINER: a question to Docker ended with this code, and it was
 }
 own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for this one app. Prints the number of its books, 0 for the others.
   # 1: it does not pass. 2: Docker hangs or a tool has failed, so nobody knows
-  local p v n=0
+  local p v n=0 rc=0 SAID=""
   case "$1" in
     adguard) # a name from its lists; in place also one from the internet
-      v="$(timeout "$(within 20)" nslookup doubleclick.net "$4" </dev/null 2>/dev/null)"
-      [[ "$v" =~ (^|[^0-9.])0\.0\.0\.0([^0-9.]|$) ]] &&
-        { [ "$2" = try ] || timeout "$(within 20)" nslookup example.org "$4" </dev/null >/dev/null 2>&1; } ;;
+      v="$(timeout "$(within 20)" nslookup doubleclick.net "$4" </dev/null 2>/dev/null)" || rc=$?
+      ! broke $rc "$v" || return 2
+      [[ "$v" =~ (^|[^0-9.])0\.0\.0\.0([^0-9.]|$) ]] || return 1
+      [ "$2" = try ] || { rc=0; v="$(timeout "$(within 20)" nslookup example.org "$4" </dev/null 2>&1)" || rc=$?; ! broke $rc "$v" || return 2; [ $rc = 0 ]; } ;;
     tailscale)
       # Cut off it cannot be Running; there the question is whether it has read its keys. Without them it would ask to sign in,
       # and the way into the server would be gone.
@@ -706,22 +723,25 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       v="$(dock "$(within 20)" exec "$3" tailscale status --json)"; ! hung $? "$3" || return 2
       is_true "$p" <<<"$v" ;;
     jellyfin) # with its database read, or it would offer the first setup
-      [ "$(ask_app http "$4" 8096 /health -f | head -c 100 | tr -d '\000')" = Healthy ] &&
-        ask_app http "$4" 8096 /System/Info/Public -f | head -c 262144 | is_true '.StartupWizardCompleted == true' ;;
+      told "$4" 8096 /health || return
+      [ "$SAID" = Healthy ] || return 1
+      told "$4" 8096 /System/Info/Public || return
+      is_true '.StartupWizardCompleted == true' <<<"$SAID" ;;
     syncthing)
       v="$(dock "$(within 20)" exec "$3" curl -fkLsS -m 5 127.0.0.1:8384/rest/noauth/health)"; ! hung $? "$3" || return 2
       [[ "$v" = *OK* ]] ;;
     calibre)
       v="$(dock "$(within 20)" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$3")"; ! hung $? "$3" || return 2
-      [ "$v" = healthy ] && [[ "$6" = /* ]] && n="$(count_books "$6")" ;;
+      [ "$v" = healthy ] && [[ "$6" = /* ]] || return 1
+      n="$(count_books "$6")" || return ;;
     romm) # its version, and its database read: the setup wizard is offered when no user is found there
       v="$(jq -rn --arg i "$5" "$WORDS"'$i | image | .tag' 2>/dev/null)" || return 2
       [ -n "$v" ] && ! floating "$v" || v=""   # a tag that is fetched anew names no version to ask for
       v="${v#v}"   # "4.0.1-slim" is another image with the program 4.0.1
-      ask_app http "$4" 8080 /api/heartbeat -f | head -c 262144 |
-        is_true --arg v "$v" '.SYSTEM.SHOW_SETUP_WIZARD == false and (.SYSTEM.VERSION | type == "string" and . != "" and ($v == "" or . == $v or . == ($v | split("-")[0])))' ;;
+      told "$4" 8080 /api/heartbeat || return
+      is_true --arg v "$v" '.SYSTEM.SHOW_SETUP_WIZARD == false and (.SYSTEM.VERSION | type == "string" and . != "" and ($v == "" or . == $v or . == ($v | split("-")[0])))' <<<"$SAID" ;;
     homeassistant) # in recovery mode it answers too, with nothing of the house loaded
-      ask_app http "$4" 8123 /manifest.json -f -o /dev/null || return 1
+      told "$4" 8123 /manifest.json -o /dev/null || return
       p="$(dock "$(within 20)" inspect -f '{{.State.StartedAt}}' "$3")"; ! hung $? "$3" || return 2
       [ -n "$p" ] || return 1
       # Restarted from its own page it goes on in the same log.

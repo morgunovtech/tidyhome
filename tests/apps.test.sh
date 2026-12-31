@@ -902,6 +902,19 @@ for tool in awk jq grep sed tr head sort cut cat; do
     rm -r "$T/ill"
   done
 done
+# Nor is a curl that was killed or never ran, that ends well and says nothing, or a head that hands nothing on. All of that looks like an app that is silent.
+for i in "curl exit 1" "curl exit 137" "curl exit 127" "curl exit 0" "head cat >/dev/null"; do
+  mkdir -p "$T/ill"; printf '#!/bin/sh\n%s\n' "${i#* }" >"$T/ill/${i%% *}"; chmod +x "$T/ill/${i%% *}"
+  fresh; is "works: no word about the app: $i" "$(PATH="$T/ill:$PATH"; works a here "$want" 2>/dev/null; echo "$? $WHY")" "2 what is there cannot be told"
+  is "own check: no word about the app: $i" "$(PATH="$T/ill:$PATH"; for j in jellyfin romm homeassistant; do own_answer $j here id-a-web "$at" rommapp/romm:4.0.1 - >/dev/null; echo $?; done | paste -sd' ')" "2 2 2"
+  rm -r "$T/ill"
+done
+fresh; mkdir -p "$T/ill"; printf '#!/bin/sh\n[ -e "%s" ] || { : >"%s"; exit 137; }\nexec %s "$@"\n' "$T/once" "$T/once" "$(type -P curl)" >"$T/ill/curl"; chmod +x "$T/ill/curl"
+is "works: a curl that is killed once is asked again" "$(PATH="$T/ill:$PATH"; tried)" yes; rm -r "$T/ill"; rm -f "$T/once"
+fresh; rm "$W/8080"; is "works: nobody listens, and that is a word" "$(works a here "$want"; echo "$? $WHY")" "1 it does not answer as it did before"
+fresh; { printf 'HTTP/1.1 200 OK\r\n\r\n<title>Thing 1.2.4</title>'; head -c 3000000 /dev/zero | tr '\0' x; } >"$W/8080"; is "works: a page too long to be read to its end" "$(tried)" yes
+fresh; printf 'SSH-2.0-OpenSSH_9.6\r\n' >"$W/8080"; is "works: a program that does not speak HTTP is no failure of curl" "$(works a here "$want"; echo "$? $WHY")" "1 it does not answer as it did before"
+fresh
 is "works: a fault is one" "$(says_page 8080 "500 No" ""; works a here "$want"; echo $?)" 1
 # After a pause Docker calls each container "unhealthy", whatever its last check said, until the next one has ended; after a start "starting".
 # That next one is waited for, and nothing else that is wrong with the app.
@@ -951,6 +964,8 @@ X
 chmod +x "$T/bin/nslookup"
 echo "Address: 0.0.0.0" >"$D/listed"
 is "AdGuard Home: in a rehearsal its lists are enough" "$(own adguard try)" "yes 0"; is "AdGuard Home: here it must also reach the internet" "$(own adguard)" no
+for i in 137 0; do mkdir -p "$T/ill"; printf '#!/bin/sh\nexit %s\n' $i >"$T/ill/nslookup"; chmod +x "$T/ill/nslookup"
+  is "AdGuard Home: an nslookup that fails itself with $i" "$(PATH="$T/ill:$PATH"; own_answer adguard try id-a-web "$at" x/y:1 - >/dev/null; echo $?)" 2; rm -r "$T/ill"; done
 touch "$D/online"; is "AdGuard Home: and it does" "$(own adguard)" "yes 0"; echo "Address: 10.0.0.0" >"$D/listed"; is "AdGuard Home: the name is not blocked" "$(own adguard)$(own adguard try)" nono
 echo '{"BackendState":"Running","HaveNodeKey":true}' >"$D/exec"; is "Tailscale: running" "$(own tailscale) $(own tailscale try)" "yes 0 yes 0"
 echo '{"BackendState":"Starting","HaveNodeKey":true}' >"$D/exec"; is "Tailscale: cut off it has its keys" "$(own tailscale) $(own tailscale try)" "no yes 0"
@@ -961,7 +976,7 @@ echo OK >"$D/exec"; is "Syncthing" "$(own syncthing)" "yes 0"; rm "$D/exec"; is 
 wipe_pages; raw() { printf 'HTTP/1.1 %s\r\n\r\n%s' "$2" "$3" >"$W/$1"; }
 cat >"$W/8096" <<<"HTTP/1.1 200 OK"$'\r\n\r\n'"Healthy"; is "Jellyfin: health alone is not enough" "$(own jellyfin)" no
 ask_real="$(declare -f ask_app)"
-ask_app() { case "$4" in /health) printf %s "$H" ;; /System/Info/Public) printf %s "$I" ;; esac; }
+ask_app() { case "$4" in /health) printf %s "$H" ;; /System/Info/Public) printf %s "$I" ;; esac; printf %s "${OVER:-}"; }
 H=Healthy I='{"StartupWizardCompleted":true}'; is "Jellyfin: its database is read" "$(own jellyfin)" "yes 0"
 I='{"StartupWizardCompleted":false}'; is "Jellyfin: the first setup is offered" "$(own jellyfin)" no; I=""; is "Jellyfin: healthy, and says nothing more" "$(own jellyfin)" no; H=Degraded I='{"StartupWizardCompleted":true}'; is "Jellyfin: not healthy" "$(own jellyfin)" no
 eval "$ask_real"
