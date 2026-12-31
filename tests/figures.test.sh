@@ -214,6 +214,13 @@ is "a night from the future is not a fresh one" "$(tells -7200 ok)" null
 is "a word that is not known" "$(tells 60 fine)" null
 is "an app that is down, with a quote and a backslash in its name" "$(short "$(tells 60 down '"my \"app\\","Фото"' | sed 's/"moving":null,"down"/"down"/; s/,"stale".*"since":7//')")" '{"at":N,"state":"down","down":["my \"app\\","Фото"],"left":[],"why":""}'
 for i in '"my "app""' '"my app\"' '"my \app"' $'"my\tapp"' '"a" "b"' '"a",' '"a"],"x":["b"'; do is "names that are not JSON: $i" "$(tells 60 down "$i")" null; done
+# A name cut inside a letter: one such byte, and the page could read none of the figures. The night is told, the letters are not.
+utf8() { iconv -f UTF-8 -t UTF-8 <<<"$1" >/dev/null 2>&1 && json "$1" || echo broken; }
+for i in $'\xd0' $'\xe2\x82' $'\xf0\x9f\x92' $'\xff' $'\x82\xac' $'\xc0\xa2' $'\xed\xa0\x80' $'\xf4\x90\x80\x80' $'\xe2\xd0\x90\x82'; do
+  tells 60 down "\"diary\",\"Ж$i\"" >"$T/one-night"; night="$(cat "$T/one-night")"
+  is "a name with $(printf %s "$i" | od -An -tx1 | tr -d ' \n') in it: the night is still told" "$(utf8 "$night") $(grep -ac '"state":"down".*"down":\["diary","??*"\]' <<<"$night")" "1 1"
+done
+is "names in whole letters stay as they are" "$(tells 60 down '"Фото été 写真 💾"' | grep -o '"down":[^]]*]')" '"down":["Фото été 写真 💾"]'
 good="$(status 60 ok)"
 broken() { printf %s "$2" >"$T/state/status.json"; is "$1" "$(asked)" null; }
 broken "an empty file" ''
@@ -352,6 +359,11 @@ if [ -n "${EPOCHREALTIME:-}" ] && stat -c %Y . >/dev/null 2>&1; then
   rm "$RUN/figures"; is "on without its service: answers 1" "$(ask)" 1
   echo '{}' >"$RUN/figures"
 else echo "skip  check: it needs Bash 5 and GNU stat"; fi
+
+# A reader that stops early, as "| head -3", is no fault to complain of. Where a broken pipe does not end a program, bash says so for each line.
+cut_short() { ( trap '' PIPE; { bash src/tidyhome check 2>"$T/complaint"; echo "$?" >"$T/answer"; } | : ); wc -l <"$T/complaint" | tr -d ' '; }
+is "check, and nobody reads to the end: not a word on it" "$(cut_short)" 0
+is "and the answer is the same" "$(cat "$T/answer")" "$(bash src/tidyhome check >/dev/null 2>&1; echo $?)"
 
 # The figures reach the page through the ZimaOS profile of each user: a link there, to a file that only root can read.
 P="$T/profiles"; mkdir -p "$P/1" "$P/2/tidyhome-now.json" "$P/12" "$P/db" "$T/elsewhere"; ln -s "$T/elsewhere" "$P/3"; echo old >"$P/12/tidyhome-now.json"
