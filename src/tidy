@@ -96,7 +96,9 @@ read_clock() { # NOW; CLOCK: the same without the days jumped over; WHY; NOTE: t
     seen="${BASH_REMATCH[1]}" SKIPPED="${BASH_REMATCH[2]}" JUMPED="${BASH_REMATCH[3]}" ahead="${BASH_REMATCH[4]}" COUNTED=1
   elif [ "$last" != 0 ]; then seen="$last"; else seen="$NOW"; fi
   if [ "$NOW" -lt "$RELEASED" ]; then WHY="the clock of the server is wrong"
-  elif [ "$NOW" -lt "$last" ] || [ "$NOW" -lt "$seen" ]; then WHY="the clock of the server went back"
+  # The right clock may be the one behind: the first one was far ahead. No night can tell which, so what ends it is told.
+  elif [ "$NOW" -lt "$last" ] || [ "$NOW" -lt "$seen" ]; then
+    WHY="the clock of the server went back. If it shows the right time and the next nights say this too, delete the files clock, last and since in /etc/tidyhome/state"
   elif [ $((NOW - seen)) -le "$JUMP" ]; then NOTE="$NOW $SKIPPED $JUMPED 0"
   elif [ "$ahead" != 0 ] && [ $((NOW - ahead)) -ge "$SETTLE" ] && [ $((NOW - ahead)) -le "$JUMP" ]; then
     SKIPPED=$((SKIPPED + NOW - seen)) JUMPED="$NOW" NOTE="$NOW $SKIPPED $NOW 0"

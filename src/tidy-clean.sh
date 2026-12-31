@@ -348,9 +348,14 @@ mounted_in() { # PLACE: is something mounted in its trash? Then it is told, and 
 changed() { # PLACE DEVICE ID NUMBER: is this no longer the disk that was looked at, or not its trash? The answers of mounted_in
   local rc=0
   mounts || return 2
-  if [ "${DEVICE[$1]:-}" != "$2" ] || [ "${READONLY[$1]}" != 0 ] || [ "$(uuid "$2")" != "$3" ] || [ "$(stat -c %d "$ROOT$1" 2>/dev/null)" != "$4" ]; then
+  if [ "${DEVICE[$1]:-}" != "$2" ] || [ "$(uuid "$2")" != "$3" ] || [ "$(stat -c %d "$ROOT$1" 2>/dev/null)" != "$4" ]; then
     note "Another disk is at ${1//[[:cntrl:]]/?} now, or none."
     leave trash "The network trash of a disk is left alone: it is not the same disk any more" || return 2
+    return 0
+  fi
+  if [ "${READONLY[$1]}" != 0 ]; then   # Linux does that to a disk with errors
+    note "The disk at ${1//[[:cntrl:]]/?} can only be read now."
+    leave trash "The network trash of a disk is left alone: the disk can only be read now" || return 2
     return 0
   fi
   mounted_in "$1" || rc=$?

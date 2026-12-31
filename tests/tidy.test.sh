@@ -115,6 +115,7 @@ rm "$T/docker.silent"
 at $((DAY - 60))
 is "the clock went back before the last night: no error" "$(night tidy_run)" 0
 is "the clock went back: unknown, and nothing called" "$(of state) $(called)" "unknown "
+is "the clock went back: what to do is told where it is read" "$(line | grep -c 'If it shows the right time and the next nights say this too, delete the files clock, last and since in /etc/tidyhome/state')" 1
 night tidy_run >/dev/null; is "the clock is still behind: still nothing" "$(of state) $(called)" "unknown "
 at $((-11 * DAY)); rm "$S/last"
 night tidy_run >/dev/null; is "the clock is before the release: unknown, and nothing called" "$(of state) $(called)" "unknown "
@@ -257,6 +258,11 @@ at $((15 * DAY)); night tidy_run >/dev/null; is "and the one after it" "$(of sta
 at $((40 * DAY)); night tidy_run >/dev/null; at $((60 * DAY)); night tidy_run >/dev/null
 is "ahead twice in a row: still nothing" "$(of state) $(called)" "unknown "
 at $((16 * DAY)); night tidy_run >/dev/null; is "a clock that was ahead for a night is put right: goes on" "$(of state) $(called)" "ok one 0 two 0 "
+# The very first clock was far ahead: the right one is behind it for years, and only the files that hold it can end that.
+fresh; at $((400 * DAY)); night tidy_run >/dev/null; for i in 0 1 2; do at $((i * DAY)); night tidy_run >/dev/null; done
+is "the first clock was far ahead: each night is left out, and the remedy is told" "$(of state) $(called) $(says 'delete the files clock, last and since in /etc/tidyhome/state\.$')" "unknown  1"
+rm "$S"/{clock,last,since}; night tidy_run >/dev/null
+is "the first clock was far ahead, the remedy: goes on, and the month before the trash starts anew" "$(of state) $(called) $(cat "$S/since")" "ok one 0 two 0  $((base + 2 * DAY))"
 mkdir "$S/clock.new"; is "the clock cannot be written down: a failure, and nothing called" "$(night tidy_run)$(called)" 1; rmdir "$S/clock.new"
 
 # --- the cleaners themselves
@@ -747,6 +753,8 @@ X
 another disk in the same place|asked-c|sed -i s/tidyb1/tidyx1/ "$T/proc/mounts"|it is not the same disk any more
 another disk in the same place|walk|sed -i s/tidyb1/tidyx1/ "$T/proc/mounts"|it is not the same disk any more
 another disk with the same device name|asked-c|mv "$R/dev/disk/by-uuid/0000-b" "$R/dev/disk/by-uuid/0000-y"|it is not the same disk any more
+a disk can only be read now|asked-c|sed -i '/tidyb1/s/rw,relatime/ro,relatime/' "$T/proc/mounts"|the disk can only be read now
+a disk can only be read now|walk|sed -i '/tidyb1/s/rw,relatime/ro,relatime/' "$T/proc/mounts"|the disk can only be read now
 a disk is taken out|asked-c|sed -i /tidyb1/d "$T/proc/mounts"|it is not the same disk any more
 something is mounted in the trash|asked-c|echo "/dev/tidyx1 /media/Stick/.trash/smb/in ext4 rw 0 0" >>"$T/proc/mounts"|something is mounted in it
 something is mounted in the trash|walk|echo "/dev/tidyx1 /media/Stick/.trash/smb/in ext4 rw 0 0" >>"$T/proc/mounts"|something is mounted in it
