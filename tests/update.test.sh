@@ -457,12 +457,12 @@ group_wall() { # what the rehearsal can reach, and when there is none
   is "but it answers the server" "$(in_it w sh -c 'curl -s -o /dev/null -w "%{http_code}" http://$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" tidyhome-try-probe-1):8080/')" 200
   # IPv6: Docker gives no address, so both ends get the one every network card can have.
   pid="$(in_it w docker inspect -f '{{.State.Pid}}' tidyhome-try-probe-1)"
-  in_it w sh -c "echo 0 >/proc/sys/net/ipv6/conf/tidyhome-try0/disable_ipv6; nsenter -t $pid -n sh -c 'echo 0 >/proc/sys/net/ipv6/conf/eth0/disable_ipv6'"
+  in_it w sh -c "echo 0 >/proc/sys/net/ipv6/conf/tidyhome-try0/disable_ipv6; /bench/extra/nsenter -t $pid -n sh -c 'echo 0 >/proc/sys/net/ipv6/conf/eth0/disable_ipv6'"
   six='import socket, sys
 mac = open("/sys/class/net/tidyhome-try0/address").read().strip().split(":"); mac[0] = "%02x" % (int(mac[0], 16) ^ 2)
 print("fe80::%s%s:%sff:fe%s:%s%s" % tuple(mac))'
   six="$(in_it w python3 -c "$six")"; sleep 2
-  ask6() { in_it w nsenter -t "$pid" -n python3 -c 'import socket, sys
+  ask6() { in_it w /bench/extra/nsenter -t "$pid" -n python3 -c 'import socket, sys
 s = socket.socket(socket.AF_INET6); s.settimeout(3)
 try: s.connect((sys.argv[1], 22, 0, socket.if_nametoindex("eth0"))); print("yes")
 except OSError: print("no")' "$six"; }
@@ -562,6 +562,8 @@ print("room" if least >= int(sys.argv[1]) else "%d KB" % least)' "${2:-1000}" >"
   is "when the reckoning is wrong, somebody watches" "$(least 'SPARE=90000; measured() { printf -- "-1000000\t1\t1\n"; }; PATH=/opt/bin:$PATH; head -c 45000000 /dev/zero >/small/more; said take probe $T; ls /small/.tidyhome')" $'1: there is not enough free room for a copy of its data\nroom'
   # An app that has replaced all its files since the last copy: what is gone must go before the new ones come.
   in_it h sh -c 'rm -rf /small/other /small/more /small/.tidyhome /DATA/AppData/probe/data/base; cd /DATA/AppData/probe/data; for i in 0 1 2 3 4 5 6 7 8 9; do head -c 8000000 /dev/urandom >old$i; done'
+  # The rsync that was broken off holds its file, gone as it is, for another moment.
+  in_it h sh -c 'for i in $(seq 100); do [ "$(df -Pk /small | tail -1 | tr -s " " | cut -d" " -f3)" -gt 1000 ] || break; sleep 0.1; done'
   is "ten files" "$(least 'SPARE=20000; said take probe $T')" $'yes\nroom'
   in_it h sh -c 'cd /DATA/AppData/probe/data; for i in 0 1 2 3 4 5 6 7 8 9; do rm old$i; head -c 8000000 /dev/urandom >new$i; done'
   is "and ten others" "$(least 'export SLOW=50000 PATH=/opt/bin:$PATH; SPARE=20000; said take probe $T; rsync -nciaHAXS --delete /DATA/AppData/probe/data/ $T/data/1/' 20000)" $'yes\nroom'
@@ -653,7 +655,7 @@ group_choose() { # who is left alone, the week between two updates, the week of 
   is "switched off" "$(in_it a docker stop -t 0 probe >/dev/null; tonight a 0; in_it a docker start probe >/dev/null)" "1: it is switched off | skipped it is switched off"
   is "paused by a person" "$(in_it a docker pause probe >/dev/null; tonight a 0; in_it a docker unpause probe >/dev/null)" "1: it is switched off | skipped it is switched off"
   app="$(same_app a)"
-  is "not as its file says" "$(in_it a sed -i 's,Etc/UTC,Etc/GMT,' /var/lib/casaos/apps/probe/docker-compose.yml; tonight a 0; in_it a sed -i 's,Etc/GMT,Etc/UTC,' /var/lib/casaos/apps/probe/docker-compose.yml)" \
+  is "not as its file says" "$(in_it a sed -i 's,TZ: \$TZ,TZ: Etc/GMT,' /var/lib/casaos/apps/probe/docker-compose.yml; tonight a 0; in_it a sed -i 's,TZ: Etc/GMT,TZ: $TZ,' /var/lib/casaos/apps/probe/docker-compose.yml)" \
     "1: its settings on the disk are not those it runs with | skipped its settings on the disk are not those it runs with"
   is "a person has renamed its container: that is seen before anything is fetched" "$(in_it a docker rename probe mine; tonight a 0; in_it a docker rename mine probe)" \
     "1: one of its containers has another name than its docker-compose.yml gives it | skipped one of its containers has another name than its docker-compose.yml gives it"
