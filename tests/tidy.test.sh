@@ -1632,9 +1632,50 @@ back_app() { note "back $*"; trap -p HUP >"$T/hup"; [ ! -e "$T/back.does" ] || .
 X
 hour() { night eval '. "$T/pieces"; '"$*"; }
 did() { hour "$@" >/dev/null; called; }
+files_of() { ( cd "$1" 2>/dev/null && find . -type f ! -name pid -exec sha256sum {} + | LC_ALL=C sort ); }
 anew() { rm -rf "${S:?}" "$COPIED" "$T"/*.does "$T"/{rest.fails,journal,docker.silent} "$H/settings.conf"; docks; for i in a b; do app "$i" </dev/null; done; at "$DAY"; mkdir -p "$S"; echo "$base" >"$S/updates-since"; echo "$((base + DAY)) 0 0 0" >"$S/clock"; night write_status ok >/dev/null; }
 cut_up() { mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; }
 steps=clean_one
+
+# --- the words of the command
+anew
+for i in "try" "try a b c" "back" "back a yes" "back a --yes more"; do
+  # shellcheck disable=SC2086
+  bash "$H/tidy" $i >"$T/said" 2>&1; is "\"$i\": how it is meant" "$? $(says '^usage: tidyhome tidy .*try APP \[IMAGE\]|back APP \[--yes\]')" "2 1"
+done
+for i in tidy_try tidy_back; do
+  is "$i: no such app: the names, and nothing is done" "$(hour "$i" c) $(cat "$T/said") $(called)" '2 There is no app "c" here. The apps: a b '
+  is "$i: nor is a path one" "$(hour "$i" ../apps/a) $(called)" "2 "
+  flock "$T/lock" sleep 2 & sleep 0.5
+  is "$i: a night is at work: it says so at once" "$(hour "$i" a) $(says '^A night is at work.*Nothing was done') $(called)" "2 1 "; wait
+done
+
+# --- try
+anew; was="$(files_of "$S")"
+is "try: the version a night would take" "$(did tidy_try a)" "rest asks a registry for a try a repo/x:1.1.0 "
+is "try: it says what, and that the app is paused, before it begins" "$(says '^  app: from repo/x:1.0.0 to repo/x:1.1.0$') $(says 'the app is paused for a moment')" "1 1"
+is "try: it changes nothing of what the nights know" "$(files_of "$S")" "$was"
+is "try: a version by its name: no registry is asked" "$(did tidy_try a repo/x:9)" "rest try a repo/x:9 "
+echo 'WHY="it has the newest version"; app_done "$1"; return 1' >"$T/newer.does"; was="$(files_of "$S")"
+is "try: nothing newer: the app is left in peace" "$(hour tidy_try a) $(called) $(says '^Nothing was tried: it has the newest version\. The app was not touched')" "2 rest asks a registry for a unused []  1"
+is "try: and the list is as it was" "$(files_of "$S")" "$was"
+echo 'WHY="its registry did not answer"; app_failed "$1" "$WHY" 1; return 2' >"$T/newer.does"; hour tidy_try a >/dev/null; is "try: no answer: no failure of a night" "$(says 'its registry did not answer') $(files_of "$S")" "1 $was"
+is "try: an app that does not run" "$(app off </dev/null; hour tidy_try off) $(called) $(says 'it is switched off')" "2 rest  1"
+anew; echo 'return 1' >"$T/try.does"; is "try: it does not work: so the command says" "$(hour tidy_try a)" 1
+anew; cut_up; is "try: its last update is not finished" "$(hour tidy_try a) $(called) $(says 'cut off')" "2 rest  1"
+anew; printf '%s\ta\n%s\tb\n' "$((base + DAY - 5))" "$((base + DAY - 5))" >"$S/seen-untried"
+is "try: also in the week without a try, which is over then" "$(did tidy_try a) $(cut -f2 "$S/seen-untried")" "rest asks a registry for a try a repo/x:1.1.0  b"
+printf '%s\ta\n' "$((base + DAY - 5))" >"$S/seen-untried"; echo 'UNTRIED=1; return 2' >"$T/try.does"; hour tidy_try a >/dev/null
+is "try: there was no proof: the week goes on" "$(cut -f2 "$S/seen-untried")" a
+rm "$T/try.does"; printf '%s\ta\n%s\tb\n' "$((base + DAY - 5))" "$((base + DAY - 5))" >"$S/seen-untried"; at $((-20 * DAY)); is "try: the clock is wrong: not without a name" "$(hour tidy_try a) $(called)" "2 rest "
+is "try: with a name it goes, and no mark is lost" "$(did tidy_try a repo/x:9) $(cut -f2 "$S/seen-untried" | xargs)" "rest try a repo/x:9  a b"
+rm "$S/clock"; is "try: no clock was ever counted: no mark is lost either" "$(did tidy_try b repo/x:9) $(cut -f2 "$S/seen-untried" | xargs)" "rest try b repo/x:9  a b"
+
+# --- back
+anew; is "back" "$(hour tidy_back a --yes) $(called)" "0 rest back a --yes "
+is "back: a connection that is lost does not end it" "$(cat "$T/hup")" "trap -- '' SIGHUP"
+for i in 1 2; do echo "return $i" >"$T/back.does"; is "back: its answer is passed on: $i" "$(hour tidy_back a)" "$i"; done
+anew; : >"$T/rest.fails"; is "back: another app is still paused" "$(hour tidy_back a) $(called) $(says 'Nothing was changed')" "2 rest  1"
 
 # --- off, and before everything is removed
 anew; is "off: nothing was cut off" "$(hour tidy_off) $(called) $(of state)" "0  off"

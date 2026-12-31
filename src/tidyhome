@@ -10,7 +10,7 @@
 #   tidyhome check       what is on the screen now, why, and what to do next (0 fine, 1 not on or an app is down after an update, 2 cannot be on)
 #   tidyhome off | on    ZimaOS's own page | tidyhome again
 #   tidyhome figures     the figures the page would get now, as JSON
-#   tidyhome tidy        the night service, a program of its own beside this one: tidyhome tidy run|--dry-run|on|off|status
+#   tidyhome tidy        the night service, a program of its own beside this one: tidyhome tidy run|--dry-run|on|off|status|try|back
 #   tidyhome uninstall   takes everything away: both services, the files, the saved layouts. What updates have kept of the data of apps stays
 # For the service only: lay, live, bare.
 set -u

@@ -7,6 +7,8 @@
 #   tidyhome tidy --dry-run   what would be deleted now, and how much; changes nothing
 #   tidyhome tidy run         a night right now
 #   tidyhome tidy on | off    the hour is TIDY_AT in settings.conf; "on" reads it anew
+#   tidyhome tidy try APP [IMAGE]    tries a new version on a copy of the app's data, without IMAGE the one a night would take; the app stays as it is
+#   tidyhome tidy back APP [--yes]   the version before the last update, with its data of then
 # One rule above all: what cannot be checked is left alone.
 set -u
 # The settings, the module, the root check: one copy of each, in the screen's file. Sourced, it only defines them, and HERE.
@@ -200,10 +202,12 @@ forget() { # APP: nothing is known of it any more, until it is looked at again
 is_down() { recorded "$1"; [[ "$WORD" = @(fell|down) ]]; }
 by_clock() { if [ "$CLOCK" != 0 ]; then echo "$CLOCK"; else ( read_clock; echo "$CLOCK" ); fi; }
 
+ONLY_ASKED=0   # 1: a person only wants to know something of an app. The list is for what the nights have found
 app_moving() { if [ -n "${1:-}" ]; then write_status busy "$1"; else write_status again; fi; }   # [APP]: it is being changed now; without a name: no more
-app_done() { ! is_down "$1" || app_up "$1"; record "$1" ok "$(by_clock)" 0 ""; }   # APP: it has the newest version it can have
+app_done() { [ "$ONLY_ASKED" = 0 ] || return 0; ! is_down "$1" || app_up "$1"; record "$1" ok "$(by_clock)" 0 ""; }   # APP: it has the newest version it can have
 app_failed() { # APP SENTENCE [UNREACHED]: the update failed, with 1 because its registry was not reached
   local since cut t
+  [ "$ONLY_ASKED" = 0 ] || return 0
   t="$(by_clock)"
   recorded "$1"; since=$SINCE cut=$CUT
   case "$WORD" in fell|down) return ;; failed|stale) ;; *) since=$t cut=0 ;; esac   # down says more
@@ -211,7 +215,7 @@ app_failed() { # APP SENTENCE [UNREACHED]: the update failed, with 1 because its
   if [ "${3:-0}" != 1 ]; then cut=0; elif [ "$cut" = 0 ] || [ "$cut" -gt "$t" ]; then cut=$t; fi
   record "$1" failed "$since" "$cut" "$2"
 }
-app_skipped() { is_down "$1" || record "$1" skipped "$(by_clock)" 0 "$2"; }   # APP SENTENCE: it cannot be updated, and that is no failure
+app_skipped() { [ "$ONLY_ASKED" = 1 ] || is_down "$1" || record "$1" skipped "$(by_clock)" 0 "$2"; }   # APP SENTENCE: it cannot be updated, and that is no failure
 app_down() { # APP: it does not work, and the version before does not either. Told once. 1: that could not be written down
   local title
   is_down "$1" || record "$1" fell "$(by_clock)" 0 "it did not come back after an update" || {
@@ -750,6 +754,64 @@ tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands
   return 0
 }
 
+# --- by hand, for one app
+known_app() { # APP: it is here. Else its right name can be read
+  local list
+  ! named "$1" || [ ! -f "$APPS/$1/docker-compose.yml" ] || return 0
+  list="$(in_turn | LC_ALL=C sort | xargs)"
+  echo "There is no app \"${1//[[:cntrl:]]/}\" here. The apps: ${list:-none}" >&2
+  return 1
+}
+at_once() { # the lock, without waiting for it: a night may take hours
+  take_lock 0 || { echo "A night is at work, or an installation, or somebody tries an app or takes one back. Nothing was done; try again later. How it is: $AGAIN" >&2; return 1; }
+}
+choice() { # APP -> IMAGE, the one a night would take for it now. What it needs is fetched. 1: there is none, and WHY says why. The list of the apps is not told
+  local moving tag running id rc=0 ONLY_ASKED=1 SPENT="" IMAGES="" VERSION="" ID="" BUILT="" SAYS="" AWAY="" KEYS=()
+  IMAGE=""
+  read_clock; [ -z "$WHY" ] || return 1   # it decides what is refused and what has to wait
+  runs "$1" && faithful "$1" || return 1
+  moving="$(movers "$1")" || { WHY="${moving#*$'\t'}"; return 1; }
+  moving="${moving%%$'\n'*}"
+  IMAGE="$(named_image "$moving")" && running="$(runs_on "$1" "$(movers "$1")")" && [ -n "$IMAGE" ] && [ -n "$running" ] || { WHY="$SILENT"; return 1; }
+  id="$(awk -F '\t' -v m="$moving" '$1 == m { print $2 }' <<<"$running")"
+  tag=latest; if [[ "${IMAGE##*/}" == *:* ]]; then tag="${IMAGE##*:}"; fi
+  if floating "$tag"; then newer_digest "$1" "${IMAGE%":$tag"}:$tag" "$id" "$running" || rc=$?
+  else newer_tag "$1" "$IMAGE" "$id" || rc=$?; fi
+  # The image that was chosen stays: the night will want it.
+  [ $rc = 0 ] || { tag="$WHY"; unused "${SPENT:+$1}"; WHY="$tag"; return 1; }
+  IMAGE="$(awk -F '\t' -v m="$moving" '$1 == m { print $2 }' <<<"$IMAGES")"
+}
+tidy_try() { # APP [IMAGE]: the return codes of "try_app". 2 also if there is nothing to try
+  local WHY="" UNREACHED=0 IMAGE="${2:-}" images service name rc=0
+  known_app "$1" && at_once || return 2
+  begin_work
+  finish_rest || { echo "It could not be tried: $WHY."; return 2; }
+  ! unfinished "$1" || { echo "It could not be tried: its last update was cut off and is not finished. To finish it now: $AGAIN finish"; return 2; }
+  if [ -z "$IMAGE" ]; then
+    echo "Looking for the version that a night would take."
+    choice "$1" || { echo "Nothing was tried: ${WHY:-$SILENT}. The app was not touched. To try a version of your choice: $AGAIN try $1 IMAGE"; return 2; }
+  fi
+  if images="$(next_images "$1" "$IMAGE")" && read_spec "$1"; then
+    echo "What would be updated:"
+    while IFS=$'\t' read -r service name; do echo "  $service: from $(named_image "$service") to $name"; done <<<"$images"
+  fi
+  echo "It is tried on a copy of the app's data. For that the app is paused for a moment; nothing of it is changed. This may take half an hour."
+  UNTRIED=""
+  try_app "$1" "$IMAGE" || rc=$?
+  # Its present version has proved itself on a copy: the nights need not wait for the end of the week.
+  [ "$UNTRIED" != 0 ] || { read_clock; ! untried "$1" || can_try "$1"; }
+  return $rc
+}
+tidy_back() { # APP [--yes]: the return codes of "back_app"
+  local WHY="" UNREACHED=0 rc=0
+  known_app "$1" && at_once || return 2
+  for_a_person
+  finish_rest || { echo "It is not possible to go back: $WHY. Nothing was changed."; return 2; }
+  back_app "$1" "${2:-}" || rc=$?
+  [ $rc = 2 ] || write_status again
+  return $rc
+}
+
 ago() { # SECONDS
   if [ "$1" -lt 0 ]; then echo "by a clock that was ahead"; elif [ "$1" -lt 3600 ]; then echo "less than an hour ago"
   elif [ "$1" -lt 172800 ]; then echo "$(($1 / 3600)) h ago"; else echo "$(($1 / 86400)) days ago"; fi
@@ -822,6 +884,8 @@ tidy_status() { # 1: an app is down
   return $down
 }
 
+usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
+
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings
 # If memory runs out, the kernel ends one process at a time: this program and what it starts, which inherits the number, come before
@@ -835,5 +899,7 @@ case "${1:-status}" in
   finish|rest) root "$1"; "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; "tidy_${1:-status}" ;;
   leave) root "$1"; tidy_leave ;;   # for "tidyhome uninstall"
-  *) echo "usage: tidyhome tidy [run|--dry-run|on|off|status]" >&2; exit 2 ;;
+  try) [ $# = 2 ] || [ $# = 3 ] || usage; root "$1"; tidy_try "${@:2}" ;;
+  back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; root "$1"; tidy_back "${@:2}" ;;
+  *) usage ;;
 esac

@@ -6,7 +6,7 @@
 # shellcheck disable=SC2016,SC2030,SC2031  # words of other shells; a group and a check may have a T of their own
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-GROUPS_ALL="answers bad choose copy cut dates fall good images latest late needed night parts person power spoil trial wall whole"
+GROUPS_ALL="answers bad choose copy cut dates fall good hands images latest late needed night parts person power spoil trial wall whole"
 [ "${TIDYHOME_TEST:-0}" = 1 ] || { echo "It starts privileged containers. On a Linux you can throw away: TIDYHOME_TEST=1 bash tests/update.test.sh" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run it as root" >&2; exit 1; }
 for i in /etc/tidyhome /var/lib/casaos; do [ ! -e "$i" ] || { echo "$i is there: this is somebody's server" >&2; exit 1; }; done
@@ -852,6 +852,35 @@ group_night() { # whole nights, by the command that the unit starts: the update 
   is "at the start of the server it is finished" "$(tidy p 0 finish >/dev/null; echo $?) $(in_it p version_now) $(in_it p ls /DATA/.tidyhome/kept/probe | grep -c '^good$') $(rest_of p)" "0 1.1.0 1 nothing"
   is "and after that there is nothing to do" "$(tidy p 0 finish; echo $?)" 0
   gone n; gone p
+}
+group_hands() { # the commands a person gives, on whole machines: try, back, off, and uninstall while an update is unfinished
+  local n kept=/DATA/.tidyhome/kept/probe
+  tidy() { in_it "$1" env TIDYHOME_PATIENCE=12 TIDYHOME_SECOND_LOOK=2 bash /etc/tidyhome/tidyhome "${@:2}" >"$T/$GROUP.$1" 2>&1; echo $?; }   # NAME COMMAND
+  told() { grep -c -- "$2" "$T/$GROUP.$1"; }
+  cut_up() { # NAME: the plug is pulled when the new version has just been started
+    in_it "$1" sh -c 'docker pull -q 127.0.0.1:5000/probe:1.1.0 >/dev/null; rm -f /run/cut'
+    in_it "$1" env TIDYHOME_CUT=up bash /bench/moves.sh move_to 1.1.0 >/dev/null 2>&1 &
+    for _ in {1..300}; do in_it "$1" test -e /run/cut && break; sleep 0.2; done
+    is "$1: the change was cut" "$(in_it "$1" cat /run/cut)" up; power_cut "$1"
+  }
+  for n in h u; do
+    machine "$n" && in_it "$n" app_at 1.0.0 || return 1
+    in_it "$n" sh -c 'cd /var/lib/registry/docker/registry/v2/repositories/probe/_manifests/tags && rm -r 1.[2-6].0 2.0.0'
+  done
+  is "try: the version of the night works on a copy" "$(tidy h tidy try probe) $(told h '^  probe: from .*:1.0.0 to .*:1.1.0$')$(told h '^This version works on a copy')$(told h '^The app itself stays')" "0 111"
+  is "try: the app is as it was, and nothing is left" "$(in_it h version_now), $(in_it h data_says) $(in_it h sh -c 'ls -d /DATA/.tidyhome/try /run/tidyhome-tidy.lock-apps 2>/dev/null; docker ps -aq --filter label=tidyhome.rehearsal' | wc -l)" "1.0.0, whole, step 1 0"
+  is "back: there is nothing to go back to" "$(tidy h tidy back probe --yes) $(told h 'There is no version of probe to go back to')" "2 1"
+  cut_up h
+  is "off: what was cut off is finished first" "$(tidy h tidy off) $(told h 'may take many minutes') $(in_it h version_now) $(in_it h ls "$kept" | grep -c '^good$')" "0 1 1.1.0 1"
+  is "back: not without a question" "$(tidy h tidy back probe) $(told h 'Nothing was changed') $(in_it h version_now)" "2 1 1.1.0"
+  is "back: the version before, with its data of then" "$(tidy h tidy back probe --yes) $(in_it h version_now), $(in_it h data_says)" "0 1.0.0, whole, step 1"
+  is "uninstall: everything goes but the data that were set aside, and it names them" \
+    "$(tidy h uninstall) $(told h 'stay in /DATA/.tidyhome') $(in_it h sh -c 'ls -d /etc/tidyhome 2>/dev/null; ls /DATA/.tidyhome/aside') $(in_it h version_now)" "0 1 probe 1.0.0"
+  cut_up u; in_it u sh -c "echo 99 >$kept/format"
+  is "uninstall: it cannot be finished: nothing is removed, and the folder is named" "$(tidy u uninstall) $(told u 'nothing was removed') $(told u "$kept") $(in_it u ls -d /etc/tidyhome/tidy "$kept" | wc -l)" "1 1 1 2"
+  in_it u sh -c "echo 1 >$kept/format"
+  is "uninstall: what was cut off is finished first" "$(tidy u uninstall) $(told u 'may take many minutes') $(in_it u version_now) $(in_it u sh -c 'ls -d /etc/tidyhome 2>/dev/null; ls /DATA/.tidyhome')" "0 1 1.1.0 kept"
+  gone h; gone u
 }
 group_dates() { # versions of an older line, told by the day they were made
   local at=127.0.0.1:5000/probe newest="0: it has the newest version | ok" i
