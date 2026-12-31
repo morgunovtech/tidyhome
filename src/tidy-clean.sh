@@ -237,7 +237,8 @@ packed_end() { # PATH NAME: the last 10 MB of the log become log-NAME.gz; 1 if i
 }
 clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the state, in log-NAME.gz (gzip -dc shows them)
   local list id name path size room old new told=0
-  local lost="Large container logs are left alone: a packed copy of their last 10 MB could not be made"
+  local left="Large container logs are left alone" its=their one="At least one large container log is left alone"
+  local lost="$one: a packed copy of its last 10 MB could not be made"   # told before it is known how the next ones fare
   list="$(described container)" &&
     list="$(jq -r '.[] | select(.HostConfig.LogConfig.Type == "json-file") | [.Id, .Name, .LogPath] | @tsv' <<<"$list" 2>/dev/null)" || return 1
   while IFS=$'\t' read -r id name path; do
@@ -249,9 +250,9 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     name="${name#/}"; [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || name="$id"
     # Asked anew before every log. Without room for this one there is none for the next: a log
     # may be of a kind that cannot be packed, so before each one a whole 10 MB is asked for, whatever the copies before it took.
-    room="$(free_room)" || { leave logs "Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"; return; }
+    room="$(free_room)" || { leave logs "$left: how much room is free in /etc/tidyhome/state could not be read"; return; }
     [ $((room - TAKEN)) -ge $((LOG_KEPT + STATE_ROOM)) ] ||
-      { leave logs "Large container logs are left alone: there is not enough free room in /etc/tidyhome/state to keep their last 10 MB"; return; }
+      { leave logs "$left: there is not enough free room in /etc/tidyhome/state to keep $its last 10 MB"; return; }
     old="$(stat -c %s "$(state "log-$name.gz")" 2>/dev/null)" || old=0
     if [ "$DRY" = 0 ]; then packed_end "$path" "$name" && new="$(stat -c %s "$(state "log-$name.gz")")"
     else new="$(set -o pipefail; tail -c "$LOG_KEPT" "$path" 2>/dev/null | gzip -c 2>/dev/null | wc -c)"; fi ||
@@ -263,6 +264,7 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     # Emptied and not deleted: Docker holds it open and writes on at its end.
     else truncate -s 0 "$path" || return 1; fi
     printf '%s\tlog\t%s\n' $((size - new)) "$name"
+    left="$one" its=its   # from here on not all of them stay
   done <<<"$list"
 }
 

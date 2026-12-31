@@ -446,6 +446,8 @@ room() { printf 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on
 pair() { logs; log 2 101000000; log 4 102000000; listed; sha="$(sha256sum "$T"/logs/*/*)"; }
 same() { [ "$sha" != "$(sha256sum "$T"/logs/*/*)" ] || echo same; }
 few="Large container logs are left alone: there is not enough free room in /etc/tidyhome/state to keep their last 10 MB"
+one="At least one large container log is left alone"   # said when others were emptied, or when it is not known yet
+fewer="$one: there is not enough free room in /etc/tidyhome/state to keep its last 10 MB"
 unread="Large container logs are left alone: how much room is free in /etc/tidyhome/state could not be read"
 for i in "$real" "busybox df"; do
   echo "$i" >"$T/df.real"; pair; night tidy_dry >/dev/null; night tidy_run >/dev/null
@@ -481,8 +483,19 @@ echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "/dev/a 9 9 \$((60000 - \$(cat "$S"/log-*.gz 2>/dev/null | wc -c) / 1024)) 9% /"
 X
 noisy() { pair; noise 2; noise 4; }
-noisy; night tidy_dry >/dev/null; is "logs, room for one: a dry run shows one and says why not the other" "$(says '  log  ') $(says '  log  c2$') $(says "^$few\.\$")" "1 1 1"
-night tidy_run >/dev/null; is "logs, room for one: and so it goes" "$(of state) $(logged) $(cut -f2 "$S/left-alone")" "ok 0 112000000 $few"
+noisy; night tidy_dry >/dev/null; is "logs, room for one: a dry run shows one and says why not the other" "$(says '  log  ') $(says '  log  c2$') $(says "^$fewer\.\$") $(says 'left alone')" "1 1 1 1"
+night tidy_run >/dev/null; is "logs, room for one: and so it goes" "$(of state) $(logged) $(cut -f2 "$S/left-alone")" "ok 0 112000000 $fewer"
+# And df that answers once: the first log is emptied, about the second nothing is known.
+cat >"$T/df" <<X
+[ ! -e "$T/df.once" ] || exit 1
+: >"$T/df.once"; echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/a 9 9 9999999 9% /"
+X
+pair; rm -f "$T/df.once"; night tidy_run >/dev/null
+is "logs, one is emptied, then the room is not known: not told of all" "$(of state) $(logged) $(cut -f2 "$S/left-alone")" "ok 0 102000000 $one: how much room is free in /etc/tidyhome/state could not be read"
+cat >"$T/df" <<X
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/a 9 9 \$((60000 - \$(cat "$S"/log-*.gz 2>/dev/null | wc -c) / 1024)) 9% /"
+X
 pair; night tidy_dry >/dev/null; is "logs, room for one, but the copies are small: a dry run shows both" "$(says '  log  ') $(says "^$few\.\$")" "2 0"
 night tidy_run >/dev/null; is "logs, room for one, but the copies are small: and so it goes" "$(of state) $(logged) $(cat "$S/left-alone" 2>/dev/null)" "ok 0 0 "
 noisy; mkdir "$S"; tail -c 10000000 "$T"/logs/*2/* | gzip >"$S/log-c2.gz"; room 58594
@@ -491,7 +504,7 @@ rm "$T/df" "$T/bin/df"
 
 # A log is emptied only after its copy was read back and lies on the disk. The file $T/gzip, $T/tail and so on runs in place of the real one.
 # In what order they were called: $T/order.
-lost="Large container logs are left alone: a packed copy of their last 10 MB could not be made"
+lost="$one: a packed copy of its last 10 MB could not be made"
 for i in gzip tail sync mv truncate; do
   type -P "$i" >"$T/$i.real"
   printf '#!/bin/bash\necho "%s $*" >>"%s"; real="$(cat "%s")"\nif [ -e "%s" ]; then . "%s"; else exec $real "$@"; fi\n' "$i" "$T/order" "$T/$i.real" "$T/$i" "$T/$i" >"$T/bin/$i"; chmod +x "$T/bin/$i"
