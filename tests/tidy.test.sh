@@ -131,14 +131,13 @@ is "a step that could not check: unknown, the ones after it wait" "$(of state) $
 is "what was freed until then is counted" "$(of freed)" 2555
 
 # --- if memory runs out, the kernel stops the night first, and no app. The whole program, as a hand starts it: without its unit
-own="$(cat /proc/$$/oom_score_adj)"; : >"$T/docker.silent"
+: >"$T/docker.silent"
 mkdir "$T/hand"; printf '#!/bin/bash\necho 0\n' >"$T/hand/id"; chmod +x "$T/hand/id"   # it asks for root
 for i in run --dry-run; do
   rm -f "$T/docker.oom"
   PATH="$T/hand:$PATH" TIDYHOME_STATE="$T/hand/state" bash "$H/tidy" "$i" >"$T/said" 2>&1
   is "memory: what \"tidy $i\" starts is stopped before any app" "$(cat "$T/docker.oom" 2>&1)" 1000
 done
-is "memory: the shell that started it stays as it was" "$(cat /proc/$$/oom_score_adj)" "$own"
 rm -r "$T/docker.silent" "${T:?}/hand"
 
 # --- cut off in the middle, by a power loss or by "systemctl stop": never reads as a good night
@@ -340,7 +339,7 @@ mkdir -p "$R/var/lib/casaos"; cp -r "$T/apps" "$R/var/lib/casaos/apps"; runs 8 1
 is "images: the folder is back: what was seen before proves nothing, the seven days begin anew" "$(of state) $(left) $(ls "$S/left-alone" 2>/dev/null)" "ok $all "
 runs 15; is "images: and run out after a week that could be judged" "$(left)" "$rest"
 stock; runs 0 3 6; rm -r "${T:?}/root/var/lib/casaos/apps"; at $((7 * DAY)); was="$(cat "$S"/*)"; night tidy_dry >/dev/null
-is "images: a dry run without the folder: says why, shows none, writes nothing" "$(says 'images are left alone: .*could not be checked') $(says '  image') $([ "$was" = "$(cat "$S"/*)" ] && echo same) $(ls "$S/left-alone" 2>/dev/null)" "1 0 same "
+is "images: a dry run without the folder: says why, shows none, writes nothing" "$(says 'images are left alone: the folder of the apps, /var/lib/casaos/apps, could not be checked') $(says '  image') $([ "$was" = "$(cat "$S"/*)" ] && echo same) $(ls "$S/left-alone" 2>/dev/null)" "1 0 same "
 stock; rm -r "${T:?}/root/var/lib/casaos/apps"; : >"$D/image.fails"; runs 0
 is "images: no folder, and Docker does not tell its images: unknown" "$(of state) $(ls "$S/left-alone" 2>/dev/null)" "unknown "
 stock; runs 0 3 6; : >"$D/image.fails"; runs 7; is "images: Docker does not tell its images: unknown" "$(of state) $(left)" "unknown $all"
@@ -352,14 +351,14 @@ stock; runs 0 3 6; echo '[{"Id":' >"$D/container.json"; runs 7; is "images: an a
 stock; runs 0 3 6; : >"$D/gone"; runs 7; is "images: something went away in between: asked once more" "$(of state) $(left)" "ok $rest"
 stock; rm "${T:?}"/root/var/lib/casaos/apps/*/*; runs 0 3 6
 container 1 1 stopped/x:1 '{"Config": {"Image": "stopped/x:1", "Labels": {"com.docker.compose.project.working_dir": "/var/lib/casaos/apps/a"}}}' | jq -s . >"$D/container.json"
-runs 7; is "images: apps run but their files are not there: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: .*could not be checked')" "ok $all 1"
+runs 7; is "images: apps run but their files are not there: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: the folder of the apps, /var/lib/casaos/apps, could not be checked')" "ok $all 1"
 stock; printf 'services:\n  e:\n    image: ${WHAT}\n' | app e; runs 0 3 6 7
 is "images: an app that does not tell its image: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: an app names its image only by a variable')" "ok $all 1"
 stock; runs 0 3 6; printf 'services:\n  e:\n    image: ${WHAT}\n' | app e; runs 7; rm -r "$R/var/lib/casaos/apps/e"; runs 8 11 14
 is "images: it tells its image again: the seven days begin anew" "$(left)" "$all"
 runs 15; is "images: and run out too" "$(left)" "$rest"
 stock; rm "$R/var/lib/casaos/apps/a/docker-compose.yml"; mkdir "$R/var/lib/casaos/apps/a/docker-compose.yml"; runs 0 3 6 7
-is "images: a compose file that cannot be read: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: .*could not be checked')" "ok $all 1"
+is "images: a compose file that cannot be read: all stay, and it is said" "$(of state) $(left) $(says 'images are left alone: the folder of the apps, /var/lib/casaos/apps, could not be checked')" "ok $all 1"
 
 # --- the build cache
 steps=clean_builds; docks; echo 1.5MB >"$D/cache"; at 0

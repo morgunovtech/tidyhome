@@ -60,7 +60,8 @@ settings() { cmp /etc/tidyhome/settings.conf $S/settings; }
 failed() { systemctl list-units --all --state=failed --no-legend --plain 'tidyhome*'; }
 image() { # TAG. Nothing can be fetched here: the bash of this system with its libraries is the image
   local libs dirs; mapfile -t libs < <(LD_TRACE_LOADED_OBJECTS=1 /bin/bash | grep -oE '/[^ ]+' | sort -u)
-  # On ZimaOS /lib64 is a link to /lib, and its loader looks in /lib64 only. In the image they are two folders: so it is told where.
+  # On ZimaOS /lib64 is a link to /lib, in the image they are two folders. The loader looks only where it was built to look:
+  # so it is told every folder a library was copied to, whichever they are.
   dirs="$(printf '%s\n' "${libs[@]%/*}" | sort -u | paste -sd:)"
   tar -chf - -C / bin/bash "${libs[@]#/}" | docker import -c "LABEL test=$1" -c "ENV LD_LIBRARY_PATH=$dirs" - "$T:$1" >/dev/null
 }
@@ -127,17 +128,18 @@ night() {
   [ "${room:-0}" -ge $need ]; ok $? "room for the end of a log in /etc/tidyhome: ${room:-not known} KB are free, $need are needed"
   home="$(findmnt -T /root)"
   shut_home
-  out="$(HOME=/root $G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
+  out="$(HOME=/root timeout 120 $G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
   [ ! -e $STATE/status.json ] && { [ -z "$LOG" ] || [ "$(stat -c %s "$LOG")" = "$size" ]; }; ok $? "it changes nothing"
   [ -z "$LOG" ] || { grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"; }
-  out="$(HOME=/root $G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
+  out="$(HOME=/root timeout 180 $G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
   says <$STATE/status.json
   # "tidy run" ends with 0 also when it did nothing: only the state tells whether it came to its end.
   read -r at state < <(told)
   [ -n "$LOG" ] || want=unknown
   unit_night $want
   umount /root; [ "$(findmnt -T /root)" = "$home" ]; ok $? "the home folder of root is as before"
-  ! ls -d /run/$N-* 2>/dev/null; ok $? "nothing of the plugin is left in /run"
+  # A night that ends before the build cache or at it leaves nothing there either: with Docker only one that got past it counts.
+  { [ -z "$LOG" ] || [ "$state" = ok ]; } && ! ls -d /run/$N-* 2>/dev/null; ok $? "nothing of the plugin is left in /run, after the build cache too"
   [ "${at:-0}" -ge "$t0" ]; ok $? "status.json is of this night"
   if [ -z "$LOG" ]; then [ "$state" = unknown ]; ok $? "without Docker the night does not say that all is well"
   else

@@ -70,6 +70,7 @@ write_status() { # ok|busy|down|stale|off|unknown. "last_night" of src/tidyhome 
     "$(now)" "$1" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" | keep status.json
 }
 # What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
+# "last_night" of src/tidyhome reads it for the page, and the file "why" too: who changes their form changes it there as well.
 left_alone() { cat "$(state left-alone)" 2>/dev/null; }
 told() { # at|state -> what the last night wrote
   local s=""
@@ -249,7 +250,8 @@ tidy_status() {
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings
-# If memory runs out, this program is stopped first, with all it starts, and not somebody's app: started by hand too, without its unit.
+# If memory runs out, the kernel ends one process at a time: this program and what it starts, which inherits the number, come before
+# anybody's app. Set here, for whoever starts it by hand has no unit that would.
 echo 1000 2>/dev/null >/proc/self/oom_score_adj
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check"
