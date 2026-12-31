@@ -333,15 +333,20 @@ never_ran() { # after "stands": it is proved that the new version has never run.
     END { for (id in want) bad = 1; exit bad }' "$KEPT/images" "$KEPT/boxes" - <<<"$STAND"
 }
 # Docker and Compose quote the command of an app when it cannot be started, and there may be a password in it. So only what comes before the
-# first quoted word is written down, and nothing of a line with a value from the settings of the app in it.
-spoken() { # APP FILE: the last line of FILE, for the journal
-  local line stop where name
+# first quoted word is written down, and nothing of a line that has eight characters in a row from a value of the settings: a password may stand
+# in an address, a list or an argument with blanks. Both are made plain in the same way before, a blank for each byte that is not ASCII.
+VALUES='def plain: [explode[] | if . < 32 or . == 127 then 32 elif . < 127 then . elif . < 2048 then (32, 32) elif . < 65536 then (32, 32, 32) else (32, 32, 32, 32) end] | implode;
+  [(.services[] | .environment, .command, .entrypoint, .labels, .logging.options, .healthcheck.test), (.volumes // {} | .[] | .driver_opts?), (.configs // {} | .[] | .content?)
+    | .. | select(. != null and type != "object" and type != "array") | tostring | (., said) | plain | select(length >= 8)] | unique[]'
+spoken() { # APP FILE [SERVICE]: the last line of FILE, for the journal
+  local line stop where name values
   line="$(tail -n 1 "$2" | LC_ALL=C tr -c ' -~' ' ' | sed 's/ *$//')"
-  name="$(awk -F '\t' -v s="${MOVING[0]}" '$1 == s { print $4; exit }' "$KEPT/boxes")"
+  line="${line:0:2000}"
+  name="$(awk -F '\t' -v s="${3:-${MOVING[0]}}" '$1 == s { print $4; exit }' "$KEPT/boxes")"
   where="See: docker logs $name"
   [[ "$line" != *"port is already allocated"* ]] || where="If no other app has this port, Docker itself holds it after a power cut: then a restart of the server helps"
-  read_spec "$1" && is_true --arg line "$line" "$WORDS"' [.services[] | (.environment // {} | .[]?), (.command, .entrypoint | if type == "array" then .[] else . end)
-    | select(. != null) | tostring | said | (., split("=")[1:][], (split("\n")[] | split(" ")[] | (., split("=")[1:][]))) | select(length >= 8)] | all(.[]; . as $v | $line | contains($v) | not)' "$SPEC" || line=""
+  read_spec "$1" && values="$(jq -r "$WORDS$VALUES" "$SPEC" 2>/dev/null)" && printf '%s\n' "$line" "$values" |
+    LC_ALL=C awk 'NR == 1 { line = $0; next } { all = all "\n" $0 } END { for (i = 1; i + 7 <= length(line); i++) if (index(all, substr(line, i, 8))) exit 1 }' || line=""
   for stop in "exec:" "unable to start" '"' "'" '`'; do line="${line%%"$stop"*}"; done
   if [ -n "${line// /}" ]; then echo "Compose said: ${line:0:150} … $where"; else echo "Compose could not start it. $where"; fi
 }

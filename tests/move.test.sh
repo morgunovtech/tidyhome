@@ -521,6 +521,24 @@ group_words() { # what is written into the journal and the state
   is "and nothing of what the app was called with" "$(grep -cE 'S3CRET|not-there' <<<"$x")" 0
   is "only what comes before the first quoted word" "$(night w 'echo "Error: cannot start service probe: exec: \"/bin/x\": no" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose said: Error: cannot start service probe:  … See: docker logs probe"
   is "a line with a value from its settings is not written" "$(night w 'echo "Error: S3CRET-EP is wrong" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose could not start it. See: docker logs probe"
+  # Values in every place where a password may stand, and what Docker may say of each: as it is, or a part of it
+  in_it w python3 -c 'p = "/var/lib/casaos/apps/probe/docker-compose.yml"; t = open(p).read()
+t = t.replace("      TZ: Etc/UTC\n", """      TZ: Etc/UTC
+      A: "Gäste-Secret-42"
+      B: "tab\\tSecretAfterTab"
+      C: "postgres://bob:UrlSecret77@db"
+      D: "aa,CommaSecret55,bb"
+      E: "line one\\nSecretLine2"
+      F: "Dollar$$Secret"
+""").replace("    labels:\n", """    logging: {driver: json-file, options: {tag: "LogSecret-9"}}
+    labels:
+      token: "LabelSecret-1"
+""")
+open(p, "w").write(t)'
+  for x in 'Gäste-Secret-42' $'tab\tSecretAfterTab' 'UrlSecret77' 'bob:UrlSecret77@db:5432' 'CommaSecret55' 'SecretLine2' 'Dollar$Secret' 'LogSecret-9' 'LabelSecret-1' 'there --token=S3C'; do
+    is "not written: ${x//$'\t'/ }" "$(in_it w env X="$x" bash /bench/moves.sh 'printf "Error: bad %s here\n" "$X" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose could not start it. See: docker logs probe"
+  done
+  is "what is of no value is" "$(night w 'echo "Error: no such network" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose said: Error: no such network … See: docker logs probe"
   like "a port that Docker itself holds" "$(night w 'echo "Bind for 0.0.0.0:8080 failed: port is already allocated" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "port is already allocated … If no other app has this port, Docker itself holds it after a power cut: then a restart of the server helps"
   is "the status says so too" "$(night w 'copies_ready; compose() { echo "Bind for 0.0.0.0:8080 failed: port is already allocated" >&2; return 1; }; KEPT=/run/kept MOVING=(probe); said up probe')" "1: its port is taken; if no other app has it, a restart of the server helps"
   # Versions that are refused
