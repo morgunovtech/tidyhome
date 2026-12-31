@@ -205,10 +205,10 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
       out="$(jq -r --argjson t $((NOW - days * 86400)) "$MOMENT"' (. // [])[] | select((.InUse | tostring) == "false")
         | select(((.LastUsedAt // "") | if . == "" then null else . end) // .CreatedAt | try (moment < $t) catch false) | .Size' <<<"$out" 2>/dev/null)" || return 1
   else
-    out="$(own="$(mktemp -d "${LOCK%.lock}-buildx.XXXXXX" 2>/dev/null)" || exit 1
-      # Also when Docker fails, hangs or the night is stopped. systemd then sends its signal twice: the first one waits for
-      # Docker to end, the second must not stop the "rm".
-      trap 'trap "" TERM INT HUP; rm -rf "${own:?}"' EXIT; trap 'exit 1' TERM INT HUP
+    # The folder goes also when Docker fails, hangs or the night is stopped, even while it is being made. systemd then sends its
+    # signal twice: the first one waits for Docker to end, the second must not stop the "rm".
+    out="$(own=""; trap 'trap "" TERM INT HUP; [ -z "$own" ] || rm -rf "$own"' EXIT; trap 'exit 1' TERM INT HUP
+      own="$(mktemp -d "${LOCK%.lock}-buildx.XXXXXX" 2>/dev/null)" || exit 1
       BUILDX_CONFIG="$own" dock 600 builder prune -af --filter "until=$((days * 24))h")" || return 1
     out="$(awk '/^Total/ { t = $NF } END { print t }' <<<"$out")"
   fi

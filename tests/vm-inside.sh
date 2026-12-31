@@ -96,31 +96,48 @@ goes_on() { grep -q 'after the cut' "$LOG"; }
 planted() { sha256sum -c $S/planted >$S/said 2>&1; local rc=$?; ok $rc "$1: $(wc -l <$S/planted) planted files are there to the byte"; [ $rc = 0 ] || says <$S/said; }
 # The home folder of root as on the server of a user: read-only and without .docker, where the plugin of Docker for the build
 # cache wants to write. The nights of 1.3.0 ended there on real servers, and here they passed: so it is made so, and proved.
+# Docker must fail there for this one reason: a Docker that is down or has no such plugin fails too, and proves nothing.
 shut_home() {
-  local said
+  local said rc
   echo "HOME=${HOME:-}, /root: $(findmnt -no FSTYPE,OPTIONS -T /root 2>&1 | cut -c1-60), $(ls -d /root/.docker 2>&1)" | says
-  docker buildx version 2>&1 | head -1 | says
+  said="$(timeout 20 docker buildx version 2>&1)"; rc=$?; head -1 <<<"$said" | says
   mount -t tmpfs -o ro tmpfs /root && ! mkdir /root/.docker 2>/dev/null; ok $? "nothing can be written to the home folder of root"
   [ -n "$LOG" ] || return 0
-  ! said="$(HOME=/root docker builder prune -af --filter until=168h 2>&1)"; ok $? "so Docker by itself cannot clean its build cache"; says <<<"$said"
+  [ $rc = 0 ]; ok $? "Docker has buildx, its plugin for the build cache: else nothing is proved here"; [ $rc = 0 ] || return
+  timeout 20 docker ps -q >/dev/null; rc=$?; ok $rc "Docker answers: else nothing is proved here"; [ $rc = 0 ] || return
+  said="$(HOME=/root timeout 60 docker builder prune -af --filter until=168h 2>&1)"; rc=$?; says <<<"$said"
+  [ $rc != 0 ] && grep -qi 'read-only file system' <<<"$said"; ok $? "so Docker by itself cannot clean its build cache, and says why: a read-only file system (exit code $rc)"
+}
+told() { sed -n 's/^{"at":\([0-9]*\),"state":"\([a-z]*\)".*/\1 \2/p' $STATE/status.json; }
+unit_night() { # $1: the state it must end with. As the timer starts it: with what systemd gives it, and no HOME among that
+  local rc at="" state="" t0=$EPOCHSECONDS
+  rm -f $STATE/status.json   # so that the word of the night before cannot pass for this one
+  timeout 180 systemctl start $N.service; rc=$?; ok $rc "a night started by systemd ends, and without an error"
+  [ $rc = 0 ] || timeout 120 systemctl stop $N.service
+  journalctl --no-pager -o cat -n 12 -u $N.service | says
+  read -r at state < <(told)
+  [ "${at:-0}" -ge "$t0" ] && [ "$state" = "$1" ]; ok $? "its status.json is new and says \"$1\": ${state:-nothing}"
 }
 night() {
-  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room need=58594   # KB: LOG_KEPT and STATE_ROOM of tidy-clean.sh
+  local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room need=58594 want=ok home   # KB: LOG_KEPT and STATE_ROOM of tidy-clean.sh
   [ -z "$LOG" ] || { size="$(stat -c %s "$LOG")"; end="$(tail -c 10000000 "$LOG" | sha256sum)"; }
   # The last 10 MB of a log are kept only where 50 MB stay free after that. ZimaOS has 77 MB free there. If one has less, no log
   # is ever emptied on it, and that must be known: a failure.
   room="$(df -P -k /etc/tidyhome | sed -nE '2s/.* ([0-9]+) +[0-9]+% .*/\1/p')"
   [ "${room:-0}" -ge $need ]; ok $? "room for the end of a log in /etc/tidyhome: ${room:-not known} KB are free, $need are needed"
+  home="$(findmnt -T /root)"
   shut_home
   out="$(HOME=/root $G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
   [ ! -e $STATE/status.json ] && { [ -z "$LOG" ] || [ "$(stat -c %s "$LOG")" = "$size" ]; }; ok $? "it changes nothing"
   [ -z "$LOG" ] || { grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"; }
   out="$(HOME=/root $G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
-  umount /root; ok $? "the home folder of root is as before"
-  ! ls -d /run/$N-* 2>/dev/null; ok $? "nothing of the plugin is left in /run"
   says <$STATE/status.json
   # "tidy run" ends with 0 also when it did nothing: only the state tells whether it came to its end.
-  at="$(sed -n 's/^{"at":\([0-9]*\),.*/\1/p' $STATE/status.json)" state="$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' $STATE/status.json)"
+  read -r at state < <(told)
+  [ -n "$LOG" ] || want=unknown
+  unit_night $want
+  umount /root; [ "$(findmnt -T /root)" = "$home" ]; ok $? "the home folder of root is as before"
+  ! ls -d /run/$N-* 2>/dev/null; ok $? "nothing of the plugin is left in /run"
   [ "${at:-0}" -ge "$t0" ]; ok $? "status.json is of this night"
   if [ -z "$LOG" ]; then [ "$state" = unknown ]; ok $? "without Docker the night does not say that all is well"
   else

@@ -374,6 +374,7 @@ rm "$D/builder.late"; : >"$D/builder.hangs"; rm -f "$T/buildx.asked"
 printf '#!/bin/bash\n[ "$1" != 600 ] || { shift; set -- 1 "$@"; }\nexec %s "$@"\n' "$(PATH=/usr/bin:/bin type -P timeout)" >"$T/bin/timeout"; chmod +x "$T/bin/timeout"
 night tidy_run >/dev/null; rm "$T/bin/timeout"
 is "build cache: the plugin hangs: unknown, and the folder is gone too" "$(of state) $(wc -l <"$T/buildx.asked") $(ours)" "unknown 1 0"
+is "build cache: cut off in the middle, part of it may be gone: the words are true then too" "$(cat "$S/why")" "the build cache could not be cleaned, the rest went on without it"
 # As systemd stops a service: every process of the night gets the signal, and what is left of it a second one, here in the middle of the "rm".
 rm "$T/buildx.asked"; printf '#!/bin/bash\n: >>"%s"; sleep 1\nexec %s "$@"\n' "$T/rm.asked" "$(PATH=/usr/bin:/bin type -P rm)" >"$T/bin/rm"; chmod +x "$T/bin/rm"
 setsid bash -c '. "$1/tidy"; STEPS=(clean_builds); tidy_settings; tidy_run' _ "$H" >/dev/null 2>&1 & pid=$!
@@ -383,6 +384,13 @@ for _ in {1..50}; do [ ! -e "$T/rm.asked" ] || break; sleep 0.1; done
 pkill -TERM -s "$pid"; /bin/rm "$T/bin/rm"
 for _ in {1..50}; do [ "$(ours)" != 0 ] || break; sleep 0.1; done
 is "build cache: the night is stopped while the plugin works: the folder is gone too" "$was $(ours)" "1 0"; rm -rf "$T"/lock-buildx.*
+# The same a moment earlier: the folder is made, but the night has not heard of it yet.
+rm -f "$T/buildx.asked"; printf '#!/bin/bash\ntrap "" TERM; made="$(%s "$@")"; : >"%s"; sleep 1; echo "$made"\n' "$(PATH=/usr/bin:/bin type -P mktemp)" "$T/made" >"$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
+setsid bash -c '. "$1/tidy"; STEPS=(clean_builds); tidy_settings; tidy_run' _ "$H" >/dev/null 2>&1 & pid=$!
+for _ in {1..100}; do [ ! -e "$T/made" ] || break; sleep 0.1; done
+was="$(ours)"; pkill -TERM -s "$pid"; wait "$pid" 2>/dev/null
+for _ in {1..50}; do [ "$(ours)" != 0 ] || break; sleep 0.1; done
+is "build cache: the night is stopped while the folder is made: it is gone too, and Docker is not asked" "$was $(ours) $(ls "$T/buildx.asked" 2>/dev/null)" "1 0 "; rm -rf "$T"/lock-buildx.* "$T/made"
 rm "$D/builder.hangs"; printf '#!/bin/bash\nexit 1\n' >"$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
 night tidy_run >/dev/null; rm "$T/bin/mktemp"
 is "build cache: the folder cannot be made: unknown, and Docker is not asked to delete" "$(of state) $(of freed) $(grep -c '^builder' "$T/docker.asked")" "unknown 5000000 0"
@@ -1019,7 +1027,7 @@ due() { # a log over 100 MB, 5 MB of build cache and a file in the trash that is
 packs() { stat -c %s "$S/log-c2.gz"; }
 due; night tidy_run >/dev/null
 is "all four steps: a good night" "$(of state) $(logged) $(in_trash /DATA) $(of freed)" "ok 0  $((106000100 - $(packs)))"
-missed="the build cache could not be looked at, the rest went on without it"
+missed="the build cache could not be cleaned, the rest went on without it"
 due; : >"$D/builder.fails"
 is "no build cache: ends without an error" "$(night tidy_run)" 0
 is "no build cache: logs and trash are cleaned all the same" "$(logged) $(in_trash /DATA)" "0 "
@@ -1041,7 +1049,7 @@ due; echo '[{"Id":' >"$D/container.json"; stops "Docker's list cannot be read" "
 due; rm "$T/proc/mounts"; night tidy_run >/dev/null
 is "the trash fails: the others are done, and it is said where" "$(of state) $(logged) $(in_trash /DATA) $(cat "$S/why")" "unknown 0 a $(where "network trash")"
 due; steps="clean_builds clean_logs clean_trash"; : >"$D/container.fails"; stops "the logs fail" "$(where "container logs")" 101000000 a 5000000
-: >"$D/builder.fails"; stops "the build cache and the logs fail" "the build cache could not be looked at, and $(where "container logs")" 101000000 a 5000000
+: >"$D/builder.fails"; stops "the build cache and the logs fail" "the build cache could not be cleaned, and $(where "container logs")" 101000000 a 5000000
 night tidy_dry >/dev/null; is "the logs fail: a dry run says where" "$(says "^Not finished: $(where "container logs")\.\$") $(says ' trash  ')" "1 0"
 steps="one two"; due; steps="one two"; mkdir "$S/freed.new"; night tidy_run >/dev/null
 is "what was freed cannot be written down: the night stops, and says so" "$(of state) $(called) $(cat "$S/why")" "unknown one 0  it stopped, what was freed could not be written down"
