@@ -6,7 +6,7 @@
 # shellcheck disable=SC2016,SC2030,SC2031  # words of other shells; a group and a check may have a T of their own
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-GROUPS_ALL="answers bad choose copy cut dates fall good images latest late needed parts person power spoil trial wall whole"
+GROUPS_ALL="answers bad choose copy cut dates fall good images latest late needed night parts person power spoil trial wall whole"
 [ "${TIDYHOME_TEST:-0}" = 1 ] || { echo "It starts privileged containers. On a Linux you can throw away: TIDYHOME_TEST=1 bash tests/update.test.sh" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run it as root" >&2; exit 1; }
 for i in /etc/tidyhome /var/lib/casaos; do [ ! -e "$i" ] || { echo "$i is there: this is somebody's server" >&2; exit 1; }; done
@@ -806,6 +806,52 @@ group_needed() { # who needs a refused image: a container, a file of another app
   is "1.2.0 with a true rehearsal" "$(tonight i 0 'unset -f passes; . /etc/tidyhome/tidy-update.sh; COPIES=/DATA/.tidyhome; tags() { printf "%s\n" 1.0.0 1.2.0; };'; images_of i)" \
     $'1: one of its containers has stopped or was started again | failed one of its containers has stopped or was started again\n1.0.0'
   is "and nothing is left of it" "$(nothing_left i)" nothing
+}
+group_night() { # whole nights, by the command that the unit starts: the update from 1.0.0 to 1.1.0, one that is told to stop, and a power cut in the change
+  local now n run app
+  now="$(date +%s)"
+  tidy() { in_it "$1" env TIDYHOME_NOW=$((now + $2 * 86400)) TIDYHOME_PATIENCE=12 TIDYHOME_SECOND_LOOK="${LATER:-2}" bash /etc/tidyhome/tidyhome tidy "${@:3}"; }   # NAME DAYS COMMAND
+  word() { in_it "$1" jq -r '"\(.state) \(.moving) \(.down | length)\(.stale | length)\(.skipped | length)"' /etc/tidyhome/state/status.json; }
+  rest_of() { in_it "$1" sh -c 'docker ps -aq --filter label=tidyhome.rehearsal; ls -d /DATA/.tidyhome/try /run/tidyhome-tidy.lock-apps /etc/tidyhome/state/frozen 2>/dev/null; true' | grep . || echo nothing; }
+  for n in n p; do
+    machine "$n" && in_it "$n" app_at 1.0.0 || return 1
+    # A stand-in until src/tidy-move.sh has its own.
+    in_it "$n" sh -c 'grep -q "^still_works()" /etc/tidyhome/tidy-move.sh || echo "still_works() { return 0; }" >>/etc/tidyhome/tidy-move.sh'
+  done
+  app="$(in_it n docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)"
+  is "the first night touches no app" "$(tidy n 0 run | grep -c 'No app is updated yet') $(word n) $(in_it n docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)" "1 ok null 000 $app"
+  # Its publisher has made no other versions yet. Refused ones would hold back the older 1.1.0 too.
+  in_it n sh -c 'cd /var/lib/registry/docker/registry/v2/repositories/probe/_manifests/tags && rm -r 1.[2-6].0 2.0.0'
+
+  # As systemd stops it: all of its programs at once, here in the middle of a rehearsal.
+  LATER=30 tidy n 1 run >"$T/$GROUP.stopped" 2>&1 & run=$!
+  for _ in {1..300}; do [ "$(in_it n docker inspect -f '{{.State.Running}}' tidyhome-try-probe-1 2>/dev/null)" != true ] || break; sleep 0.2; done
+  is "it is being tried, and the night is at work" "$(in_it n docker inspect -f '{{.State.Running}}' tidyhome-try-probe-1) $(word n)" "true busy null 000"
+  in_it n sh -c 'for i in /proc/[0-9]*; do ! tr "\0" "\n" <$i/environ 2>/dev/null | grep -q ^TIDYHOME_SECOND_LOOK= || echo ${i#/proc/}; done | xargs kill -TERM 2>/dev/null'
+  wait "$run"; is "told to stop: that is no good end" "$?" 143
+  is "told to stop: no rehearsal runs on" "$(in_it n docker ps -aq --filter label=tidyhome.rehearsal | wc -l)" 0
+  in_it n bash /etc/tidyhome/tidy rest   # as the unit does it then
+  is "after that nothing of it stays, and the app has not noticed" "$(rest_of n) $(in_it n docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)" "nothing $app"
+  # By this word src/tidy tells who has to wait for a week before the next try.
+  is "tried and proved, no whole copy, no proof, only the new one is missing, Docker is silent" "$(night n 'tried() { finish_rest; UNTRIED=; "$@" >/dev/null 2>&1; echo "${UNTRIED:-nothing}"; }
+    tried passes probe; ( take() { WHY="its data could not be copied"; return 1; }; tried passes probe ); ( settled_answer() { cannot "$FELL"; }; tried passes probe )
+    tried passes probe "$(new 1.0.9)"; ( take() { WHY="$SILENT"; return 1; }; tried passes probe )' | xargs)" "0 1 1 0 nothing"
+
+  is "the night after it" "$(tidy n 2 run | grep -v 'freed\.$' | grep -c '^  probe: it has a new version$') $(word n)" "1 ok null 000"
+  is "the new version works, with its data" "$(in_it n version_now), $(in_it n data_says)" "1.1.0, whole, step 2"
+  is "nothing is left but the copy" "$(rest_of n) $(in_it n ls /DATA/.tidyhome/kept)" "nothing probe"
+  is "the journal has a line for it" "$(in_it n grep -c 'tidyhome-tidy: probe: it has a new version$' /var/log/messages)" 1
+  is "a week of rest" "$(tidy n 3 run | grep -c '^  probe: .*less than a week') $(in_it n version_now)" "1 1.1.0"
+
+  # The plug is pulled when the new version has just been started. After the start of the server nobody waits for the night, whatever the settings say.
+  in_it p docker pull -q 127.0.0.1:5000/probe:1.1.0 >/dev/null; in_it p sh -c 'echo TIDY=0 >/etc/tidyhome/settings.conf'
+  in_it p env TIDYHOME_CUT=up bash /bench/moves.sh move_to 1.1.0 >/dev/null 2>&1 &
+  for _ in {1..300}; do in_it p test -e /run/cut && break; sleep 0.2; done
+  is "the change was cut" "$(in_it p cat /run/cut)" up
+  power_cut p
+  is "at the start of the server it is finished" "$(tidy p 0 finish >/dev/null; echo $?) $(in_it p version_now) $(in_it p ls /DATA/.tidyhome/kept/probe | grep -c '^good$') $(rest_of p)" "0 1.1.0 1 nothing"
+  is "and after that there is nothing to do" "$(tidy p 0 finish; echo $?)" 0
+  gone n; gone p
 }
 group_dates() { # versions of an older line, told by the day they were made
   local at=127.0.0.1:5000/probe newest="0: it has the newest version | ok" i
