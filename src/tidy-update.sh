@@ -538,6 +538,7 @@ try_up() { # APP IMAGES FOLDER: the return codes of rehearse
   try_start || return $?
   WHY=""
 }
+tried_boxes() { described container | jq -c --arg trial "$TRIAL" "$WORDS"'[.[] | select(labelled("project") == $trial)]' 2>/dev/null; }   # the containers of the rehearsal in JSON
 first_word() { # APP [OLD]: waits for the first good answer, and starts again what has ended. "works" and "settled_answer" bear only what
   # Docker itself starts again, and in a rehearsal it does not: for them one that has ended has fallen. The return codes of rehearse
   # shellcheck disable=SC2034  # "more_time" reads and sets "due", "usual" and "later"
@@ -576,7 +577,9 @@ rehearse() { # APP IMAGES FOLDER [OLD]: without OLD its lasting answer goes to A
   WHY="its data could not be copied"; [ -e "$3/whole" ] && rm -f -- "$3/whole" "$DESK/.try.log" || return 2
   on_guard
   TRYING=1; watch
-  try_up "$1" "$2" "$3" && first_word "$1" ${4+"$4"} || rc=$?
+  # The images may have another check than the containers that run: so it is asked here too.
+  try_up "$1" "$2" "$3" && { ! late_check "$(tried_boxes)" || false; } && first_word "$1" ${4+"$4"} || rc=$?
+  [ $rc != 1 ] || [ "$WHY" != "$UNCHECKED" ] || rc=2
   if [ $rc = 0 ]; then
     # Both have one time limit together, but for the second look.
     patience=$((patience - ($(ticks) - began))); [ $patience -ge $((3 * SECOND_LOOK)) ] || patience=$((3 * SECOND_LOOK))
@@ -597,15 +600,19 @@ rehearse() { # APP IMAGES FOLDER [OLD]: without OLD its lasting answer goes to A
   WHY="$said"
   return $rc
 }
+late_check() { # CONTAINERS in JSON: a new container of one of these says so late whether it is healthy that nobody waits for it, and WHY says so
+  WHY=""; [ "$(first_check "$1")" -gt "$CHECK_WAIT" ] && WHY="$UNCHECKED"
+}
 no_copy() { [ "$WHY" = "$SILENT" ] || UNTRIED=1; }   # after "take": Docker that is silent says nothing about the app
 passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If the new one works, its copy stays in $COPIES/try, without "whole",
-  # and ANSWER is what the present version said in its rehearsal. UNTRIED becomes 1 if there was no whole copy or the present version could
-  # not be proved on it, and 0 if it was: src/tidy does not try the first kind each night
+  # and ANSWER is what the present version said in its rehearsal. UNTRIED becomes 1 if there was no whole copy, the present version could
+  # not be proved on it, or a health check never spoke, and 0 if it was: src/tidy does not try the first kind each night
   local at="$COPIES/try" rc=0 old
   ANSWER="" UNTRIED=""
   # shellcheck disable=SC2119
   finish_rest && nobody_else && enough_memory "$1" && desk || return 2
   local TMPDIR="$DESK"   # as in "take"
+  if old="$(read_spec "$1" && own_boxes "$1")" && late_check "$old"; then UNTRIED=1; return 2; fi   # before anything is copied or paused
   aloud "Copying its data. It is paused for a moment at the end of that."
   take "$1" "$at" || { no_copy; return 2; }
   aloud "Trying its present version on the copy, to know what to compare with. This takes two minutes at least, and ten or more if it is slow."
@@ -613,7 +620,7 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   if [ $rc != 0 ]; then
     journal "$1: a rehearsal of its present version: $WHY"   # what the night says of it is shorter
     [ $rc = 2 ] || [ "$WHY" = "$NO_PROOF" ] || WHY="$NOTHING_TO_COMPARE"
-    [[ "$WHY" != "$NO_PROOF" && "$WHY" != "$NOTHING_TO_COMPARE" ]] || UNTRIED=1
+    [[ "$WHY" != "$NO_PROOF" && "$WHY" != "$NOTHING_TO_COMPARE" && "$WHY" != "$UNCHECKED" ]] || UNTRIED=1
     wipe "$at"; return 2
   fi
   # shellcheck disable=SC2034  # src/tidy reads it
@@ -626,6 +633,7 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   aloud "Trying the new version on a fresh copy. That can take ten minutes too."
   rehearse "$1" "$2" "$at" "$old" || rc=$?
   ANSWER="$old"
+  [ $rc = 0 ] || [ "$WHY" != "$UNCHECKED" ] || UNTRIED=1
   [ $rc = 0 ] || wipe "$at"
   return $rc
 }

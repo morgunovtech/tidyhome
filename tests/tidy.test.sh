@@ -1565,6 +1565,12 @@ anew; echo 'echo "19400.1 1" >"$T/proc/uptime"' >"$T/does.b"
 is "four hours: no other app, and the clean-up" "$(did)" "rest all a b clean unused [] "; echo "5000.1 1" >"$T/proc/uptime"
 is "and the journal says who waits" "$(journaled | grep '^c')" "c: it waits for the next night, this one has lasted for four hours"
 at $((2 * DAY)); is "and it is the first of the next night" "$(did)" "rest all c a b clean unused [] "
+# The night began at 5000: it may begin with another app until 19400. An app whose health check comes late is waited for three times.
+slow() { echo '{"name": "x", "services": {"x": {"image": "x"}}}' | app "$1" spec.json; jq -c --arg at "$R/var/lib/casaos/apps/$1" --argjson every "$2" '. + [{Id: "slow", State: {Status: "running"}, Config: {Image: "x", Labels: {"com.docker.compose.project.working_dir": $at, "com.docker.compose.service": "x"}, Healthcheck: {Test: ["CMD", "x"], Interval: ($every * 1000000000), Timeout: 5000000000}}}]' "$D/container.json" >"$D/new" && mv "$D/new" "$D/container.json"; }
+for i in "1490 14950 waits" "1490 14800 goes" "590 18000 goes" "3600 18000 goes"; do read -r every up how <<<"$i"
+  anew; echo "echo \"$up.0 1\" >\"\$T/proc/uptime\"; WHY=\"it had the time\"" >"$T/does.a"; slow b "$every"
+  is "its check comes every $every s, and the night has lasted $((up - 5000)) s: it $how" "$(did)" "rest all a$([ $how = waits ] || echo " b") c clean unused [] "; done
+echo "5000.1 1" >"$T/proc/uptime"
 
 # --- switches: what was cut off is finished whatever they say
 anew; echo UPDATE=0 >"$H/settings.conf"; is "UPDATE=0: no app, but what was cut off, and the clean-up" "$(did) $(of state)" "rest all clean unused []  ok"

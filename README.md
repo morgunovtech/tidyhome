@@ -100,7 +100,7 @@ The updates come first, then the clean-up. The app that was looked at the longes
 
 1. **Is there a new version?** It asks the registry the image comes from: Docker Hub, `ghcr.io`, `lscr.io` or `quay.io`, without an account.
 2. **A copy of the data.** Most of it is copied while the app runs. For the last part the app is paused, so that the copy is of one moment.
-3. **The present version is tried on the copy**, to know what a working app answers. Then **the new version, on a fresh copy.** Both run without network to the outside, without ports and without devices. Your app goes on running meanwhile. A version has up to 10 minutes for its first good answer.
+3. **The present version is tried on the copy**, to know what a working app answers. Then **the new version, on a fresh copy.** Both run without network to the outside, without ports and without devices. Your app goes on running meanwhile. A version has up to 10 minutes for its first good answer, and up to 30 if only its own health check is still to come.
 4. **The change.** The data are copied once more, the new version takes the place of the old one, and it is watched in the same way. At the end of the night it is looked at again.
 5. **The way back.** If it does not work, the old version comes back with the data from the copy, and the new one is not tried again for 7 days.
 
@@ -116,7 +116,7 @@ Before anything else each night checks the programs that updates lean on. If one
 - A version that was built half a year or more before the one you run is of an older line, and is passed over for good.
 - An app that cannot be proved to work on its copy is tried again after 7 days.
 - A version you went back from is not offered again, only one after it.
-- After four hours the night begins with no other app. It goes on the next night.
+- After four hours the night begins with no other app, and before that with none whose health check comes so late that the night could last longer for it. It goes on the next night.
 
 An image with a full version, such as `1.2.3`, gets a newer one of the same kind. A shorter tag, such as `latest` or `16`, stays as it is, and what it stands for is fetched anew.
 

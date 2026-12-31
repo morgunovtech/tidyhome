@@ -689,6 +689,12 @@ untried() { # APP: within the last week its present version could not be proved 
   [ -n "${OLD[$1]:-}" ] && [ $((CLOCK - OLD[$1])) -lt "$A_WEEK" ]
 }
 can_try() { since_when untried "$1" ""; }   # APP: that week is over, for it was tried
+waits_too_long() { # APP: its health check is waited for up to three times, twice on the copy and once in place, and that could go beyond the end of the night
+  local wait rest=$((LONGEST - $(ticks) + BEGAN))
+  [ $rest -gt 0 ] && [ $rest -lt $((3 * CHECK_WAIT)) ] || return 1
+  wait="$(read_spec "$1" && first_check "$(own_boxes "$1")")"
+  [ "${wait:-0}" -gt "$PATIENCE" ] && [ "$wait" -le "$CHECK_WAIT" ] && [ $((3 * wait)) -gt $rest ]   # later than that it is not waited for at all
+}
 update_apps() { # on a night with a clock that is right. All of it has a WHY of its own: that of the clock decides about the clean-up
   local WHY="" UNREACHED=0 UNTRIED="" MOVED="" since app was rc list=()
   UNABLE=""
@@ -707,6 +713,7 @@ update_apps() { # on a night with a clock that is right. All of it has a WHY of 
     tidy_settings again
     [ -z "$DOUBT" ] || { echo "No other app is updated: $DOUBT."; break; }
     [ "$TIDY$UPDATE" = 11 ] || { echo "No other app is updated: switched off in settings.conf."; break; }
+    if waits_too_long "$app"; then app_said "$app" "it waits for the next night, for its own health check comes so late that this one could last for more than four hours"; continue; fi
     if [ $(($(ticks) - BEGAN)) -ge "$LONGEST" ]; then app_said "$app" "it waits for the next night, this one has lasted for four hours"; continue; fi
     read_skips quiet   # hours may have passed, and a person may have left it out meanwhile
     if left_out "$app"; then app_skipped "$app" "$WHY"; app_said "$app" "$WHY"; continue; fi

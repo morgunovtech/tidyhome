@@ -194,6 +194,21 @@ is "nor with a refused one" "$(picked mute 1.2.5)" "failed: $UNCLEAR"
 is "nor with one that a night has refused" "$(picked mute 1.2.5 1)" "failed: $UNCLEAR"
 printf 'web\ta/web:9\n' >"$T/state/fetched"
 is "an image that stays because nobody knows is told" "$(journal() { echo "$1"; }; use_of() { return 2; }; gone() { return 1; }; refused() { return 1; }; unused web)" "web: an image that was fetched for it stays, for something names it or that cannot be told: a/web:9"
+# a health check that speaks too late to be waited for: known before anything is copied
+boxed() { jq -nc --argjson h "$1" '[{Config: {}}, {Config: {Healthcheck: ({Test: ["CMD", "x"]} + ($h | map_values(if type == "number" then . * 1000000000 else . end)))}}]'; }
+for i in '{} 65' '{"Interval":3600} 3635' '{"Interval":3600,"Timeout":10} 3615' '{"Interval":3600,"StartPeriod":60} 40' '{"Interval":3600,"StartPeriod":60,"StartInterval":20} 55' '{"Interval":3600,"StartPeriod":60,"StartInterval":90} 3635' '{"Interval":3600,"StartPeriod":3} 3635' '{"Interval":3600,"Test":["NONE"]} 0'; do
+  is "the first word of a health check: ${i% *}" "$(first_check "$(boxed "${i% *}")")" "${i##* }"; done
+is "no health check, and none that can be read" "$(first_check '[{"Config":{}}]') $(without jq first_check "$(boxed '{}')")" "0 0"
+trial_of() { # EVERY REHEARSAL [SECOND]: "passes" with such a check, and what each rehearsal says
+  ( finish_rest() { :; }; nobody_else() { :; }; enough_memory() { :; }; read_spec() { :; }; wipe() { :; }; journal() { :; }; take() { echo take; FOLDERS=x; }
+    own_boxes() { boxed "{\"Interval\":$EVERY}"; }; EVERY="$1" FIRST="$2" SECOND="${3:-}"; rehearse() { WHY="$FIRST"; [ $# = 3 ] || WHY="$SECOND"; [ -z "$WHY" ] || return 2; }
+    WHY=""; passes web new; echo "$? $UNTRIED $WHY" ) | paste -sd ' ' -
+}
+is "a check every hour: not tried, nothing copied, and that counts for a week" "$(trial_of 3600 "")" "2 1 $UNCHECKED"
+is "every minute: tried" "$(trial_of 60 "")" "take take 0 0 "
+is "it never spoke in the rehearsal: that counts for a week too" "$(trial_of 60 "$UNCHECKED")" "take 2 1 $UNCHECKED"
+is "nor did that of the new version" "$(trial_of 60 "" "$UNCHECKED")" "take take 2 1 $UNCHECKED"
+is "Docker that is silent does not count" "$(trial_of 60 "$SILENT")" "take 2  $SILENT"
 # the way back needs no "date"
 is "the folder for what is set aside has a name without date" "$(folder_in() { :; }; PATH="$T/no-date:$WAS"; new_aside web; [[ "$ASIDE" =~ /web/20[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] && echo yes)" yes
 is "no mark of the way back asks it" "$(grep -c 'date +' src/tidy-move.sh)" 0
