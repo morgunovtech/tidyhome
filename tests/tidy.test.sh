@@ -45,7 +45,7 @@ case "$1 $2" in
     # The real one is a plugin that needs a folder of its own, else it makes one in the home folder of root: on ZimaOS nobody can.
     [ -d "${BUILDX_CONFIG:-}" ] && : >"$BUILDX_CONFIG/.lock" || { echo "ERROR: mkdir /root/.docker: read-only file system" >&2; exit 1; }
     stat -c '%a %n' "$BUILDX_CONFIG" >"$T/buildx.asked"
-    [ ! -e "$D/builder.late" ] || exit 1
+    [ ! -e "$D/builder.late" ] || { cat "$D/builder.late" >&2; exit 1; }
     [ ! -e "$D/builder.hangs" ] || exec sleep 60
     printf 'ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t%s\n' "$(cat "$D/cache")" ;;
   "system df") cat "$D/df.json" ;;
@@ -374,10 +374,16 @@ ours() { find "$T" -maxdepth 1 -name 'lock-*' | wc -l; }
 rm -f "$T/buildx.asked" "$T/docker.env"
 docks; echo 5MB >"$D/cache"; at 0; night tidy_run >/dev/null
 is "build cache: the plugin of Docker gets a folder of its own, beside the lock" "$(of state) $(of freed) $(sed -E 's/[^.]{6}$/X/' "$T/buildx.asked" 2>&1)" "ok 5000000 700 $T/lock-buildx.X"
-is "build cache: it is gone afterwards" "$(ours)" 0
-is "build cache: the other calls of Docker are as they were" "$(sort -u "$T/docker.env")" ""
+is "build cache: it is gone afterwards" "$(wc -l <"$T/buildx.asked") $(ours)" "1 0"
+is "build cache: the other calls of Docker are as they were" "$(wc -l <"$T/buildx.asked") $(sort -u "$T/docker.env")" "1 "
 : >"$D/builder.late"; rm -f "$T/buildx.asked"; night tidy_run >/dev/null
 is "build cache: the plugin fails: unknown, and the folder is gone too" "$(of state) $(wc -l <"$T/buildx.asked") $(ours)" "unknown 1 0"
+is "build cache: the plugin fails without a word: nothing is said for it" "$(cat "$S/why")" "the build cache could not be cleaned, the rest went on without it"
+# What Docker says itself: its first line, without what would speak to the terminal, and never the whole of a long one.
+printf '\n\033[31mERROR:\tno "room" \303\251\r\nthe second line\n' >"$D/builder.late"; night tidy_run >/dev/null
+is "build cache: the plugin says why it fails: its first line comes with the reason" "$(cat "$S/why")" 'the build cache could not be cleaned (Docker said: [31mERROR: no "room"), the rest went on without it'
+printf '%0200d\n' 0 >"$D/builder.late"; night tidy_run >/dev/null
+is "build cache: a long line of Docker is cut" "$(cat "$S/why")" "the build cache could not be cleaned (Docker said: $(printf '%0120d' 0)), the rest went on without it"
 rm "$D/builder.late"; : >"$D/builder.hangs"; rm -f "$T/buildx.asked"
 printf '#!/bin/bash\n[ "$1" != 600 ] || { shift; set -- 1 "$@"; }\nexec %s "$@"\n' "$(PATH=/usr/bin:/bin type -P timeout)" >"$T/bin/timeout"; chmod +x "$T/bin/timeout"
 night tidy_run >/dev/null; rm "$T/bin/timeout"
