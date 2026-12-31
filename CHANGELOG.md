@@ -6,7 +6,7 @@
 
 - If you set other days for the network trash, the first word about the clean-up now names the day from which it really empties the trash. With `TRASH_DAYS=0` it does not promise to empty it at all.
 - If some container logs were emptied and others were left alone, the widget no longer says that all of them were left alone.
-- A file that somebody takes out of the trash during the clean-up no longer stops the night. If something in the trash could not be looked at or could not be deleted, the widget says which of the two it was.
+- A file that somebody takes out of the trash while the old files are being deleted no longer stops the night. If something in the trash could not be looked at or could not be deleted, the widget says which of the two it was.
 - A disk that turned read-only during the clean-up is told as such. Before, it was "not the same disk any more".
 - When the clock of the server went back, the reason now says what to do if the clock is right after all.
 - If the build cache cannot be cleaned, the journal of the night service now has a line of what Docker answered: `sudo journalctl -u tidyhome-tidy`. The page and `tidyhome check` do not show it, because it may name a folder.
