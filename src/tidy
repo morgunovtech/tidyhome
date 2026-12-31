@@ -20,6 +20,8 @@ set -u
 . "$HERE/tidy-apps.sh"
 # shellcheck source=src/tidy-update.sh
 . "$HERE/tidy-update.sh"
+# shellcheck source=src/tidy-move.sh
+. "$HERE/tidy-move.sh"
 # shellcheck source=src/tidy-choose.sh
 . "$HERE/tidy-choose.sh"
 
@@ -36,7 +38,7 @@ AGAIN="sudo /etc/tidyhome/tidyhome tidy"
 # deleted, with DRY=1 for everything it would delete, and then changes nothing. One that could not check something
 # deletes nothing more and returns 1: the night ends there. Only the build cache takes nothing with it: the steps after it
 # do not lean on it, each proves its own ground. Such a night is still no good one.
-STEPS=(clean_images clean_builds clean_logs clean_trash)
+STEPS=(clean_images clean_builds clean_logs clean_trash clean_copies)
 DRY=0
 
 # --- settings: the same file and the same way as in tidyhome, read and never run
@@ -439,6 +441,7 @@ stopped() { # STEP WHAT: adds to REASON where the night ended
     clean_builds) at=" at the build cache" ;;
     clean_logs) at=" at the container logs" ;;
     clean_trash) at=" at the network trash" ;;
+    clean_copies) at=" at the copies of apps" ;;
   esac
   REASON="${REASON:+$REASON, and }it stopped$at, $2"
 }

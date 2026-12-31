@@ -394,7 +394,7 @@ mkdir "$S/clock.new"; is "the clock cannot be written down: a failure, and nothi
 
 group_images() {
 # --- the cleaners themselves
-is "what a night does, and in which order" "$( . "$H/tidy"; echo "${STEPS[*]}")" "clean_images clean_builds clean_logs clean_trash"
+is "what a night does, and in which order" "$( . "$H/tidy"; echo "${STEPS[*]}")" "clean_images clean_builds clean_logs clean_trash clean_copies"
 need_jq "images" || return 0
 
 steps=clean_images; stock; all="$(left)" rest="1 2 3 4 8 9 11 12 13 14 16 17 18"

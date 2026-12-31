@@ -25,7 +25,7 @@ RUN set -eu; a="$(uname -m)"; case "$a" in \
 RUN for i in find sed awk; do ln -s /bin/busybox "/usr/local/bin/$i"; done; mkdir -p /DATA /etc/docker /etc/tidyhome /media /var/lib/casaos/apps && ln -s /DATA /media/ZimaOS-HD
 COPY daemon.json /etc/docker/daemon.json
 COPY systemctl /usr/local/bin/systemctl
-COPY boot.sh inside.sh docker-compose.yml /bench/
+COPY boot.sh inside.sh moves.sh docker-compose.yml /bench/
 COPY probe /bench/probe
 COPY --from=probe / /bench/probe/root/
 CMD ["bash", "/bench/boot.sh"]

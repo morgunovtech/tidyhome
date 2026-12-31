@@ -7,6 +7,7 @@
 | `node tests/ui.mjs` | the screen in a real browser: widgets, alarms, panels, dragging, settings, phone, contrast and size of letters, the way back to the stock page | Node 22+, Chrome |
 | `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
 | `tests/update.test.sh` | the bench for the updates of apps: machines in containers, each with the Docker of ZimaOS and a registry of its own, and in it an app with a database whose versions are good, broken in four ways, or good on a copy only; what a power cut leaves; whether the night service tells the good ones from the broken ones. A power cut there is a kill of all processes: that something was written without `sync` is not found | root and Docker on a Linux to throw away, the internet |
+| `tests/move.test.sh` | on the same bench: the change to a new version in place and the way back with the data, with the plug pulled after every step and once more while the next night puts it right: the app works after that, and its data are all old or all new, to the last byte; what stays untouched when a person has changed the app meanwhile; `docker-compose.yml` in every way it may be written; how long copies are kept | as `update.test.sh` |
 | `tests/vm.sh` | the module on a real ZimaOS: the last release, this version over it, a newer one, a restart, `zpkg remove`, the way back to the last release. In between `vm-page.mjs` opens its page in a browser: the widgets for who is signed in, no figures for who is not, and a sign-in that runs out. One night of the clean-up runs there too, with files, a volume, images and a log planted beside what may go: only the large log is cut. After the restart who is not signed in is still refused | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |
 
 `install.test.sh` mounts things and writes to `/etc`. In a virtual machine, never on a server you need:
@@ -18,9 +19,10 @@ sudo TIDYHOME_TEST=1 bash tests/install.test.sh
 
 ```bash
 sudo TIDYHOME_TEST=1 bash tests/update.test.sh          # all groups at the same time; or name one: answers, bad, good, late, power
+sudo TIDYHOME_TEST=1 bash tests/move.test.sh            # the same; ages, back, begin, file, finish, hand, move, parts, person, tag
 ```
 
-It takes its containers and images away at the end; the build cache of Docker, some hundred megabytes, stays (`docker builder prune` clears it, and that of everybody else); `TIDYHOME_BENCH_KEEP=1` leaves the image of the machine for the next run. What a test can ask of a machine: `tests/update/bench.sh` and `inside.sh`.
+It takes its containers and images away at the end; the build cache of Docker, some hundred megabytes, stays (`docker builder prune` clears it, and that of everybody else); `TIDYHOME_BENCH_KEEP=1` leaves the image of the machine for the next run. What a test can ask of a machine: `tests/update/bench.sh` and `inside.sh`, and for `move.test.sh` also `moves.sh`.
 
 `bench.sh` makes a folder that looks like the web page of ZimaOS, out of `demo/page.html`. The pages of ZimaOS belong to IceWhale and are not in this repository. If you have a server, copy its `/usr/share/casaos/www` and give the folder to `bench.sh` and `ui.mjs` as the argument: then the tests run on the real page.
 

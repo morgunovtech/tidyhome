@@ -102,11 +102,13 @@ MOMENT='def moment: (.[0:10] + "T" + .[11:19] + "Z" | fromdateiso8601) as $t | .
     elif endswith("Z") or endswith("UTC") then $t else error("no zone") end;'
 
 words() { # everything in the files of the apps that may be the name of an image, a word a line; 1: they cannot be read
-  local f
+  local f kept="${COPIES:-$ROOT/DATA/.tidyhome}/kept"
   shopt -s nullglob dotglob
   for f in "$APPS" "$APPS"/*/; do ls -A "$f" >/dev/null 2>&1 || return 1; done
   # The copies beside docker-compose.yml count too: they are what an app goes back to.
-  for f in "$APPS"/*/docker-compose.yml*; do cat "$f" 2>/dev/null || return 1; echo; done | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n'
+  # So do the images of the copies that are kept from before an update (src/tidy-move.sh): each by its name and by its number.
+  [ ! -e "$kept" ] || ls -A "$kept" >/dev/null 2>&1 || return 1
+  for f in "$APPS"/*/docker-compose.yml* "$kept"/*/images; do cat "$f" 2>/dev/null || return 1; echo; done | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n'
 }
 
 # Reads words, then images as "id size made tags digests pulled" with tabs; "-" for nothing. Prints "id size tags name" for the
