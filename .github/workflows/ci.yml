@@ -6,17 +6,27 @@ on:
 permissions: { contents: read }
 concurrency: { group: "ci-${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 jobs:
-  lint:
+  script:   # the long scripts, each for itself. The limit is what one takes on GitHub and half as much again
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy: { fail-fast: false, matrix: { include: [{ name: apps, minutes: 10 }, { name: tidy, minutes: 10 }] } }
+    name: script (${{ matrix.name }})
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo bash tests/${{ matrix.name }}.test.sh
+  lint:   # a merge waits for this name. So it also answers for the long scripts: a job that is skipped would count as a good one
+    needs: script
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The long scripts have passed
+        run: test "${{ needs.script.result }}" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-*.sh tests/*.sh tests/update/*.sh tests/update/systemctl tests/update/probe/run.sh tests/update/probe/index.cgi scripts/*.sh
       - run: node --check src/home.js && node --check demo/serve.mjs && node --check tests/ui.mjs
       - run: bash tests/figures.test.sh
       - run: sudo bash tests/registry.test.sh
-      - run: sudo bash tests/apps.test.sh
-      - run: sudo bash tests/tidy.test.sh
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq gawk busybox
       - run: bash tests/awk.test.sh
       - name: No minified code, no addresses but the known ones
