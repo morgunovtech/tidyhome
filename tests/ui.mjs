@@ -194,6 +194,7 @@ const VERDICTS = [
   ["a disk that is silent", { disks: [{ ...RAID, kind: "usb", name: "Films", used: null, silent: true, state: "", health: "unknown", asked: 0 }] }, "Not checked", ["Films"]],
   ["a failing disk in an array without a spare", { disks: [{ ...RAID, state: "degraded", health: "failing" }] }, "Take care", ["Family: disk is failing", "Family: disk missing"]],
   ["a failing disk", { disks: [{ ...RAID, health: "failing" }] }, "Take care", ["Family: disk is failing"]],
+  ["a night at work that changes no app", { tidy: { at: ago(60), state: "busy", moving: null, down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, update: 1, first: 0, left: [], why: "" } }, "Yes", []],
   ["an app that is being updated", { tidy: { at: ago(60), state: "busy", moving: "demo3", down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, update: 1, first: 0, left: [], why: "" } }, "Not now", ["App update: Photos"]],
   ["the last look is old", { now: { at: (Date.now() - 60000) * 1000 } }, "Checking", []],
 ];
@@ -217,7 +218,7 @@ async function verdict(what, demo, word, why) {
     await t.js(`document.querySelector('[data-gs-tile="now"]').click()`);
     ok(await t.until(`/no backup is set up[\\s\\S]*Other apps are not asked/.test(${PANEL})`, 2000), "the panel tells what was looked at and what was not", await t.js(PANEL));
   }
-  if (demo.tidy) {
+  if (demo.tidy?.moving) {
     await t.js(`document.querySelector('[data-gs-tile="now"]').click()`);
     ok(await t.until(`/App update\\s+Photos[\\s\\S]*Looked at [\\s\\S]*app updates/.test(${PANEL})`, 2000), "the panel names the app that is being updated", await t.js(PANEL));
   }
@@ -746,15 +747,16 @@ const NIGHTS = [
 const SKIPPED = { demo10: "its data lies in a Docker volume", demo4: "it was left out on the home screen", demo6: "UPDATE_SKIP in the settings leaves it out" };
 const UPDATING = { update: 1, first: 0, days: 30 };
 const UPDATES = [
-  ["the apps are updated", {}, /^Tidy$/, "ok", /^$/, /Each night it updates your apps, then clears old Docker images[\s\S]*Which apps it leaves as they are, and why: settings, the tile Home screen\./],
+  ["the apps are updated", {}, /^Tidy$/, "ok", /^$/, /At night it keeps your apps up to date, each at most once a week, then clears old Docker images[\s\S]*Which apps it leaves as they are, and why: settings, the tile Home screen\./],
   ["apps that cannot be updated", { skipped: Object.keys(SKIPPED), reasons: SKIPPED }, /^Tidy$/, "ok", /^$/, /Which apps it leaves as they are/],
   ["the first updates come tonight", { first: ago(-20 * 3600) }, /^Tidy$/, "ok", /^$/, /Apps will update themselves from tonight\./],
   ["the first updates come a night later", { first: ago(-30 * 3600) }, /^Tidy$/, "ok", /^$/, /Apps will update themselves from tomorrow night\./],
-  ["the first updates have come", { first: ago(60) }, /^Tidy$/, "ok", /^$/, /Each night it updates your apps(?![\s\S]*themselves)/],
+  ["the first updates have come", { first: ago(60) }, /^Tidy$/, "ok", /^$/, /At night it keeps your apps up to date(?![\s\S]*themselves)/],
   ["no updates by the settings", { update: 0 }, /^Tidy$/, "ok", /^$/, /Each night it clears old[\s\S]*Apps are not updated: UPDATE=0 in \/etc\/tidyhome\/settings\.conf\./],
   ["an app is being updated", { state: "busy", moving: "demo5" }, /^Tidy$/, "ok", /^$/, /Now\s+updating Music/],
+  ["the night is at work and no app is being changed", { state: "busy", moving: null }, /^Tidy$/, "ok", /^$/, /Now\s+at work/],
   ["an app is down, another is being updated", { state: "busy", moving: "demo5", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*updating Music/],
-  ["switched off, and an app is down", { state: "off", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*Off\s+To switch it on: sudo[\s\S]*When it is on, it updates your apps, then clears/],
+  ["switched off, and an app is down", { state: "off", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*Off\s+To switch it on: sudo[\s\S]*When it is on, it keeps your apps up to date, each at most once a week, then clears/],
   ["a word of a later version, and an app is down", { state: "dancing", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*No news/],
   ["a good word, and yet an app is down", { down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down/],
   ["an app is down, the night was cut off", { state: "down", down: ["demo3"], why: "The disk did not answer" }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*Not finished\s+The disk did not answer/],
@@ -884,8 +886,8 @@ const openUpdates = async (t) => {
 };
 const choices = async (screen) => {
   const on = screen ? `${screen.width} pixels, ` : "";
-  const odd = { demo7: "there is no way to tell whether it works", demo8: HTML, "no-tile": "it is switched off", demo9: undefined };
-  const tidy = { ...NIGHT, ...UPDATING, skipped: [...Object.keys(SKIPPED), ...Object.keys(odd)], reasons: { ...SKIPPED, ...odd } };
+  const odd = { demo7: "there is no way to tell whether it works", demo8: HTML, "no-tile": "it is switched off", constructor: "it is switched off", demo9: undefined };
+  const tidy = { ...NIGHT, ...UPDATING, skipped: [...Object.keys(SKIPPED), ...Object.keys(odd)], stale: ["demo5"], down: ["demo11"], reasons: { ...SKIPPED, ...odd, demo5: "its registry was not reached", demo11: "it did not come back after an update" } };
   const s = await server({}), t = await tab(s.url, { ...screen, init: TWIST });
   await t.until(DRAWN);
   await t.until(NOTED);
@@ -895,20 +897,26 @@ const choices = async (screen) => {
   await t.until(DRAWN);
   await t.js(`[["demo7", ${JSON.stringify(LONG)}], ["demo8", ${JSON.stringify(RTL)}]].forEach(([id, name]) => { const e = document.querySelector('[data-app-key$="v2app/' + id + '"]'); e.querySelector("img").alt = e.querySelector("span").textContent = name })`);
   await twist(t, tidy);
-  await t.until(`GS.tidy?.skipped.length === 7`, 6000);
+  await t.until(`GS.tidy?.skipped.length === 8`, 6000);
   await openUpdates(t);
   for (const [name, row] of [
-    ["Movies", "true|true|Another user left it out."],
-    ["Books", "true|true|UPDATE_SKIP in the settings on the server leaves it out."],
+    ["Movies", "true|true|Another user left it out of the updates."],
+    ["Books", "true|true|UPDATE_SKIP in /etc/tidyhome/settings.conf leaves it out of the updates."],
     ["Passwords", "false|false|Not updated: its data lies in a Docker volume."],
     [LONG, "false|false|Not updated: there is no way to tell whether it works."],
     [RTL, `false|false|Not updated: ${HTML}.`],
     ["no-tile", "false|false|Not updated: it is switched off."],
+    ["constructor", "false|false|Not updated: it is switched off."],
     ["Cameras", "false|false|Not updated. The reason is not known."],
+    ["Music", "false|false|Not updated for days: its registry was not reached."],
+    ["Downloads", "false|false|It did not come back after an update."],
     ["Files", "false|false|"],
   ]) ok((await t.js(ROWOF(name))) === row, `${on}updates, ${name}: ${row}`, await t.js(ROWOF(name)));
-  ok(await t.js(`(() => { const all = [...${SECTION}.querySelectorAll("li")], n = all.findIndex((e) => !e.querySelector("p").textContent); return n === 7 && all.length === 13 && all.slice(n).every((e) => !e.querySelector("p").textContent) })()`), `${on}updates: who is left as it is stands first, no app is missing`, await t.js(`${SECTION}?.innerText`));
+  ok(await t.js(`(() => { const all = [...${SECTION}.querySelectorAll("li")], n = all.findIndex((e) => !e.querySelector("p").textContent); return n === 10 && all.length === 14 && all.slice(n).every((e) => !e.querySelector("p").textContent) })()`), `${on}updates: who is left as it is stands first, no app is missing`, await t.js(`${SECTION}?.innerText`));
   ok(await t.js(`!/available|newer|outdated|older version/i.test(${SECTION}.innerText) && !window.hurt && !${SECTION}.querySelector("img")`), `${on}updates: no list of new versions, HTML stays text`);
+  ok(await t.js(`[...${SECTION}.querySelectorAll("ul")].every((e) => e.previousElementSibling.innerText === "Do not update:") && ${SECTION}.querySelectorAll("ul").length === 2`), `${on}updates: right above the boxes stands what a tick means`, await t.js(`${SECTION}.innerText`));
+  ok(await t.js(`[...${SECTION}.querySelectorAll("li")].every((e) => e.querySelector("input").getAttribute("aria-label") === "Do not update " + e.querySelector("bdi").textContent)`), `${on}updates: a screen reader hears what a box does, and of which app`);
+  ok(await t.js(`/At night Tidy keeps your apps up to date, each at most once a week\\.[\\s\\S]*What other users tick shows here after the next night\\./.test(${SECTION}.innerText)`), `${on}updates: how often, and when the choices of others show`);
   const wider = await t.js(WIDER(".gs-window"));
   ok(!wider.length, `${on}updates: the window holds its words`, wider);
   const faint = await t.js(`(() => { const lum = (c) => c.match(/[\\d.]+/g).slice(0, 3).map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0), back = lum(getComputedStyle(document.querySelector(".gs-window")).backgroundColor); return [...${SECTION}.querySelectorAll("h3, p, bdi")].filter((e) => e.textContent && ((lum(getComputedStyle(e).color) + 0.05) / (back + 0.05) < 4.5 || getComputedStyle(e).opacity < 1 || parseFloat(getComputedStyle(e).fontSize) < 12)).map((e) => e.textContent) })()`);
@@ -920,8 +928,8 @@ const choices = async (screen) => {
     for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32, text: type === "keyDown" ? " " : undefined });
   };
   await space();
-  ok(await t.until(`${ROWOF("Files")} === "true|false|You left it out."`, 3000), `${on}updates: a box ticked by the keyboard says whose choice it is`, await t.js(ROWOF("Files")));
-  ok(await t.until(`${PROFILE}.then((d) => d.skip.join() === "demo2" && d.size === "l")`, 3000), `${on}updates: it is kept in the profile as "skip", and the rest stays`, await t.js(PROFILE));
+  ok(await t.until(`${ROWOF("Files")} === "true|false|You left it out of the updates."`, 3000), `${on}updates: a box ticked by the keyboard says whose choice it is`, await t.js(ROWOF("Files")));
+  ok(await t.until(`${PROFILE}.then((d) => d.skip.join() === "demo2" && d.size === "l" && !d.order && !d.join && !d.names)`, 3000), `${on}updates: it is kept in the profile as "skip", the rest stays, and the usual layout is not written down`, await t.js(PROFILE));
   ok(await t.js(`${ROW("Files")}.contains(document.activeElement)`), `${on}updates: the focus stays on the box`);
   if (!screen) {
     // The night has read it, and it is switched back on: until the next night the figures still say that it is left out.
@@ -931,7 +939,7 @@ const choices = async (screen) => {
     await twist(t, { ...read, at: ago(60) });
     await t.until(`GS.tidy?.skipped.includes("demo2")`, 6000);
     await openUpdates(t);
-    ok((await t.js(ROWOF("Files"))) === "true|false|You left it out.", "updates: after a reload it is still your choice", await t.js(ROWOF("Files")));
+    ok((await t.js(ROWOF("Files"))) === "true|false|You left it out of the updates.", "updates: after a reload it is still your choice", await t.js(ROWOF("Files")));
     await t.js(`${ROW("Files")}.querySelector("input").click()`);
     ok(await t.until(`${ROWOF("Files")} === "false|false|Your choice counts from the next night on."`, 3000), "updates: taken back, it counts from the next night", await t.js(ROWOF("Files")));
     await t.until(`${PROFILE}.then((d) => !d.skip.length)`, 3000);
@@ -940,7 +948,7 @@ const choices = async (screen) => {
     await twist(t, read);
     await t.until(`GS.tidy?.at === ${read.at}`, 6000);
     await openUpdates(t);
-    ok((await t.js(ROWOF("Files"))) === "true|true|Another user left it out.", "updates: a night later it still is left out, so it is another user's choice", await t.js(ROWOF("Files")));
+    ok((await t.js(ROWOF("Files"))) === "true|true|Another user left it out of the updates.", "updates: a night later it still is left out, so it is another user's choice", await t.js(ROWOF("Files")));
     // A choice that was not saved goes back.
     await t.js(`window.plain = fetch; ${REFUSED("POST")}`);
     await t.js(`${ROW("Recipes")}.querySelector("input").click()`);
@@ -956,7 +964,7 @@ const choices = async (screen) => {
       const said = await t.js(`${SECTION}?.innerText`);
       ok(words.test(said) && !(await t.js(`${SECTION}.querySelector("input")`)), `updates, ${what}: it is said, and there is nothing to tick`, said);
       await twist(t, tidy);
-      await t.until(`GS.tidy?.skipped.length === 7`, 6000);
+      await t.until(`GS.tidy?.skipped.length === 8`, 6000);
     }
     await twist(t, NIGHT);
     await t.until(`GS.tidy?.skipped.length === 0`, 6000);
@@ -966,6 +974,101 @@ const choices = async (screen) => {
     ok(await t.until(`/Looked at/.test(${PANEL}) && !/app update/i.test(${PANEL})`, 3000), "an older night service: a restart does not speak of app updates", await t.js(PANEL));
   }
   ok(!t.errors.length, `${on}updates: no errors of ours`, t.errors);
+  t.close(), s.stop();
+};
+const ready = async (s, profile = { v: 1, told: true, toldUpdates: true }, screen) => {
+  const t = await tab(s.url, { ...screen, init: TWIST });
+  await t.until(DRAWN);
+  await t.until(NOTED);
+  await putProfile(t, profile);
+  await t.js(`sessionStorage.clear()`);
+  await t.reload();
+  await t.until(DRAWN);
+  return t;
+};
+const tick = (t, name) => t.js(`${ROW(name)}.querySelector("input").click()`);
+// The same person with two windows open: neither writes down its own old list.
+const windows = async () => {
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), a = await ready(s), b = await ready(s);
+  const kept = (what, t = b) => t.until(`${PROFILE}.then((d) => ${what})`, 4000);
+  await openUpdates(a), await openUpdates(b);
+  await tick(a, "Photos");
+  await kept(`d.skip?.join() === "demo3"`);
+  await tick(b, "Music");
+  ok(await kept(`d.skip.slice().sort().join() === "demo3,demo5"`), "two windows, two ticks: both are kept", await b.js(PROFILE));
+  ok(await b.until(`${ROWOF("Photos")} === "true|false|You left it out of the updates."`, 3000), "the second window shows the tick of the first after its own", await b.js(ROWOF("Photos")));
+  await tick(b, "Photos");
+  await kept(`d.skip.join() === "demo5" && d.unskipped.demo3 > 0`);
+  await tick(a, "Notes");
+  ok(await kept(`d.skip.slice().sort().join() === "demo5,demo8" && d.unskipped.demo3 > 0`), "what one window took off the list, the other does not put back, and since when stays", await b.js(PROFILE));
+  ok(await a.until(`${ROWOF("Photos")}.startsWith("false|false|") && ${ROWOF("Music")}.startsWith("true|false|")`, 3000), "the first window shows both choices of the second", await a.js(`${SECTION}.innerText`));
+  await tick(a, "Music"), await tick(a, "Notes"), await tick(a, "Git");
+  ok(await kept(`d.skip.join() === "demo12" && Object.keys(d.unskipped).sort().join() === "demo3,demo5,demo8"`), "three clicks in a row: all of them count", await b.js(PROFILE));
+  ok(!a.errors.length && !b.errors.length, "two windows: no errors of ours", [...a.errors, ...b.errors]);
+  a.close(), b.close(), s.stop();
+};
+// While a night is at work nobody can say whether it has read a choice; at its end "skipped" is true for the time "at".
+const NEXT = "Your choice counts from the next night on.";
+const atWork = async () => {
+  const s = await server({}), t = await ready(s, { v: 1, told: true, toldUpdates: true, skip: ["demo3", "demo6"], unskipped: { demo12: 1000 } });
+  const old = { ...NIGHT, ...UPDATING, skipped: ["demo3", "demo4", "demo12"], reasons: { demo3: SKIPPED.demo4, demo4: SKIPPED.demo4, demo12: SKIPPED.demo4 } };
+  const show = async (tidy) => {
+    await twist(t, tidy);
+    await t.until(`JSON.stringify(GS.tidy) === ${JSON.stringify(JSON.stringify(tidy))}`, 6000);
+    await openUpdates(t);
+  };
+  const row = async (name, want, what) => ok(await t.until(`${ROWOF(name)} === ${JSON.stringify(want)}`, 2000), what, await t.js(ROWOF(name)));
+  for (const [what, change] of [["an app is being updated", { state: "busy", moving: "demo5" }], ["no app is being changed", { state: "busy", moving: null }], ["the night was cut off", { state: "unknown" }], ["it was cut off, and an app is down", { state: "down", down: ["demo13"], why: "The disk did not answer" }]]) {
+    await show({ ...old, ...change, at: ago(1) });
+    await row("Photos", "true|false|You left it out of the updates.", `${what}: a choice of old stays yours`);
+    await row("Movies", "true|true|It was left out of the updates on the home screen.", `${what}: nobody is called another user`);
+    await row("Git", "true|true|It was left out of the updates on the home screen.", `${what}: a box that was emptied long ago is no fresh choice`);
+    await tick(t, "Music");
+    await row("Music", `true|false|${NEXT}`, `${what}: a fresh tick counts from the next night`);
+    await tick(t, "Photos");
+    await row("Photos", `false|false|${NEXT}`, `${what}: a box emptied just now, too`);
+    await tick(t, "Music");
+    await row("Music", `false|false|${NEXT}`, `${what}: ticked and emptied again, the same`);
+    await tick(t, "Photos");
+    await t.until(`${PROFILE}.then((d) => d.skip.includes("demo3") && !d.skip.includes("demo5"))`, 3000);
+  }
+  await tick(t, "Photos");
+  await t.until(`${PROFILE}.then((d) => !d.skip.includes("demo3"))`, 3000);
+  await show({ ...old, at: ago(3600) });
+  await row("Photos", `false|false|${NEXT}`, "the night ended before the choice: it counts from the next one");
+  await row("Movies", "true|true|Another user left it out of the updates.", "the night has ended: another user is called so again");
+  await show({ ...old, at: ago(-60), skipped: ["demo4"], reasons: { demo4: SKIPPED.demo4 } });
+  await row("Photos", "false|false|", "the night ended after the choice and has read it: the app is updated");
+  ok(!t.errors.length, "a night at work: no errors of ours", t.errors);
+  t.close(), s.stop();
+};
+// No news of the night, a profile that does not load, and what a later version keeps in it.
+const rare = async () => {
+  const later = { v: 1, told: true, toldUpdates: true, later: { list: [1, "two"], on: false }, "": 0, huge: "x".repeat(30000) };
+  const s = await server({}), t = await ready(s, later);
+  await openUpdates(t);
+  await t.js(`document.querySelector(".gs-window input[type=checkbox]").click()`);
+  ok(await t.until(`${PROFILE}.then((d) => d.names === false && JSON.stringify(d.later) === ${JSON.stringify(JSON.stringify(later.later))} && !("huge" in d))`, 4000), "what a later version keeps in the profile stays as it is, up to a size", await t.js(`${PROFILE}.then((d) => JSON.stringify(d).slice(0, 600))`));
+  await twist(t, null);
+  await t.until(`GS.tidy === null`, 6000);
+  await openUpdates(t);
+  ok(await t.js(`/What the last night did is not known/.test(${SECTION}?.innerText) && ${SECTION}.querySelectorAll("input:enabled").length === 12`), "no news of the night: it is said, and every app can be left out", await t.js(`${SECTION}?.innerText`));
+  await t.js(`${SECTION} && ${ROW("Photos")}.querySelector("input").click()`);
+  ok(await t.until(`${PROFILE}.then((d) => d.skip?.join() === "demo3")`, 3000), "no news of the night: a tick is kept", await t.js(PROFILE));
+  await putProfile(t, { v: 1, told: true });
+  await t.reload();
+  await t.until(DRAWN);
+  await twist(t, NEWS);
+  await t.until(`/^Apps will update/.test(${WORD})`, 6000);
+  await t.js(`window.plain = fetch; ${REFUSED("GET")}`);
+  await wordButton(t, "Settings");
+  ok(await t.until(`/did not load/.test(document.querySelector(".gs-window")?.innerText)`, 5000), "Settings, and the profile does not load: the window says so");
+  await t.js(`document.querySelector(".gs-window").close()`);
+  await t.reload();
+  await t.until(DRAWN);
+  await twist(t, NEWS);
+  ok(await t.until(`/^Apps will update/.test(${WORD})`, 6000), "the apps were not shown, so the word is not read: it comes back", await t.js(WORD));
+  ok(!t.errors.length, "rare cases: no errors of ours", t.errors);
   t.close(), s.stop();
 };
 // A long name and one that is written from the right, where names stand in a sentence.
@@ -982,6 +1085,7 @@ const names = async (screen) => {
     ok(await t.until(`${bare(TILE("tidy"))}.includes(${JSON.stringify(plain.length > 16 ? plain.slice(0, 15).trim() + "… is down" : plain + " is down")})`, 6000), `${on}, a name ${what}: it stands on the widget, a long one cut`, await t.js(TILE("tidy")));
     const cut = await t.js(`[...document.querySelectorAll(".gs-alert, .gs-alert *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map((e) => e.textContent)`);
     ok(!cut.length, `${on}, a name ${what}: the line of alarms says what is wrong, not only with whom`, cut);
+    if (name === RTL) ok(await t.js(`/\\u2068[^\\u2069]+\\u2069 is down/.test(${TILE("tidy")}) && /\\u2068[^\\u2069]+\\u2069 is down/.test(${ALERTS})`), `${on}, a name ${what}: it is set apart from the words beside it`, await t.js(ALERTS));
     await t.js(`document.querySelector(".gs-word")?.remove()`);
     await t.shot(`updates-down-${what.split(" ").pop()}${screen ? "-" + screen.width : ""}`);
     await sound(t, `${on}, a name ${what}`);
@@ -1205,7 +1309,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL)],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
   news: () => [news(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],

@@ -1068,6 +1068,13 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
 .gs-window .gs-reason {
   margin: -0.35rem 0 0.5rem 1.65rem;
 }
+/* What a tick means here: it has to be seen with the boxes. */
+.gs-window .gs-ask {
+  margin-top: 0.8rem;
+  color: #ece7dd;
+  font-size: inherit;
+  font-weight: 600;
+}
 .gs-window .gs-reason:empty {
   display: none;
 }
