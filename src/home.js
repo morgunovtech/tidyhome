@@ -1574,10 +1574,12 @@ var GS = (function () {
   function month(t) {
     return Math.max(t.days === undefined ? 30 : t.days, 30);
   }
-  /* The day when they end; "" when they are over, or when the trash is never touched. */
+  /* The day when they end; "" when they are over, or when the trash is never touched. About a year ahead it needs its year, or it reads as an earlier day. */
   function untouched(t) {
-    var end = t.since + month(t) * 86400;
-    return t.days !== 0 && t.since > 0 && end > today() ? day(new Date(end * 1000)) || "tonight" : "";
+    var end = t.since + month(t) * 86400,
+      d = new Date(end * 1000),
+      far = end - today() > 335 * 86400 && d.getFullYear() !== new Date(today() * 1000).getFullYear();
+    return t.days !== 0 && t.since > 0 && end > today() ? (day(d) || "tonight") + (far ? " " + d.getFullYear() : "") : "";
   }
   /* One app by its name; of several the number, and the names under it. "named": the words begin with a name, the line above the grid keeps its letters. */
   function about(word, level, ids, what) {

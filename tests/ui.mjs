@@ -702,6 +702,7 @@ const many = () =>
 // The night clean-up. One tab, whose figures change on their way as on a server from night to night.
 const NIGHT = { at: ago(3 * 3600), state: "ok", moving: null, down: [], stale: [], skipped: [], freed: 1.2e9, since: ago(40 * 86400), left: [], why: "" };
 const date = (s) => `${new Date(s * 1000).getDate()} ${new Date(s * 1000).toLocaleString("en", { month: "short" })}`;
+const dated = (s) => `${date(s)} ${new Date(s * 1000).getFullYear()}`;
 const MONTH = 30 * 86400, YOUNG = ago(2 * 86400);
 const twist = (t, tidy) => t.js(`window.twist = (d) => { ${tidy === undefined ? "delete d.tidy" : `d.tidy = ${JSON.stringify(tidy)}`} }`);
 const TIDY = `document.querySelector('[data-gs-tile="tidy"]')`;
@@ -716,6 +717,7 @@ const NIGHTS = [
   ["a good night with nothing to free, an hour after the 30 days", { freed: 0, since: ago(MONTH + 3600) }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
   ["the trash still waits", { since: YOUNG }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
   ["the trash waits longer by the settings", { since: ago(MONTH), days: 90 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(ago(MONTH) + 90 * 86400)}\\.`)],
+  ["the trash waits for more than a year", { since: YOUNG, days: 400 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${dated(YOUNG + 400 * 86400)}\\.`)],
   ["the trash waits a month, however short the settings", { since: YOUNG, days: 7 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
   ["the settings leave the trash alone", { since: YOUNG, days: 0 }, /^Tidy$/, "ok", /^$/, /old Docker images, build leftovers and very large logs of apps\./],
   ["something was left alone", { left: ["Old images are left alone: a list is not clear", "The network trash is left alone"] }, /^Tidy ?2 left alone$/, "grey", /^$/, /Old images are left alone: a list is not clear\s*\n\s*The network trash is left alone/],
@@ -818,6 +820,7 @@ const word = async () => {
   // The days are those of settings.conf; a service from before 1.3.2 does not tell them, that is the case above.
   for (const [what, tidy, told] of [
     ["90 days in the settings", { since, days: 90 }, `nothing goes before ${date(since + 90 * 86400)}, 90 days after installation.`],
+    ["400 days in the settings", { since, days: 400 }, `nothing goes before ${dated(since + 400 * 86400)}, 400 days after installation.`],
     ["7 days in the settings", { since, days: 7 }, `nothing goes before ${date(since + MONTH)}, 30 days after installation.`],
     ["90 days, the day of the installation is not known", { since: 0, days: 90 }, "nothing goes in the first 90 days after installation."],
     ["the trash is left alone", { since, days: 0 }, "very large logs of apps. To switch it off"],
