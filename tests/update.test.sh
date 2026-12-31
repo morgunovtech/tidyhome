@@ -722,7 +722,7 @@ group_images() { # the download, and the answers of the rehearsal and of the cha
   is "so does one that somebody else has fetched" "$(in_it i rm /etc/tidyhome/state/fetched; new 0 'PASSES=2;' >/dev/null; images_of i)" "1.0.0 1.1.0"
   is "what a night left that was cut off goes" "$(new 0 'printf "probe\t%s\n" "$IMAGE:1.1.0" >$STATE/fetched; tags() { echo 1.0.0; };'; images_of i)" $'0: it has the newest version | ok\n1.0.0'
   is "nor does a second line for it keep it" "$(new 0 'printf "probe\t%s\n" "$IMAGE:1.1.0" >$STATE/fetched; PASSES=2;' >/dev/null; images_of i)" 1.0.0
-  is "a refused one goes, whoever has fetched it" "$(in_it i docker pull -q "$at:1.1.0" >/dev/null; new 0 'PASSES=1;' >/dev/null; images_of i; in_it i rm /etc/tidyhome/state/refused-probe)" 1.0.0
+  is "a refused one stays too if somebody else has fetched it" "$(in_it i docker pull -q "$at:1.1.0" >/dev/null; new 0 'PASSES=1;' >/dev/null; images_of i; in_it i sh -c "rm /etc/tidyhome/state/refused-probe; docker rmi $at:1.1.0" >/dev/null)" "1.0.0 1.1.0"
   is "it cannot be written down: nothing is fetched" "$(new 0 'before keep; keep() { [ "$1" != fetched ] && real_keep "$@"; };'; images_of i)" $'1: what is fetched could not be written down | failed what is fetched could not be written down\n1.0.0'
 
   local none="1: there is not enough free room to fetch its image | failed there is not enough free room to fetch its image"
@@ -760,18 +760,44 @@ group_needed() { # who needs a refused image: a container, a file of another app
   local at=127.0.0.1:5000/probe app
   machine i || return 1
   in_it i app_at 1.0.0; app="$(same_app i)"
+  # Only what TidyHome has fetched itself is ever removed, so nothing may be here before a night.
+  anew_i() { forget i; in_it i docker rmi "$at:1.1.0" >/dev/null 2>&1; }
   local no='PASSES=1 SAID=no;'
-  is "a container uses it, and it has a second name" "$(forget i; in_it i sh -c "docker create --name other $at:1.1.0; docker tag $at:1.1.0 mine:1" >/dev/null 2>&1; new 0 "$no" >/dev/null; images_of i; in_it i sh -c "docker rm other; docker rmi mine:1" >/dev/null)" "1.0.0 1.1.0"
-  is "the file of an app that is not there names it" "$(forget i; in_it i sh -c "mkdir /var/lib/casaos/apps/other; echo 'services: {a: {image: \"$at:1.1.0\"}}' >/var/lib/casaos/apps/other/docker-compose.yml"; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
-  is "a file names an image by a variable" "$(forget i; in_it i sh -c "echo 'services: {a: {image: \"\${WHAT}\"}}' >/var/lib/casaos/apps/other/docker-compose.yml"; new 0 "$no" >/dev/null; images_of i; in_it i rm -r /var/lib/casaos/apps/other)" "1.0.0 1.1.0"
-  is "a kept copy of another app names it" "$(forget i; in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome /DATA/.tidyhome/kept /DATA/.tidyhome/kept/other; docker image inspect -f '{{.Id}}' $at:1.1.0 >/DATA/.tidyhome/kept/other/images"; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
-  is "the files cannot be read" "$(forget i; new 0 "$no"' words() { return 1; };' >/dev/null; images_of i)" "1.0.0 1.1.0"
-  is "a copy that was set aside names it" "$(forget i; in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome /DATA/.tidyhome/aside; mkdir -p /DATA/.tidyhome/aside/other/2026-12-31; echo 'image: $at:1.1.0' >/DATA/.tidyhome/aside/other/2026-12-31/new.yml"; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
-  is "nobody needs it" "$(forget i; new 0 "$no" >/dev/null; images_of i)" "1.0.0"
+  is "a container uses it, and it has a second name" "$(anew_i; in_it i sh -c "docker create --name other $at:1.1.0; docker tag $at:1.1.0 mine:1" >/dev/null 2>&1; new 0 "$no" >/dev/null; images_of i; in_it i sh -c "docker rm other; docker rmi mine:1" >/dev/null)" "1.0.0 1.1.0"
+  is "the file of an app that is not there names it" "$(anew_i; in_it i sh -c "mkdir /var/lib/casaos/apps/other; echo 'services: {a: {image: \"$at:1.1.0\"}}' >/var/lib/casaos/apps/other/docker-compose.yml"; new 0 "$no" >/dev/null; images_of i; in_it i sh -c 'cut -f1,3 /etc/tidyhome/state/fetched | xargs')" $'1.0.0 1.1.0\nprobe used'
+  is "a file names an image by a variable" "$(anew_i; in_it i sh -c "echo 'services: {a: {image: \"\${WHAT}\"}}' >/var/lib/casaos/apps/other/docker-compose.yml"; new 0 "$no" >/dev/null; images_of i; in_it i rm -r /var/lib/casaos/apps/other)" "1.0.0 1.1.0"
+  is "a kept copy of another app names it" "$(anew_i; in_it i docker pull -q "$at:1.1.0" >/dev/null; in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome /DATA/.tidyhome/kept /DATA/.tidyhome/kept/other; docker image inspect -f '{{.Id}}' $at:1.1.0 >/DATA/.tidyhome/kept/other/images; docker rmi $at:1.1.0" >/dev/null; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
+  is "the files cannot be read" "$(anew_i; new 0 "$no"' words() { return 1; };' >/dev/null; images_of i)" "1.0.0 1.1.0"
+  is "a copy that was set aside names it" "$(anew_i; in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome /DATA/.tidyhome/aside; mkdir -p /DATA/.tidyhome/aside/other/2026-12-31; echo 'image: $at:1.1.0' >/DATA/.tidyhome/aside/other/2026-12-31/new.yml"; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
+  is "nobody needs it" "$(anew_i; new 0 "$no" >/dev/null; images_of i)" "1.0.0"
+
+  # What cannot go tonight is asked again: its line stays until the image is gone or in use.
+  local lines='cut -f1,3 /etc/tidyhome/state/fetched | xargs' other=/var/lib/casaos/apps/other/docker-compose.yml none='tags() { echo 1.0.0; };'
+  is "it cannot be told tonight: the next night it goes" "$(anew_i; new 0 'PASSES=2; words() { return 1; };' >/dev/null; images_of i; new 1 "$none" >/dev/null; images_of i; in_it i sh -c "$lines")" $'1.0.0 1.1.0\n1.0.0'
+  is "Docker is silent: its line stays" "$(anew_i; new 0 'PASSES=2; before image_id; image_id() { [ "${FUNCNAME[1]}" = attempt ] || [ "${FUNCNAME[1]}" = newer_tag ] || return 1; real_image_id "$@"; }; before dock; dock() { [ "$2 $3" != "image ls" ] || return 1; real_dock "$@"; };' >/dev/null; in_it i sh -c "$lines"; new 1 "$none" >/dev/null; images_of i)" $'probe\n1.0.0'
+  in_it i sh -c "mkdir /var/lib/casaos/apps/other; echo 'services: {a: {image: \"somebody/app:\${TAG}\"}}' >$other"
+  is "a variable behind the name of another image keeps none of ours" "$(anew_i; new 0 'PASSES=2;' >/dev/null; images_of i)" 1.0.0
+  local name left=""
+  for name in "${at%be}"'${X}' "$at"':$TAG' "$at"':1.${X}' "$at"'@${DIGEST}' '$X' '${REPO}:1.1.0' '${ALL:-a/b:1}'; do
+    in_it i sh -c 'printf "services:\n  a:\n    image: %s\n" "$1" >$2' sh "$name" "$other"
+    anew_i; new 0 'PASSES=2;' >/dev/null; left+="$(images_of i), "
+  done
+  is "one that may mean it keeps it" "$left" "$(printf '1.0.0 1.1.0, %.0s' 1 2 3 4 5 6 7)"
+  is "so it is with the names of Docker Hub, and with a digest" "$(night i 'may_mean() { printf "image:\n%s\n" "$1" | by_variable "$2" && echo "$1"; }; may_mean "docker.io/library/ngi\$X" nginx:1.2.3; may_mean "nginx:\$X" docker.io/library/nginx:1.2.3
+    may_mean "docker.\$X" a/b:1.2.3; may_mean "a/b:\$X" a/b@sha256:12; may_mean "a/c:\$X" a/b:1.2.3; may_mean "a/b:2\$X" a/b:1.2.3; may_mean "a/b:1.2.3" a/b:1.2.3; echo end' | xargs)" 'docker.io/library/ngi$X nginx:$X docker.$X a/b:$X end'
+  is "it goes when that file is gone" "$(in_it i rm -r /var/lib/casaos/apps/other; new 1 "$none" >/dev/null; images_of i)" 1.0.0
+  is "what was fetched for an app that is gone goes too" "$(anew_i; new 0 "$none"' docker pull -q $IMAGE:1.1.0 >/dev/null; mkdir -p -m 700 $STATE; printf "gone\t%s\n" "$IMAGE:1.1.0" >$STATE/fetched;' >/dev/null; images_of i; in_it i sh -c "$lines")" 1.0.0
+  is "for two of them as well" "$(new 0 "$none"' docker pull -q $IMAGE:1.1.0 >/dev/null; mkdir -p -m 700 $STATE; printf "%s\t$IMAGE:1.1.0\n" gone lost >$STATE/fetched;' >/dev/null; images_of i; in_it i sh -c "$lines")" 1.0.0
+  # In use, and later sent back by a person: a copy that is set aside holds it for a while.
+  is "one in use is remembered as such" "$(anew_i; new 0 'before move; move() { docker create --name used $(cut -f2 <<<"$2") >/dev/null; real_move "$@"; };' >/dev/null; in_it i sh -c "$lines")" "probe used"
+  is "and stays when it is not in use any more" "$(in_it i docker rm used >/dev/null; new 1 "$none" >/dev/null; images_of i; in_it i sh -c "$lines")" $'1.0.0 1.1.0\nprobe used'
+  is "sent back, it stays while a copy holds it" "$(in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome/aside; mkdir -p /DATA/.tidyhome/aside/probe/1; docker image inspect -f '{{.Id}}' $at:1.1.0 >/DATA/.tidyhome/aside/probe/1/images"
+    new 2 "$none"' refuse probe 1.1.0 always;' >/dev/null; images_of i)" "1.0.0 1.1.0"
+  is "and goes with it, though the app itself is left alone that night" "$(in_it i rm -r /DATA/.tidyhome/aside; new 3 'lately() { :; };'; images_of i; in_it i sh -c "$lines")" $'0: less than a week has passed since its last update was begun | ok\n1.0.0'
   is "the app is the same" "$(same_app i)" "$app"
 
   # Once with the true rehearsal.
-  forget i
+  anew_i
   is "1.2.0 with a true rehearsal" "$(tonight i 0 'unset -f passes; . /etc/tidyhome/tidy-update.sh; COPIES=/DATA/.tidyhome; tags() { printf "%s\n" 1.0.0 1.2.0; };'; images_of i)" \
     $'1: one of its containers has stopped or was started again | failed one of its containers has stopped or was started again\n1.0.0'
   is "and nothing is left of it" "$(nothing_left i)" nothing

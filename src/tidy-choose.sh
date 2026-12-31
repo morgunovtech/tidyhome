@@ -17,7 +17,8 @@
 #   seen-steps     "second<TAB>APP STEP": when a big step was first seen, see "big_step"
 #   old-lines      "APP<TAB>REPO:TAG": that tag, and all before it with its major number, are of an older line. For good. "APP<TAB>REPO@DIGEST":
 #                  what a moving tag pointed at once, and it was no next version
-#   fetched        "APP<TAB>IMAGE": fetched for that app and not in use yet
+#   fetched        "APP<TAB>IMAGE": fetched for that app and not in use yet; "APP<TAB>IMAGE<TAB>used": it has been since. No image without a line here
+#                  is ever removed by this file
 # The seconds are those of CLOCK. When the file of the clock is lost the first two go with it: then both waits begin anew.
 # shellcheck disable=SC2016,SC2034,SC2154  # $ in single quotes: variables of jq; NEW is for src/tidy-clean.sh, and CLOCK is of src/tidy
 A_WEEK=$((7 * 86400 - 3600))   # a night may begin half an hour earlier than the one a week before
@@ -26,6 +27,7 @@ DOWNLOADS=3                    # a night, for one app
 AN_AGE=$((180 * 86400))         # publishers build all lines they support in one go, in any order: only one so much older is an older line
 LOOKS=10                       # versions a night whose other parts are asked for
 declare -gA WRITTEN=()         # the marks that this very night has written
+declare -gA ASKED=()           # "APP IMAGE", the fetched ones that it has asked for already
 NO_FETCH="its image could not be fetched" NOT_HERE="a newer version did not work here"
 NEWEST="it has the newest version" NEWEST_HERE="it has the newest version it can have" NOT_NEXT="what its tag points at now is not its next version"
 NO_FETCH_ROOM="there is not enough free room to fetch its image"
@@ -151,18 +153,39 @@ fetch() { # APP IMAGES: they are on this server. What is there already is not fe
   if [ -e "$DESK/.full" ] || short_of_room; then WHY="$NO_FETCH_ROOM"; return 1; fi
   [ -z "$name" ] && WHY=""
 }
-unused() { # APP [IMAGES]: what was fetched for it goes if nobody needs it, but for IMAGES. What it runs on by now is needed
-  local app name text="" all
+unused() { # APP [IMAGES]: what was fetched for APP and is not of IMAGES goes, and so does what was fetched for an app that is gone, or used and sent back since.
+  # But only if nobody needs it. What cannot go or cannot be told tonight keeps its line, and is asked again the next night. APP may be empty
+  local all app name how i other lines=()
   all="$(cat "$(state fetched)" 2>/dev/null)"
   [ -n "$all" ] || return 0
-  while IFS=$'\t' read -r -u 3 app name; do
-    if [ "$app" = "$1" ] && ! cut -f2 <<<"${2:-}" | grep -qxF -- "$name"; then
-      # Another app may be waiting with it.
-      awk -F '\t' -v a="$1" -v n="$name" '$1 != a && $2 == n { hit = 1 } END { exit !hit }' <<<"$all" || drop_images "$app"$'\t'"$name"
-    elif [ -d "$APPS/$app" ]; then text+="$app"$'\t'"$name"$'\n'; fi
-  done 3<<<"$all"
-  keep fetched "${text%$'\n'}"
+  mapfile -t lines <<<"$all"
+  for i in "${!lines[@]}"; do
+    IFS=$'\t' read -r app name how <<<"${lines[i]}"
+    if refused "$app" "${name##*[:@]}"; then how="${how:+back}"
+    elif [ "$how" = used ]; then
+      # How long a former image stays is a matter for "clean_images".
+      if [ ! -d "$APPS/$app" ] || { [ "$app" = "$1" ] && gone "$name"; }; then unset "lines[i]"; fi
+      continue
+    fi
+    if [ "$app" = "$1" ]; then ! cut -f2 <<<"${2:-}" | grep -qxF -- "$name" || continue
+    elif [ -d "$APPS/$app" ] && [ "$how" != back ]; then continue
+    elif [ -n "${ASKED[$app $name]:-}" ]; then continue; fi   # once a night is enough
+    ASKED[$app $name]=1
+    for other in "${lines[@]}"; do   # another app may be waiting with it
+      if [ "${other%%$'\t'*}" != "$app" ] && [ "$(cut -f2 <<<"$other")" = "$name" ]; then unset "lines[i]"; continue 2; fi
+    done
+    use_of "$name"
+    case $? in
+      0) lines[i]="$app"$'\t'"$name"$'\t'used; continue ;;
+      3) refused "$app" "${name##*[:@]}" || { lines[i]="$app"$'\t'"$name"$'\t'used; continue; } ;;
+      1) dock 300 rmi "$name" >/dev/null ;;   # by name and without -f: Docker refuses once more what is in use
+    esac
+    ! gone "$name" || unset "lines[i]"
+  done
+  other="$(printf '%s\n' ${lines[@]+"${lines[@]}"})"
+  [ "$other" = "$all" ] || keep fetched "$other"
 }
+gone() { ! image_id "$1" >/dev/null && dock 60 image ls -q >/dev/null && ! image_id "$1" >/dev/null; }   # IMAGE: it is not here, and it is not Docker that was silent
 lacks_a_part() { # IMAGE IMAGES: a registry does not know one of the others by that tag. The parts of a version may come one after another
   local name WHY="" UNREACHED=0
   while IFS=$'\t' read -r -u 3 _ name; do
@@ -170,26 +193,45 @@ lacks_a_part() { # IMAGE IMAGES: a registry does not know one of the others by t
   done 3<<<"$2"
   return 1
 }
-needed() { # IMAGE, by name: something uses it, or may, or a copy that is kept or set aside names it. What cannot be told is needed
+use_of() { # IMAGE, by name. 0: a container has it, or the file of an app as its image. 1: nobody needs it. 3: a kept copy holds it.
+  # 2: something names it, or may, or that cannot be told
   local id all text f rc called=()
-  id="$(image_id "$1")" && [ -n "$id" ] && all="$(described container)" && text="$(set -o pipefail; words)" && [ -n "$text" ] || return 0
-  is_true --arg id "$id" 'all(.[]; .Image != $id)' <<<"$all" || return 0
+  id="$(image_id "$1")" && [ -n "$id" ] && all="$(described container)" && text="$(set -o pipefail; words)" && [ -n "$text" ] || return 2
+  is_true --arg id "$id" 'all(.[]; .Image != $id)' <<<"$all" || { is_true --arg id "$id" 'any(.[]; .Image == $id)' <<<"$all" && return 0; return 2; }
+  ! cat "$APPS"/*/docker-compose.yml 2>/dev/null | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n' |
+    awk -v n="$1" '(last == "image:" || last == ":" && before == "image") && $0 == n { hit = 1 } { before = last; last = $0 } END { exit !hit }' || return 0
+  ! grep -qsF -- "$id" "$COPIES"/kept/*/images || return 3
   mapfile -t called < <(dock 60 image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$id" | sed -n 's/^.*@//p')
   called+=("$id"); [[ "$1" == *@* ]] || called+=("${1##*/}")
-  for f in "${called[@]}"; do [[ "$text" != *"$f"* ]] || return 0; done
-  # An image named by a variable may be any.
-  ! LC_ALL=C awk '(last == "image:" || last == ":" && before == "image") && /\$/ { hit = 1 } { before = last; last = $0 } END { exit !hit }' <<<"$text" || return 0
+  for f in "${called[@]}"; do [[ "$text" != *"$f"* ]] || return 2; done
+  ! by_variable "$1" <<<"$text" || return 2
   called=("${called[@]/#/-e}")
   for f in "$COPIES"/kept/*/* "$COPIES"/aside/*/*/*; do
     [ -f "$f" ] || continue
     rc=0; grep -qF "${called[@]}" -- "$f" 2>/dev/null || rc=$?
-    [ $rc = 1 ] || return 0
+    [ $rc = 1 ] || return 2
   done
   return 1
 }
-drop_images() { # IMAGES that were refused go, if nobody needs them. By name and without -f: Docker refuses once more what is in use. WHY stays as it is
-  local name WHY
-  while IFS=$'\t' read -r -u 3 _ name; do needed "$name" || dock 300 rmi "$name" >/dev/null; done 3<<<"$1"
+by_variable() { # IMAGE, words on stdin: one with a variable may mean it, for it begins like that one. An image that is nothing but a variable may be any
+  LC_ALL=C awk -v name="$1" '
+    BEGIN {
+      sub(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io|registry\.hub\.docker\.com)\//, "", name); sub(/^library\//, "", name)
+      repo = name; digest = sub(/@.*/, "", repo); sub(/:[^\/]*$/, "", repo)
+      n = split(" docker.io/ index.docker.io/ registry-1.docker.io/ registry.hub.docker.com/", host, " "); host[++n] = ""
+    }
+    $0 == "-" { next }
+    i = index($0, "$") {
+      head = substr($0, 1, i - 1)
+      if (head == "") { if (last == "image:" || last == ":" && before == "image") hit = 1 }
+      else for (i = 1; i <= 2 * n; i++) {
+        full = host[i > n ? i - n : i] (i > n ? "library/" : "")
+        # Its tag says nothing of a digest, nor its digest of a tag.
+        if (index(full name, head) == 1 || index(head, full repo "@") == 1 || digest && index(head, full repo ":") == 1) hit = 1
+      }
+    }
+    { before = last; last = $0 }
+    END { exit !hit }'
 }
 runs_on() { # APP MOVERS, after read_spec -> "service<TAB>image" for each of them, by the numbers of the images
   own_boxes "$1" | jq -r --arg m "$2" "$WORDS"'($m | split("\n")) as $m | [.[] | labelled("service") as $n | select(any($m[]; . == $n)) | "\($n)\t\(.Image)"] | sort[]' 2>/dev/null
@@ -230,7 +272,7 @@ newer_tag() { # APP IMAGE RUNNING: a tag with a version in it
     fi
     VERSION="$new"; mapfile -t KEYS < <(echo "$new"; keys_of "$ID")
     if turned_away "$1"; then
-      drop_images "$IMAGES"; no+=("$new")
+      no+=("$new")
       if [ "$AWAY" = always ]; then said="$NEWEST_HERE"; else failed=1; fi
       continue
     fi
@@ -258,7 +300,6 @@ newer_digest() { # APP IMAGE RUNNING ALL-RUNNING: a tag that moves
   [ "${ids[*]}" != "$ID" ] || { nothing_new "$1" 0 "$NEWEST"; return 1; }
   mapfile -t KEYS < <(echo "$VERSION"; keys_of "$ID")
   if turned_away "$1"; then
-    drop_images "$IMAGES"
     if [ "$AWAY" = always ]; then nothing_new "$1" 0 "$NEWEST_HERE"; return 1; fi
     nothing_new "$1" 1 ""; return 2
   fi
@@ -279,7 +320,7 @@ update_app() { # APP
   local rc=0 SPENT=""   # 1: what was fetched for it is used by now, or not wanted
   WHY="" UNREACHED=0
   attempt "$1" || rc=1
-  [ -z "$SPENT" ] || unused "$1"
+  unused "${SPENT:+$1}"
   return $rc
 }
 attempt() { # APP
@@ -329,6 +370,5 @@ attempt() { # APP
 turned_down() { # APP: its new version does not work here
   local said="${WHY:-$NOT_HERE}" key
   for key in "${KEYS[@]}"; do refuse "$1" "$key" || journal "$1: that a version is refused could not be written down"; done
-  drop_images "$IMAGES"
   WHY="$said"; fails "$1"
 }
