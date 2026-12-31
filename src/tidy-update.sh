@@ -29,7 +29,7 @@ OURS=tidyhome.rehearsal                             # the label by which a rehea
 BRIDGE=tidyhome-try0                                # the name of its network card on the server, which the wall is built around
 NO_ROOM="there is not enough free room for a copy of its data" NO_MEMORY="there is not enough free memory to try it"
 NOTHING_TO_COMPARE="its present version does not work on a copy, so there is nothing to compare with"
-BUSY="" HALF="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0
+BUSY="" HALF="" LOW="" LOW_ON="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0
 declare -A REVIVED=()                               # how often a container of the rehearsal was started again
 
 # Our own files in $DESK begin with a dot, for there each app has files with its name.
@@ -134,7 +134,7 @@ finish_rest() { # [SECONDS]
   try_down || return 1
   [ ! -e "$COPIES/try" ] && [ ! -L "$COPIES/try" ] || wipe "$COPIES/try" || { WHY="the folder for the copies is not as it was made"; return 1; }
 }
-watch() { # as long as we copy or rehearse somebody else looks after two things.
+watch() { # as long as we fetch, copy or rehearse somebody else looks after two things.
   # The room: a new version may write its database a second time. Before the disk of all apps is full the copying ends, and whatever
   # there is of the rehearsal goes, as often as something of it comes back.
   # Ourselves: when this program was killed the app may be paused, and the rehearsal goes on with nobody to end it. The descriptor of the
@@ -159,9 +159,9 @@ watch() { # as long as we copy or rehearse somebody else looks after two things.
   WATCHER=$!; disown "$WATCHER"
 }
 unwatch() { [ -z "$WATCHER" ] || kill "$WATCHER" 2>/dev/null; WATCHER=""; }
-short_of_room() { # not known is not short: then the disk has other troubles
+short_of_room() { # LOW and LOW_ON: another limit, and the disk it is for. Not known is not short: then the disk has other troubles
   local free
-  free="$(free_at "$COPIES")" && [ "$free" -lt $((SPARE / 3)) ] && return
+  free="$(free_at "${LOW_ON:-$COPIES}")" && [ "$free" -lt "${LOW:-$((SPARE / 3))}" ] && return
   free="$(files_at "$COPIES")" && [ -n "$free" ] && [ "$free" -lt $((SPARE_FILES / 3)) ]
 }
 end_copying() { # the program that "heard" has started, by its number in the file, and only if it is still that one

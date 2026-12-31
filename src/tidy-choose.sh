@@ -8,34 +8,46 @@
 #   move APP IMAGES   0: the new version works; 1: the old one is back, the new one refused; 2: not known yet; 3: neither works;
 #                     4: nothing was changed
 #   unfinished APP    0: it is in the middle of a change
-#   refuse APP VERSION, refused APP VERSION, and their file refused-APP, where "always<TAB>VERSION" is one a person has sent back
+#   refuse APP VERSION [always], refused APP VERSION, refusals APP (those that hold now, a line each), and their file refused-APP, where "always<TAB>VERSION" is one a person has sent back
 # VERSION is a tag. Where the tag moves it is what the tag pointed at, "sha256:…". The number of the image is refused as well, for the
 # same image may be had under another digest: a registry gives a new one when only an image for another processor changes.
 #
 # What it remembers in the state:
 #   seen-updated   "second<TAB>APP": when a new version was put in place
 #   seen-steps     "second<TAB>APP STEP": when a big step was first seen, see "big_step"
-#   old-lines      "APP<TAB>REPO:TAG": that tag, and all before it with its major number, are of an older line. For good
+#   old-lines      "APP<TAB>REPO:TAG": that tag, and all before it with its major number, are of an older line. For good. "APP<TAB>REPO@DIGEST":
+#                  what a moving tag pointed at once, and it was no next version
+#   fetched        "APP<TAB>IMAGE": fetched for that app and not in use yet
 # The seconds are those of CLOCK. When the file of the clock is lost the first two go with it: then both waits begin anew.
 # shellcheck disable=SC2016,SC2034,SC2154  # $ in single quotes: variables of jq; NEW is for src/tidy-clean.sh, and CLOCK is of src/tidy
 A_WEEK=$((7 * 86400 - 3600))   # a night may begin half an hour earlier than the one a week before
 FETCHING=1200                  # seconds for all images of an app
 DOWNLOADS=3                    # a night, for one app
+AN_AGE=$((180 * 86400))         # publishers build all lines they support in one go, in any order: only one so much older is an older line
+LOOKS=10                       # versions a night whose other parts are asked for
+declare -gA WRITTEN=()         # the marks that this very night has written
 NO_FETCH="its image could not be fetched" NOT_HERE="a newer version did not work here"
+NEWEST="it has the newest version" NEWEST_HERE="it has the newest version it can have" NOT_NEXT="what its tag points at now is not its next version"
+NO_FETCH_ROOM="there is not enough free room to fetch its image"
 
 # --- what is remembered
+marks_of() { # NAME -> OLD. Without a clock to trust nothing old counts, but what this night has written does
+  local COUNTED="$COUNTED"
+  [ -z "${WRITTEN[$1]:-}" ] || COUNTED=1
+  recall "$1"
+}
 since_when() { # NAME KEY [SECOND]: the mark KEY of seen-NAME -> SEEN. A new one is of now. SECOND: that one instead; empty: it goes. 1: not written
   local key
-  recall "$1"
+  marks_of "$1"
   for key in ${OLD[@]+"${!OLD[@]}"}; do [ -d "$APPS" ] && [ ! -d "$APPS/${key%% *}" ] || seen "$key"; done
   seen "$2"
   if [ $# -gt 2 ]; then
     if [ -n "$3" ]; then NEW[$2]=$3; else unset "NEW[$2]"; fi
   fi
-  remember "$1" && { [ "$DRY" != 0 ] || sync "$(state "seen-$1")" 2>/dev/null; }
+  remember "$1" && WRITTEN[$1]=1 && { [ "$DRY" != 0 ] || sync "$(state "seen-$1")" 2>/dev/null; }
 }
 lately() { # APP: it was updated within a week. One copy is kept of each app, and it is worth something for a week
-  recall updated
+  marks_of updated
   # A copy without a mark: the mark was lost, or it is of an update that a power cut has interrupted. The week begins now.
   if [ -z "${OLD[$1]:-}" ]; then [ -e "$COPIES/kept/$1" ] || return 1; since_when updated "$1"; return 0; fi
   [ $((CLOCK - OLD[$1])) -lt "$A_WEEK" ]
@@ -55,6 +67,16 @@ old_line() { # APP REPO:TAG. 1: it could not be written down
   [ ! -e "$(state old-lines)" ] || text="$(cat "$(state old-lines)" 2>/dev/null)" || return 1
   keep old-lines "${text:+$text$'\n'}$1"$'\t'"$2"
 }
+turned_away() { # APP, after KEYS: one of these names of the image is refused -> AWAY, "always" or "week". Then all of them are, or it would come back under another
+  local key
+  AWAY=""
+  for key in "${KEYS[@]}"; do ! refused "$1" "$key" || { failed_here "$1" "$key" && AWAY="${AWAY:-week}" || AWAY=always; }; done
+  [ -n "$AWAY" ] || return 1
+  for key in "${KEYS[@]}"; do
+    if refused "$1" "$key" && { [ "$AWAY" = week ] || ! failed_here "$1" "$key"; }; then continue; fi
+    refuse "$1" "$key" "${AWAY#week}" || journal "$1: that a version is refused could not be written down"
+  done
+}
 failed_here() { # APP VERSION, one that is refused: by a night, and not by a person. The app was well when that one sent it back
   ! grep -qxF -- "always"$'\t'"$2" "$(state "refused-$1")" 2>/dev/null
 }
@@ -70,6 +92,7 @@ unanswered() { # APP, after tags or digest_of
   case "$WHY" in "$ELSEWHERE"|"$CLOSED"|"$UNKNOWN") stays "$1" ;; *) fails "$1" "$UNREACHED" ;; esac
 }
 nothing_new() { # APP FAILED(1|0) SENTENCE. FAILED: a newer one did not work here, so the app goes on failing, or nobody would ever hear of it
+  SPENT=1
   if [ "$2" = 1 ]; then WHY="$NOT_HERE"; fails "$1"; else WHY="$3"; goes_on "$1"; fi
 }
 
@@ -80,25 +103,72 @@ about() { # IMAGE -> BUILT, the second it was made, and SAYS, the version its la
   said="$(dock 60 image inspect -- "$1" | jq -r "$MOMENT"'.[0] | (try (.Created | moment | if . >= 1262304000 then . else "-" end) catch "-"),
     (.Config.Labels["org.opencontainers.image.version"] | if type == "string" then split("\n")[0] else "-" end)' 2>/dev/null)"
   [[ ! "${said%%$'\n'*}" =~ ^[0-9]+$ ]] || BUILT="${said%%$'\n'*}"
-  ! registry_tag "${said#*$'\n'}" || SAYS="${said#*$'\n'}"
+  said="${said#*$'\n'}" said="${said%%+*}"   # 2.0.0+ds1 is 2.0.0, built in another way
+  ! registry_tag "$said" || SAYS="$said"
 }
-of_old_line() { # BUILT VERSION of now, BUILT VERSION of the new one: that is older than what runs. Where a day is missing a long way is not gone
-  if [ "$1" != - ] && [ "$3" != - ]; then [ "$3" -lt "$1" ]; else far_apart "$2" "$4"; fi
+of_old_line() { # BUILT VERSION of now, BUILT VERSION of the new one: that is much older than what runs. Where a day is missing a long way is not gone
+  if [ "$1" != - ] && [ "$3" != - ]; then [ $(($1 - $3)) -ge "$AN_AGE" ]; else far_apart "$2" "$4"; fi
+}
+keys_of() { # ID -> all names under which it may be refused, beside its tag
+  echo "$1"; dock 60 image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | sed -n 's/^.*@//p'
+}
+to_fetch() { # APP NAMES… -> KB they will take, by the registry. Packed layers grow to two or three times their size. What it does not tell counts nothing
+  local name
+  { while read -r name; do
+      name="$(dock 60 image inspect -f '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$name")"
+      [ -z "$name" ] || layers_of "$name" | sed 's/^/- /'
+    done < <(runs_on "$1" "$(movers "$1")" | cut -f2 | sort -u)
+    for name in "${@:2}"; do layers_of "$name" | sed 's/^/+ /'; done
+  } | LC_ALL=C awk '$1 == "-" { here[$2]; next } !($2 in here) && !seen[$2]++ { sum += $3 } END { printf "%.0f\n", sum * 3 / 1024 }'
 }
 fetch() { # APP IMAGES: they are on this server. What is there already is not fetched again: another app may be using that name
-  local name has free end=$(($(ticks) + FETCHING))
+  local name has free need text missing=() end LOW="$SPARE" LOW_ON="$ROOT/DATA"
+  SPENT=1
   enough_memory "$1" || return 1   # else the download is for nothing
+  unused "$1" "$2"
   while IFS=$'\t' read -r -u 3 _ name; do
     if has="$(dock 60 image inspect -f '{{len .RepoDigests}}' -- "$name")" && [ -n "$has" ]; then
       [ "$has" != 0 ] || { WHY="an image with the name of its new version was made on this server"; return 1; }
-      continue
-    fi
-    WHY="there is not enough free room to fetch its image"
-    free="$(free_at "$ROOT/DATA")" && [ "$free" -gt "$SPARE" ] || return 1
-    WHY="$NO_FETCH"
-    free=$((end - $(ticks))); [ "$free" -gt 0 ] && dock "$free" pull -q "$name" >/dev/null || return 1   # 0 is no limit to timeout
+    elif [[ " ${missing[*]} " != *" $name "* ]]; then missing+=("$name"); fi
   done 3<<<"$2"
   WHY=""
+  [ ${#missing[@]} -gt 0 ] || return 0
+  need="$(to_fetch "$1" "${missing[@]}")"; [[ "$need" =~ ^[0-9]{1,15}$ ]] || need=0
+  WHY="$NO_FETCH_ROOM"
+  free="$(free_at "$LOW_ON")" && [ "$free" -gt $((SPARE + need)) ] || return 1
+  # Before the download, so that the next night finds what this one leaves when it is cut off.
+  WHY="what is fetched could not be written down"
+  text="$(cat "$(state fetched)" 2>/dev/null)"
+  keep fetched "${text:+$text$'\n'}$(printf '%s\n' "${missing[@]/#/$1$'\t'}")" && desk || return 1
+  WHY="$NO_FETCH" end=$(($(ticks) + FETCHING))
+  on_guard; watch
+  for name in "${missing[@]}"; do
+    heard $((end - $(ticks))) docker pull -q "$name" && [ ! -e "$DESK/.full" ] || break
+    name=""
+  done
+  unwatch
+  # It may have become short in the last second.
+  if [ -e "$DESK/.full" ] || short_of_room; then WHY="$NO_FETCH_ROOM"; return 1; fi
+  [ -z "$name" ] && WHY=""
+}
+unused() { # APP [IMAGES]: what was fetched for it goes if nobody needs it, but for IMAGES. What it runs on by now is needed
+  local app name text="" all
+  all="$(cat "$(state fetched)" 2>/dev/null)"
+  [ -n "$all" ] || return 0
+  while IFS=$'\t' read -r -u 3 app name; do
+    if [ "$app" = "$1" ] && ! cut -f2 <<<"${2:-}" | grep -qxF -- "$name"; then
+      # Another app may be waiting with it.
+      awk -F '\t' -v a="$1" -v n="$name" '$1 != a && $2 == n { hit = 1 } END { exit !hit }' <<<"$all" || drop_images "$app"$'\t'"$name"
+    elif [ -d "$APPS/$app" ]; then text+="$app"$'\t'"$name"$'\n'; fi
+  done 3<<<"$all"
+  keep fetched "${text%$'\n'}"
+}
+lacks_a_part() { # IMAGE IMAGES: a registry does not know one of the others by that tag. The parts of a version may come one after another
+  local name WHY="" UNREACHED=0
+  while IFS=$'\t' read -r -u 3 _ name; do
+    [ "$name" = "$1" ] || digest_of "$name" >/dev/null || [ "$WHY" != "$UNKNOWN" ] || return 0
+  done 3<<<"$2"
+  return 1
 }
 needed() { # IMAGE, by name: something uses it, or may, or a copy that is kept or set aside names it. What cannot be told is needed
   local id all text f rc called=()
@@ -128,61 +198,98 @@ named_image() { jq -r --arg m "$1" "$WORDS"'.services[$m].image | said' "$SPEC" 
 
 # --- which version. 0 with IMAGES, for "move", VERSION and ID. Else the look is over: 1 is a 0 of update_app, and 2 its 1
 newer_tag() { # APP IMAGE RUNNING: a tag with a version in it
-  local repo="${2%:*}" tag="${2##*:}" new failed=0 tries=0 was no=()
+  local repo="${2%:*}" tag="${2##*:}" new one failed=0 tries=0 looks=0 was no=() nights=() said="$NEWEST"
   desk && tags "$2" >"$DESK/.tags" || { unanswered "$1"; return 2; }
   mapfile -t no < <(old_lines "$1" "$repo")
   about "$3"; was=$BUILT
+  while read -r one; do
+    if failed_here "$1" "$one"; then nights+=("$one"); continue; fi
+    no+=("$one"); [ "$(next_tag "$2" <<<"$one")" != "$one" ] || said="$NEWEST_HERE"
+  done < <(refusals "$1")
+  # One that lies behind what runs by now, or behind one that a person has sent back, says nothing any more.
+  for one in ${nights[@]+"${nights[@]}"}; do [ "$(next_tag "$2" ${no[@]+"${no[@]}"} <<<"$one")" != "$one" ] || failed=1; done
+  no+=(${nights[@]+"${nights[@]}"})
   while :; do
     new="$(next_tag "$2" ${no[@]+"${no[@]}"} <"$DESK/.tags")"
-    [ -n "$new" ] || { nothing_new "$1" $failed "it has the newest version"; return $(($? + 1)); }
-    if refused "$1" "$new"; then no+=("$new"); ! failed_here "$1" "$new" || failed=1; continue; fi
+    [ -n "$new" ] || { nothing_new "$1" $failed "$said"; return $(($? + 1)); }
     # Whether that one is of an older line could not be told afterwards.
     if [ "$was" = - ] && far_apart "$tag" "$new"; then nothing_new "$1" $failed "the next version there is lies too far ahead"; return $(($? + 1)); fi
     if too_soon "$1" "$repo" "$tag" "$new"; then nothing_new "$1" $failed "a big step waits for a week"; return $(($? + 1)); fi
-    [ $((tries += 1)) -le "$DOWNLOADS" ] || { nothing_new "$1" $failed "its registry has versions of older lines, the rest is looked at tomorrow"; return $(($? + 1)); }
     IMAGES="$(next_images "$1" "$repo:$new")" || { WHY="${IMAGES#*$'\t'}"; stays "$1"; return 2; }
+    if lacks_a_part "$repo:$new" "$IMAGES"; then
+      said="a newer version is not there with all its parts yet"
+      [ $((looks += 1)) -lt "$LOOKS" ] || { nothing_new "$1" $failed "$said"; return $(($? + 1)); }
+      no+=("=$new"); continue
+    fi
+    [ $((tries += 1)) -le "$DOWNLOADS" ] || { nothing_new "$1" $failed "its registry has versions of older lines, the rest is looked at tomorrow"; return $(($? + 1)); }
     fetch "$1" "$IMAGES" && ID="$(image_id "$repo:$new")" && [ -n "$ID" ] || { unfetched "$1"; return 2; }
     about "$ID"
     if of_old_line "$was" "$tag" "$BUILT" "$new"; then
       old_line "$1" "$repo:$new" || { WHY="which versions are of an older line could not be written down"; fails "$1"; return 2; }
-      drop_images "$IMAGES"; no+=("<=$repo:$new"); continue
+      no+=("<=$repo:$new"); continue   # its image goes with the next "fetch", or at the end
     fi
-    if refused "$1" "$ID"; then refuse "$1" "$new"; drop_images "$IMAGES"; no+=("$new") failed=1; continue; fi
-    VERSION="$new"; return 0
+    VERSION="$new"; mapfile -t KEYS < <(echo "$new"; keys_of "$ID")
+    if turned_away "$1"; then
+      drop_images "$IMAGES"; no+=("$new")
+      if [ "$AWAY" = always ]; then said="$NEWEST_HERE"; else failed=1; fi
+      continue
+    fi
+    return 0
   done
 }
 newer_digest() { # APP IMAGE RUNNING ALL-RUNNING: a tag that moves
-  local repo="${2%:*}" was says failed=0 ids
+  local repo="${2%:*}" was says ids one
   desk && digest_of "$2" >"$DESK/.digest" || { unanswered "$1"; return 2; }
   VERSION="$(cat "$DESK/.digest")"
   mapfile -t ids < <(cut -f2 <<<"$4" | sort -u)
   if dock 60 image inspect "${ids[@]}" | is_true --arg d "@$VERSION" --argjson n "${#ids[@]}" 'length == $n and all(.[]; any(.RepoDigests[]?; endswith($d)))'; then
-    nothing_new "$1" 0 "it has the newest version"; return 1
+    nothing_new "$1" 0 "$NEWEST"; return 1
   fi
-  if refused "$1" "$VERSION"; then ! failed_here "$1" "$VERSION" || failed=1; nothing_new "$1" $failed "it has the newest version"; return $(($? + 1)); fi
+  if refused "$1" "$VERSION" && ! failed_here "$1" "$VERSION"; then nothing_new "$1" 0 "$NEWEST_HERE"; return 1; fi
+  # A night has refused one: whether this one is newer only the image itself could say. So the tag is left alone until that week is over,
+  # or an app whose tag moves every day would be fetched and paused every night.
+  while read -r one; do
+    if [[ "$one" = sha256:* ]] && failed_here "$1" "$one"; then nothing_new "$1" 1 ""; return 2; fi
+  done < <(refusals "$1")
+  if grep -qsxF -- "$1"$'\t'"$repo@$VERSION" "$(state old-lines)"; then nothing_new "$1" 0 "$NOT_NEXT"; return 1; fi
   # By its digest: no tag moves on this server before the new version has proved itself.
   IMAGES="$(next_images "$1" "$repo@$VERSION")" || { WHY="${IMAGES#*$'\t'}"; stays "$1"; return 2; }
   fetch "$1" "$IMAGES" && ID="$(image_id "$repo@$VERSION")" && [ -n "$ID" ] || { unfetched "$1"; return 2; }
-  [ "${ids[*]}" != "$ID" ] || { nothing_new "$1" 0 "it has the newest version"; return 1; }
-  if refused "$1" "$ID"; then refuse "$1" "$VERSION"; drop_images "$IMAGES"; nothing_new "$1" 1 ""; return 2; fi
-  # From here on the image stays, or it would be fetched every night anew.
+  [ "${ids[*]}" != "$ID" ] || { nothing_new "$1" 0 "$NEWEST"; return 1; }
+  mapfile -t KEYS < <(echo "$VERSION"; keys_of "$ID")
+  if turned_away "$1"; then
+    drop_images "$IMAGES"
+    if [ "$AWAY" = always ]; then nothing_new "$1" 0 "$NEWEST_HERE"; return 1; fi
+    nothing_new "$1" 1 ""; return 2
+  fi
   about "$3"; was=$BUILT says=$SAYS
   about "$ID"
-  if of_old_line "$was" "$says" "$BUILT" "$SAYS"; then nothing_new "$1" 0 "its tag points at an older version now"; return 1; fi
-  if too_soon "$1" "$repo" "$says" "$SAYS"; then nothing_new "$1" 0 "a big step waits for a week"; return 1; fi
+  # What runs may be the next version of that one: then the tag was set back, be it by a day.
+  if of_old_line "$was" "$says" "$BUILT" "$SAYS" || { [ "$SAYS" != - ] && [ "$(next_tag "$SAYS" <<<"$says")" = "$says" ]; }; then
+    old_line "$1" "$repo@$VERSION" || { WHY="that its tag points at no next version could not be written down"; fails "$1"; return 2; }
+    nothing_new "$1" 0 "$NOT_NEXT"; return 1
+  fi
+  # The image of a big step stays while it waits, or it would be fetched every night anew. One: "fetch" takes away the one before.
+  if too_soon "$1" "$repo" "$says" "$SAYS"; then nothing_new "$1" 0 "a big step waits for a week"; SPENT=""; return 1; fi
 }
 unfetched() { [ -n "$WHY" ] || WHY="$SILENT"; if [ "$WHY" = "$NO_MEMORY" ]; then stays "$1"; else fails "$1"; fi; }   # APP, after "fetch": memory does not grow by itself
 
 # --- the whole of it
 update_app() { # APP
-  local list moving image tag running id was rc=0 IMAGES="" VERSION="" ID="" BUILT="" SAYS=""
+  local rc=0 SPENT=""   # 1: what was fetched for it is used by now, or not wanted
   WHY="" UNREACHED=0
+  attempt "$1" || rc=1
+  [ -z "$SPENT" ] || unused "$1"
+  return $rc
+}
+attempt() { # APP
+  local list moving image tag running id was rc=0 IMAGES="" VERSION="" ID="" BUILT="" SAYS="" AWAY="" KEYS=()
   # Who is down is looked after by finish_all and by a person.
   ! is_down "$1" || { WHY="it is down after an update"; return 1; }
   ! unfinished "$1" || { WHY="its last update is not finished yet"; fails "$1"; return; }
   runs "$1" && faithful "$1" || { stays "$1"; return; }
   list="$(data_of "$1")" && moving="$(movers "$1")" || { list="${moving:-$list}"; WHY="${list#*$'\t'}"; stays "$1"; return; }
-  if lately "$1"; then WHY="it was updated less than a week ago"; goes_on "$1"; return; fi
+  if lately "$1"; then WHY="less than a week has passed since its last update was begun"; goes_on "$1"; return; fi
   if importing "$1"; then WHY="it is taking in books just now"; fails "$1"; return; fi
 
   image="$(named_image "${moving%%$'\n'*}")" && running="$(runs_on "$1" "$moving")" && [ -n "$image" ] && [ -n "$running" ] || { WHY="$SILENT"; fails "$1"; return; }
@@ -204,7 +311,7 @@ update_app() { # APP
     wipe "$COPIES/try"; WHY="it was changed while its new version was tried"; fails "$1"; return
   fi
   # The mark first: after a power cut a week without an update is better than a copy that is written over.
-  recall updated; was="${OLD[$1]:-}"
+  marks_of updated; was="${OLD[$1]:-}"
   since_when updated "$1" "$CLOCK" || { wipe "$COPIES/try"; WHY="when it was updated could not be written down"; fails "$1"; return; }
   app_moving "$1"
   WHY=""
@@ -220,8 +327,8 @@ update_app() { # APP
   [ $rc = 0 ]
 }
 turned_down() { # APP: its new version does not work here
-  local said="${WHY:-$NOT_HERE}"
-  refuse "$1" "$VERSION" && refuse "$1" "$ID" || journal "$1: that a version is refused could not be written down"
+  local said="${WHY:-$NOT_HERE}" key
+  for key in "${KEYS[@]}"; do refuse "$1" "$key" || journal "$1: that a version is refused could not be written down"; done
   drop_images "$IMAGES"
   WHY="$said"; fails "$1"
 }

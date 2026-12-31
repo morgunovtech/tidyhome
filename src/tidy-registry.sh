@@ -3,15 +3,16 @@
 # defines functions, asks when it is told to, and changes nothing on the server.
 #   tags IMAGE                    all its tags, one a line; the whole list or nothing
 #   digest_of IMAGE[:TAG]         sha256:… of what the tag points at now
+#   layers_of IMAGE[:TAG|@DIGEST] "digest<TAB>bytes" for each layer that is sent for it
 #   next_tag CURRENT [REFUSED…]   tags on stdin -> the version to go to, or nothing. All of them are tags or whole IMAGE:TAG;
 #                                 an image that numbers its versions in a way of its own (Tailscale) is only known by the latter.
-#                                 "<=TAG" refuses all up to TAG with the major number of TAG. A new major version is only a
+#                                 A refused one takes all before it with it; "=TAG" is passed over alone. "<=TAG" refuses all up to TAG with the major number of TAG. A new major version is only a
 #                                 candidate: some lists hold old tags with the number of something else (14.3.9 beside 5.3.2,
 #                                 five years older), so the caller compares the dates of the images and refuses such a line so
 #   floating TAG                  0: the tag is no version, it is fetched anew
 #   big_step IMAGE OLD NEW        0: this step has to wait a week, and STEP is what to remember it by: "29", or "1.2" where a minor one counts
 #   far_apart OLD NEW             0: more than one major number lies between them
-# tags and digest_of return 1 when they do not know, with WHY, a sentence without names and without a full stop, and UNREACHED:
+# tags, digest_of and layers_of return 1 when they do not know, with WHY, a sentence without names and without a full stop, and UNREACHED:
 #   1  the registry was not reached, is ill or has had enough of us: a matter of the network, tomorrow it may be another
 #   0  anything else: there is nothing to be had, or no room to write it down
 # Both are variables, so call them as "tags IMAGE >FILE", not as "$(tags IMAGE)": a subshell would lose the reason.
@@ -75,8 +76,9 @@ registry_ask() { # GET|HEAD HOST PATH [TOKEN] -> REG_STATUS REG_SAID REG_BODY. T
   esac
   [ "$wait" -gt 0 ] || { registry_gave_up 1 "its registry was not reached"; return 1; }
   [ "$wait" -le "$REGISTRY_WAIT" ] || wait=$REGISTRY_WAIT
-  # A HEAD takes the kinds of answer Docker itself takes: a list of images for several processors first, else a single one.
-  [ "$1" = GET ] || how+=(-I -o /dev/null -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
+  [ "$1" = GET ] || how+=(-I -o /dev/null)
+  # The kinds of answer Docker itself takes: a list of images for several processors first, else a single one.
+  [[ "$3" != */manifests/* ]] || how+=(-H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
   {
     while IFS= read -r line; do
       line="${line%$'\r'}"
@@ -183,6 +185,24 @@ digest_of() { # IMAGE[:TAG]
   registry_print "${REG_SAID[docker-content-digest]}"
 }
 
+layers_of() { # IMAGE[:TAG|@DIGEST] -> "digest<TAB>bytes" for each layer of the one for this server, packed as it is sent. For an estimate only: nobody checks it
+  local LC_ALL=C ref list _
+  WHY="" UNREACHED=0
+  registry_image "${1%@*}" || return 1
+  ref="$REG_TAG"; [[ "$1" != *@* ]] || ref="${1##*@}"
+  REG_TOKEN="" REG_END=$((SECONDS + REGISTRY_TOTAL))
+  for _ in 1 2; do
+    registry_tag "${ref#sha256:}" && registry_get GET "/v2/$REG_NAME/manifests/$ref" || return 1
+    list="$(printf '%s' "$REG_BODY" | jq -r --arg m "$(uname -m)" 'def digest: strings | select(test("^sha256:[0-9a-f]{64}$"));
+      ({x86_64: "amd64", aarch64: "arm64"}[$m] // $m) as $arch
+      | if .manifests then [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest | digest][0] // error("none")
+        else .layers[] | "\(.digest | digest)\t\(.size | numbers | select(. >= 0 and . < 1e13) | floor)" end' 2>/dev/null)" && [ -n "$list" ] || { registry_strange; return 1; }
+    [[ "$list" != *$'\t'* ]] || { registry_print "$list"; return; }
+    ref="$list"
+  done
+  registry_strange
+}
+
 # --- versions. The version in a tag is its first number of three or more parts. A shorter one (29, 16.2) is a line somebody
 # chose to stay on, so such a tag is fetched anew and never turned into another.
 floating() { local LC_ALL=C; registry_tag "$1" && ! [[ "$1" =~ [0-9]+\.[0-9]+\.[0-9]+ ]]; }
@@ -192,12 +212,13 @@ floating() { local LC_ALL=C; registry_tag "$1" && ! [[ "$1" =~ [0-9]+\.[0-9]+\.[
 # Free are there only a number by itself, -rN, -lsN, bN, buildN, and that of alpine, debian or ubuntu.
 # The version only grows. Where it is equal, a higher build is newer (-3, -r2, -ls321), another distribution is not; of several
 # tags of the version chosen that with the distribution of now goes first.
-# The newest within the major version; if there is none, the newest of the next one there is. A refused tag is passed over, but a
-# major version whose tags are all refused is not jumped over: an app may only be able to read the data of the one before it.
-# Those under "<=" are as if they were not there: they are no versions of this line at all.
+# The newest within the major version; if there is none, the newest of the next one there is. A refused tag is passed over, and all that
+# is older: who sent one back did not ask for the one before it, which may well have the same fault. But a major version whose tags are
+# all refused is not jumped over: an app may only be able to read the data of the one before it.
+# "=TAG" is passed over by itself. Those under "<=" are as if they were not there: they are no versions of this line at all.
 # Numbers are compared as text, by length and then by letters: awk would round the long ones.
 next_tag() { # CURRENT [REFUSED…], tags on stdin
-  local tag="$1" even=0 one no="" WHY UNREACHED REG_HOST REG_NAME REG_TAG
+  local tag="$1" even=0 one sign no="" WHY UNREACHED REG_HOST REG_NAME REG_TAG
   shift
   if [[ "$tag" == *[:/]* ]]; then
     registry_image "$tag" || return 0
@@ -206,9 +227,9 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
   fi
   registry_tag "$tag" || return 0
   for one; do
-    [[ "$one" != "<="* ]] || no+=" <="
-    one="${one#"<="}" one="${one##*:}"
-    if registry_tag "$one"; then no+="$one "; else no="${no%" <="}"; fi
+    case "$one" in "<="*) sign="<=" ;; "="*) sign="=" ;; *) sign="" ;; esac
+    one="${one#"$sign"}" one="${one##*:}"
+    ! registry_tag "$one" || no+=" $sign$one"
   done
   LC_ALL=C CURRENT="$tag" REFUSED="$no" EVEN=$even awk '
     function form(t) { gsub(/[0-9]+/, "0", t); return t }
@@ -247,6 +268,13 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
       }
       return 0
     }
+    function behind(   i, c) { # is the tag just cut no newer than a refused one
+      for (i = 1; i <= backs; i++) {
+        c = compare(version, back_version[i])
+        if (c < 0 || c == 0 && flavour == back_flavour[i] && compare(build, back_build[i]) <= 0) return 1
+      }
+      return 0
+    }
     function better(v, s, f,   c) { # is the tag just cut to be preferred to this one
       if (c = compare(version, v)) return c > 0
       if ((distro == now_distro) != (s == now_distro)) return distro == now_distro
@@ -256,22 +284,26 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
       now = ENVIRON["CURRENT"]
       n = split(ENVIRON["REFUSED"], list, " ")
       for (i = 1; i <= n; i++) {
-        if (substr(list[i], 1, 2) != "<=") refused[list[i]] = 1
+        if (substr(list[i], 1, 1) == "=") refused[substr(list[i], 2)] = 1
+        else if (substr(list[i], 1, 2) != "<=") refused[list[i]] = 1
         else if (cut(substr(list[i], 3))) { mark_major[++marks] = major; mark_version[marks] = version; mark_build[marks] = build; mark_flavour[marks] = flavour }
       }
       if (!cut(now)) exit
       now_form = form(now); now_before = before; now_major = major; now_version = version
       now_flavour = flavour; now_build = build; now_distro = distro
+      for (i = 1; i <= n; i++) if (list[i] !~ /^<?=/ && cut(list[i]) && before == now_before && dated(major) == dated(now_major)) {
+        back_version[++backs] = version; back_build[backs] = build; back_flavour[backs] = flavour
+      }
     }
     length($0) <= 128 && form($0) == now_form && cut($0) && before == now_before && flavour == now_flavour {
       if (dated(major) != dated(now_major) || ENVIRON["EVEN"] + 0 && minor !~ /[02468]$/) next
       c = compare(version, now_version); if (c < 0 || c == 0 && compare(build, now_build) <= 0 || gone()) next
       if (!order(major, now_major)) {
-        if (!($0 in refused) && (here == "" || better(hv, hs, hf))) { here = $0; hv = version; hs = distro; hf = free }
+        if (!($0 in refused) && !behind() && (here == "" || better(hv, hs, hf))) { here = $0; hv = version; hs = distro; hf = free }
         next
       }
       if (next_major == "" || order(major, next_major) < 0) { next_major = major; there = "" }
-      if (!order(major, next_major) && !($0 in refused) && (there == "" || better(tv, ts, tf))) { there = $0; tv = version; ts = distro; tf = free }
+      if (!order(major, next_major) && !($0 in refused) && !behind() && (there == "" || better(tv, ts, tf))) { there = $0; tv = version; ts = distro; tf = free }
     }
     END { if (here != "") print here; else if (there != "") print there }'
 }

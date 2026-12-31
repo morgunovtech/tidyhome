@@ -586,8 +586,9 @@ CHOICE='passes() { echo "try $(cut -f2 <<<"$2" | xargs)"; WHY="${SAID:-}"; retur
   version_of() { local i; i="$(cut -f2 <<<"$1")"; if [[ "$i" = *@* ]]; then echo "${i#*@}"; else echo "${i##*:}"; fi; }
   unfinished() { [ -e "$COPIES/kept/$1/started" ] && [ ! -e "$COPIES/kept/$1/good" ]; }
   refused() { awk -F "\t" -v t="$2" -v now="$CLOCK" "\$2 == t && (\$1 == \"always\" || now - \$1 < 604800) { hit = 1 } END { exit !hit }" "$(state "refused-$1")" 2>/dev/null; }
+  refusals() { local i; while IFS= read -r i; do ! refused "$1" "$i" || echo "$i"; done < <(cut -f2 "$(state "refused-$1")" 2>/dev/null | sort -u); }
   refuse() { local at="$CLOCK"; [ "${3:-}" != always ] || at=always; [ -d "$STATE" ] || mkdir "$STATE"; printf "%s\t%s\n" "$at" "$2" >>"$(state "refused-$1")"; }
-  pull_log() { grep -c "^pull" /run/pulls 2>/dev/null; }; before dock; dock() { [ "$2" != pull ] || echo "pull ${*: -1}" >>/run/pulls; real_dock "$@"; }
+  pull_log() { grep -c "^pull" /run/pulls 2>/dev/null; }; before heard; heard() { [ "$2 $3" != "docker pull" ] || echo "pull ${*: -1}" >>/run/pulls; real_heard "$@"; }
   COUNTED=1;'
 tonight() { # NAME DAY [BEFORE]: the update of that night: "0: what became of it | its line in the list". Above it what the stand-ins were given
   night "$1" "$CHOICE"' CLOCK=$(($(now) + '"$2"' * 86400)); rm -f /run/pulls; '"${3:-}"'
@@ -628,11 +629,11 @@ group_choose() { # who is left alone, the week between two updates, the week of 
 
   forget a
   is "the newest of its major version" "$(tonight a 0)" $'try '"$at:1.6.0"$'\nmove '"$at:1.6.0"$'\n0: it has a new version | ok'
-  is "the next night" "$(tonight a 1)" "0: it was updated less than a week ago | ok"
-  is "six days later" "$(tonight a 6)" "0: it was updated less than a week ago | ok"
+  is "the next night" "$(tonight a 1)" "0: less than a week has passed since its last update was begun | ok"
+  is "six days later" "$(tonight a 6)" "0: less than a week has passed since its last update was begun | ok"
   is "a week later, half an hour early" "$(tonight a 7 'CLOCK=$((CLOCK - 1800));' | sed -n 2p)" "move $at:1.6.0"
   is "a copy whose day nobody knows is a week old at most" "$(forget a; in_it a mkdir -p -m 700 /DATA/.tidyhome/kept/probe; in_it a chmod 700 /DATA/.tidyhome /DATA/.tidyhome/kept; tonight a 0; tonight a 6; tonight a 8 | sed -n 2p)" \
-    $'0: it was updated less than a week ago | ok\n0: it was updated less than a week ago | ok\nmove '"$at:1.6.0"
+    $'0: less than a week has passed since its last update was begun | ok\n0: less than a week has passed since its last update was begun | ok\nmove '"$at:1.6.0"
 
   is "the marks of an app that is gone go, those of others stay" "$(in_it a sh -c 'mkdir /var/lib/casaos/apps/more; sed -i "s/probe/more/p; s/more/less/" /etc/tidyhome/state/seen-updated'; tonight a 16 >/dev/null; in_it a sh -c 'cut -f2 /etc/tidyhome/state/seen-updated | sort | xargs; rmdir /var/lib/casaos/apps/more')" "more probe"
 
@@ -640,25 +641,42 @@ group_choose() { # who is left alone, the week between two updates, the week of 
   is "it does not work on a copy" "$(tonight a 0 'PASSES=1 SAID="it does not answer as it did before";')" \
     $'try '"$at:1.6.0"$'\n1: it does not answer as it did before | failed it does not answer as it did before'
   is "its image is gone" "$(images_of a)" 1.0.0
-  is "the next night the one before it is tried" "$(tonight a 1 'PASSES=1 SAID="it does not start";' | head -n 1)" "try $at:1.5.0"
-  is "all are refused: it goes on failing, and nothing is fetched" "$(tonight a 2 'for i in 1.4.0 1.3.0 1.2.0 1.1.0 2.0.0; do refuse probe $i; done;'; night a 'cat /run/pulls 2>/dev/null; echo none')" \
+  is "the next nights none before it is tried: it goes on failing, and nothing is fetched" "$(tonight a 1; night a 'cat /run/pulls 2>/dev/null; echo none')" \
     $'1: a newer version did not work here | failed a newer version did not work here\nnone'
+  is "nor one of the same line when the next major version did not work" "$(forget a; tonight a 0 'refuse probe 2.0.0;')" "1: a newer version did not work here | failed a newer version did not work here"
+  is "one that lies behind what runs says nothing any more" "$(forget a; tonight a 0 'tags() { echo 1.0.0; }; refuse probe 0.9.0;')" "$newest"
+  is "but a newer one is tried" "$(forget a; tonight a 0 'refuse probe 1.5.0;' | sed -n 2p)" "move $at:1.6.0"
+  forget a; tonight a 0 'PASSES=1;' >/dev/null
   is "after a week it is tried again" "$(tonight a 8 | sed -n 2p)" "move $at:1.6.0"
   forget a
-  is "what a person has sent back is no failure" "$(tonight a 0 'for i in 1.6.0 1.5.0 1.4.0 1.3.0 1.2.0 1.1.0 2.0.0; do refuse probe $i always; done; app_failed probe "its registry was not reached" 1;')" "$newest"
-  is "nor is it taken weeks later" "$(tonight a 30)" "$newest"
+  local can="0: it has the newest version it can have | ok" wait="0: a big step waits for a week | ok"
+  is "what a person has sent back is no failure" "$(tonight a 0 'refuse probe 1.6.0 always; refuse probe 2.0.0 always; app_failed probe "its registry was not reached" 1;')" "$can"
+  is "nor is it taken weeks later" "$(tonight a 30)" "$can"
+  is "nor the one before it, only one after it" "$(forget a; tonight a 0 'refuse probe 1.6.0 always;'; tonight a 9 | sed -n 2p)" "$wait"$'\n'"move $at:2.0.0"
   in_it a sh -c "docker pull -q $at:1.1.0 && docker tag $at:1.1.0 $at:1.1.5 && docker push -q $at:1.1.5 && docker rmi $at:1.1.0 $at:1.1.5" >/dev/null 2>&1
-  local both='tags() { printf "%s\n" 1.0.0 1.1.0 1.1.5; };'
-  is "the same image under another tag is refused too" "$(forget a; tonight a 0 "$both PASSES=1 SAID=no;"; tonight a 1 "$both"; tonight a 2 "$both"; in_it a sh -c 'cat /run/pulls 2>/dev/null; echo none'; images_of a | grep -c 1.1)" \
-    $'try '"$at:1.1.5"$'\n1: no | failed no\n1: a newer version did not work here | failed a newer version did not work here\n1: a newer version did not work here | failed a newer version did not work here\nnone\n0'
-  is "but the next one is" "$(made_like a 1.6.1 1.1.0 2030-01-01; tonight a 30 | sed -n 2p)" "move $at:1.6.1"
+  local one='tags() { printf "%s\n" 1.0.0 1.1.0; };' both='tags() { printf "%s\n" 1.0.0 1.1.0 1.1.5; };'
+  is "the same image under another tag is refused too" "$(forget a; tonight a 0 "$one PASSES=1 SAID=no;"; tonight a 1 "$both"; tonight a 2 "$both"; in_it a sh -c 'cat /run/pulls 2>/dev/null; echo none'; images_of a | grep -c 1.1)" \
+    $'try '"$at:1.1.0"$'\n1: no | failed no\n1: a newer version did not work here | failed a newer version did not work here\n1: a newer version did not work here | failed a newer version did not work here\nnone\n0'
+  is "and for good if a person sent it back" "$(forget a; tonight a 0 "$one PASSES=1;" >/dev/null; in_it a sed -i 's/^[0-9]*/always/' /etc/tidyhome/state/refused-probe; tonight a 1 "$both"; tonight a 60 "$both"; in_it a sh -c 'cat /run/pulls 2>/dev/null; grep 1.1.5 /etc/tidyhome/state/refused-probe')" \
+    "$can"$'\n'"$can"$'\nalways\t1.1.5'
+  is "but the next one is" "$(made_like a 1.6.1 1.1.0 2030-01-01; tonight a 61 | sed -n 2p)" "move $at:1.6.1"
 
   forget a
-  local wait="0: a big step waits for a week | ok" tags='tags() { printf "%s\n" 1.0.0 2.0.0 3.0.0; };'
+  local tags='tags() { printf "%s\n" 1.0.0 2.0.0 3.0.0; };'
   is "a big step waits" "$(tonight a 0 "$tags")$(tonight a 6 "$tags")" "$wait$wait"
   is "nothing was fetched for it" "$(images_of a | tr ' ' '\n' | grep -c '^2')" 0
   is "for a week" "$(tonight a 7 "$tags" | sed -n 2p)" "move $at:2.0.0"
   is "nobody can write down since when: it waits" "$(forget a; tonight a 0 "$tags"' before keep; keep() { [ "$1" != seen-steps ] && real_keep "$@"; };')" "$wait"
+
+  forget a
+  is "without a clock to trust one app does not forget what another has written this night" "$(in_it a mkdir /var/lib/casaos/apps/more; night a 'COUNTED=0 CLOCK=$(now)
+    for i in updated steps; do since_when $i "probe"; since_when $i "more"; done; lately more && cut -f2 $STATE/seen-updated $STATE/seen-steps | sort | xargs'; in_it a rmdir /var/lib/casaos/apps/more)" "more more probe probe"
+
+  # Two images that move together.
+  in_it a sh -c "docker pull -q $at:1.1.0 && docker tag $at:1.1.0 ${at%probe}part:1.1.0 && docker push -q ${at%probe}part:1.1.0 && docker rmi $at:1.1.0 ${at%probe}part:1.1.0" >/dev/null 2>&1
+  local two='next_images() { printf "probe\t%s\npart\t%s\n" "$2" "${2/probe/part}"; };'
+  is "a version that lacks a part is not whole: the one before it" "$(forget a; tonight a 0 "$two" | sed -n 2p)" "move $at:1.1.0 ${at%probe}part:1.1.0"
+  is "there is none" "$(forget a; tonight a 0 "$two"'tags() { printf "%s\n" 1.0.0 1.6.0; };'; in_it a sh -c 'cat /run/pulls 2>/dev/null; echo none')" $'0: a newer version is not there with all its parts yet | ok\nnone'
 
   forget a
   is "the registry is not reached" "$(tonight a 0 'tags() { registry_gave_up 1 "its registry was not reached"; };'; in_it a sh -c 'cut -f4 /etc/tidyhome/state/apps | grep -c "^0$"')" \
@@ -675,21 +693,40 @@ group_images() { # the download, and the answers of the rehearsal and of the cha
   is "no memory for a second one: nothing is fetched" "$(new 0 'MEMORY=999999999999;'; images_of i)" \
     $'1: there is not enough free memory to try it | skipped there is not enough free memory to try it\n1.0.0'
   is "too slow a download" "$(new 0 'FETCHING=0; ticks() { echo 5; };')" "1: its image could not be fetched | failed its image could not be fetched"
-  is "a download that fails" "$(new 0 'dock() { [ "$2" != pull ] && timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; };')" "1: its image could not be fetched | failed its image could not be fetched"
+  is "a download that fails" "$(new 0 'heard() { return 1; };')" "1: its image could not be fetched | failed its image could not be fetched"
   is "an image of that name was made here" "$(in_it i sh -c "echo 'FROM $at:1.0.0' | DOCKER_CONFIG=/run/d DOCKER_BUILDKIT=0 docker build -q -t $at:1.1.0 --label a=b - >/dev/null 2>&1"; new 0; in_it i docker rmi "$at:1.1.0" >/dev/null)" \
     "1: an image with the name of its new version was made on this server | failed an image with the name of its new version was made on this server"
   is "nothing was refused for it" "$(in_it i sh -c 'ls /etc/tidyhome/state/refused-probe 2>/dev/null; echo none')" none
 
   is "it could not be tried: that says nothing of the version" "$(new 0 'PASSES=2 SAID="its data cannot be copied whole here";'; in_it i sh -c 'ls /etc/tidyhome/state/refused-probe 2>/dev/null; echo none')" \
     $'try '"$at:1.1.0"$'\n1: its data cannot be copied whole here | failed its data cannot be copied whole here\nnone'
-  is "the image stays, and is not fetched twice" "$(images_of i); $(new 0 'PASSES=2;' >/dev/null; in_it i sh -c 'cat /run/pulls 2>/dev/null; echo none')" "1.0.0 1.1.0; none"
+  is "its image goes" "$(images_of i) $(in_it i sh -c 'wc -c </etc/tidyhome/state/fetched')" "1.0.0 0"
+  is "one that another app waits with stays" "$(new 0 'printf "more\t%s\n" "$IMAGE:1.1.0" >$STATE/fetched; mkdir $APPS/more; PASSES=2;' >/dev/null; images_of i; in_it i sh -c 'rmdir /var/lib/casaos/apps/more; cut -f1 /etc/tidyhome/state/fetched')" $'1.0.0 1.1.0\nmore'
+  is "so does one that somebody else has fetched" "$(in_it i rm /etc/tidyhome/state/fetched; new 0 'PASSES=2;' >/dev/null; images_of i)" "1.0.0 1.1.0"
+  is "what a night left that was cut off goes" "$(new 0 'printf "probe\t%s\n" "$IMAGE:1.1.0" >$STATE/fetched; tags() { echo 1.0.0; };'; images_of i)" $'0: it has the newest version | ok\n1.0.0'
+  is "nor does a second line for it keep it" "$(new 0 'printf "probe\t%s\n" "$IMAGE:1.1.0" >$STATE/fetched; PASSES=2;' >/dev/null; images_of i)" 1.0.0
+  is "a refused one goes, whoever has fetched it" "$(in_it i docker pull -q "$at:1.1.0" >/dev/null; new 0 'PASSES=1;' >/dev/null; images_of i; in_it i rm /etc/tidyhome/state/refused-probe)" 1.0.0
+  is "it cannot be written down: nothing is fetched" "$(new 0 'before keep; keep() { [ "$1" != fetched ] && real_keep "$@"; };'; images_of i)" $'1: what is fetched could not be written down | failed what is fetched could not be written down\n1.0.0'
+
+  local none="1: there is not enough free room to fetch its image | failed there is not enough free room to fetch its image"
+  local size
+  size="$(in_it i python3 -c 'import json, urllib.request as u
+kind = "application/vnd.docker.distribution.manifest.v2+json"
+print("%.0f" % (sum(l["size"] for l in json.load(u.urlopen(u.Request("http://127.0.0.1:5000/v2/probe/manifests/1.1.0", headers={"Accept": kind})))["layers"]) * 3 / 1024))')"
+  differs "the layers of an image are told" "$size" 0
+  is "what a download takes: three times its layers, each once" "$(night i 'read_spec probe; runs_on() { :; }; to_fetch probe $IMAGE:1.1.0 $IMAGE:1.1.0; to_fetch probe $IMAGE:9.9.9' | xargs)" "$size 0"
+  is "and nothing for those of the version that runs" "$(night i 'read_spec probe; to_fetch probe $IMAGE:1.1.0')" 0
+  is "there must be room for that beside the reserve" "$(new 0 'to_fetch() { echo 5000; }; free_at() { echo $((SPARE + 4000)); };'; in_it i sh -c 'cat /run/pulls 2>/dev/null; echo none')" "$none"$'\nnone'
+  is "the disk is short after it: the image goes" "$(new 0 'free_at() { if [ -n "$(image_id $IMAGE:1.1.0)" ]; then echo $((SPARE - 1)); else echo $((SPARE + 99000)); fi; };'; images_of i)" "$none"$'\n1.0.0'
+  is "it gets short meanwhile: the download ends" "$(new 0 'heard() { local at=$SECONDS; : >/run/begun; real_heard "$1" sleep 40; echo "it ended $([ $((SECONDS - at)) -lt 20 ] && echo early)"; };
+    free_at() { if [ -e /run/begun ]; then echo $((SPARE - 1)); else echo $((SPARE + 99000)); fi; };')" $'it ended early\n'"$none"
   is "no way to tell whether it works" "$(new 0 'PASSES=2 SAID="$NO_PROOF";' | tail -n 1)" "1: there is no way to tell whether it works | skipped there is no way to tell whether it works"
   is "a person changes the file during the rehearsal" "$(new 0 'before passes; passes() { real_passes "$@"; sed -i s/probe:1.0.0/probe:1.0.1/ $APPS/probe/docker-compose.yml; };'; in_it i sed -i s/probe:1.0.1/probe:1.0.0/ /var/lib/casaos/apps/probe/docker-compose.yml)" \
     $'try '"$at:1.1.0"$'\n1: it was changed while its new version was tried | failed it was changed while its new version was tried'
   is "the day cannot be written down: nothing is changed" "$(new 0 'before keep; keep() { [ "$1" != seen-updated ] && real_keep "$@"; };')" \
     $'try '"$at:1.1.0"$'\n1: when it was updated could not be written down | failed when it was updated could not be written down'
 
-  local w="0: it was updated less than a week ago | ok"
+  local w="0: less than a week has passed since its last update was begun | ok"
   is "nothing was changed: no week begins" "$(new 0 'MOVES=4 SAID="its data could not be copied";' | tail -n 1; new 0 'MOVES=4;' | sed -n 2p)" \
     "1: its data could not be copied | failed its data could not be copied"$'\n'"move $at:1.1.0"
   is "not known yet: the week has begun" "$(new 0 'MOVES=2;' | tail -n 1; new 1)" $'1: whether its new version works is not known yet | failed whether its new version works is not known yet\n'"$w"
@@ -744,6 +781,12 @@ group_dates() { # versions of an older line, told by the day they were made
   is "no true day, and far ahead" "$(old 0 23.0.0)" "$newest"
   is "no true day, and the next one" "$(made_like d 2.1.0 1.1.0 1970-01-01; old 0 2.1.0 | sed -n 2p)" "move $at:2.1.0"
   is "a newer day, and far ahead" "$(forget d; old 0 3.0.0 | sed -n 2p)" "move $at:3.0.0"
+  # Lines that are built side by side. The day before or the weeks before say nothing; years do.
+  is "older by half a year is another line" "$(night d 'for i in 179 180; do of_old_line 1700000000 1.0.0 $((1700000000 - i * 86400)) 2.0.0 && echo $i; done')" 180
+  made_like d 6.2.24 1.0.0 2026-12-19; made_like d 6.2.25 1.1.0 2026-12-10; made_like d 7.4.12 1.1.0 2026-11-28; made_like d 8.12.2 1.1.0 2026-12-21; in_it d app_at 6.2.24
+  local lines='tags() { printf "%s\n" 6.2.24 7.4.12 8.12.2; };'
+  is "a patch of now newer than the next major version by weeks: that one, after its wait" "$(forget d; tonight d 0 "$lines"; tonight d 7 "$lines" | sed -n 2p)" "0: a big step waits for a week | ok"$'\n'"move $at:7.4.12"
+  is "a patch that was made before a new build of the one of now" "$(forget d; tonight d 0 'tags() { printf "%s\n" 6.2.24 6.2.25; };' | sed -n 2p)" "move $at:6.2.25"
   # And the present one is without a day.
   made_like d 1.0.1 1.0.0 1970-01-01; in_it d app_at 1.0.1; forget d
   is "the present one has no day, and the new one is far ahead" "$(old 0 3.0.0; in_it d sh -c 'cat /run/pulls 2>/dev/null; echo none')" $'0: the next version there is lies too far ahead | ok\nnone'
@@ -751,6 +794,7 @@ group_dates() { # versions of an older line, told by the day they were made
 }
 group_latest() { # a tag that moves
   local at=127.0.0.1:5000/probe app one two newest="0: it has the newest version | ok" wait="0: a big step waits for a week | ok"
+  local can="0: it has the newest version it can have | ok" not="0: what its tag points at now is not its next version | ok" no=$'1: a newer version did not work here | failed a newer version did not work here'
   machine l || return 1
   digest() { in_it l sh -c 'curl -fsSI -H "Accept: application/vnd.docker.distribution.manifest.v2+json" http://127.0.0.1:5000/v2/probe/manifests/'"$1"' | tr -d "\r" | sed -n "s/^Docker-Content-Digest: //Ip"'; }
   # One image under two digests: the manifest is written in another way.
@@ -766,7 +810,9 @@ m = u.urlopen(u.Request(at + sys.argv[1], headers={"Accept": kind})).read(); u.u
   is "it does not work here" "$(tonight l 0 'PASSES=1 SAID=no;' | tail -n 1)" "1: no | failed no"
   is "its image is gone, that of now is not" "$(in_it l sh -c 'docker image ls -q --no-trunc | wc -l')" 1
   is "refused, and not fetched every night" "$(tonight l 1; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" $'1: a newer version did not work here | failed a newer version did not work here\nnone'
-  is "a person has sent it back" "$(forget l; tonight l 1 'refuse probe '"$one"' always; app_failed probe "its registry was not reached" 1;')" "$newest"
+  is "nor another one that week: whether it is newer nobody can tell" "$(in_it l latest_is 1.3.0; tonight l 2; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none'; tonight l 8 | sed -n 2p)" "$no"$'\nnone\n'"move $at@$(digest 1.3.0)"
+  in_it l latest_is 1.1.0
+  is "a person has sent it back" "$(forget l; tonight l 1 'refuse probe '"$one"' always; app_failed probe "its registry was not reached" 1;')" "$can"
   is "the next one is taken" "$(in_it l latest_is 1.3.0; tonight l 2 | sed -n 2p)" "move $at@$(digest 1.3.0)"
   is "a week later again" "$(in_it l latest_is 1.1.0; forget l; tonight l 0 'PASSES=1;' >/dev/null; tonight l 8 | sed -n 2p)" "move $at@$one"
 
@@ -774,14 +820,23 @@ m = u.urlopen(u.Request(at + sys.argv[1], headers={"Accept": kind})).read(); u.u
   is "a big step by its label waits" "$(tonight l 0; tonight l 6)" "$wait"$'\n'"$wait"
   is "it is fetched once" "$(in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" none
   is "for a week" "$(tonight l 7 | sed -n 2p)" "move $at@$two"
+  images() { in_it l docker image ls --digests --format '{{.Digest}}' "$at" | sort -u | grep -c sha256; }
+  forget l; made_like l latest 2.0.0 2030-01-01 2.0.1; tonight l 0 >/dev/null; made_like l latest 2.0.0 2030-01-02 2.0.2
+  is "another one while it waits: only its image stays" "$(images; tonight l 1; images; tonight l 2; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" $'2\n'"$wait"$'\n2\n'"$wait"$'\nnone'
+  is "it stays while the registry is not reached" "$(tonight l 3 'digest_of() { registry_gave_up 1 "its registry was not reached"; };' >/dev/null; images)" 2
+  made_like l latest 2.0.0 2030-01-03 2.0.0+ds1
+  is "a label that is no tag, for it has a plus" "$(forget l; tonight l 0)" "$wait"
   made_like l latest 1.1.0 2030-01-01 -; forget l
   is "without a label it does not wait" "$(tonight l 0 | sed -n 2p)" "move $at@$(digest latest)"
   made_like l latest 1.1.0 2021-01-01 1.1.0; forget l
-  is "it points back" "$(tonight l 0)" "0: its tag points at an older version now | ok"
+  is "it points back, and is fetched once" "$(tonight l 0; tonight l 1; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" "$not"$'\n'"$not"$'\nnone'
+  made_like l latest 1.1.0 "$(date -d yesterday +%F)" 0.9.0; forget l
+  is "it points back by a day" "$(tonight l 0)" "$not"
   forget l
   in_it l latest_is 1.1.0; tonight l 0 'PASSES=1 SAID=no;' >/dev/null; anew 1.1.0
-  is "a refused image under another digest" "$(tonight l 1; in_it l sh -c 'sed "s/^pull //" /run/pulls | xargs docker image inspect 2>/dev/null'; tonight l 2; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" \
-    $'1: a newer version did not work here | failed a newer version did not work here\n[]\n1: a newer version did not work here | failed a newer version did not work here\nnone'
+  is "a refused image under another digest" "$(tonight l 1 'refusals() { :; };'; in_it l sh -c 'sed "s/^pull //" /run/pulls | xargs docker image inspect 2>/dev/null'; tonight l 2; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" "$no"$'\n[]\n'"$no"$'\nnone'
+  in_it l latest_is 1.1.0; forget l; tonight l 0 'PASSES=1;' >/dev/null; in_it l sed -i 's/^[0-9]*/always/' /etc/tidyhome/state/refused-probe; anew 1.1.0
+  is "one that a person has sent back, too: for good, and no failure" "$(tonight l 9; in_it l sh -c 'cat /etc/tidyhome/state/refused-probe' | grep -c "^always.$(digest latest)"; tonight l 60; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" "$can"$'\n1\n'"$can"$'\nnone'
   anew 1.0.0; forget l
   differs "another digest" "$(digest latest)" "$(digest 1.0.0)"
   is "of the same image is nothing new" "$(tonight l 0)" "$newest"

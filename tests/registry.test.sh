@@ -19,6 +19,7 @@ if [ "${TIDYHOME_ONLINE:-0}" = 1 ]; then
   for i in nextcloud:latest ghcr.io/immich-app/immich-server:release lscr.io/linuxserver/qbittorrent:latest quay.io/prometheus/prometheus:latest; do
     at=$SECONDS
     if tags "$i" >"$T/tags" && [ "$(wc -l <"$T/tags")" -gt 100 ]; then ok "$i: $(wc -l <"$T/tags") tags, $((SECONDS - at)) s"; else no "$i: tags" "$WHY"; fi
+    if layers_of "$i" >"$T/layers"; then ok "$i: $(wc -l <"$T/layers") layers, $(awk '{ sum += $2 } END { printf "%d", sum / 1000000 }' "$T/layers") MB"; else no "$i: layers" "$WHY"; fi
     if digest_of "$i" >"$T/digest"; then ok "$i: $(cat "$T/digest")"; else no "$i: digest" "$WHY"; fi
   done
   tags nextcloud >"$T/tags"; ok "nextcloud 28.0.1 -> $(next_tag 28.0.1 <"$T/tags"), 28.0.14 -> $(next_tag 28.0.14 <"$T/tags")"
@@ -64,12 +65,23 @@ next "" 29 "30 29.0.1 31"
 next "" latest "1.2.3 latest"
 next "" 16.2-alpine "16.3-alpine 17.0-alpine"
 next "" 1.2.3 ""
-next 28.0.8 28.0.1 "28.0.8 28.0.9 29.0.1" 28.0.9
+next 29.0.1 28.0.1 "28.0.8 28.0.9 29.0.1" 28.0.9      # nor the one before a refused one
+next 28.0.10 28.0.1 "28.0.8 28.0.9 28.0.10 29.0.1" 28.0.9
+next 28.0.8 28.0.1 "28.0.8 28.0.9 29.0.1" "=28.0.9"   # passed over by itself
+next "" 28.0.1 "28.0.9 29.0.1" 29.0.1           # a major version that was refused: only what is newer still
+next 29.0.2 28.0.1 "28.0.9 29.0.1 29.0.2" 29.0.1
+next 28.0.9 28.0.1 "28.0.9 29.0.1" 27.0.5       # a refused one that lies behind
+next 28.0.9 28.0.1 "28.0.9" 2021.12.1 pg14-30.0.0
+next 1.2.4-ls9 1.2.3-ls1 "1.2.4-ls7 1.2.4-ls9" 1.2.4-ls8
+next "" 1.2.3-ls1 "1.2.4-ls7" 1.2.4-ls8
 next 29.0.1 28.0.1 "28.0.8 28.0.9 29.0.1" 28.0.9 28.0.8
 next "" 28.0.9 "29.0.1 30.0.0" 29.0.1           # no major version is jumped over
-next 29.0.0 28.0.9 "29.0.1 29.0.0 30.0.0" 29.0.1
-next 1.2.4 1.2.3 "1.2.4 1.2.5" "1.2.5" "\\" "a b" "*" "<=" "<=x" "<=*"
-next 1.2.4 a/b:1.2.3 "1.2.4 1.2.5" 127.0.0.1:5000/a/b:1.2.5
+next "" 28.0.9 "29.0.1 29.0.0 30.0.0" 29.0.1
+next 29.0.0 28.0.9 "29.0.1 29.0.0 30.0.0" "=29.0.1"
+next "" 28.0.9 "29.0.1 30.0.0" "=29.0.1"
+next 1.2.4 1.2.3 "1.2.4 1.2.5" "=1.2.5" "\\" "=" "=<=1.2.4" "a b" "*" "<=" "<=x" "<=*"
+next 1.2.4 a/b:1.2.3 "1.2.4 1.2.5" =127.0.0.1:5000/a/b:1.2.5
+next "" a/b:1.2.3 "1.2.4 1.2.5" 127.0.0.1:5000/a/b:1.2.5
 # Behind the version: a build and the number of a distribution may change, any other word with a number is another flavour.
 next 2.17.9-pg16 2.17.2-pg16 "2.18.0-pg17 2.17.9-pg16 2.17.9-pg17 2.17.2-pg17"
 next "" 2.17.2-pg16 "2.18.0-pg17 2.17.2-pg17 3.0.0-pg-16"
@@ -116,7 +128,8 @@ is "the newest of 10000" "$got" 1.10000.0-r10000-ls10000
 if [ $at -lt 2000 ]; then ok "10000 tags in under 2 seconds"; else no "10000 tags" "$at ms"; fi
 if command -v busybox >/dev/null; then   # the awk of ZimaOS may be this one
   mkdir "$T/box"; ln -s "$(command -v busybox)" "$T/box/awk"
-  is "the same with the awk of BusyBox" "$(PATH="$T/box:$PATH"; echo "$(next_tag 1.2.0-r1-ls1 <"$T/many") $(printf '28.0.9\n29.0.1\n28.0.8\n' | next_tag 28.0.1 28.0.9) $(echo 1.91.0 | next_tag tailscale/tailscale:1.90.0) $(echo 1.91.0 | next_tag 1.90.0) $(next_tag 1.2.3 <"$T/nasty") $(printf '%s\n' 2.18.0-pg17 2.17.9-pg16-alpine3.21 2.17.9-pg16-alpine3.20 | next_tag 2.17.2-pg16-alpine3.20) $(printf '%s\n' 14.3.9 20.4.1 | next_tag 5.3.2 '<=14.3.9')")" "1.10000.0-r10000-ls10000 28.0.8  1.91.0 1.2.4 2.17.9-pg16-alpine3.20 20.4.1"
+  is "the same with the awk of BusyBox" "$(PATH="$T/box:$PATH"; echo "$(next_tag 1.2.0-r1-ls1 <"$T/many") $(printf '28.0.9\n29.0.1\n28.0.8\n' | next_tag 28.0.1 =28.0.9) $(echo 1.91.0 | next_tag tailscale/tailscale:1.90.0) $(echo 1.91.0 | next_tag 1.90.0) $(next_tag 1.2.3 <"$T/nasty") $(printf '%s\n' 2.18.0-pg17 2.17.9-pg16-alpine3.21 2.17.9-pg16-alpine3.20 | next_tag 2.17.2-pg16-alpine3.20) $(printf '%s\n' 14.3.9 20.4.1 | next_tag 5.3.2 '<=14.3.9')")" "1.10000.0-r10000-ls10000 28.0.8  1.91.0 1.2.4 2.17.9-pg16-alpine3.20 20.4.1"
+  is "a refused one, with the awk of BusyBox" "$(PATH="$T/box:$PATH"; printf '28.0.9\n28.0.8\n28.0.10\n' | next_tag 28.0.1 28.0.9; printf '28.0.9\n28.0.8\n' | next_tag 28.0.1 28.0.9)" 28.0.10
 else echo "skip  the awk of BusyBox: not here"; fi
 
 # --- floating
@@ -193,6 +206,13 @@ class H(http.server.BaseHTTPRequestHandler):
             if last == "nodigest": return self.say(200)
             if last == "strange": return self.say(200, Docker_Content_Digest="sha256:$(id)")
             return self.say(200, b"{}", Docker_Content_Digest=D) if last in ("1.2.3", "latest") else self.say(404)
+        if "/manifests/" in path:
+            layer = lambda n, size: {"digest": "sha256:" + ("%02d" % n) * 32, "size": size}
+            part = lambda arch, at, os="linux": {"digest": "sha256:" + at * 32, "platform": {"os": os, "architecture": arch}}
+            say = {"1.2.3": {"layers": [layer(1, 1000), layer(2, 2000)]}, "several": {"manifests": [part("amd64", "a9", "windows"), part("s390x", "a8"), part("amd64", "a1"), part("arm64", "a1")]},
+              "sha256:" + "a1" * 32: {"layers": [layer(3, 3000)]}, "round": {"manifests": [part("amd64", "a2"), part("arm64", "a2")]}, "sha256:" + "a2" * 32: {"manifests": [part("amd64", "a2"), part("arm64", "a2")]},
+              "other": {"manifests": [part("s390x", "a8")]}, "crooked": {"layers": [{"digest": "../x", "size": 5}]}, "below": {"layers": [layer(1, -5)]}, "words": {"layers": [layer(1, "5")]}}
+            return self.say(200, say[last]) if last in say else self.say(404)
         page = int(q.get("last", ["0"])[0]); base = "/v2/%s/tags/list" % name
         nxt = lambda u: {"Link": '<%s>; rel="next"' % u}
         if kind == "pages":
@@ -319,6 +339,15 @@ wrong "no digest told" 0 "its registry gave an answer*" digest_of a/b:nodigest
 wrong "a strange digest" 0 "its registry gave an answer*" digest_of a/b:strange
 wrong "no digest without a network" 1 "its registry was not reached" digest_of 127.0.0.1:1/a/b
 wrong "no digest of a pinned one" 0 "its image is pinned by digest" digest_of "a/b@$want"
+# --- the layers of an image
+fresh; layers_of "127.0.0.1:$port/x/open:1.2.3" >"$T/out"
+is "the layers of an image" "$? $(xargs <"$T/out")" "0 sha256:$(printf '01%.0s' {1..32}) 1000 sha256:$(printf '02%.0s' {1..32}) 2000"
+for i in :several "@sha256:$(printf 'a1%.0s' {1..32})"; do
+  layers_of "127.0.0.1:$port/x/open$i" >"$T/out"; is "of one for several processors, or by its digest: ${i:0:12}" "$? $(xargs <"$T/out")" "0 sha256:$(printf '03%.0s' {1..32}) 3000"
+done
+is "asked for as Docker does" "$(grep -c 'GET /v2/x/open/manifests/.*accept=application/vnd.oci.image.index' "$T/asked")" 4
+wrong "an image that is not there" 0 "its registry does not know it" layers_of "127.0.0.1:$port/x/open:9.9.9"
+for i in round other crooked below words; do wrong "layers that make no sense: $i" 0 "its registry gave an answer*" layers_of "127.0.0.1:$port/x/open:$i"; done
 # Half a list is no list, also when it is the disk that is full. An older reason must not be taken for the one of now.
 WHY=old UNREACHED=1; tags a/b >"$T/out"; digest_of a/b >"$T/out"; is "all is well: no reason is left from before" "$WHY$UNREACHED" 0
 full() { # WHAT FILE COMMAND…
