@@ -106,6 +106,8 @@ The updates come first, then the clean-up. The app that was looked at the longes
 
 If the old version does not work either, the app is **down**: the widget Tidy is red and names it, ZimaOS shows a notice, and a message goes to `NOTIFY_URL` if you have set one.
 
+Before anything else each night checks the programs that updates lean on. If one is missing or does not do what it must, no app is updated, and the widget Tidy says which one it is. The clean-up goes on.
+
 **The waits**
 
 - Each app is updated once a week at most.

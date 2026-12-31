@@ -24,7 +24,8 @@ ask="$(sed -n '/^ask_app() {/,/^}/p' src/tidy-apps.sh | grep -vE '^ *#' | sed '1
 # shellcheck disable=SC2016  # the words of the files
 grep -qxF 'private() { [[ "$1" =~ ^(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; }   # ADDRESS of a container, never one of the internet' src/tidy-apps.sh || no "what counts as the address of a container has changed"
 # What stands behind a line as a comment is no address: it is cut off first.
-! grep -hnE '\b(curl|wget)\b|/dev/(tcp|udp)/' "${rest[@]}" | grep -vE '^[0-9]+: *#' | sed 's/  *# .*//' | grep -v '127\.0\.0\.1' | grep -vF -- "$word" | grep -vF -- "${ask##*$'\n'}" || no "a service asks somebody outside this server"
+# One line only names the programs that updates need.
+! grep -hvxF 'NEEDED=("${WAY_BACK[@]}" curl date du sha256sum wc)' "${rest[@]}" | grep -nE '\b(curl|wget)\b|/dev/(tcp|udp)/' | grep -vE '^[0-9]+: *#' | sed 's/  *# .*//' | grep -v '127\.0\.0\.1' | grep -vF -- "$word" | grep -vF -- "${ask##*$'\n'}" || no "a service asks somebody outside this server"
 ! grep -nE '(^|[^|])\| *keep\b|\bkeep [a-z.-]+ *< *<\(' "${rest[@]}" $asks | grep -vE '^[^:]+:[0-9]+: *#' || no "a state file is written from a pipe: half of it would do if the program is killed"
 ! grep -nE '\$\{?NOTIFY_URL' "${rest[@]}" | grep -vE '^src/tidy:' || no "NOTIFY_URL is read outside src/tidy"
 [ "$(grep -E '^ *REGISTRIES\+?=' $asks)" = 'REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"' ] || no "the list of registries is not the one agreed on"

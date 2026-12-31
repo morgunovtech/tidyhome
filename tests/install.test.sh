@@ -145,6 +145,9 @@ t "the plan: UPDATE=0, the clean-up is as it was" says "Docker images that nothi
 : >$DIR/settings.conf
 t "the plan: settings.conf is empty: no word of updates that do not come, and the way out" says "Nothing for now: settings.conf is empty (delete it if nothing is to be set). Until that is put right no app is updated."
 t "the plan: settings.conf is empty: nothing is deleted either" not says "for 7 days"
+rm $DIR/settings.conf; mkdir /tmp/gs-ill; printf '#!/bin/sh\nexit 1\n' >/tmp/gs-ill/rsync; chmod +x /tmp/gs-ill/rsync
+t "the plan: a program that updates need does not work" env PATH="/tmp/gs-ill:$PATH" bash -c 'bash install.sh --dry-run 2>&1 | tr -s " \n" " " | grep -F "Nothing for now: the program rsync is missing or does not work as it must. Until that is put right no app is updated. 4. What the night service will delete Every night"'
+rm -r /tmp/gs-ill; : >$DIR/settings.conf
 # What was left out in it must not be forgotten without a word.
 for i in folder link; do
   rm $DIR/settings.conf; if [ $i = folder ]; then mkdir $DIR/settings.conf; else ln -s /media/away/settings.conf $DIR/settings.conf; fi

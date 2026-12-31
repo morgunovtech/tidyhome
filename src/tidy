@@ -595,6 +595,43 @@ cut_off() { # 0: an update was, and something of it is still to be done
   for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || return 0; done
   return 1
 }
+# The programs that updates lean on. One that is gone, or that does not work after an update of ZimaOS, fails each night in the same way, and
+# much of that would look like a word about an app. So each is asked one small thing first whose answer is known.
+WAY_BACK=(cat cmp cp cut df find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
+NEEDED=("${WAY_BACK[@]}" curl date du sha256sum wc)
+UNABLE=""   # one of them does not work: then no app is updated in this night, and this says which
+does() { # PROGRAM: it does what it is asked
+  local LC_ALL=C self="${BASH_SOURCE[0]}"
+  case "$1" in
+    awk) [ "$(awk -F '\t' -v n="b" '$1 == n { sub(/^x+/, "", $2); print $2 + 1 }' <<<$'a\tx1\nb\txx41')" = 42 ] ;;
+    cat) [ "$(cat <<<one)" = one ] ;;
+    cmp) cmp -s /dev/null /dev/null && ! cmp -s "$self" /dev/null ;;
+    curl) [ "$(curl -q -s -m 5 -o /dev/null -w ok http://127.0.0.1:1/)" = ok ] ;;   # nobody listens there, and curl has something to say all the same
+    cut) [ "$(cut -d: -f2 <<<a:b:c)" = b ] ;;
+    date) [ "$(date -d @86400 +%s)" = 86400 ] ;;
+    df) [[ "$(df -P -k /)" = *%\ */* ]] ;;
+    du) [ "$(du -s --inodes -- "$self")" = $'1\t'"$self" ] ;;
+    find) [ "$(find / -maxdepth 0 -type d)" = / ] ;;
+    grep) [ "$(grep -E '^b+$' <<<$'a\nbb')" = bb ] ;;
+    head) [ "$(head -c 2 <<<abc)" = ab ] ;;
+    jq) [ "$(jq -rn '[{a: 1}, {a: "x"}] | map(.a | tostring) | join("/")')" = 1/x ] ;;
+    realpath) [ "$(realpath -e /proc/..)" = / ] ;;
+    rsync) [[ "$(rsync --list-only -- "$self" </dev/null)" = *" ${self##*/}" ]] ;;
+    sed) [ "$(sed -n 's/^a\(.\)$/\1/p' <<<ab)" = b ] ;;
+    sha256sum) [[ "$(printf abc | sha256sum)" = ba7816bf8f01cfea* ]] ;;
+    sort) [ "$(sort -V <<<$'1.10\n1.9')" = $'1.9\n1.10' ] ;;
+    stat) [ "$(stat -c %F /)" = directory ] ;;
+    tail) [ "$(tail -n 1 <<<$'a\nb')" = b ] ;;
+    timeout) timeout 5 bash -c 'exit 7'; [ $? = 7 ] ;;
+    tr) [ "$(tr a b <<<a)" = b ] ;;
+    wc) [[ "$(printf ab | wc -c)" -eq 2 ]] ;;
+    *) type -P "$1" >/dev/null ;;   # what it does can only be seen by what it changes, and who calls it looks at that
+  esac 2>/dev/null
+}
+able() { # PROGRAM…: they are there and work. 1: one does not, and WHY names it
+  local i
+  for i; do does "$i" || { WHY="the program $i is missing or does not work as it must"; return 1; }; done
+}
 docker_answers() { timeout 15 docker ps -q >/dev/null 2>&1; }
 left_a_trace() { # 0: something of an update is there. As far as it can be seen without Docker
   local at
@@ -610,7 +647,8 @@ put_right() { # [SECONDS for what comes before the apps]: what an update that wa
   finish_rest "$@" || { LEFT=1; journal "Of an update that was cut off: $WHY"; }
   for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || open+=("${dir##*/}"); done
   # shellcheck disable=SC2119  # without a limit: neither unit has one either, and by hand a person waits
-  if [ $LEFT = 1 ] && [ -n "${1:-}" ] && ! docker_answers; then finish_all 10 || OPEN=1   # it would wait for Docker once more
+  if ! able "${WAY_BACK[@]}"; then [ ${#open[@]} = 0 ] || { OPEN=1; journal "$STILL_OPEN: $WHY"; }
+  elif [ $LEFT = 1 ] && [ -n "${1:-}" ] && ! docker_answers; then finish_all 10 || OPEN=1   # it would wait for Docker once more
   else finish_all || OPEN=1; fi   # it tells the list and the journal of each app
   for dir in ${open[@]+"${open[@]}"}; do [ ! -e "$COPIES/kept/$dir/good" ] || unfinished "$dir" || FRESH[$dir]=-; done
 }
@@ -653,6 +691,8 @@ untried() { # APP: within the last week its present version could not be proved 
 can_try() { since_when untried "$1" ""; }   # APP: that week is over, for it was tried
 update_apps() { # on a night with a clock that is right. All of it has a WHY of its own: that of the clock decides about the clean-up
   local WHY="" UNREACHED=0 UNTRIED="" MOVED="" since app was rc list=()
+  UNABLE=""
+  [ "$UPDATE" != 1 ] || able "${NEEDED[@]}" || { UNABLE="$WHY"; echo "No app is updated: $UNABLE."; return 0; }   # first of all: what follows reads files with them
   since="$(number updates-since)"
   # Written with UPDATE=0 too. One that lies ahead is of a clock that was wrong: the day begins anew.
   if [ -z "$since" ] || [ "$since" -gt "$CLOCK" ]; then keep updates-since "$CLOCK"; since=$CLOCK; fi
@@ -733,7 +773,7 @@ tidy_run() {
     echo "Another night or an installation is at work: waiting for it, up to an hour."
     flock -w "${TIDYHOME_WAIT:-3600}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
   }
-  NIGHT=1 BEGAN="$(ticks)" BEGAN_AT="$(date +%s)"
+  NIGHT=1 BEGAN="$(ticks)" BEGAN_AT="$EPOCHSECONDS"
   tidy_settings again   # it may have waited for an hour
   begin_work
   # From the very start the screen sees that somebody is at work, and by "pid" when nobody is any more. Can that not be written, "the_night" says so.
@@ -783,6 +823,7 @@ the_night() {
   rest=""
   if [ "$LEFT" != 0 ]; then rest="what an update has left could not be put right"; elif [ "$OPEN" != 0 ] || cut_off; then rest="$STILL_OPEN"; fi
   [ -z "$NO_DATA" ] || rest="${rest:+$rest, and }$NO_DATA"
+  [ -z "$UNABLE" ] || rest="${rest:+$rest, and }$UNABLE, so no app was updated"
   [ -z "$DOUBT" ] || rest="${rest:+$rest, and }$DOUBT, so from then on no app was updated and nothing deleted"
   if [ -n "$clock" ]; then
     echo "Nothing was deleted: $clock."
@@ -973,6 +1014,7 @@ tidy_try() { # APP [IMAGE]: the return codes of "try_app". 2 also if there is no
   trap 'stop_try >/dev/null 2>&1; exit 129' HUP; trap 'stop_try; exit 130' INT; trap 'stop_try; exit 143' TERM
   finish_rest || { echo "It could not be tried: $WHY."; return 2; }
   ! unfinished "$1" || { echo "It could not be tried: its last update was cut off and is not finished. To finish it now: $AGAIN finish"; return 2; }
+  able "${NEEDED[@]}" || { echo "Nothing was tried: $WHY. The app was not touched."; return 2; }
   if [ -z "$IMAGE" ]; then
     echo "Looking for the version that a night would take."
     choice "$1" || { echo "Nothing was tried: ${WHY:-$SILENT}. The app was not touched. To try a version of your choice: $AGAIN try $1 IMAGE"; return 2; }
@@ -991,7 +1033,7 @@ tidy_back() { # APP [--yes]: the return codes of "back_app"
   local WHY="" UNREACHED=0 rc=0
   known_app "$1" && at_once || return 2
   for_a_person
-  finish_rest || { echo "It is not possible to go back: $WHY. Nothing was changed."; return 2; }
+  finish_rest && able "${WAY_BACK[@]}" || { echo "It is not possible to go back: $WHY. Nothing was changed."; return 2; }
   back_app "$1" "${2:-}" || rc=$?
   [ $rc = 2 ] || write_status again
   return $rc

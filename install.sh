@@ -80,7 +80,8 @@ elif [ -d "$MODULE" ]; then
 else updates="they come with a new install.sh; TidyHome does not update itself."; fi
 # What a night updates and deletes, and whether it does: asked of the night service itself, with the settings that stay. So nobody reads
 # here a number that is not the one in the code.
-read -r TIDY UPDATE TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT DOUBT < <(
+# UNABLE: a program that updates need is missing here or does not work.
+{ read -r TIDY UPDATE TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT DOUBT && read -r UNABLE; } < <(
   set +e
   # shellcheck disable=SC1091  # its own file
   . "$SRC/tidy"
@@ -88,6 +89,7 @@ read -r TIDY UPDATE TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT DOUBT < <(
   HERE="$DIR"; tidy_settings
   sleep() { :; }; tidy_settings again   # the question of a night, whether it believes them. Without its minute of patience
   echo "$TIDY $UPDATE $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000)) $DOUBT"
+  WHY=""; able "${NEEDED[@]}"; echo "$WHY"
 ) || stop "the night service does not say what it does. Nothing was changed."
 # Whoever switched the night service off keeps it off: its timer is there, and not enabled.
 night_off() { [ -f "$UNITS/tidyhome-tidy.timer" ] && ! systemctl is-enabled --quiet tidyhome-tidy.timer; }
@@ -115,6 +117,9 @@ elif [ -n "$DOUBT" ]; then
   say "   Nothing for now: $DOUBT."
   say "   Until that is put right no app is updated."
 elif [ "$UPDATE" != 1 ]; then say "   Updates of apps are off (UPDATE in settings.conf) and stay off."
+elif [ -n "$UNABLE" ]; then
+  say "   Nothing for now: $UNABLE."
+  say "   Until that is put right no app is updated."
 else
   say "   Your apps, from the second night on. A new version is tried on a copy of the data first where that can be done."
   say "   If an app does not work after its update, the version before comes back, with its data."

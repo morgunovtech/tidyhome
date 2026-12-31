@@ -583,7 +583,7 @@ ask_app() { # http|https ADDRESS PORT PATH [OPTION…]: the one place where an a
 }
 # What curl itself writes at its end, whatever became of the question. Without it curl was killed or never ran, and that is no word about the app.
 OVER="=asked="
-told() { # ADDRESS PORT PATH [OPTION…] -> SAID, what the app answers there. 1: nothing, or an error. 2: curl or a tool has failed, so nobody knows
+told() { # ADDRESS PORT PATH [OPTION…] -> SAID, what the app answers there. 1: nothing, or an error. 2: the program that asks has failed, or another one, so nobody knows
   local how
   SAID="$(ask_app http "$1" "$2" "$3" -f -w "$OVER" "${@:4}" | head -c 262144 | LC_ALL=C tr -d '\000'; printf '\n%s' "${PIPESTATUS[*]}")"
   how="${SAID##*$'\n'}" SAID="${SAID%$'\n'*}"
@@ -660,7 +660,7 @@ PAGE_WORDS='def digit: . >= 48 and . <= 57;
   | (if $code | startswith("3") then first(($h[1:][] | select(ascii_downcase | startswith("location:")) | .[9:]), "") else "" end) as $to
   | "\($code)\t=\($to | redirect)\t=\($b[$i + 1:] | join("\n\n") | title)"
     + (if any("301", "302", "303", "307", "308"; . == $code) then $to | followed | if . == "" then . else "\t" + . end else "" end)'
-page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of its first page; nothing if nobody speaks HTTP there. 1: nobody knows, for curl or a tool has failed
+page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of its first page; nothing if nobody speaks HTTP there. 1: nobody knows, for a program that is needed for it has failed
   local scheme said rc over code to title go path led found="" page="" UNTIL=$(($(ticks) + $(within 30)))
   local -a name
   for scheme in http https; do

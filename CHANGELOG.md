@@ -36,6 +36,7 @@ It notices a version that is wholly broken. It does not notice one in which a si
 - At night the server now asks the registries of your apps for new versions. With `UPDATE=0` it does not.
 - `TIDY=0` and `tidy off` switch off both, the updates and the clean-up. An update that was cut off is finished all the same.
 - The night may last for hours now: after four it begins with no other app. The clean-up comes after the updates.
+- If a program that updates lean on is missing or does not do what it must, for example after an update of ZimaOS, no app is updated that night, and the widget names the program.
 - A new service, `tidyhome-finish.service`, finishes after each start of the server what a power cut has broken off.
 - `uninstall` leaves the copies in `/DATA/.tidyhome`. Delete that folder yourself when you do not need it any more.
 - Going back to 1.3.2: first `sudo /etc/tidyhome/tidyhome tidy finish`, or an app whose update was cut off stays stopped. 1.3.2 leaves the new service behind, which does nothing then, and forgets which apps were left out on the home screen. How to remove it: [Remove](https://github.com/morgunovtech/tidyhome#remove).

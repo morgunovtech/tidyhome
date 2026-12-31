@@ -1017,9 +1017,9 @@ boxes a; listens a-web; health a-web healthy
 want=$'box\tweb\truns\t0\tx@1\tmain\nhealth\tweb\thealthy\nown\tcalibre\t4'; is "Calibre: a book is missing" "$(tried)" "it does not answer as it did before"; is "Calibre: after a power cut that is no fault" "$(tried still)" yes
 printf 'x' | dd of="$lib/calibre-library/metadata.db" bs=1 seek=20 conv=notrunc 2>/dev/null; head -c 5000 /dev/zero | dd of="$lib/calibre-library/metadata.db" bs=1 seek=4000 conv=notrunc 2>/dev/null
 is "Calibre: a spoilt database" "$(look)" "health web healthy;own calibre no;"
-takes() { if importing a; then echo yes; else echo no; fi; }
+takes() { importing a; case $? in 0) echo yes ;; 1) echo no ;; *) echo not known ;; esac; }
 is "Calibre: no books on their way" "$(takes)" no; touch "$lib/in/.hidden"; is "Calibre: a hidden file is none" "$(takes)" no
-mkdir "$lib/in/more"; touch "$lib/in/more/a book.epub"; is "Calibre: a book is on its way" "$(takes)" yes; rm -r "$lib/in"; is "Calibre: the folder cannot be looked through" "$(takes)" yes
+mkdir "$lib/in/more"; touch "$lib/in/more/a book.epub"; is "Calibre: a book is on its way" "$(takes)" yes; rm -r "$lib/in"; is "Calibre: the folder cannot be looked through" "$(takes)" "not known"
 app a "$web"; is "importing: another app does not" "$(takes)" no
 kill "$server"; wait 2>/dev/null; server=""
 alone; clear_desk
