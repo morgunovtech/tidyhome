@@ -7,6 +7,7 @@
 #   tidyhome tidy --dry-run   which apps would be looked at for a new version, what would be deleted now, and how much; changes nothing
 #   tidyhome tidy run         a night right now
 #   tidyhome tidy on | off    the hour is TIDY_AT in settings.conf; "on" reads it anew
+#   tidyhome tidy finish      ends what an update that was cut off has left; at a start of the server it runs by itself
 #   tidyhome tidy try APP [IMAGE]    tries a new version on a copy of the app's data, without IMAGE the one a night would take; the app stays as it is
 #   tidyhome tidy back APP [--yes]   the version before the last update, with its data of then
 # One rule above all: what cannot be checked is left alone.
@@ -1058,7 +1059,7 @@ tidy_status() { # 1: an app is down
   return $down
 }
 
-usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
+usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|finish|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings

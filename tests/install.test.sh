@@ -41,7 +41,10 @@ t "the plan: when" says "Every night, from 04:30 on:"
 t "the plan: images and build cache" says "Docker images that nothing here has needed for 7 days, and build cache as old"
 t "the plan: logs" says "container logs above $(mb LOG_MAX) MB: only the last $(mb LOG_KEPT) MB are kept"
 t "the plan: the network trash" says "files that lay 30 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 30 days"
-t "the plan: what never goes" says "ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
+t "the plan: what never goes" says "ZimaOS's own files, Docker volumes, your files outside the network trash. The data of an app are changed only by its own new version, and put back if that one does not work."
+t "the plan: updates of apps, and how to switch them off" says "Your apps, from the second night on. A new version is tried on a copy of the data first"
+t "the plan: the setting for that" says "To switch only this off: UPDATE=0 in $DIR/settings.conf"
+t "the plan: it does not say any more that nothing updates by itself" not says "nothing updates by itself"
 t "the plan: the old promise is gone" not says "your disks and your data. No container"
 t "the plan: how to look first, and how to switch it off" says "Once it is installed: what would go, without deleting: sudo $G tidy --dry-run to switch it off: sudo $G tidy off"
 t "a dry run leaves nothing" test "$(left)" = "$bench"
@@ -112,7 +115,7 @@ t "systemd knows the hour" bash -c "systemctl show -p TimersCalendar $N.timer | 
 t "the night service off" $G tidy off
 t "tidy off: the timer is gone" not systemctl is-active $N.timer
 t "tidy off: the screen stays" $G check
-t "the plan of an update: it stays off and deletes nothing" says "The night clean-up is off and stays off: it deletes nothing."
+t "the plan of an update: it stays off and deletes nothing" says "The night service is off and stays off: it deletes nothing and updates no app."
 t "the plan of an update: not a word that something goes" not says "for 7 days"
 t "an update" bash install.sh --yes
 t "an update does not switch it on again" not systemctl is-enabled $N.timer
@@ -132,9 +135,14 @@ for v in 0 week; do
 done
 for v in no 0; do
   echo "TIDY=$v" >$DIR/settings.conf
-  t "the plan: TIDY=$v, it deletes nothing" says "The night clean-up is off (TIDY in settings.conf) and stays off: it deletes nothing."
+  t "the plan: TIDY=$v, it deletes nothing" says "The night service is off (TIDY in settings.conf) and stays off: it deletes nothing and updates no app."
   t "the plan: TIDY=$v, not a word that something goes" not says "for 7 days"
+  t "the plan: TIDY=$v, not a word that apps are updated" not says "from the second night on"
 done
+echo UPDATE=0 >$DIR/settings.conf
+t "the plan: UPDATE=0" says "Updates of apps are off (UPDATE in settings.conf) and stay off."
+t "the plan: UPDATE=0, the clean-up is as it was" says "Docker images that nothing here has needed for 7 days"
+echo TIDY=0 >$DIR/settings.conf
 t "TIDY=0: an update" bash install.sh --yes
 t "TIDY=0: an update keeps it" grep -qx TIDY=0 $DIR/settings.conf
 chmod 600 $DIR/settings.conf; bash install.sh --yes >/dev/null 2>&1; t "settings that were closed stay closed" test "$(stat -c %a $DIR/settings.conf)" = 600

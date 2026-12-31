@@ -71,17 +71,17 @@ elif [ -d "$MODULE" ]; then
    The module stays, but \"zpkg remove\" alone does not take TidyHome away any more. \"zpkg install --force\" gives it back to the module."
   [ -f "$DIR/from-module" ] || updates="they come with install.sh. The ZimaOS module is there too and does not decide:
    \"zpkg remove\" alone does not take TidyHome away."
-else updates="they come with a new install.sh; nothing updates by itself."; fi
-# What a night deletes, and whether it does: asked of the night service itself, with the settings that stay. So nobody reads
+else updates="they come with a new install.sh; TidyHome does not update itself."; fi
+# What a night updates and deletes, and whether it does: asked of the night service itself, with the settings that stay. So nobody reads
 # here a number that is not the one in the code.
-read -r TIDY TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT < <(
+read -r TIDY UPDATE TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT < <(
   set +e
   # shellcheck disable=SC1091  # its own file
   . "$SRC/tidy"
   # shellcheck disable=SC2034  # its functions read it
   HERE="$DIR"; tidy_settings
-  echo "$TIDY $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000))"
-) || stop "the night service does not say what it deletes. Nothing was changed."
+  echo "$TIDY $UPDATE $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000))"
+) || stop "the night service does not say what it does. Nothing was changed."
 # Whoever switched the night service off keeps it off: its timer is there, and not enabled.
 night_off() { [ -f "$UNITS/tidyhome-tidy.timer" ] && ! systemctl is-enabled --quiet tidyhome-tidy.timer; }
 say "TidyHome $new for ZimaOS (unofficial, not made by IceWhale)"
@@ -97,14 +97,23 @@ say ""
 say "2. What will be done"
 say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
-say "   A second one tidies up at night, apart from the screen: tidyhome-tidy.timer"
+say "   A second one updates your apps and tidies up at night, apart from the screen: tidyhome-tidy.timer"
 say "   A third one ends, at a start of the server, what a power cut has broken off: tidyhome-finish.service"
 [ -n "$why" ] || say "   Your home screen is shown through TidyHome. Your apps and their order stay."
 say "   Updates: $updates"
 say ""
-say "3. What the night service will delete"
-if [ "$TIDY" != 1 ]; then say "   The night clean-up is off (TIDY in settings.conf) and stays off: it deletes nothing."
-elif night_off; then say "   The night clean-up is off and stays off: it deletes nothing."
+say "3. What the night service will update"
+if [ "$TIDY" != 1 ] || night_off; then say "   Nothing: it is off, see 4."
+elif [ "$UPDATE" != 1 ]; then say "   Updates of apps are off (UPDATE in settings.conf) and stay off."
+else
+  say "   Your apps, from the second night on. A new version is tried on a copy of the data first where that can be done."
+  say "   If an app does not work after its update, the version before comes back, with its data."
+  say "   To switch only this off: UPDATE=0 in $DIR/settings.conf"
+fi
+say ""
+say "4. What the night service will delete"
+if [ "$TIDY" != 1 ]; then say "   The night service is off (TIDY in settings.conf) and stays off: it deletes nothing and updates no app."
+elif night_off; then say "   The night service is off and stays off: it deletes nothing and updates no app."
 else
   say "   Every night, from $TIDY_AT on:"
   say "   - Docker images that nothing here has needed for $WEEK days, and build cache as old"
@@ -119,8 +128,9 @@ else
   say "     to switch it off:                sudo $DIR/tidyhome tidy off"
 fi
 say ""
-say "4. What will not be touched"
-say "   ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
+say "5. What will not be touched"
+say "   ZimaOS's own files, Docker volumes, your files outside the network trash. The data of an app"
+say "   are changed only by its own new version, and put back if that one does not work."
 say "   No container is added, no port is opened."
 say ""
 say "To undo it all, at any time: sudo $DIR/tidyhome uninstall"
