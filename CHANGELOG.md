@@ -9,7 +9,7 @@
 - A file that somebody takes out of the trash during the clean-up no longer stops the night. If something in the trash could not be looked at or could not be deleted, the widget says which of the two it was.
 - A disk that turned read-only during the clean-up is told as such. Before, it was "not the same disk any more".
 - When the clock of the server went back, the reason now says what to do if the clock is right after all.
-- If the build cache cannot be cleaned, the reason includes the first line of what Docker answered. Every user who is signed in to ZimaOS can see it.
+- If the build cache cannot be cleaned, the journal of the night service now has a line of what Docker answered: `sudo journalctl -u tidyhome-tidy`. The page and `tidyhome check` do not show it, because it may name a folder.
 - If the name of an app has a colon, the line of the alarm no longer has two of them.
 - A broken letter in the name of an app that did not come back after the night no longer keeps the page from reading the figures. The letter is shown as `?`.
 - `tidyhome check | head` ends without an error message.

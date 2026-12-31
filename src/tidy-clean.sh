@@ -206,13 +206,13 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
         | select(((.LastUsedAt // "") | if . == "" then null else . end) // .CreatedAt | try (moment < $t) catch false) | .Size' <<<"$out" 2>/dev/null)" || return 1
   else
     # The folder goes also when Docker fails, hangs or the night is stopped, even while it is being made. systemd then sends its
-    # signal twice: the first one waits for Docker to end, the second must not stop the "rm". When Docker refuses, the first line
-    # of what it says goes with the reason of the night, one line of plain letters and not a long one.
+    # signal twice: the first one waits for Docker to end, the second must not stop the "rm". When Docker refuses, a line
+    # of what it says goes to the journal only, for it may name a folder: the first that is no warning, in plain letters and cut.
     out="$(own=""; trap 'trap "" TERM INT HUP; [ -z "$own" ] || rm -rf "$own"' EXIT; trap 'exit 1' TERM INT HUP
       own="$(mktemp -d "${LOCK%.lock}-buildx.XXXXXX" 2>/dev/null)" || exit 1
       BUILDX_CONFIG="$own" timeout 600 docker builder prune -af --filter "until=$((days * 24))h" </dev/null 2>"$own/.said" && exit
-      LC_ALL=C tr -c '\n -~' ' ' <"$own/.said" | awk 'NF { $1 = $1; printf "why\t%s\n", substr($0, 1, 120); exit }'; exit 1)" ||
-      { grep $'^why\t' <<<"$out"; return 1; }
+      LC_ALL=C tr -c '\n -~' ' ' <"$own/.said" | awk 'NF { $1 = $1; if (said == "" || !/^WARN/) said = $0; if (!/^WARN/) exit }
+        END { if (said != "") print "Docker said: " substr(said, 1, 120) }' >&2; exit 1)" || return 1
     out="$(awk '/^Total/ { t = $NF } END { print t }' <<<"$out")"
   fi
   sum="$(bytes <<<"$out")"

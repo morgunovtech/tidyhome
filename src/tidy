@@ -147,7 +147,7 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
     [ "$DRY" = 1 ] || [ "$sum" = 0 ] || echo "$(($(number freed) + sum))" | keep freed ||
       { stopped "$s" "what was freed could not be written down"; return 1; }
     [ "$rc" = 0 ] || {
-      [ "$s" != clean_builds ] || { REASON="the build cache could not be cleaned${why:+ (Docker said: $why)}"; continue; }
+      [ "$s" != clean_builds ] || { REASON="the build cache could not be cleaned"; continue; }
       stopped "$s" "${why:-something could not be checked there}"; return 1; }
   done
   [ -z "$REASON" ] || { REASON="$REASON, the rest went on without it"; return 1; }

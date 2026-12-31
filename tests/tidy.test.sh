@@ -378,11 +378,20 @@ is "build cache: the other calls of Docker are as they were" "$(wc -l <"$T/build
 : >"$D/builder.late"; rm -f "$T/buildx.asked"; night tidy_run >/dev/null
 is "build cache: the plugin fails: unknown, and the folder is gone too" "$(of state) $(wc -l <"$T/buildx.asked") $(ours)" "unknown 1 0"
 is "build cache: the plugin fails without a word: nothing is said for it" "$(cat "$S/why")" "the build cache could not be cleaned, the rest went on without it"
-# What Docker says itself: its first line, without what would speak to the terminal, and never the whole of a long one.
-printf '\n\033[31mERROR:\tno "room" \303\251\r\nthe second line\n' >"$D/builder.late"; night tidy_run >/dev/null
-is "build cache: the plugin says why it fails: its first line comes with the reason" "$(cat "$S/why")" 'the build cache could not be cleaned (Docker said: [31mERROR: no "room"), the rest went on without it'
+# What Docker says itself may name a folder, and people paste "check" into public issues: it goes to the journal and nowhere else.
+is "build cache: and nothing in the journal" "$(says 'Docker said')" 0
+quoted() { grep '^Docker said: ' "$T/said"; }
+only_there() { echo "$(cat "$S/why") $(grep -rlE 'Docker said|room|/DATA' "$S" | wc -l)"; }
+plain="the build cache could not be cleaned, the rest went on without it 0"
+printf '\n\033[31mERROR:\tno "room" \303\251 in /DATA\r\nthe second line\n' >"$D/builder.late"; night tidy_run >/dev/null
+is "build cache: the plugin says why it fails: the journal has its first line" "$(quoted)" 'Docker said: [31mERROR: no "room" in /DATA'
+is "build cache: and what is kept for the screen and \"check\" has nothing of it" "$(only_there)" "$plain"
+printf 'WARNING: an old setting\nERROR: no room\n' >"$D/builder.late"; night tidy_run >/dev/null
+is "build cache: a warning comes before the error: the error is told" "$(quoted)" "Docker said: ERROR: no room"
+echo "WARNING: an old setting" >"$D/builder.late"; night tidy_run >/dev/null
+is "build cache: there is only a warning: it is told" "$(quoted)" "Docker said: WARNING: an old setting"
 printf '%0200d\n' 0 >"$D/builder.late"; night tidy_run >/dev/null
-is "build cache: a long line of Docker is cut" "$(cat "$S/why")" "the build cache could not be cleaned (Docker said: $(printf '%0120d' 0)), the rest went on without it"
+is "build cache: a long line of Docker is cut" "$(quoted)" "Docker said: $(printf '%0120d' 0)"
 rm "$D/builder.late"; : >"$D/builder.hangs"; rm -f "$T/buildx.asked"
 printf '#!/bin/bash\n[ "$1" != 600 ] || { shift; set -- 1 "$@"; }\nexec %s "$@"\n' "$(PATH=/usr/bin:/bin type -P timeout)" >"$T/bin/timeout"; chmod +x "$T/bin/timeout"
 night tidy_run >/dev/null; rm "$T/bin/timeout"
@@ -1078,6 +1087,9 @@ is "no build cache: logs and trash are cleaned all the same" "$(logged) $(in_tra
 is "no build cache: what they freed is counted, and it is no good night" "$(of state) $(of freed)" "unknown $((101000100 - $(packs)))"
 is "no build cache: the journal says so" "$(tail -1 "$T/said")" "Not finished: $missed. $(size="$(of freed)"; awk -v n="$size" 'BEGIN { printf "%.1f", n / 1000000 }') MB freed."
 is "no build cache: and so does \"check\"" "$(cat "$S/why")|$(line)" "$missed|$(ended "$missed")"
+echo "ERROR: no room in /DATA" >"$D/builder.late"; rm "$D/builder.fails"; night tidy_run >/dev/null; told="$(says '^Docker said: ERROR: no room in /DATA$')"
+bash "$H/tidyhome" check >"$T/said" 2>&1; rm "$D/builder.late"; : >"$D/builder.fails"
+is "no build cache: what Docker said is in the journal, not in \"check\"" "$told $(says "$missed") $(grep -cE 'Docker said|no room|/DATA' "$T/said")" "1 1 0"
 is "no build cache: such a night is not remembered as the last good one" "$(cat "$S/last")" "$((base + 27 * DAY))"
 due; : >"$D/system.fails"; was="$(sha256sum "$S"/*)"; night tidy_dry >/dev/null
 is "no build cache: a dry run goes on too, says so and changes nothing" "$(says '  log  ') $(says ' trash  ') $(says "^Not finished: $missed\.\$") $(logged) $(in_trash /DATA) $([ "$was" = "$(sha256sum "$S"/*)" ] && echo same)" "1 1 1 101000000 a same"
