@@ -600,6 +600,8 @@ group_cut() { # a rehearsal that ends before its time
   is "for want of memory" "$(night k 'take probe $T; before revive; revive() { docker() { case "$*" in *OOMKilled*) echo true ;; *) command docker "$@" ;; esac; }; real_revive; }; dock() { shift; docker "$@" </dev/null 2>/dev/null; }
     before cast_images; cast_images() { STAGE="$STAGE | .services.probe.entrypoint = [\"false\"]"; real_cast_images "$@"; }; said rehearse probe "" $T; finish_rest')" "2: there is not enough free memory to try it"
   is "Docker hangs: it ends in time" "$(night k 'keep frozen "$(printf %064d 7)"; docker() { sleep 100; }; dock() { timeout "$1" sleep 100; }; a=$SECONDS; said finish_rest 5; [ $((SECONDS - a)) -lt 12 ] && echo soon')" $'1: it is paused, and Docker does not let it go on\nsoon'
+  is "and so does what is done on the way out: once more, and the mark stays, with the name of the app" \
+    "$(night k 'keep frozen "$(printf "%064d\n" 7)"$'"'\n'"'probe; dock() { timeout "$1" sleep 100; }; a=$SECONDS; said finish_rest 5; let_go; [ $((SECONDS - a)) -lt 45 ] && echo soon; still_paused | cut -d. -f1; tail -n 1 "$(state frozen)"')" $'1: it is paused, and Docker does not let it go on\nsoon\nprobe may still be paused\nprobe'
   is "nothing is left" "$(night k 'said finish_rest'; nothing_left k)" $'yes\nnothing'
   gone k
 }
@@ -899,6 +901,10 @@ group_hands() { # the commands a person gives, on whole machines: try, back, off
     machine "$n" && in_it "$n" app_at 1.0.0 || return 1
     in_it "$n" sh -c 'cd /var/lib/registry/docker/registry/v2/repositories/probe/_manifests/tags && rm -r 1.[2-6].0 2.0.0'
   done
+  # Docker is broken, and there never was an update: TidyHome goes all the same.
+  in_it u sh -c 'cp -a /etc/tidyhome /run/again; printf "#!/bin/sh\nexit 1\n" >/run/silent; chmod +x /run/silent; mount --bind /run/silent "$(command -v docker)"'
+  is "uninstall: Docker is silent, and nothing of an update is there: it goes" "$(tidy u uninstall) $(told u '^TidyHome is removed') $(in_it u sh -c 'ls -d /etc/tidyhome 2>/dev/null')" "0 1 "
+  in_it u sh -c 'umount "$(command -v docker)"; mv /run/again /etc/tidyhome'
   is "try: the version of the night works on a copy" "$(tidy h tidy try probe) $(told h '^  probe: from .*:1.0.0 to .*:1.1.0$')$(told h '^This version works on a copy')$(told h '^The app itself stays')" "0 111"
   is "try: the app is as it was, and nothing is left" "$(in_it h version_now), $(in_it h data_says) $(in_it h sh -c 'ls -d /DATA/.tidyhome/try /run/tidyhome-tidy.lock-apps 2>/dev/null; docker ps -aq --filter label=tidyhome.rehearsal' | wc -l)" "1.0.0, whole, step 1 0"
   is "back: there is nothing to go back to" "$(tidy h tidy back probe --yes) $(told h 'There is no version of probe to go back to')" "2 1"
@@ -911,7 +917,7 @@ group_hands() { # the commands a person gives, on whole machines: try, back, off
   is "back: the version before, with its data of then" "$(tidy h tidy back probe --yes) $(in_it h version_now), $(in_it h data_says)" "0 1.0.0, whole, step 1"
   # A rehearsal that was killed, and a Docker that says nothing: with TidyHome gone nobody would take it away.
   in_it h sh -c 'docker network create --label tidyhome.rehearsal=1 left; mkdir -m 700 /DATA/.tidyhome/try; printf "#!/bin/sh\nexit 1\n" >/run/silent; chmod +x /run/silent; mount --bind /run/silent "$(command -v docker)"' >/dev/null
-  is "uninstall: what a trial has left cannot be cleared away: nothing is removed" "$(tidy h uninstall) $(told h 'could not be cleared away') $(told h 'nothing was removed') $(in_it h ls -d /etc/tidyhome/tidy /DATA/.tidyhome/try | wc -l)" "1 1 1 2"
+  is "uninstall: what a trial has left cannot be cleared away: nothing is removed" "$(tidy h uninstall) $(told h '^  Docker does not answer') $(told h 'nothing was removed') $(in_it h ls -d /etc/tidyhome/tidy /DATA/.tidyhome/try | wc -l)" "1 1 1 2"
   in_it h sh -c 'umount "$(command -v docker)"'
   is "uninstall: everything goes but the data that were set aside, and it names them" \
     "$(tidy h uninstall) $(told h 'stay in /DATA/.tidyhome')$(told h 'stay in Docker.*docker images$') $(in_it h sh -c 'docker network ls -q --filter label=tidyhome.rehearsal; ls -d /etc/tidyhome /DATA/.tidyhome/try 2>/dev/null; ls /DATA/.tidyhome/aside') $(in_it h version_now)" "0 11 probe 1.0.0"

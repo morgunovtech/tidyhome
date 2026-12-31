@@ -1798,7 +1798,15 @@ anew; flock "$T/lock" sleep 3 & sleep 0.5; is "off: somebody is at work: the tim
 anew; cut_up; is "off: it cannot be finished: off all the same, and where the data are" "$(hour tidy_off) $(of state) $(says "$COPIED/kept/a$")" "1 off 1"
 leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave ); }
 is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a$") $(says 'move the folder named above')" "1 1 1"
-anew; echo x >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'still paused') $(says 'folder named above')" "1 1 0"
+anew; echo - >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'An app may still be paused.*sudo docker unpause NAME\.') $(says 'folder named above')" "1 1 0"
+anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"
+is "leave: and which one, how to wake it, and that Docker is silent" "$(leave) $(says '^  a may still be paused.*sudo docker unpause 000000000000\.') $(says '^  Docker does not answer\. Start it')" "1 1 1"
+# A server whose Docker is broken must be able to get rid of TidyHome.
+anew; : >"$T/rest.fails"; : >"$T/docker.silent"; is "leave: Docker is silent, and nothing of an update is there: it may go" "$(leave) $(cat "$T/said")" "0 "
+for sign in kept/a kept/.a aside/a try; do
+  anew; : >"$T/rest.fails"; : >"$T/docker.silent"; mkdir -p "$COPIED/$sign"; : >"$COPIED/$sign/good"
+  is "leave: Docker is silent, and there is $sign: nothing may go, and why" "$(leave) $(says '^  Docker does not answer.*Start it') $(says "move $COPIED to another place") $(ls "$COPIED/$sign")" "1 1 1 good"
+done
 anew; : >"$T/rest.fails"; is "leave: what a trial has left does not go: nothing may go" "$(leave) $(called) $(says 'What a trial of an update has left could not be cleared away')" "1 rest 180  1"
 is "leave: only for who has the lock" "$(hour tidy_leave 9>&-) $(called)" "1 "
 # Whether that folder can be trusted is asked of a real disk: tests/update.test.sh.

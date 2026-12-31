@@ -87,13 +87,16 @@ on_guard() { # from here on nothing stays behind when this program ends or is to
   trap let_go EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   GUARDED=$BASHPID
 }
+HUSHED=0   # 1: "finish_rest" had a limit, and what it began is not done
 let_go() {
-  local WHY _
+  local WHY _ GIVE_UP="" tries="1 2 3"
+  # Docker was given its time before, and a person waits: once more, and that is all. What is paused stays written down for the next start or night.
+  [ "$HUSHED" = 0 ] || GIVE_UP=$(($(ticks) + 20)) tries=1
   trap : HUP INT TERM   # systemd may ask twice. Not '': the programs started here would then not hear it either
   [ -z "$BUSY" ] || kill "$BUSY" 2>/dev/null
-  for _ in 1 2 3; do thaw && break; done
+  for _ in $tries; do thaw && break; done
   # A second signal may end the very "docker rm" that takes the rehearsal away.
-  for _ in 1 2 3; do [ -n "$TRYING" ] || break; try_down; done
+  for _ in $tries; do [ -n "$TRYING" ] || break; try_down; done
   [ -z "$BUSY" ] || wait   # until nothing writes to the copy any more
   [ -z "$HALF" ] || wipe "$HALF"
   BUSY="" HALF=""
@@ -108,9 +111,9 @@ left() { # SECONDS -> as many, or fewer if finish_rest was given less time. Neve
 }
 late() { [ -n "$GIVE_UP" ] && [ "$(ticks)" -ge "$GIVE_UP" ]; }
 thaw() { # what we have paused goes on. The file "frozen" in the state names it, so this works in the next night too. 1: something is still paused
-  local id ids=() all i rest
+  local id ids=() all i rest app=""
   [ -e "$(state frozen)" ] || return 0
-  while read -r id; do [[ ! "$id" =~ ^[0-9a-f]{64}$ ]] || ids+=("$id"); done < <(cat "$(state frozen)" 2>/dev/null)
+  while read -r id; do if [[ "$id" =~ ^[0-9a-f]{64}$ ]]; then ids+=("$id"); else app="$id"; fi; done < <(cat "$(state frozen)" 2>/dev/null)
   for i in 1 2 3 4 5; do
     [ "${#ids[@]}" != 0 ] && ! late || break
     dock "$(left 30)" unpause "${ids[@]}" >/dev/null   # all at once: one that hangs must not keep the others waiting
@@ -124,15 +127,24 @@ thaw() { # what we have paused goes on. The file "frozen" in the state names it,
     [ "${#ids[@]}" = 0 ] || sleep "$(left "$i")"
   done
   [ "${#ids[@]}" != 0 ] || { rm -f "$(state frozen)"; return; }
-  keep frozen "$(printf '%s\n' "${ids[@]}")"
+  keep frozen "$(printf '%s\n' "${ids[@]}" ${app:+"$app"})"
   WHY="it is paused, and Docker does not let it go on"; return 1
+}
+still_paused() { # -> which app may be, and how to wake it: Docker did not say that it goes on
+  local id numbers="" app="An app"
+  while read -r id; do
+    if [[ "$id" =~ ^[0-9a-f]{64}$ ]]; then numbers+=" ${id:0:12}"; elif named "$id"; then app="$id"; fi
+  done < <(cat "$(state frozen)" 2>/dev/null)
+  echo "$app may still be paused. When Docker answers again, this wakes it: sudo docker unpause${numbers:- NAME}. The next start of the server does it too."
 }
 # shellcheck disable=SC2120 # the unit of the night gives it a limit, after a night that was killed
 finish_rest() { # [SECONDS]
   local GIVE_UP="${1:+$(($(ticks) + ${1:-0}))}"
+  [ -z "$GIVE_UP" ] || HUSHED=1
   thaw || return 1
   try_down || return 1
   [ ! -e "$COPIES/try" ] && [ ! -L "$COPIES/try" ] || wipe "$COPIES/try" || { WHY="the folder for the copies is not as it was made"; return 1; }
+  HUSHED=0
 }
 watch() { # as long as we fetch, copy or rehearse somebody else looks after two things.
   # The room: a new version may write its database a second time. Before the disk of all apps is full the copying ends, and whatever
@@ -282,7 +294,7 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
     # Paused and not stopped: a stopped container stays off after a power cut. The copy is then one of a single moment, as after such a cut.
     runs "$1" && now="$(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null)" && [ -n "$now" ] && mapfile -t ids <<<"$now" && were="$(how_they_are "${ids[@]}")" || { torn "$2"; return 1; }
     WHY="it could not be written down which containers are paused"
-    keep frozen "$(printf '%s\n' "${ids[@]}")" || { torn "$2"; return 1; }   # before the first of them is
+    keep frozen "$(printf '%s\n' "${ids[@]}" "$1")" || { torn "$2"; return 1; }   # before the first of them is
     WHY="it could not be paused for the copy" rc=0
     for n in "${ids[@]}"; do dock 30 pause "$n" >/dev/null || { rc=1; break; }; done
     if [ $rc = 0 ]; then
@@ -644,7 +656,7 @@ try_app() { # APP [IMAGE]: the rehearsal alone. 0: it works; 1: it does not; 2: 
     *) echo "It could not be tried: $WHY." ;;
   esac
   [ $rc = 2 ] || ! grep -q $'\tout\t' <<<"$FOLDERS" || echo "One of its folders was left out, for it is large or another app uses it too: the rehearsal found it empty."
-  if [ -e "$(state frozen)" ]; then echo "It is still paused. To let it go on: docker unpause, or a restart of the server."
+  if [ -e "$(state frozen)" ]; then still_paused
   else echo "The app itself stays as it is."; fi
   wipe "$COPIES/try"; clear_desk
   return $rc

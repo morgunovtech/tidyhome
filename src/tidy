@@ -595,6 +595,12 @@ cut_off() { # 0: an update was, and something of it is still to be done
   for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || return 0; done
   return 1
 }
+docker_answers() { timeout 15 docker ps -q >/dev/null 2>&1; }
+left_a_trace() { # 0: something of an update is there. As far as it can be seen without Docker
+  local at
+  for at in "$(state frozen)" "$COPIES"/{kept,aside}/* "$COPIES"/kept/.[A-Za-z0-9]* "$COPIES/try" "$SYS/class/net/$BRIDGE"; do [ ! -e "$at" ] && [ ! -L "$at" ] || return 0; done
+  timeout 20 iptables -w 10 -S 2>/dev/null | grep -F "$BRIDGE" >/dev/null   # the wall around a rehearsal
+}
 data_there() { WHY="the folder /DATA is not there, or nothing is in it"; [ -n "$(ls -A "$ROOT/DATA" 2>/dev/null)" ] && WHY=""; }
 something_left() { cut_off || [ -e "$COPIES/try" ] || [ -L "$COPIES/try" ]; }   # that, or the copy of a rehearsal that was killed
 put_right() { # [SECONDS for what comes before the apps]: what an update that was cut off has left. First of all and whatever the settings say; it needs no network, and no clock that is right
@@ -604,7 +610,8 @@ put_right() { # [SECONDS for what comes before the apps]: what an update that wa
   finish_rest "$@" || { LEFT=1; journal "Of an update that was cut off: $WHY"; }
   for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || open+=("${dir##*/}"); done
   # shellcheck disable=SC2119  # without a limit: neither unit has one either, and by hand a person waits
-  finish_all || OPEN=1   # it tells the list and the journal of each app
+  if [ $LEFT = 1 ] && [ -n "${1:-}" ] && ! docker_answers; then finish_all 10 || OPEN=1   # it would wait for Docker once more
+  else finish_all || OPEN=1; fi   # it tells the list and the journal of each app
   for dir in ${open[@]+"${open[@]}"}; do [ ! -e "$COPIES/kept/$dir/good" ] || unfinished "$dir" || FRESH[$dir]=-; done
 }
 for_a_person() { # as "begin_work", for what changes an app: a lost connection ends nothing, and who breaks it off is told what that leaves
@@ -628,7 +635,7 @@ put_right_aloud() { # the same for a person who waits. 1: something of it is sti
     if unfinished "$app"; then [[ "$SAID" = *"$COPIES/kept/$app"* ]] || echo "  $app: its last update is not finished. Its data from before are in $COPIES/kept/$app"
     else [[ $'\n'"$SAID" = *$'\n'"$app: "* ]] || echo "  $app: its last update is finished"; fi
   done
-  [ ! -e "$(state frozen)" ] || echo "  An app is still paused. To let it go on: docker unpause, or a restart of the server."
+  [ ! -e "$(state frozen)" ] || echo "  $(still_paused)"
   ! cut_off
 }
 in_turn() { # the names of the apps, first the one whose last look is the longest ago
@@ -904,14 +911,21 @@ tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands
   [ "/proc/self/fd/9" -ef "$LOCK" ] && flock -n 9 || { echo "This is a part of: sudo /etc/tidyhome/tidyhome uninstall" >&2; return 1; }
   if cut_off; then
     put_right_aloud || {
+      docker_answers || echo "  Docker does not answer. Start it, or restart the server, then run this again." >&2
       for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || { echo "  Put that app right, or move the folder named above out of $COPIES." >&2; break; }; done
       return 1; }
   else   # a rehearsal, or the rest of a copy that was being deleted
     begin_work
     # Afterwards nobody would be there to take away its containers and the rules of the firewall.
-    finish_rest 180 || { echo "  What a trial of an update has left could not be cleared away: $WHY." >&2; return 1; }
-    # shellcheck disable=SC2119
-    finish_all
+    if docker_answers; then
+      finish_rest 180 || { echo "  What a trial of an update has left could not be cleared away: $WHY." >&2; return 1; }
+      # shellcheck disable=SC2119
+      finish_all
+    elif left_a_trace; then   # without one a broken Docker is no reason to stay
+      echo "  Docker does not answer, so what updates of apps have left here cannot be looked after. Start it, or restart the server, then run this again." >&2
+      [ ! -e "$COPIES" ] || echo "  If Docker is gone for good: move $COPIES to another place, there may be data of apps in it. Then run this again." >&2
+      return 1
+    fi
   fi
   # What was kept or set aside are data of apps: they stay. Only empty folders go.
   { [ -d "$COPIES" ] && copies_ready; } || return 0
