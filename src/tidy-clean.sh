@@ -390,7 +390,7 @@ vanished() { # NAME...: find failed on them. Is it only because some are gone by
 # What stays open: if a folder is moved at the very moment of an rm, the names given to this one rm may still go, so it gets few of them.
 sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths below HOME go -> sum and number of what is gone. Runs in a subshell
   # Returns 1 if something could not be looked at, 2 if something is still there, 3 if both
-  local kind="$1" home="$2" number="$3" key file i k all mine names lost found sizes tests remove batch=100 sum=0 n=0 blind=0 stuck=0 away=0
+  local kind="$1" home="$2" number="$3" key file i k all mine names lost found sizes tests remove batch=100 sum=0 n=0 blind=0 stuck=0 away=0 failed
   local -A in=()
   shift 3; all=("$@")
   # Not a folder made within the hour: a file may be on its way into it.
@@ -412,9 +412,11 @@ sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths
       wait $! || vanished "${names[@]}" || blind=1
       [ "${#found[@]}" != 0 ] || continue
       here "$key" "$number" || { if stat -c %d . >/dev/null 2>&1; then away=1; else blind=1; fi; break; }
-      [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null
+      failed=0; [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null || failed=1
       for i in "${!found[@]}"; do   # freed is only what is gone, and only what is still there is a failure
-        if [ "$DRY" != 1 ] && { [ -e "${found[i]}" ] || [ -L "${found[i]}" ]; }; then stuck=2; else sum=$((sum + sizes[i])) n=$((n + 1)); fi
+        if [ "$DRY" != 1 ] && { [ -e "${found[i]}" ] || [ -L "${found[i]}" ]; }; then stuck=2
+        elif [ "$failed" = 1 ] && ! absent "${found[i]}"; then blind=1   # the disk may have died: then Bash sees no file either
+        else sum=$((sum + sizes[i])) n=$((n + 1)); fi
       done
     done
   done

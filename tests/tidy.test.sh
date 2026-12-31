@@ -599,7 +599,8 @@ exit $rc
 X
 # Traps in the middle of a night, each once: $T/asked-b when the disk tidyb is asked whether it sleeps, so after /DATA was looked at;
 # $T/walk when the first files are looked at by their whole path, $T/batch when by their bare names.
-# As long as $T/dead is there, the folder that the night stands in does not answer.
+# As long as $T/dead is there, the folder that the night stands in does not answer, and as long as $T/lost
+# is there, the bare name in it.
 cat >"$T/bin/stat" <<'X'
 #!/bin/bash
 if [[ "$1 $3" = --printf\ * ]]; then
@@ -607,6 +608,7 @@ if [[ "$1 $3" = --printf\ * ]]; then
   [ ! -e "$i" ] || { . "$i"; rm "$i"; }
 fi
 [ ! -e "$T/dead" ] || [ "${!#}" != . ] || { echo "stat: cannot statx '.': Input/output error" >&2; exit 1; }
+[ ! -e "$T/lost" ] || [ "${!#}" != "$(cat "$T/lost")" ] || { echo "stat: cannot statx '${!#}': Input/output error" >&2; exit 1; }
 exec "$STAT" "$@"
 X
 cat >"$T/bin/smartctl" <<'X'
@@ -787,6 +789,13 @@ X
   place; file 400 /DATA/.trash/smb/s/a; nights 0 27; : >"$T/dead"; nights 30 30; rm "$T/dead"
   is "trash ($n): the disk stops answering before the first file goes: unknown, nothing goes, and it is said" \
     "$(of state) $(in_trash /DATA) $(says '^Not all old files in the trash on /DATA could be looked at\.$')" "unknown a 1"
+  # Bash sees a name neither when it is gone nor when the disk does not answer for it. Here "rm" fails, and then the disk is silent about b.
+  place; for i in a b; do file 400 "/DATA/.trash/smb/s/$i"; done; nights 0 27
+  printf '#!/bin/bash\n%s "$@" || exit\n[[ "$*" != "-f -- ./"* ]] || { echo ./b >"%s"; exit 1; }\n' "$(PATH=/usr/bin:/bin type -P rm)" "$T/lost" >"$T/bin/rm"; chmod +x "$T/bin/rm"; hash -r
+  nights 30 30; /bin/rm "$T/bin/rm"; hash -r
+  is "trash ($n): the disk stops answering during the rm: only what is surely gone is counted, unknown, and it is said" \
+    "$(of state) $(of freed) $(says '^Not all old files in the trash on /DATA could be looked at\.$') $(cat "$T/lost")" "unknown 100 1 ./b"
+  rm -f "$T/lost"
 
   # The disks change while the night is at work: that trash is left alone, and the next night looks anew.
   while IFS='|' read -r i when trap words; do
