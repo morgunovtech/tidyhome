@@ -773,6 +773,7 @@ group_needed() { # who needs a refused image: a container, a file of another app
   is "a file names an image by a variable" "$(anew_i; in_it i sh -c "echo 'services: {a: {image: \"\${WHAT}\"}}' >/var/lib/casaos/apps/other/docker-compose.yml"; new 0 "$no" >/dev/null; images_of i; in_it i rm -r /var/lib/casaos/apps/other)" "1.0.0 1.1.0"
   is "a kept copy of another app names it" "$(anew_i; in_it i docker pull -q "$at:1.1.0" >/dev/null; in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome /DATA/.tidyhome/kept /DATA/.tidyhome/kept/other; docker image inspect -f '{{.Id}}' $at:1.1.0 >/DATA/.tidyhome/kept/other/images; docker rmi $at:1.1.0" >/dev/null; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
   is "the files cannot be read" "$(anew_i; new 0 "$no"' words() { return 1; };' >/dev/null; images_of i)" "1.0.0 1.1.0"
+  is "the copy from the update before, while a new one is under way, names it too" "$(anew_i; in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome /DATA/.tidyhome/kept /DATA/.tidyhome/kept/.other; echo 'image: $at:1.1.0' >/DATA/.tidyhome/kept/.other/new.yml"; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
   is "a copy that was set aside names it" "$(anew_i; in_it i sh -c "mkdir -p -m 700 /DATA/.tidyhome /DATA/.tidyhome/aside; mkdir -p /DATA/.tidyhome/aside/other/2026-12-31; echo 'image: $at:1.1.0' >/DATA/.tidyhome/aside/other/2026-12-31/new.yml"; new 0 "$no" >/dev/null; images_of i)" "1.0.0 1.1.0"
   is "nobody needs it" "$(anew_i; new 0 "$no" >/dev/null; images_of i)" "1.0.0"
 

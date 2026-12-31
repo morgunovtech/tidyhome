@@ -200,13 +200,13 @@ use_of() { # IMAGE, by name. 0: a container has it, or the file of an app as its
   is_true --arg id "$id" 'all(.[]; .Image != $id)' <<<"$all" || { is_true --arg id "$id" 'any(.[]; .Image == $id)' <<<"$all" && return 0; return 2; }
   ! cat "$APPS"/*/docker-compose.yml 2>/dev/null | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n' |
     awk -v n="$1" '(last == "image:" || last == ":" && before == "image") && $0 == n { hit = 1 } { before = last; last = $0 } END { exit !hit }' || return 0
-  ! grep -qsF -- "$id" "$COPIES"/kept/*/images || return 3
+  ! grep -qsF -- "$id" "$COPIES"/kept/{,.}[!.]*/images || return 3   # .APP: the copy before that one
   mapfile -t called < <(dock 60 image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$id" | sed -n 's/^.*@//p')
   called+=("$id"); [[ "$1" == *@* ]] || called+=("${1##*/}")
   for f in "${called[@]}"; do [[ "$text" != *"$f"* ]] || return 2; done
   ! by_variable "$1" <<<"$text" || return 2
   called=("${called[@]/#/-e}")
-  for f in "$COPIES"/kept/*/* "$COPIES"/aside/*/*/*; do
+  for f in "$COPIES"/kept/{,.}[!.]*/* "$COPIES"/aside/*/*/*; do
     [ -f "$f" ] || continue
     rc=0; grep -qF "${called[@]}" -- "$f" 2>/dev/null || rc=$?
     [ $rc = 1 ] || return 2
