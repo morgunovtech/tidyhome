@@ -168,8 +168,7 @@ clean_images() {
   containers="$(described container)" && images="$(described image)" || return 1
   # No words at all are right only if no app runs from there: else this is not the folder it should be.
   words="$(set -o pipefail; words)" && { [ -n "${words//[[:space:]]/}" ] ||
-    jq -e 'any(.[]; (.Config.Labels["com.docker.compose.project.working_dir"] // "") | startswith("/var/lib/casaos/apps/")) | not' \
-      <<<"$containers" >/dev/null 2>&1; } ||
+    is_true 'any(.[]; (.Config.Labels["com.docker.compose.project.working_dir"] // "") | startswith("/var/lib/casaos/apps/")) | not' <<<"$containers"; } ||
     { spare_images "the folder of the apps, /var/lib/casaos/apps, could not be checked"; return; }
   containers="$(jq -r '.[] | if (.Image | type) == "string" then .Image, (.Config.Image // "-") else error("no image") end' <<<"$containers" 2>/dev/null)" &&
     images="$(jq -r "$MOMENT"' def some: if length == 0 then "-" else join(" ") end;
@@ -204,7 +203,7 @@ clean_images() {
 }
 
 bytes() { # words like 1.5MB, one a line -> their sum in bytes
-  LC_ALL=C awk '{ n = $1 + 0; sub(/^[0-9.]+/, "", $1); p = index("bkmgt", tolower(substr($1, 1, 1))); if (p) s += n * 1000 ^ (p - 1) } END { printf "%.0f\n", s }'
+  LC_ALL=C awk '{ n = $1 + 0; sub(/^[0-9.]+/, "", $1); p = $1 == "" ? 0 : index("bkmgt", tolower(substr($1, 1, 1))); if (p) { while (--p) n *= 1000; s += n } } END { printf "%.0f\n", s }'
 }
 clean_builds() { # what Docker keeps to build faster, unused for seven days
   # "builder prune" is done by a plugin of Docker, buildx, which makes a folder for itself in the home folder of root. On

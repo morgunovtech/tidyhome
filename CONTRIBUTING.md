@@ -47,6 +47,7 @@ bash tests/figures.test.sh   # the words about disks, UPS, backup
 bash tests/tidy.test.sh      # the night service
 bash tests/registry.test.sh  # which version comes next
 bash tests/apps.test.sh      # what an app is made of, and whether it works
+bash tests/awk.test.sh       # the programs of awk under BusyBox, mawk and gawk
 ```
 
 The whole life of an install and the updates of apps need a throw-away Linux: [tests/README.md](tests/README.md). GitHub runs all of it on every pull request, and red checks are not merged.

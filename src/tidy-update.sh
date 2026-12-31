@@ -230,7 +230,7 @@ copied() { # LIST FOLDER END SINCE [still|OPTION]: one pass over all of it, up t
 }
 how_they_are() { dock 30 inspect -f '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$@"; }   # CONTAINERS
 take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were asked for just now. 1: there is no copy, and the app runs as before
-  local list ids=() were n kind from size files big need=0 count=0 large=0 have=0 room began now booted since="" rc again=() copy=0 end=$(($(ticks) + COPYING))
+  local list ids=() were n kind from size files big need=0 count=0 large=0 have=0 room began now booted how since="" rc again=() copy=0 end=$(($(ticks) + COPYING))
   runs "$1" && copies_ready "$2" || return 1
   WHY="its data cannot be copied whole here"
   [ "$2" != "$COPIES" ] && list="$(rsync --version 2>/dev/null)" && [[ "$list" = *ACLs* && "$list" != *"no ACLs"* && "$list" = *xattrs* && "$list" != *"no xattrs"* ]] || return 1
@@ -280,7 +280,7 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
   [ ${#again[@]} = 0 ] || [ $copy = 0 ] || { torn "$2"; return 1; }   # not every byte was compared
   if [ $copy = 1 ]; then
     # Paused and not stopped: a stopped container stays off after a power cut. The copy is then one of a single moment, as after such a cut.
-    runs "$1" && mapfile -t ids < <(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null) && [ "${#ids[@]}" != 0 ] && were="$(how_they_are "${ids[@]}")" || { torn "$2"; return 1; }
+    runs "$1" && now="$(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null)" && [ -n "$now" ] && mapfile -t ids <<<"$now" && were="$(how_they_are "${ids[@]}")" || { torn "$2"; return 1; }
     WHY="it could not be written down which containers are paused"
     keep frozen "$(printf '%s\n' "${ids[@]}")" || { torn "$2"; return 1; }   # before the first of them is
     WHY="it could not be paused for the copy" rc=0
@@ -288,7 +288,9 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
     if [ $rc = 0 ]; then
       # The numbers of all files that somebody on the server has mapped to write to them: more than those of the app, and that does no harm.
       # The names there are those inside the containers. 0 is no file.
-      { echo 0; LC_ALL=C grep -hsE '^[^ ]+ .w.s ' "$PROC"/[0-9]*/maps | awk '{ print $5 }'; } >"$DESK/.mapped"
+      { echo 0; LC_ALL=C grep -hsE '^[^ ]+ .w.s ' "$PROC"/[0-9]*/maps | awk '{ print $5 }'; how="${PIPESTATUS[*]}"; } >"$DESK/.mapped"
+      # A list that is not whole would hide a change. 1 and 2 of grep: nobody has one, or a program has ended meanwhile.
+      [[ "$how" = [012]" 0" ]] || since=0
       # The times of the files and S are then not of the same clock, so S is 0: everything is compared by content, now and in the next night.
       ! clock_moved "$booted" || since=0
       copied "$list" "$2" $(($(ticks) + STILL)) "$since" still || rc=$?   # nothing may go away now, so 23 and 24 are errors
@@ -375,10 +377,10 @@ next_images() { # APP IMAGE -> IMAGES: IMAGE for the main service and those with
 }
 image_id() { dock 60 image inspect -f '{{.Id}}' -- "$1"; }   # NAME -> the image it stands for here
 cast_images() { # APP IMAGES -> $DESK/.try.images, "service<TAB>image<TAB>id" for each service: that of IMAGES, else the very one that runs now
-  local list service image id new
+  local list service image id new of name
   list="$(own_boxes "$1" | jq -r "$WORDS"'.[] | [labelled("service"), .Config.Image, .Image] | @tsv' 2>/dev/null)" && [ -n "$list" ] || { WHY="$SILENT"; return 1; }
   while IFS=$'\t' read -r -u 3 service image id; do
-    new="$(awk -F '\t' -v s="$service" '$1 == s { print $2; exit }' <<<"$2")"
+    new=""; while IFS=$'\t' read -r of name; do [ "$of" != "$service" ] || new="$name"; done <<<"$2"
     if [ -n "$new" ]; then
       image="$new"; id="$(image_id "$new")" && [ -n "$id" ] || { WHY="the new version is not on this server"; return 1; }
     # Its name may stand for a newer image by now. The checks of some apps read the name, so the bare number is the last choice.
@@ -532,7 +534,7 @@ first_word() { # APP [OLD]: waits for the first good answer, and starts again wh
       if [ "$DUE" != 0 ] && in_order "$SOUND"; then more_time "$why"; else WHY="$why"; fi
     else
       ! same_answer "$2" "$now" || return 0
-      WHY="$FELL"; boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
+      WHY="$FELL"; ! all_run "$now" || WHY="$DIFFERS"
       check_ahead "$now"
       if [ "$DUE" != 0 ] && same_answer "$2" "$SOUND"; then more_time "$WHY"; fi
     fi

@@ -137,7 +137,7 @@ own_boxes() { # APP, after read_spec -> its containers in JSON, those too that o
     [.[] | select(labelled("project.working_dir") == $dir or labelled("project") == $s[0].name)]' <<<"$all" 2>/dev/null
 }
 holds() { # SENTENCE PROGRAM CONTAINERS APP: is it so of the containers ($mine), with the spec in $s? 1: no, and WHY is the sentence
-  jq -e --arg dir "$APPS/$4" --slurpfile s "$SPEC" "$WORDS"' $s[0] as $s | . as $mine | '"$2" <<<"$3" >/dev/null 2>&1 && return
+  is_true --arg dir "$APPS/$4" --slurpfile s "$SPEC" "$WORDS"' $s[0] as $s | . as $mine | '"$2" <<<"$3" && return
   WHY="$1"; return 1
 }
 runs() { # APP: every container of it is there and runs. An update must not start what a person stopped
@@ -180,7 +180,7 @@ faithful() { # APP: what runs is what the files say. Else to make it anew would 
   local mine
   read_spec "$1" || return 1
   # A variable without a value is empty for us; whoever started the app may have had one.
-  ! grep -q 'variable is not set' "$DESK/$1.said" || { WHY="$APART"; return 1; }
+  WHY="$APART"; said="$(cat "$DESK/$1.said" 2>/dev/null)" && [[ "$said" != *"variable is not set"* ]] || return 1
   mine="$(own_boxes "$1")" || { WHY="Docker does not answer"; return 1; }
   mine="$(made_of "$mine")" || { WHY="$APART"; return 1; }
   # A variable that is neither in the file nor in the image came from whoever started the app, and would be lost. The one
@@ -524,6 +524,7 @@ FELL="one of its containers has stopped or was started again"
 NO_PROOF="there is no way to tell whether it works"
 DIFFERS="it does not answer as it did before"
 SILENT="Docker does not answer"
+UNCLEAR="what is there cannot be told"         # a program that was asked has failed: that decides nothing about an app
 UNCHECKED="its own health check has not spoken yet"
 WORKED=""                                    # the lines "box" of an app that "works" has called good: what has started since then has fallen
 
@@ -545,12 +546,12 @@ sockets() { # CONTAINER -> the numbers of all sockets its processes have open
   local list
   mapfile -t list < <(grep -lF -- "$1" "$PROC"/[0-9]*/cgroup 2>/dev/null)
   # shellcheck disable=SC2012  # "ls" says where the links lead, all in one go; the names are numbers
-  [ "${#list[@]}" = 0 ] || ls -l "${list[@]/%cgroup/fd}" 2>/dev/null | sed -n 's/.* -> socket:\[\([0-9]*\)\]$/\1/p'
+  [ "${#list[@]}" = 0 ] || { ls -l "${list[@]/%cgroup/fd}" 2>/dev/null || :; } | sed -n 's/.* -> socket:\[\([0-9]*\)\]$/\1/p'
 }
 open_ports() { # PROCESS [CONTAINER] -> the TCP ports that are open in its network, but for those that only its own container can reach.
   # With a container only those its own processes have opened: on the network of the server the others are in the same list
   local at state inode mine="" _
-  [ $# = 1 ] || mine=" $(sockets "$2" | tr '\n' ' ')"
+  [ $# = 1 ] || { mine="$(sockets "$2")" || return 1; mine=" ${mine//$'\n'/ } "; }
   while read -r _ at _ state _ _ _ _ _ inode _; do
     [ "$state" = 0A ] && [[ "$at" =~ ^([0-9A-F]{8}|[0-9A-F]{32}):[0-9A-F]{4}$ ]] || continue
     [ $# = 1 ] || [[ "$inode" =~ ^[0-9]+$ && "$mine" = *" $inode "* ]] || continue
@@ -610,7 +611,7 @@ PAGE_WORDS='def digit: . >= 48 and . <= 57;
   | (if $code | startswith("3") then first(($h[1:][] | select(ascii_downcase | startswith("location:")) | .[9:]), "") else "" end) as $to
   | "\($code)\t=\($to | redirect)\t=\($b[$i + 1:] | join("\n\n") | title)"
     + (if any("301", "302", "303", "307", "308"; . == $code) then $to | followed | if . == "" then . else "\t" + . end else "" end)'
-page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of its first page; nothing if nobody speaks HTTP there
+page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of its first page; nothing if nobody speaks HTTP there. 1: what it said could not be read
   local scheme said rc code to title go path led found="" page="" UNTIL=$(($(ticks) + $(within 30)))
   local -a name
   for scheme in http https; do
@@ -619,8 +620,10 @@ page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of 
       while :; do
         # No more than 256 KB are read, whatever comes. How the asking ended is the last line.
         said="$(ask_app "$scheme" "$1" "$2" "$path" -i ${name[@]+"${name[@]}"} | head -c 262144 | LC_ALL=C tr -d '\000\r' |
-          jq -Rrs --arg scheme "$scheme" --arg host "$1" --arg port "$2" "$PAGE_WORDS" 2>/dev/null; echo "${PIPESTATUS[0]}")"
+          jq -Rrs --arg scheme "$scheme" --arg host "$1" --arg port "$2" "$PAGE_WORDS" 2>/dev/null; echo "${PIPESTATUS[*]}")"
         rc="${said##*$'\n'}" said="${said%"$rc"}" said="${said%$'\n'}"
+        [ "${rc#* }" = "0 0 0" ] || return 1
+        rc="${rc%% *}"
         # Some answer 400 or 421 to whoever asks for them by a name they do not know, before they have looked at anything.
         case "$said" in 400$'\t'*|421$'\t'*) [ "${#name[@]}" = 0 ] || break; name=(-H "Host: localhost") ;; *) break ;; esac
       done
@@ -642,19 +645,24 @@ count_books() { # FOLDER of the library of Calibre -> how many books its databas
   said="$(timeout "$(within 60)" sqlite3 -readonly -cmd '.timeout 5000' "$1/metadata.db" 'PRAGMA trusted_schema=OFF; PRAGMA quick_check; SELECT count(*) FROM books' </dev/null 2>/dev/null)" &&
     [[ "$said" =~ ^ok$'\n'([0-9]{1,9})$ ]] && echo "${BASH_REMATCH[1]}"
 }
-is_true() { [ "$(jq "$@" 2>/dev/null)" = true ]; }   # [OPTION…] QUESTION, JSON on stdin. "jq -e" is no judge: for an empty answer version 1.6 says yes
+is_true() { # [OPTION…] QUESTION, JSON on stdin. 1: no; 2: jq has said neither. "jq -e" is no judge: for an empty answer version 1.6 says yes
+  case "$(jq "$@" 2>/dev/null)" in true) ;; false) return 1 ;; *) return 2 ;; esac
+}
+is_yes() { # WORD, what a program of awk has said: "yes", or 1 for "no". 2: neither, so awk has failed, and by its code alone nobody could tell that from a no
+  case "$1" in yes) ;; no) return 1 ;; *) WHY="$UNCLEAR"; return 2 ;; esac
+}
 hung() { # CODE CONTAINER: a question to Docker ended with this code, and it was Docker that hung, not the app
   [ "$1" = 124 ] || return 1
   dock 5 exec "$2" true >/dev/null
   [ "$?" = 124 ]   # any answer will do, an error too
 }
 own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for this one app. Prints the number of its books, 0 for the others.
-  # 1: it does not pass. 2: Docker hangs, so nobody knows
+  # 1: it does not pass. 2: Docker hangs or a tool has failed, so nobody knows
   local p v n=0
-  local -a rc
   case "$1" in
     adguard) # a name from its lists; in place also one from the internet
-      timeout "$(within 20)" nslookup doubleclick.net "$4" </dev/null 2>/dev/null | grep -qE '(^|[^0-9.])0\.0\.0\.0([^0-9.]|$)' &&
+      v="$(timeout "$(within 20)" nslookup doubleclick.net "$4" </dev/null 2>/dev/null)"
+      [[ "$v" =~ (^|[^0-9.])0\.0\.0\.0([^0-9.]|$) ]] &&
         { [ "$2" = try ] || timeout "$(within 20)" nslookup example.org "$4" </dev/null >/dev/null 2>&1; } ;;
     tailscale)
       # Cut off it cannot be Running; there the question is whether it has read its keys. Without them it would ask to sign in,
@@ -672,7 +680,7 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       v="$(dock "$(within 20)" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$3")"; ! hung $? "$3" || return 2
       [ "$v" = healthy ] && [[ "$6" = /* ]] && n="$(count_books "$6")" ;;
     romm) # its version, and its database read: the setup wizard is offered when no user is found there
-      v="$(jq -rn --arg i "$5" "$WORDS"'$i | image | .tag' 2>/dev/null)" || return 1
+      v="$(jq -rn --arg i "$5" "$WORDS"'$i | image | .tag' 2>/dev/null)" || return 2
       [ -n "$v" ] && ! floating "$v" || v=""   # a tag that is fetched anew names no version to ask for
       v="${v#v}"   # "4.0.1-slim" is another image with the program 4.0.1
       ask_app http "$4" 8080 /api/heartbeat -f | head -c 262144 |
@@ -682,10 +690,10 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       p="$(dock "$(within 20)" inspect -f '{{.State.StartedAt}}' "$3")"; ! hung $? "$3" || return 2
       [ -n "$p" ] || return 1
       # Restarted from its own page it goes on in the same log.
-      timeout "$(within 60)" docker logs --since "$p" "$3" 2>&1 </dev/null |
-        awk '/Activating recovery mode/ { r = 1 } /finish process/ { r = 0 } END { exit r }'
-      rc=("${PIPESTATUS[@]}"); ! hung "${rc[0]}" "$3" || return 2
-      [ "${rc[*]}" = "0 0" ] ;;
+      v="$(timeout "$(within 60)" docker logs --since "$p" "$3" 2>&1 </dev/null |
+        awk '/Activating recovery mode/ { r = 1 } /finish process/ { r = 0 } END { print (r ? "recovery" : "house") }'; echo "${PIPESTATUS[0]}")"
+      ! hung "${v##*$'\n'}" "$3" || return 2
+      case "$v" in house$'\n'*|recovery$'\n'*) [ "$v" = house$'\n'0 ] ;; *) return 2 ;; esac ;;
     *) return 1 ;;
   esac || return 1
   echo "$n"
@@ -693,7 +701,7 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
 importing() { # APP: Calibre has files waiting in the folder it takes books from. A folder that cannot be looked through could hold some
   local from out
   [ "$(own_kind "$1")" = calibre ] && read_spec "$1" || return 1
-  from="$(jq -r "$WORDS"'first(.services[].volumes[]? | select(.type == "bind" and (.target | said | clean) == "/cwa-book-ingest")) | .source | said' "$SPEC" 2>/dev/null)"
+  from="$(jq -r "$WORDS"'first(.services[].volumes[]? | select(.type == "bind" and (.target | said | clean) == "/cwa-book-ingest")) | .source | said' "$SPEC" 2>/dev/null)" || return 0
   [ -n "$from" ] || return 1
   out="$(set -o pipefail; timeout "$LOOK" find "$from" -type f ! -name '.*' 2>/dev/null | head -c 1)" && [ -z "$out" ] || return 0
   return 1
@@ -718,30 +726,30 @@ BOXES=' def shown: if . == null or . == "" or (explode | any(.[]; . < 32 or . ==
           first((.Mounts[]? | select(.Type == "bind" and (.Destination | clean) == "/calibre-library") | .Source | shown), "-"))\t\($n | role)"
       else empty end)'
 answer() { # APP PLACE [KNOWN [only]], see above
-  local all list main moving kind name id pid at image library role port said own i ports opened rc n=0
+  local all list main moving line name id pid at image library role port said own i ports opened rc n=0
   local -a addresses
-  read_spec "$1" || { cannot "$WHY"; return; }
-  main="$(main_of "$1")" || { printf '%s\n' "$main"; return 1; }
+  read_spec "$1" || { cannot "$WHY"; return 2; }
+  main="$(main_of "$1")" || { printf '%s\n' "$main"; return 2; }
   moving="$(movers "$1")" || moving="$main"
   own="$(own_kind "$1")"
   all="$(described container)" || { cannot "$SILENT"; return 2; }
   list="$(jq -r --arg dir "$APPS/$1" --arg place "$2" --arg trial "$TRIAL" --arg main "$main" --arg moving "$moving" --slurpfile s "$SPEC" "$WORDS$BOXES" <<<"$all" 2>/dev/null)" &&
-    [ -n "$list" ] || { cannot "its containers cannot be told"; return; }
-  said="$({
-    grep -v '^ask' <<<"$list"
+    [ -n "$list" ] || { cannot "its containers cannot be told"; return 2; }
+  said="$(set -o pipefail; {
     # All ports are asked at the same time, twenty at most. A line is written in one piece.
-    while IFS=$'\t' read -r kind name id pid at image library role; do
-      [ "$kind" = ask ] || continue
+    while IFS= read -r line; do
+      [[ "$line" = ask$'\t'* ]] || { printf '%s\n' "$line"; continue; }
+      IFS=$'\t' read -r _ name id pid at image library role <<<"$line"
       # A container may be in more than one network, and not each of them can be reached from the server.
       addresses=()
       for i in ${at//,/ }; do [ "$i" != 127.0.0.1 ] && ! private "$i" || addresses+=("$i"); done
-      if [ "$at" != 127.0.0.1 ] && [ -z "${4:-}" ] && [ "$2 $role" != "here beside" ]; then ports="$(open_ports "$pid")"; else ports="$(known_ports "$name" "${3:-}" "${4:-}")"; fi
+      if [ "$at" != 127.0.0.1 ] && [ -z "${4:-}" ] && [ "$2 $role" != "here beside" ]; then ports="$(open_ports "$pid")" || printf 'untold\t%s\n' "$name"; else ports="$(known_ports "$name" "${3:-}" "${4:-}")"; fi
       # On the network of the server another program may have taken the port of the app.
-      opened=""; [ "$at" != 127.0.0.1 ] || [ -z "$ports" ] || opened=" $(open_ports "$pid" "$id" | tr '\n' ' ')"
+      opened=""; [ "$at" != 127.0.0.1 ] || [ -z "$ports" ] || { opened="$(open_ports "$pid" "$id")" || printf 'untold\t%s\n' "$name"; opened=" ${opened//$'\n'/ } "; }
       for port in $ports; do
         [ -z "$opened" ] || [[ "$opened" = *" $port "* ]] || continue
         ( for i in ${addresses[@]+"${addresses[@]}"}; do
-            said="$(page_at "$i" "$port")"
+            said="$(page_at "$i" "$port")" || { printf 'untold\t%s\n' "$name"; break; }
             [ -z "$said" ] || { printf 'page\t%s\t%s\t%s\n' "$name" "$port" "$said"; break; }
           done ) &
         n=$((n + 1)); [ $((n % 20)) != 0 ] || wait
@@ -754,8 +762,9 @@ answer() { # APP PLACE [KNOWN [only]], see above
       printf 'own\t%s\t%s\n' "$own" "$said"
     done <<<"$list"
     wait
-  } | LC_ALL=C sort)"
-  ! grep -q $'^own\t[^\t]*\thangs$' <<<"$said" || { cannot "$SILENT"; return 2; }
+  } | LC_ALL=C sort)" && [[ $'\n'"$said" != *$'\n'untold$'\t'* ]] || { cannot "$UNCLEAR"; return 2; }
+  line=$'\nown\t[^\t\n]*\thangs\n'
+  [[ ! $'\n'"$said"$'\n' =~ $line ]] || { cannot "$SILENT"; return 2; }
   printf '%s\n' "$said"
 }
 known_ports() { # SERVICE ANSWER [only] -> the ports of its pages there; without "only" those too that did not answer well
@@ -768,17 +777,25 @@ not_asked() { # ANSWER -> "service port, service port", nothing of what the app 
   awk -F '\t' '$1 == "left" { printf "%s%s %s", between, $2, $3; between = ", " }' <<<"$1"
 }
 
-boxes_in() { grep '^box' <<<"$1"; }   # ANSWER -> its lines about the containers. They stay the same as long as nothing stops or is started again
+boxes_in() { # ANSWER -> its lines about the containers. They stay the same as long as nothing stops or is started again
+  local line
+  while IFS= read -r line; do [[ "$line" != box$'\t'* ]] || printf '%s\n' "$line"; done <<<"$1"
+}
+all_run() { # ANSWER: each of its containers does
+  local kind now _
+  while IFS=$'\t' read -r kind _ now _; do [ "$kind" != box ] || [ "$now" = runs ] || return 1; done <<<"$1"
+}
 unbroken() { # GOOD BEFORE ANSWER LATE: its containers have not fallen. GOOD are those of the first good answer: from then on nothing may change.
   # Without it an app may end when its database is not ready yet, and Docker starts it again, ten times in the first two minutes. LATE is
   # what the first look after them saw, until then nothing. From there on five ends since BEFORE are a fall, if it waits for its
-  # next start at this moment or has ended once more since LATE. One that has run since then may only be busy with its data
+  # next start at this moment or has ended once more since LATE. One that has run since then may only be busy with its data. 1: they have, 2: not known, and WHY says it
+  WHY="$FELL"
   [ -z "$1" ] || { [ "$(boxes_in "$3")" = "$1" ]; return; }
-  printf '%s\nnow\n%s\nnow\n%s\n' "$2" "$4" "$3" | awk -F '\t' '$1 == "now" { now++ } $1 != "box" { next } { split($5, id, "@") }
+  is_yes "$(printf '%s\nnow\n%s\nnow\n%s\n' "$2" "$4" "$3" | awk -F '\t' '$1 == "now" { now++ } $1 != "box" { next } { split($5, id, "@") }
     now == 0 { was[id[1]] = $4; next } now == 1 { late[id[1]] = $4; next }
-    $3 != "runs" && $3 != "restarts" || (id[1] in late) && $4 - was[id[1]] >= 5 && ($3 == "restarts" || $4 > late[id[1]]) { fell = 1 } END { exit fell }'
+    $3 != "runs" && $3 != "restarts" || (id[1] in late) && $4 - was[id[1]] >= 5 && ($3 == "restarts" || $4 > late[id[1]]) { fell = 1 } END { print (fell ? "no" : "yes") }')"
 }
-speaker() { # ANSWER -> who in it proves that the app works: "main", or "moves" if the main service has no way to do so; else nothing
+speaker() { # ANSWER -> who in it proves that the app works: "main", or "moves" if the main service has no way to do so; else nothing. Not 0: awk has failed
   awk -F '\t' '$1 == "box" { role[$2] = $6; if ($6 == "main") main = $2 }
     $1 == "page" && $5 !~ /^(5..|400|421)$/ || $1 == "health" && $3 == "healthy" { good[$2] = 1 }
     $1 == "own" && $3 ~ /^[0-9]/ { own = 1 }
@@ -786,9 +803,14 @@ speaker() { # ANSWER -> who in it proves that the app works: "main", or "moves" 
     END { if (main == "") exit; if (own || main in good) print "main"; else if (!(main in ill)) for (n in good) if (role[n] == "moves") { print "moves"; exit } }' <<<"$1"
 }
 in_order() { # ANSWER: what the app says of itself is good. 1: not, or not yet, and WHY says it
-  WHY="$FELL"; ! boxes_in "$1" | cut -f3 | grep -qvx runs || return 1
-  WHY="its own health check does not pass"; ! grep -qE $'^health\t[^\t]*\t(starting|unhealthy)(\t|$)' <<<"$1" || return 1
-  WHY="the check made for this app does not pass"; ! grep -q $'^own\t[^\t]*\tno$' <<<"$1" || return 1
+  local kind now _
+  WHY="$FELL"; all_run "$1" || return 1
+  while IFS=$'\t' read -r kind _ now _; do
+    case "$kind $now" in
+      "health starting"|"health unhealthy") WHY="its own health check does not pass"; return 1 ;;
+      "own no") WHY="the check made for this app does not pass"; return 1 ;;
+    esac
+  done <<<"$1"
   WHY="$NO_PROOF"; [ -n "$(speaker "$1")" ] || return 1
   WHY=""
 }
@@ -895,7 +917,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
       # In a rehearsal the containers are new, so all their starts count; in place only those since the first look.
       if [ -z "$first" ]; then first=$(ticks); [ "$2" = try ] || before="$(boxes_in "$now")"; fi
       [ -n "$minute" ] || [ $(($(ticks) - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
-      unbroken "$good" "$before" "$now" "$minute" || { cannot "$FELL"; return; }
+      unbroken "$good" "$before" "$now" "$minute" || { rc=$?; cannot "$WHY"; return $rc; }
       if [ "$2" = here ]; then chance="$(by_chance "$now" "$known" left)" now="$(by_chance "$now" "$known" rest)"; fi
       new=""
       if ! in_order "$now"; then
@@ -934,19 +956,20 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
   # "still": they have run for longer, after a power cut for instance. How often Docker had to start them before this look does not
   # count then, nor do the books: since OLD was written down, some may have been deleted on purpose.
   local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc due="" DUE SOUND UNTIL=""
-  WHY="$NO_PROOF"; [ -n "$(speaker "$want")" ] || return 1
-  [ "${4:-}" != still ] || want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")"
+  WHY="$UNCLEAR"; now="$(speaker "$want")" || return 2
+  WHY="$NO_PROOF"; [ -n "$now" ] || return 1
+  if [ "${4:-}" = still ]; then WHY="$UNCLEAR"; want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")" && [ -n "$want" ] || return 2; fi
   # The network of the house rests on these two.
-  if [ "$2" = here ] && grep -qE $'^own\t(adguard|tailscale)\t' <<<"$want" && [ "$long" -gt 90 ]; then long=90; fi
+  if [ "$2" = here ] && [[ $'\n'"$want" = *$'\nown\t'@(adguard|tailscale)$'\t'* ]] && [ "$long" -gt 90 ]; then long=90; fi
   end=$(($(ticks) + long)); UNTIL=$end
   while :; do
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
       if [ -z "$first" ]; then first=$(ticks); [ "${4:-}" != still ] || before="$(boxes_in "$now")"; fi
       [ -n "$minute" ] || [ $(($(ticks) - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
-      WHY="$FELL"; unbroken "" "$before" "$now" "$minute" || return 1
+      unbroken "" "$before" "$now" "$minute" || return
       ! same_answer "$want" "$now" || break
-      boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
+      WHY="$FELL"; ! all_run "$now" || WHY="$DIFFERS"
       check_ahead "$now"
       if [ "$DUE" != 0 ] && same_answer "$want" "$SOUND"; then more_time "$DIFFERS"; fi
     else
@@ -962,7 +985,7 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
   while :; do
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
-      WHY="$FELL"; unbroken "$good" "" "$now" "" || return 1
+      unbroken "$good" "" "$now" "" || return
       WHY=""
       # shellcheck disable=SC2034  # read by src/tidy-move.sh
       if same_answer "$want" "$now"; then WORKED="$good"; return 0; fi

@@ -1406,7 +1406,7 @@ heard >/dev/null; at $((7 * DAY)); night tidy_run >/dev/null; is "the seventh is
 rm "$T/refuse"; at $((8 * DAY)); night tidy_run >/dev/null; is "after that none is tried" "$(sent) $(xargs <"$S/owed")" "0 one down 7"
 night app_up one >/dev/null; is "nor that it works again: nobody heard that it was down" "$(sent)$(xargs <"$S/owed")" 0
 begin; : >"$T/refuse"; night eval 'sync() { echo "${*##*/}" >>"$T/synced"; }; app_down one' >/dev/null; rm "$T/refuse"; is "what is owed is on the disk" "$(grep -cx 'owed state' "$T/synced")" 1
-is "no answer about a notice is no yes, whatever jq says to nothing" "$(night eval 'bus() { :; }; jq() { return 0; }; card_there x')" 1
+is "no answer about a notice is no yes, whatever jq says to nothing" "$(night eval 'bus() { :; }; jq() { return 0; }; card_there x')" 2
 begin; echo "it was cut off" >"$S/why"; night write_status off >/dev/null; night tidy_on >/dev/null; is "on again: the old reason is gone" "$(ls "$S/why" 2>/dev/null)" ""
 night write_status off >/dev/null; exec 7>"$T/lock"; flock 7; night tidy_on >/dev/null; is "on again while somebody is at work: the word is theirs" "$(of state)" off; exec 7>&-; rm -f "$T/enabled" "$T/units/tidyhome-tidy.timer"
 

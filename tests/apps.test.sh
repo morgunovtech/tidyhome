@@ -840,6 +840,14 @@ fresh; change 'map(.State.Status = "exited")'; is "works: it has stopped" "$(tri
 fresh; touch "$D/silent"; later 2 "rm \"\$D/silent\""; is "works: Docker is slow, that is no stop" "$(tried)" yes; wait "$late"
 fresh; read_spec a; touch "$D/silent"; is "works: it says nothing at all, and that is no word about the app" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; rm "$D/silent"
 fresh; later 0.8 "touch '$D/silent'"; is "works: or nothing any more" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; wait "$late"; rm "$D/silent"
+# A tool that fails is no word about the app, whichever it is, and whether it ends with 1 or with 2.
+for tool in awk jq grep sed tr head sort cut cat; do
+  for i in 1 2; do
+    mkdir -p "$T/ill"; printf '#!/bin/sh\nexit %s\n' $i >"$T/ill/$tool"; chmod +x "$T/ill/$tool"
+    fresh; is "works: $tool fails with $i" "$(PATH="$T/ill:$PATH"; works a here "$want" >/dev/null 2>&1; case $? in 0|2) echo "no word" ;; *) echo "against it: $WHY" ;; esac)" "no word"
+    rm -r "$T/ill"
+  done
+done
 is "works: a fault is one" "$(says_page 8080 "500 No" ""; works a here "$want"; echo $?)" 1
 # After a pause Docker calls each container "unhealthy", whatever its last check said, until the next one has ended; after a start "starting".
 # That next one is waited for, and nothing else that is wrong with the app.
@@ -911,6 +919,9 @@ beat "" false; is "RomM: which must name one still" "$(own romm here rommapp/rom
 beat 4.0.1 false "500 No"; is "RomM: an error" "$(own romm here rommapp/romm:4.0.1)" no
 raw 8123 "200 OK" '{}'; echo "all is well" >"$D/logs"; app a "$web"; listens a-web 8123; is "Home Assistant" "$(own homeassistant)" "yes 0"
 echo "Activating recovery mode" >>"$D/logs"; is "Home Assistant: in recovery mode" "$(own homeassistant)" no; echo "finish process" >>"$D/logs"; is "Home Assistant: started again from its page" "$(own homeassistant)" "yes 0"
+mkdir -p "$T/ill"; printf '#!/bin/sh\nexit 1\n' >"$T/ill/awk"; chmod +x "$T/ill/awk"
+is "own check: an awk or a jq that fails is no word about the app" "$(PATH="$T/ill:$PATH"; own_answer homeassistant here id-a-web "$at" x/y:1 - >/dev/null; echo $?; mv "$T/ill/awk" "$T/ill/jq"; own_answer romm here id-a-web "$at" rommapp/romm:4.0.1 - >/dev/null; echo $?)" $'2\n2'
+rm -r "$T/ill"
 app a "$web"; touch "$D/hangs"; for i in tailscale syncthing calibre homeassistant; do
   rm -f "$D/awake"; own_answer $i here id-a-web "$at" x/y:1 /x >/dev/null; n=$?
   for j in 0 126; do echo $j >"$D/awake"; own_answer $i here id-a-web "$at" x/y:1 /x >/dev/null; n+=" $?"; done

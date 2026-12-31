@@ -357,7 +357,7 @@ look_at_down() { # each night, without updates too: does one that was down work 
 }
 steady() { # APP: all of it runs, none of it is ill, and a minute later it is the same without a new start. TIDYHOME_SECOND_LOOK: only for a test
   local first
-  first="$(started "$1")" && sleep "${TIDYHOME_SECOND_LOOK:-60}" && [ "$first" = "$(started "$1")" ]
+  first="$(started "$1")" && [ -n "$first" ] && sleep "${TIDYHOME_SECOND_LOOK:-60}" && [ "$first" = "$(started "$1")" ]
 }
 started() { runs "$1" && own_boxes "$1" | jq -ce 'if all(.[]; (.State.Health.Status // "healthy") == "healthy") then map([.Id, .State.StartedAt]) | sort else empty end' 2>/dev/null; }
 grow_stale() { # who has failed for too long. Only on a night whose clock is sound

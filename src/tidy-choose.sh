@@ -66,6 +66,11 @@ old_lines() { # APP REPO -> what next_tag is to pass over
   [ -e "$(state old-lines)" ] || return 0
   while IFS=$'\t' read -r app name; do [ "$app" != "$1" ] || [ "${name%:*}" != "$2" ] || echo "<=$name"; done <"$(state old-lines)"
 }
+of_the_past() { # APP REPO@DIGEST: it is written down as no next version. A list that is there and cannot be read may name it
+  local text=""
+  [ ! -e "$(state old-lines)" ] || text="$(cat "$(state old-lines)" 2>/dev/null)" || return 0
+  [[ $'\n'"$text"$'\n' = *$'\n'"$1"$'\t'"$2"$'\n'* ]]
+}
 old_line() { # APP REPO:TAG. 1: it could not be written down
   local text=""
   [ ! -e "$(state old-lines)" ] || text="$(cat "$(state old-lines)" 2>/dev/null)" || return 1
@@ -82,7 +87,8 @@ turned_away() { # APP, after KEYS: one of these names of the image is refused ->
   done
 }
 failed_here() { # APP VERSION, one that is refused: by a night, and not by a person. The app was well when that one sent it back
-  ! grep -qxF -- "always"$'\t'"$2" "$(state "refused-$1")" 2>/dev/null
+  local text
+  text="$(cat "$(state "refused-$1")" 2>/dev/null)" && [[ $'\n'"$text"$'\n' != *$'\n'"always"$'\t'"$2"$'\n'* ]]
 }
 
 # --- how a look at an app ends. Each tells the list
@@ -197,16 +203,22 @@ lacks_a_part() { # IMAGE IMAGES: a registry does not know one of the others by t
 }
 use_of() { # IMAGE, by name. 0: a container has it, or the file of an app as its image. 1: nobody needs it. 3: a kept copy holds it.
   # 2: something names it, or may, or that cannot be told
-  local id all text f rc called=()
+  local id all text f rc said WHY called=()
   id="$(image_id "$1")" && [ -n "$id" ] && all="$(described container)" && text="$(set -o pipefail; words)" && [ -n "$text" ] || return 2
   is_true --arg id "$id" 'all(.[]; .Image != $id)' <<<"$all" || { is_true --arg id "$id" 'any(.[]; .Image == $id)' <<<"$all" && return 0; return 2; }
-  ! cat "$APPS"/*/docker-compose.yml 2>/dev/null | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n' |
-    awk -v n="$1" '(last == "image:" || last == ":" && before == "image") && $0 == n { hit = 1 } { before = last; last = $0 } END { exit !hit }' || return 0
-  ! grep -qsF -- "$id" "$COPIES"/kept/{,.}[!.]*/images || return 3   # .APP: the copy before that one
-  mapfile -t called < <(dock 60 image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$id" | sed -n 's/^.*@//p')
+  said="$(cat "$APPS"/*/docker-compose.yml 2>/dev/null | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n' |
+    awk -v n="$1" '(last == "image:" || last == ":" && before == "image") && $0 == n { hit = 1 } { before = last; last = $0 } END { print (hit ? "yes" : "no") }')"
+  is_yes "$said" && return 0 || [ $? = 1 ] || return 2
+  for f in "$COPIES"/kept/{,.}[!.]*/images; do   # .APP: the copy before that one
+    [ -f "$f" ] || continue
+    said="$(cat "$f" 2>/dev/null)" || return 2
+    [[ "$said" != *"$id"* ]] || return 3
+  done
+  said="$(set -o pipefail; dock 60 image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$id" | sed -n 's/^.*@//p')" || return 2
+  [ -z "$said" ] || mapfile -t called <<<"$said"
   called+=("$id"); [[ "$1" == *@* ]] || called+=("${1##*/}")
   for f in "${called[@]}"; do [[ "$text" != *"$f"* ]] || return 2; done
-  ! by_variable "$1" <<<"$text" || return 2
+  is_yes "$(by_variable "$1" <<<"$text")"; [ $? = 1 ] || return 2
   called=("${called[@]/#/-e}")
   for f in "$COPIES"/kept/{,.}[!.]*/* "$COPIES"/aside/*/*/*; do
     [ -f "$f" ] || continue
@@ -215,7 +227,7 @@ use_of() { # IMAGE, by name. 0: a container has it, or the file of an app as its
   done
   return 1
 }
-by_variable() { # IMAGE, words on stdin: one with a variable may mean it, for it begins like that one. An image that is nothing but a variable may be any
+by_variable() { # IMAGE, words on stdin -> "yes" or "no": one with a variable may mean it, for it begins like that one. An image that is nothing but a variable may be any
   LC_ALL=C awk -v name="$1" '
     BEGIN {
       sub(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io|registry\.hub\.docker\.com)\//, "", name); sub(/^library\//, "", name)
@@ -236,7 +248,7 @@ by_variable() { # IMAGE, words on stdin: one with a variable may mean it, for it
     /^[$]/ { anchor[last] = 1 }
     last == "image:" || last == ":" && before == "image" { called[$0] = 1 }
     { before = last; last = $0 }
-    END { for (i in anchor) if (i in called) hit = 1; exit !hit }'
+    END { for (i in anchor) if (i in called) hit = 1; print (hit ? "yes" : "no") }'
 }
 runs_on() { # APP MOVERS, after read_spec -> "service<TAB>image" for each of them, by the numbers of the images
   own_boxes "$1" | jq -r --arg m "$2" "$WORDS"'($m | split("\n")) as $m | [.[] | labelled("service") as $n | select(any($m[]; . == $n)) | "\($n)\t\(.Image)"] | sort[]' 2>/dev/null
@@ -298,7 +310,7 @@ newer_digest() { # APP IMAGE RUNNING ALL-RUNNING: a tag that moves
   while read -r one; do
     if [[ "$one" = sha256:* ]] && failed_here "$1" "$one"; then nothing_new "$1" 1 ""; return 2; fi
   done < <(refusals "$1")
-  if grep -qsxF -- "$1"$'\t'"$repo@$VERSION" "$(state old-lines)"; then nothing_new "$1" 0 "$NOT_NEXT"; return 1; fi
+  if of_the_past "$1" "$repo@$VERSION"; then nothing_new "$1" 0 "$NOT_NEXT"; return 1; fi
   # By its digest: no tag moves on this server before the new version has proved itself.
   IMAGES="$(next_images "$1" "$repo@$VERSION")" || { WHY="${IMAGES#*$'\t'}"; stays "$1"; return 2; }
   fetch "$1" "$IMAGES" && ID="$(image_id "$repo@$VERSION")" && [ -n "$ID" ] || { unfetched "$1"; return 2; }
@@ -310,8 +322,9 @@ newer_digest() { # APP IMAGE RUNNING ALL-RUNNING: a tag that moves
   fi
   about "$3"; was=$BUILT says=$SAYS
   about "$ID"
+  one=""; [ "$SAYS" = - ] || one="$(next_tag "$SAYS" <<<"$says")" || { WHY="$UNCLEAR"; fails "$1"; return 2; }
   # What runs may be the next version of that one: then the tag was set back, be it by a day.
-  if of_old_line "$was" "$says" "$BUILT" "$SAYS" || { [ "$SAYS" != - ] && [ "$(next_tag "$SAYS" <<<"$says")" = "$says" ]; }; then
+  if of_old_line "$was" "$says" "$BUILT" "$SAYS" || [ "$one" = "$says" ]; then
     old_line "$1" "$repo@$VERSION" || { WHY="that its tag points at no next version could not be written down"; fails "$1"; return 2; }
     nothing_new "$1" 0 "$NOT_NEXT"; return 1
   fi
@@ -347,7 +360,7 @@ attempt() { # APP
   moving="$MOVERS"
 
   image="$(named_image "${moving%%$'\n'*}")" && running="$(runs_on "$1" "$moving")" && [ -n "$image" ] && [ -n "$running" ] || { WHY="$SILENT"; fails "$1"; return; }
-  id="$(awk -F '\t' -v m="${moving%%$'\n'*}" '$1 == m { print $2 }' <<<"$running")"
+  id="$(awk -F '\t' -v m="${moving%%$'\n'*}" '$1 == m { print $2 }' <<<"$running")" && [ -n "$id" ] || { WHY="$UNCLEAR"; fails "$1"; return; }
   tag=latest; if [[ "${image##*/}" == *:* ]]; then tag="${image##*:}"; fi
   if floating "$tag"; then newer_digest "$1" "${image%":$tag"}:$tag" "$id" "$running" || rc=$?
   else newer_tag "$1" "$image" "$id" || rc=$?; fi

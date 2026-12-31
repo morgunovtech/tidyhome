@@ -799,7 +799,7 @@ group_needed() { # who needs a refused image: a container, a file of another app
     anew_i; new 0 'PASSES=2;' >/dev/null; left+="$(images_of i), "
   done
   is "one that may mean it keeps it" "$left" "$(printf '1.0.0 1.1.0, %.0s' 1 2 3 4 5 6 7)"
-  is "so it is with the names of Docker Hub, and with a digest" "$(night i 'may_mean() { printf "image:\n%s\n" "$1" | by_variable "$2" && echo "$1"; }; may_mean "docker.io/library/ngi\$X" nginx:1.2.3; may_mean "nginx:\$X" docker.io/library/nginx:1.2.3
+  is "so it is with the names of Docker Hub, and with a digest" "$(night i 'may_mean() { printf "image:\n%s\n" "$1" | by_variable "$2" | grep -qx yes && echo "$1"; }; may_mean "docker.io/library/ngi\$X" nginx:1.2.3; may_mean "nginx:\$X" docker.io/library/nginx:1.2.3
     may_mean "docker.\$X" a/b:1.2.3; may_mean "a/b:\$X" a/b@sha256:12; may_mean "a/c:\$X" a/b:1.2.3; may_mean "a/b:2\$X" a/b:1.2.3; may_mean "a/b:1.2.3" a/b:1.2.3; echo end' | xargs)" 'docker.io/library/ngi$X nginx:$X docker.$X a/b:$X end'
   is "an anchor before the variable, at the image itself or elsewhere, changes nothing" "$(in_it i sh -c 'printf "services:\n  a:\n    image: &i \${R}:1.1.0\n" >$1' sh "$other"; anew_i; new 0 'PASSES=2;' >/dev/null; images_of i
     in_it i sh -c 'printf "x-i: &i \${R}:1.1.0\nservices:\n  a:\n    image: *i\n" >$1' sh "$other"; anew_i; new 0 'PASSES=2;' >/dev/null; images_of i)" $'1.0.0 1.1.0\n1.0.0 1.1.0'
