@@ -124,6 +124,8 @@ The next copy of the same container takes its place; otherwise it stays until yo
 | `TRASH_DAYS=30` | how long a file stays in the network trash. `0`: for ever, and empty folders stay too. A smaller number does not shorten the first 30 days, a larger one makes them longer, for files and for empty folders |
 | `TRASH_SKIP=/media/Archive` | disks whose trash is left alone, separated by commas; a folder stands for its whole disk. If a disk or a folder in it is not there, **no** trash is emptied that night, on any disk, and the widget says so |
 
+A night counts what the file says at that hour, also when you change it meanwhile. If the file is damaged, empty or suddenly gone, that night updates no app and deletes nothing from then on, and says why: what you had left out in it is never touched because of that. To go back to no settings at all, delete the file.
+
 If you take a folder out of the trash at the very moment its files are being deleted, up to 100 files of it may still go. In our [measurement](docs/MEASUREMENTS.md) that moment lasted about a millisecond with small files; with large ones it is longer.
 
 ## Install

@@ -38,8 +38,8 @@ MARK='<style id="tidyhome">'
 # --- settings: only these names, only these values; the file is read, never run
 BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 JELLYFIN=1 ONLY_TESTED=0
 settings() {
-  local k v
-  [ -r "$HERE/settings.conf" ] || return 0
+  local k="" v=""
+  [ -f "$HERE/settings.conf" ] && [ -r "$HERE/settings.conf" ] || return 0
   while IFS='=' read -r k v || [ -n "$k" ]; do
     v="${v%$'\r'}"
     case "$k" in

@@ -15,8 +15,8 @@ mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; ch
 H="$T/home" S="$T/home/state" DAY=86400
 mkdir -p "$T/bin" "$T/units" "$T/module" "$T/proc" "$H"; echo "5000.1 1" >"$T/proc/uptime"
 cp src/tidyhome src/tidy src/tidy-*.sh src/tidyhome-tidy.service src/tidyhome-tidy.timer "$H/"
-R="$T/root" D="$T/docker.has"
-export TIDYHOME_BUS="$T/bus.url" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
+R="$T/root" D="$T/docker.has"; mkdir -p "$R/DATA/AppData"   # a night without /DATA is no good one
+export TIDYHOME_REST=0 TIDYHOME_BUS="$T/bus.url" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
 # Docker: at first it only answers or does not; for the cleaners it has images and containers in two files.
 cat >"$T/bin/docker" <<'X'
 #!/bin/bash
@@ -90,7 +90,7 @@ line() { night tidy_line >/dev/null; cat "$T/said"; }
 base="$(( $(sed -n 's/^RELEASED=\([0-9]*\).*/\1/p' src/tidy) + 10 * DAY ))"
 at() { export TIDYHOME_NOW=$((base + $1)); }
 
-fresh() { rm -rf "${T:?}/home/state" "${T:?}/docker.has" "${T:?}/root"; mkdir -p "$R"; }
+fresh() { rm -rf "${T:?}/home/state" "${T:?}/docker.has" "${T:?}/root"; mkdir -p "$R/DATA/AppData"; }
 id() { printf 'sha256:%064d' "$1"; }
 image() { # NUMBER "TAG TAG" "REPOSITORY …" CREATED [more fields as JSON]
   jq -n --arg i "$(id "$1")" --arg t "$2" --arg d "$3" --arg c "$4" --argjson more "${5:-null}" --arg s "$(printf %064d "9$1")" \
@@ -1407,7 +1407,8 @@ rm "$T/refuse"; at $((8 * DAY)); night tidy_run >/dev/null; is "after that none 
 night app_up one >/dev/null; is "nor that it works again: nobody heard that it was down" "$(sent)$(xargs <"$S/owed")" 0
 begin; : >"$T/refuse"; night eval 'sync() { echo "${*##*/}" >>"$T/synced"; }; app_down one' >/dev/null; rm "$T/refuse"; is "what is owed is on the disk" "$(grep -cx 'owed state' "$T/synced")" 1
 is "no answer about a notice is no yes, whatever jq says to nothing" "$(night eval 'bus() { :; }; jq() { return 0; }; card_there x')" 1
-begin; echo "it was cut off" >"$S/why"; night write_status off >/dev/null; night tidy_on >/dev/null; is "on again: the old reason is gone" "$(ls "$S/why" 2>/dev/null)" ""; rm -f "$T/enabled" "$T/units/tidyhome-tidy.timer"
+begin; echo "it was cut off" >"$S/why"; night write_status off >/dev/null; night tidy_on >/dev/null; is "on again: the old reason is gone" "$(ls "$S/why" 2>/dev/null)" ""
+night write_status off >/dev/null; exec 7>"$T/lock"; flock 7; night tidy_on >/dev/null; is "on again while somebody is at work: the word is theirs" "$(of state)" off; exec 7>&-; rm -f "$T/enabled" "$T/units/tidyhome-tidy.timer"
 
 # --- the list is whole, or it is the old one: a program that is killed must not make it shorter
 begin; night app_down one >/dev/null; night app_done two >/dev/null; cp "$S/apps" "$T/apps.good"
@@ -1575,8 +1576,32 @@ anew; echo 'echo UPDATE_SKIP=a >"$HERE/settings.conf"' >"$T/does.c"; hour >/dev/
 is "left out after its turn: the status knows it" "$(jq -c .skipped "$S/status.json") $(word_of a)" '["a"] skipped UPDATE_SKIP in the settings leaves it out'
 anew; echo UPDATE_SKIP=a >"$H/settings.conf"; echo 'echo UPDATE_SKIP=nobody >"$HERE/settings.conf"' >"$T/does.c"; hour >/dev/null
 is "no longer left out after its turn: the status does not say it is" "$(jq -c .skipped "$S/status.json")" "[]"
-anew; echo UPDATE_SKIP=c >"$H/settings.conf"; echo ': >"$HERE/settings.conf"' >"$T/does.a"
-is "the file is empty for a moment, for somebody saves it: what was read before holds" "$(did)" "rest all a b clean unused [] "
+# Somebody may be saving the file, or it is damaged: an app or a disk that was left out in it is never touched because of that.
+export SLEPT="$T/slept"; patient='sleep() { [ "$1" = 5 ] || return 0; echo x >>"$SLEPT"; [ ! -e "$T/later" ] || { . "$T/later"; rm "$T/later"; }; }; '
+so=", so from then on no app was updated and nothing deleted"
+doubt() { # WHAT DOES SENTENCE: during the update of "a" that is done to the file, and it stays so
+  anew; rm -f "$SLEPT" "$T/later"; printf 'UPDATE_SKIP=c\nTRASH_SKIP=Films\n' >"$H/settings.conf"; echo "$2" >"$T/does.a"
+  is "settings.conf $1: no other app, no clean-up, and why" "$(did "$patient tidy_run") $(of state) $(cat "$S/why") $(says "^No other app is updated: $3\.")" "rest all a  unknown $3$so 1"
+}
+doubt "is empty" ': >"$HERE/settings.conf"' "settings.conf is empty (delete it if nothing is to be set)"
+is "it was given a minute" "$(wc -l <"$SLEPT")" 12
+doubt "is gone" 'rm "$HERE/settings.conf"' "settings.conf is gone"
+spoilt="settings.conf cannot be read, is damaged or is being written all the time"
+doubt "is full of zero bytes" 'head -c 300 /dev/zero >"$HERE/settings.conf"' "$spoilt"
+doubt "has some of them" 'printf "UPDATE_SKIP=c\n\0\0" >"$HERE/settings.conf"' "$spoilt"
+doubt "is a folder" 'rm "$HERE/settings.conf"; mkdir "$HERE/settings.conf"' "settings.conf is no file"; rmdir "$H/settings.conf"
+anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; echo ': >"$HERE/settings.conf"' >"$T/does.a"; echo 'echo UPDATE_SKIP=b >"$HERE/settings.conf"' >"$T/later"
+is "it is empty for a moment, for somebody saves it: what they wrote counts" "$(did "$patient tidy_run") $(of state) $(wc -l <"$SLEPT")" "rest all a c clean unused []  ok 1"
+anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; echo 'printf "UPDATE_SK" >"$HERE/settings.conf"; echo "echo UPDATE_SKIP=b,c >$HERE/settings.conf" >"$T/later"' >"$T/does.a"
+is "half of it is written: only a file that has been at rest for five seconds is believed" "$(did "$patient REST=5; tidy_run") $(of state)" "rest all a clean unused []  ok"
+anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; touch -d "+3 days" "$H/settings.conf"
+is "its time lies ahead, for the clock was set back: five seconds without a change are enough" "$(did "$patient REST=5; tidy_run") $(of state)" "rest all a b clean unused []  ok"
+anew; : >"$H/settings.conf"; is "empty from the start, as a power cut may leave it: nothing is updated or deleted" "$(did "$patient tidy_run") $(of state)" "rest all  unknown"
+anew; mkdir "$H/settings.conf"; is "a folder in its place from the start: what was cut off is finished, and nothing else is done" "$(did) $(of state) $(cat "$S/why")" "rest all  unknown settings.conf is no file$so"
+is "and a dry run says so" "$(hour tidy_dry) $(says '^Nothing would be deleted, and no app updated: settings.conf is no file\.$')" "0 1"
+is "and the command for the person does not break either" "$(bash "$H/tidyhome" version 2>&1)" "$(bash src/tidyhome version)"; rmdir "$H/settings.conf"
+anew; night app_down b >/dev/null; head -c 300 /dev/zero >"$H/settings.conf"; printf 'b\tdown\n' >"$S/owed"; is "damaged from the start: the same, and what is owed is kept" "$(did "$patient tidy_run") $(of state) $(cut -f1,2 "$S/owed" | xargs)" "rest all  down b down"
+anew; rm -r "$R/DATA"; is "/DATA is not there: no app, and no good night" "$(did) $(of state) $(cat "$S/why")" "rest all clean unused []  unknown the folder /DATA is not there, or nothing is in it"
 anew; echo 'echo UPDATE=0 >"$HERE/settings.conf"' >"$T/does.a"
 is "UPDATE=0 meanwhile: no other app, and the clean-up" "$(did) $(of state) $(jq -c .update "$S/status.json") $(says '^No other app is updated: ')" "rest all a clean unused []  ok 0 1"
 anew; moved a; echo 'echo TIDY=0 >"$HERE/settings.conf"' >>"$T/does.a"
@@ -1645,6 +1670,7 @@ is "at the start: the disk of the apps is not there yet" "$(did "$wakes"'OUT=1; 
 rm "$COPIED/kept/a/good"; : >"$T/docker.silent"
 is "at the start: after half an hour it gives up, says why, and is no failed unit" "$(N=99 hour "$wakes"'OUT=1; tidy_finish') $(called)$(wc -l <"$T/slept") $(says 'Docker does not answer') $(of state) $(cat "$S/why")" "0 30 1 unknown $unfinished_yet"
 rm -f "$T/slept"; night write_status ok >/dev/null; is "by hand: one try, and why" "$(hour "$wakes tidy_finish") $(called)$(ls "$T/slept" 2>/dev/null) $(says 'Docker does not answer')" "1  1"
+night write_status ok >/dev/null; exec 7>"$T/lock"; flock 7; is "by hand, while a night is at work: the word is that of the night" "$(hour "$wakes tidy_finish") $(of state)" "1 ok"; exec 7>&-
 rm "$T/docker.silent"; echo 'return 1' >"$T/all.does"; night write_status ok >/dev/null; is "at the start: it could not be finished: that is told" "$(did "OUT=1; tidy_finish") $(of state) $(cat "$S/why")" "rest all  unknown $unfinished_yet"
 rm "$S/why"; night write_status off >/dev/null; is "at the start: switched off: the word stays" "$(did "OUT=1; tidy_finish") $(of state)" "rest all  off"
 rm -r "$COPIED" "$T/all.does"; mv "$R/DATA" "$R/later"; night write_status ok >/dev/null

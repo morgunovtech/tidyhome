@@ -51,12 +51,15 @@ DRY=0
 by_default() { TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" NOTIFY_URL="" NOTIFY_WRONG=0; }
 by_default
 # shellcheck disable=SC2034
-tidy_settings() { # [again]: a night lasts for hours, and what a person has written meanwhile counts
-  local line k v
-  # Gone or empty: somebody may be saving it at this moment. What was read before holds, or an app that was left out would be updated.
-  [ -z "${1:-}" ] || [ -s "$HERE/settings.conf" ] || return 0
+tidy_settings() { # [again]: for a night, which lasts for hours: what a person has written meanwhile counts. But what it says may protect an app or a
+  # disk: so there only a file at rest is believed. Else DOUBT says why, to the end of that night: what was read before holds, and nothing more is updated or deleted.
+  local line="" k v CONF=""
+  if [ -n "${1:-}" ]; then
+    [ -z "$DOUBT" ] || return 0
+    at_rest || { [ -n "$NOTIFY_URL" ] || NOTIFY_WRONG=1; return 0; }   # what is to be told is kept
+  elif [ -f "$HERE/settings.conf" ] && [ -r "$HERE/settings.conf" ]; then { CONF="$(cat "$HERE/settings.conf")"; } 2>/dev/null; fi   # its owner may have closed it to everybody but root
+  [ -z "$CONF" ] || HAD_LINES=1
   by_default
-  [ -r "$HERE/settings.conf" ] || return 0   # its owner may have closed it to everybody but root
   while IFS= read -r line || [ -n "$line" ]; do
     # Not split by "read": it takes a "=" away from the end of the value, and an address may end in one.
     k="${line%%=*}" v=""; [ "$k" = "$line" ] || v="${line#*=}"
@@ -73,7 +76,33 @@ tidy_settings() { # [again]: a night lasts for hours, and what a person has writ
         [ -z "$NOTIFY_URL" ] || web_address "$NOTIFY_URL" || NOTIFY_URL="" NOTIFY_WRONG=1 ;;
       TIDY_AT) [[ ! "$v" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || TIDY_AT=$v ;;
     esac
-  done <"$HERE/settings.conf"
+  done <<<"$CONF"
+}
+DOUBT="" HAD_LINES=0
+REST="${TIDYHOME_REST:-5}"   # another number only for a test
+at_rest() { # CONF: what stands in settings.conf. 1: it cannot be believed, and DOUBT says why. Somebody may be saving it just now, so it has a minute
+  local LC_ALL=C file="$HERE/settings.conf" is earlier="" _
+  for _ in {0..12}; do
+    [ -z "$earlier" ] || sleep 5
+    DOUBT="" CONF=""
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+      [ "$HAD_LINES" = 1 ] || return 0   # there never was one
+      DOUBT="settings.conf is gone" earlier=gone; continue
+    fi
+    [ -f "$file" ] || { DOUBT="settings.conf is no file"; return 1; }
+    is="$(stat -Lc '%i %s %Z' -- "$file" 2>/dev/null)"   # not the time a copy brings along, but that of the change itself
+    # Bash leaves out zero bytes, and a file with them is damaged: then the length is another one.
+    { CONF="$(cat -- "$file" && echo x)"; } 2>/dev/null; CONF="${CONF%x}"
+    DOUBT="settings.conf cannot be read, is damaged or is being written all the time"
+    if [ -n "$is" ] && [ "$(stat -Lc '%i %s %Z' -- "$file" 2>/dev/null)" = "$is" ] && [ "$(cut -d' ' -f2 <<<"$is")" = ${#CONF} ]; then
+      # Empty at the start of a night too: a power cut can leave a file like that, and nobody knows then what stood in it.
+      if [[ ! "$CONF" =~ [^[:space:]] ]]; then DOUBT="settings.conf is empty (delete it if nothing is to be set)"
+      # By its time, or by what was seen five seconds ago: the clock may have been set back.
+      elif [ $((EPOCHSECONDS - $(cut -d' ' -f3 <<<"$is"))) -ge "$REST" ] || [ "$is" = "$earlier" ]; then DOUBT=""; return 0; fi
+    fi
+    earlier="${is:-none}"
+  done
+  return 1
 }
 
 web_address() { # http or https, a plain name of a host, a path. No password in front of the host, nothing that means something else to the program that sends
@@ -565,10 +594,12 @@ cut_off() { # 0: an update was, and something of it is still to be done
   for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || return 0; done
   return 1
 }
+data_there() { WHY="the folder /DATA is not there, or nothing is in it"; [ -n "$(ls -A "$ROOT/DATA" 2>/dev/null)" ] && WHY=""; }
 something_left() { cut_off || [ -e "$COPIES/try" ] || [ -L "$COPIES/try" ]; }   # that, or the copy of a rehearsal that was killed
 put_right() { # [SECONDS for what comes before the apps]: what an update that was cut off has left. First of all and whatever the settings say; it needs no network, and no clock that is right
   local WHY="" UNREACHED=0 dir open=()
-  LEFT=0 OPEN=0
+  LEFT=0 OPEN=0 NO_DATA=""
+  data_there || NO_DATA="$WHY"   # whether something was cut off cannot be seen then
   finish_rest "$@" || { LEFT=1; journal "Of an update that was cut off: $WHY"; }
   for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || open+=("${dir##*/}"); done
   # shellcheck disable=SC2119  # without a limit: neither unit has one either, and by hand a person waits
@@ -619,12 +650,14 @@ update_apps() { # on a night with a clock that is right. All of it has a WHY of 
   if [ -z "$since" ] || [ "$since" -gt "$CLOCK" ]; then keep updates-since "$CLOCK"; since=$CLOCK; fi
   [ "$UPDATE" = 1 ] || return 0
   [ $((CLOCK - since)) -ge "$BEFORE_FIRST" ] || { echo "No app is updated yet: that begins a day after the first night of this version. To switch it off: UPDATE=0 in settings.conf."; return 0; }
+  [ -z "$DOUBT$NO_DATA" ] || { echo "No app is updated: ${DOUBT:-$NO_DATA}."; return 0; }
   [ "$LEFT" = 0 ] || { echo "No app is updated: what an update has left could not be put right."; return 0; }
   read_skips   # once with a line in the journal about names that are no app
   mapfile -t list < <(in_turn)
   [ ${#list[@]} = 0 ] || wait_warm
   for app in ${list[@]+"${list[@]}"}; do
     tidy_settings again
+    [ -z "$DOUBT" ] || { echo "No other app is updated: $DOUBT."; break; }
     [ "$TIDY$UPDATE" = 11 ] || { echo "No other app is updated: switched off in settings.conf."; break; }
     if [ $(($(ticks) - BEGAN)) -ge "$LONGEST" ]; then app_said "$app" "it waits for the next night, this one has lasted for four hours"; continue; fi
     read_skips quiet   # hours may have passed, and a person may have left it out meanwhile
@@ -666,7 +699,7 @@ last_look() { # a new version that has fallen since it was found good: its old o
 skips_now() { # who is left out may have changed since each had its turn, and what the screen is told must be true for the second that stands with it
   local WHY="" line lines dir app was said
   tidy_settings again
-  [ "$UPDATE" = 1 ] || return 0
+  [ "$UPDATE" = 1 ] && [ -z "$DOUBT" ] || return 0
   read_skips quiet; read_records || return
   lines=(${RECORDS[@]+"${RECORDS[@]}"})
   for line in ${lines[@]+"${lines[@]}"}; do
@@ -730,7 +763,7 @@ the_night() {
   if [ -z "$clock" ]; then
     update_apps
     tidy_settings again
-    [ "$TIDY" = 0 ] || steps || good=1
+    [ "$TIDY" = 0 ] || [ -n "$DOUBT" ] || steps || good=1
   fi
   last_look
   [ -n "$clock" ] || grow_stale   # after all that: "app_failed" says "failed" again of one that has been behind for long
@@ -741,6 +774,8 @@ the_night() {
   # What the first look has found, or this one: an update of this very night may be open as well.
   rest=""
   if [ "$LEFT" != 0 ]; then rest="what an update has left could not be put right"; elif [ "$OPEN" != 0 ] || cut_off; then rest="$STILL_OPEN"; fi
+  [ -z "$NO_DATA" ] || rest="${rest:+$rest, and }$NO_DATA"
+  [ -z "$DOUBT" ] || rest="${rest:+$rest, and }$DOUBT, so from then on no app was updated and nothing deleted"
   if [ -n "$clock" ]; then
     echo "Nothing was deleted: $clock."
     [ -z "$rest" ] || { echo "Not finished: $rest."; keep why "$clock, and $rest"; }
@@ -764,7 +799,7 @@ tidy_finish() { # by hand too. Soon after the start of the server, by tidyhome-f
     if [ -n "$OUT" ] && [ "$(ticks)" -lt "$end" ]; then sleep 60 && continue; fi
     journal "Whether an update was cut off, and what it has left: not looked after, $WHY"
     [ -n "$OUT" ] || echo "Nothing was done: $WHY."
-    not_finished; return
+    if take_lock 0; then not_finished; else [ -n "$OUT" ]; fi; return   # who has the lock writes the status itself
   done
   something_left || return 0
   take_lock "${TIDYHOME_WAIT:-3600}" || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
@@ -778,7 +813,7 @@ tidy_finish() { # by hand too. Soon after the start of the server, by tidyhome-f
   if cut_off; then not_finished; else write_status again; fi
 }
 can_finish() { # 1: not yet, and WHY says why
-  WHY="the folder /DATA is not there, or nothing is in it"; [ -n "$(ls -A "$ROOT/DATA" 2>/dev/null)" ] || return 1
+  data_there || return 1
   WHY="Docker does not answer"; ! something_left || timeout 30 docker ps -q >/dev/null 2>&1 || return 1
   WHY=""
 }
@@ -822,7 +857,8 @@ dry_updates() { # asks no registry: whether there is a new version only the nigh
   trap - EXIT HUP INT TERM   # from here on LOCK is the real one again, and its desk may be that of a night
 }
 tidy_dry() { # writes nothing, not even its own state
-  problem
+  tidy_settings again
+  problem; [ -z "$DOUBT" ] || WHY="$DOUBT"
   [ -z "$WHY" ] || { echo "Nothing would be deleted, and no app updated: $WHY."; return 0; }
   DRY=1
   dry_updates
@@ -842,7 +878,8 @@ tidy_on() {
       echo "systemd did not take the timer: the night service is not on." >&2; return 1; }
   # The word "off" goes. What the list holds of apps that are down is told until the next night has looked at them.
   read -r _ word < <(last_word)
-  [ "$word" != off ] || [ "$TIDY" != 1 ] || { rm -f "${STATE:?}"/{status.json,night,why}; write_status again; }
+  # Not if somebody has the lock: the first night may have begun with the timer, and what the screen reads is written by who is at work.
+  [ "$word" != off ] || [ "$TIDY" != 1 ] || ! take_lock 0 || { rm -f "${STATE:?}"/{status.json,night,why}; write_status again; }
   echo "The night service is on: every night within half an hour after $TIDY_AT."
   [ "$TIDY" = 1 ] || echo "But settings.conf says TIDY=0: it will do nothing."
 }
