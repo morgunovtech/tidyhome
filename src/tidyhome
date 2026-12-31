@@ -39,7 +39,7 @@ MARK='<style id="tidyhome">'
 BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 JELLYFIN=1 ONLY_TESTED=0
 settings() {
   local k v
-  [ -f "$HERE/settings.conf" ] || return 0
+  [ -r "$HERE/settings.conf" ] || return 0
   while IFS='=' read -r k v || [ -n "$k" ]; do
     v="${v%$'\r'}"
     case "$k" in
@@ -370,7 +370,7 @@ viewers() { # start of Jellyfin, database
 last_night() { # sets "night": what the night service wrote last, and why it left something alone. null: not known how the last night went
   # Every 10 seconds, so without the start of a program. The line goes into the figures as it is: only the very line that
   # "write_status" of src/tidy writes may pass, whole, or one bad letter in it would take all the figures from the page.
-  local LC_ALL=C s="" name names num line state age kind text left="" why="" k=0 pid="" up="" reasons=""
+  local LC_ALL=C s="" name names num line state age kind text left="" why="" k=0 reasons=""
   night=null
   { IFS= read -r -d '' -n 8192 s <"$STATE/status.json"; } 2>/dev/null
   s="${s%$'\n'}"
@@ -386,8 +386,7 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || return 0
   # An app is being updated, says who has ended since, or was cut off with the server: then nobody is at work, and it would stay so for days.
   if [ "$state" = busy ]; then
-    { read -r pid <"$STATE/pid"; read -r up _ <"$PROC/uptime"; } 2>/dev/null
-    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ -d "$PROC/$pid" ] && [[ "$up" =~ ^([0-9]{1,10})\. ]] && [ $age -le "${BASH_REMATCH[1]}" ] ||
+    at_work $age ||
       { state=unknown; s="${s%%,\"state\"*},\"state\":\"unknown\",\"moving\":null,\"down\"${s#*,\"down\"}"; }
   fi
   while [ $k -lt 8 ] && { IFS=$'\t' read -r kind text || [ -n "$kind" ]; }; do
@@ -403,6 +402,11 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   text=""; [[ "$state" != @(unknown|down) ]] || { IFS= read -r text <"$STATE/why"; } 2>/dev/null
   sentence; why="$text"
   night="${s%\}},\"left\":[$left],\"why\":\"$why\"${reasons:+,\"reasons\":{$reasons\}}}"
+}
+at_work() { # AGE of a word "busy", in seconds: is the program that wrote it still there? Its number alone is no proof after a restart
+  local pid="" up=""
+  { read -r pid <"$STATE/pid"; read -r up _ <"$PROC/uptime"; } 2>/dev/null
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ -d "$PROC/$pid" ] && [[ "$up" =~ ^([0-9]{1,10})\. ]] && [ "$1" -le "${BASH_REMATCH[1]}" ]
 }
 whole() { # is every letter of it whole UTF-8? What is not is the same list as in "quote"; no program is started here either
   local LC_ALL=C s="$1" t=$'\x80'-$'\xBF'

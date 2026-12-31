@@ -258,7 +258,7 @@ printf 'one\tskipped\t5\t0\tits data are in a volume\nthree\tstale\t5\t0\tit "sa
 why='"two":"it did not come back","three":"it \"says\" no","one":"its data are in a volume"'
 is "what became of the apps, and why: down comes first" "$(writes ok)" "$(wrote down null '"two"' '"three"' '"one"' "$why")"
 is "one that is down is said, however the night went" "$(writes unknown | cut -c1-45) $(json "$(asked)")" '{"state":"down","moving":null,"down":["two"], 1'
-is "switched off: only what is down" "$(writes off)" "$(wrote off null '"two"' "" "" '"two":"it did not come back"')"
+is "switched off: nothing is looked after, so nobody is called down" "$(writes off)" "$(wrote off null "" "" "")"
 is "UPDATE=0: only what is down" "$(writes ok 'UPDATE=0')" "$(wrote down null '"two"' "" "" '"two":"it did not come back"' 0)"
 sed -i '/^two/d' "$T/state/apps"
 is "one is behind" "$(writes ok | cut -c1-16) $(writes unknown | cut -c1-18)" '{"state":"stale" {"state":"unknown"'

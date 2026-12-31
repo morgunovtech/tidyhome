@@ -139,10 +139,11 @@ trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
 { rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
   cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-{clean,registry,apps,update}.sh "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"; } 2>/dev/null || unwritten
-[ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/" 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
 { chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten
+# After the line above, which opens every file: who closed the settings, for a secret address may stand in them, finds them closed, at every moment.
+[ ! -f "$DIR/settings.conf" ] || { cp -p "$DIR/settings.conf" "$NEW/" && chown root:root "$NEW/settings.conf" && chmod u+rw,go-w "$NEW/settings.conf"; } 2>/dev/null || unwritten
 # What the night service remembers comes along, and stays closed to everybody but root. Copied, not moved: an installation
 # that breaks off here loses nothing. A night that is at work ends first, and none begins until the folders are swapped.
 exec 8>/run/tidyhome-tidy.lock

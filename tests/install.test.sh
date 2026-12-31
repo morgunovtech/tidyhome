@@ -111,6 +111,8 @@ for v in no 0; do
 done
 t "TIDY=0: an update" bash install.sh --yes
 t "TIDY=0: an update keeps it" grep -qx TIDY=0 $DIR/settings.conf
+chmod 600 $DIR/settings.conf; bash install.sh --yes >/dev/null 2>&1; t "settings that were closed stay closed" test "$(stat -c %a $DIR/settings.conf)" = 600
+chmod 644 $DIR/settings.conf
 rm -f $S/status.json; systemctl start $N.service
 t "TIDY=0: a night does nothing and says so" state off
 rm $DIR/settings.conf

@@ -280,8 +280,9 @@ night tidy_run >/dev/null; is "the night after it: counts what the cut one did" 
 mv "$S/night" "$T/night"
 is "a night of an older version: told all the same" "$(line)" "on, the last night (less than an hour ago) went well"
 for i in busy down stale other; do
+  want="on, but how the last night (less than an hour ago) went could not be told"; [ "$i" != down ] || want="on, no night yet"   # only the list spoke
   sed "s/\"state\":\"ok\"/\"state\":\"$i\"/" "$S/status.json" >"$T/word"; mv "$S/status.json" "$T/good"; mv "$T/word" "$S/status.json"
-  is "the word $i: not called a good night" "$(line)" "on, but how the last night (less than an hour ago) went could not be told"
+  is "the word $i: not called a good night" "$(line)" "$want"
   mv "$T/good" "$S/status.json"
 done
 cp "$S/status.json" "$T/good"; echo '{"at":' >"$S/status.json"
@@ -1234,13 +1235,17 @@ docks; for i in one two my_app Big gone; do app "$i" </dev/null; done; rm -r "$R
 printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$T/journal"' >"$T/bin/logger"; chmod +x "$T/bin/logger"
 who() { # SETTINGS -> the apps that are left out, and by whom
   printf '%b\n' "$1" >"$H/settings.conf"; : >"$T/journal"
-  night eval 'read_skips; for i in one two my_app Big gone; do WHY=""; ! left_out $i || echo "$i:${WHY%% *}"; done; echo "$SKIP_UNKNOWN"' >/dev/null; xargs <"$T/said"
+  night eval 'read_skips; for i in one two my_app Big gone; do WHY=""; ! left_out $i || echo "$i:${WHY%% *}"; done; echo "${#SKIP_UNKNOWN[@]}"' >/dev/null; xargs <"$T/said"
 }
 P="$T/profiles"; page() { mkdir -p "$P/$1"; cat >"$P/$1/tidyhome.json"; }   # NUMBER, what it keeps on stdin
 is "nobody is left out" "$(who '')" 0
 is "UPDATE_SKIP, two lines, with blanks" "$(who 'UPDATE_SKIP=one , two\nUPDATE_SKIP = my_app')" "one:UPDATE_SKIP two:UPDATE_SKIP my_app:UPDATE_SKIP 0"
 is "UPDATE_SKIP: large and small letters are the same" "$(who 'UPDATE_SKIP=ONE,big')" "one:UPDATE_SKIP Big:UPDATE_SKIP 0"
-is "UPDATE_SKIP: names that are not here are counted, and leave nobody out" "$(who 'UPDATE_SKIP=on,gone,../one,*,,one two')" 5
+is "UPDATE_SKIP: names that are not here are counted, and leave nobody out" "$(who 'UPDATE_SKIP=on,gone,../one,*,,')" 4
+is "and stand in the journal of the night" "$(cat "$T/journal")" "-t tidyhome-tidy -- UPDATE_SKIP in settings.conf names what is no app here: on gone ../one *"
+for i in '"one,two"' "'one','two'" 'one two' 'one;two' '"one" "two"' ' one ,  two ; ' '“one”, «two»'; do is "UPDATE_SKIP, as people write it: $i" "$(who "UPDATE_SKIP=$i")" "one:UPDATE_SKIP two:UPDATE_SKIP 0"; done
+is "UPDATE_SKIP: the title of an app is no folder, and is told" "$(who 'UPDATE_SKIP=Фото') $(grep -c 'no app here: Фото$' "$T/journal")" "1 1"
+printf 'UPDATE_SKIP=gone\n' >"$H/settings.conf"; : >"$T/journal"; night updates_told >/dev/null; is "who only looks writes nothing into the journal" "$(cat "$T/journal")" ""
 echo '{"v":1,"skip":["one"],"order":[]}' | page 1; echo '{"v":1,"skip":["Big","one"]}' | page 12; echo '{"v":1}' | page 2; mkdir -p "$P/3" "$P/db"; echo '{"skip":["two"]}' >"$P/db/tidyhome.json"
 is "left out on the home screen, by whichever user" "$(who '') $(cat "$T/journal")" "one:it Big:it 0 "
 is "both: the settings have the first word" "$(who UPDATE_SKIP=one)" "one:UPDATE_SKIP Big:it 0"
@@ -1281,6 +1286,7 @@ class H(http.server.BaseHTTPRequestHandler):
         code, out = 200, "{}"
         if os.path.exists(T + "/refuse"): code = 503
         elif self.path == "/moved": code = 302
+        elif self.path == "/half": code = 304
         elif self.path == "/v2/message_bus/event/ysk/ysk:card:upsert":
             card = json.loads(json.loads(body)["card:body"])
             if not os.path.exists(T + "/forget"): cards[card["id"]] = card
@@ -1314,7 +1320,7 @@ titled() { app "$1" </dev/null; jq -n --argjson t "$2" '{name: "x", services: {a
 begin() {
   docks; titled one '{"custom": "", "en_us": "The First"}'; titled two '{"custom": "Мой @дом", "en_us": "Second"}'; app three </dev/null
   echo "NOTIFY_URL=http://127.0.0.1:$port/topic" >"$H/settings.conf"; at 0; night tidy_run >/dev/null
-  curl -s -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard" "$T/journal" "$T/curl.asked"
+  curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard" "$T/journal" "$T/curl.asked"
 }
 steps="one"
 
@@ -1346,6 +1352,8 @@ is "refused: the app is down all the same" "$(lists)" '["down",null,["one"],[],[
 rm "$T/refuse"; night app_up one >/dev/null; heard >/dev/null; rm "$T/journal"
 : >"$T/forget"; night app_down one >/dev/null; rm "$T/forget"; is "ZimaOS says yes and keeps nothing: the journal" "$(cat "$T/journal")" "-t tidyhome-tidy -- ZimaOS did not keep a notice about an app that is down"
 heard >/dev/null; sed -i s/topic/moved/ "$H/settings.conf"; night send_word x >/dev/null; is "sent elsewhere: not followed" "$(heard | grep -c elsewhere)" 0
+is "sent elsewhere: not sent, and the journal says so" "$(night send_word x) $(heard | grep -c moved) $(grep -c 'NOTIFY_URL did not go out' "$T/journal")" "1 2 2"
+sed -i s/moved/half/ "$H/settings.conf"; is "an answer that is no 2xx: not sent" "$(night send_word x)" 1; heard >/dev/null
 begin; for i in "http://10.0.0.1:$port" "https://127.0.0.1:$port" "http://127.0.0.1:$port@a.example" "http://127.0.0.1:$port/x" "http://localhost:$port" ""; do
   echo "$i" >"$T/bus.url"; rm -f "$T/curl.asked"; night card_up one x >/dev/null; is "the notices are only taken to this server: \"${i/$port/PORT}\"" "$(cat "$T/curl.asked" 2>/dev/null)" ""
 done
@@ -1365,11 +1373,58 @@ box '{"Running": true, "Status": "restarting", "StartedAt": "1"}'; night tidy_ru
 box '{"Running": true, "Status": "running", "StartedAt": "1", "Health": {"Status": "unhealthy"}}'; night tidy_run >/dev/null; is "it runs and is ill: still down" "$(word)$(of state)" down
 box '{"Running": true, "Status": "running", "StartedAt": "1"}'
 night eval 'sleep() { jq ".[0].State.StartedAt = \"2\"" "$D/container.json" >"$D/new"; mv "$D/new" "$D/container.json"; }; tidy_run' >/dev/null; is "a new start between two looks: still down" "$(word)$(of state)" down
-echo UPDATE=0 >>"$H/settings.conf"; echo TIDY=0 >>"$H/settings.conf"; night tidy_run >/dev/null; is "a person put it right: told, whatever is switched off" "$(word) $(lists) $(cards)" 'The First works again ["off",null,[],[],[]] '
+echo UPDATE=0 >>"$H/settings.conf"; night tidy_run >/dev/null; is "a person put it right: told, without updates too" "$(word) $(lists) $(cards)" 'The First works again ["ok",null,[],[],[]] '
 begin; bus; night app_down one >/dev/null; heard >/dev/null; rm -r "$R/var/lib/casaos/apps/one"; night tidy_run >/dev/null
 is "it was taken away: no word, no notice" "$(word)$(cards)$(lists)" '["ok",null,[],[],[]]'
 begin; night app_down one >/dev/null; mv "$R/var/lib/casaos/apps" "$T/apps.away"; night tidy_run >/dev/null; mv "$T/apps.away" "$R/var/lib/casaos/apps"
 is "the folder of all apps is not there: nothing is forgotten" "$(one_of one)" "down it did not come back after an update"
+
+# --- a word that did not go out is not forgotten
+begin; bus; : >"$T/refuse"; sent() { heard | grep -c '^POST /topic'; }
+night app_down one >/dev/null; night app_down two >/dev/null; is "two words did not go out: both are owed" "$(sent) $(sort "$S/owed" | xargs)" "4 one down two down"
+night tidy_run >/dev/null; is "the same night: one try, not one for each" "$(sent)" 1
+at "$DAY"; night tidy_run >/dev/null; is "the next night: one try" "$(sent) $(of state)" "1 down"
+rm "$T/refuse"; at $((2 * DAY)); night tidy_run >/dev/null; is "it answers again: both are told" "$(word | sort | paste -sd,) $(wc -c <"$S/owed")" "The First is down after an update,Мой дом is down after an update 0"
+at $((3 * DAY)); night tidy_run >/dev/null; is "and not again" "$(sent)" 0
+: >"$T/refuse"; night app_up one >/dev/null; is "that it works again is owed too" "$(sent) $(xargs <"$S/owed") $(one_of one)" "2 one up ok"
+rm "$T/refuse"; at $((4 * DAY)); night tidy_run >/dev/null; is "and told" "$(word)" "The First works again"
+begin; : >"$T/refuse"; night app_down one >/dev/null; rm "$T/refuse"; heard >/dev/null; night app_up one >/dev/null; night tidy_run >/dev/null
+is "it works again before anybody heard: not a word" "$(sent)$(xargs <"$S/owed")" 0
+begin; night app_down one >/dev/null; : >"$T/refuse"; night app_up one >/dev/null; rm "$T/refuse"; heard >/dev/null; night app_down one >/dev/null
+is "down once more before anybody heard that it worked: not a word" "$(sent)$(xargs <"$S/owed") $(of state)" "0 down"
+begin; : >"$T/refuse"; night app_down one >/dev/null; rm "$T/refuse"; heard >/dev/null; rm -r "$R/var/lib/casaos/apps/one"; night tidy_run >/dev/null; is "it was taken away: nothing is owed" "$(sent)$(xargs <"$S/owed")" 0
+begin; : >"$T/refuse"; night app_down one >/dev/null; rm "$T/refuse"; heard >/dev/null; echo TRASH_DAYS=9 >"$H/settings.conf"; night tidy_run >/dev/null; is "no address any more: nothing is owed" "$(ls "$S/owed" 2>/dev/null)" ""
+
+# --- the list is whole, or it is the old one: a program that is killed must not make it shorter
+begin; night app_down one >/dev/null; night app_done two >/dev/null; cp "$S/apps" "$T/apps.good"
+for i in awk cat sort grep sed jq; do printf '%s\n' '#!/bin/bash' 'kill -9 $$' >"$T/bin/$i"; done; chmod +x "$T/bin"/{awk,cat,sort,grep,sed,jq}
+night app_done three >/dev/null; night only_down >/dev/null; night grow_stale >/dev/null; night write_status again >/dev/null
+rm "$T/bin"/{awk,cat,sort,grep,sed,jq}; is "programs are killed: what is down is still down" "$(one_of one) $(of state)" "down it did not come back after an update down"
+is "and nobody writes a list from a pipe" "$(grep -cE '[^|]\| *keep\b' src/tidy src/tidy-clean.sh | xargs)" "src/tidy:0 src/tidy-clean.sh:0"
+
+# --- the state cannot be written
+begin; : >"$T/journal"; mkdir "$S/apps.new"; night app_down one >/dev/null; rc="$(night app_down one)"; rmdir "$S/apps.new"
+is "it cannot be written down: told all the same, a line in the journal, and 1" "$rc $(word | head -1) $(grep -c 'could not be written down' "$T/journal")" "1 The First is down after an update 2"
+begin; night app_down one >/dev/null; heard >/dev/null; mkdir "$S/apps.new"; rc="$(night app_up one)"; rmdir "$S/apps.new"; is "that it works cannot be written down: not told, for the next night tells it" "$rc $(word) $(one_of one)" "1  down it did not come back after an update"
+begin; night eval 'send_word() { of() { :; }; grep -o "\"state\":\"[a-z]*\"" "$STATE/status.json" >"$T/then"; }; app_down one' >/dev/null; is "the screen knows it before the word goes out" "$(cat "$T/then")" '"state":"down"'
+
+# --- switched off: TidyHome looks after nothing, and says nothing of what it knew
+begin; : >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"; night app_down one >/dev/null; night tidy_off >/dev/null; rm -f "$T/enabled"
+is "off: nobody is called down, and no fault" "$(lists) $(night updates_told)$(cat "$T/said") $(night tidy_status) $(grep -c 'one is down' "$T/said")" '["off",null,[],[],[]] 0 0 0'
+is "off: the list stays" "$(one_of one)" "down it did not come back after an update"
+night tidy_on >/dev/null; : >"$T/enabled"; is "on again: what the list holds, until a night has looked" "$(lists) $(night updates_told)" '["down",null,["one"],[],[]] 1'
+echo TIDY=0 >>"$H/settings.conf"; night tidy_run >/dev/null; is "TIDY=0: the same as off" "$(lists) $(night updates_told) $(one_of one)" '["off",null,[],[],[]] 0 down it did not come back after an update'
+rm -f "$T/enabled" "$T/units/tidyhome-tidy.timer"
+begin; bus; night app_down one >/dev/null; rm -r "$R/var/lib/casaos/apps/one"; echo UPDATE=0 >>"$H/settings.conf"; night tidy_run >/dev/null; is "removed while updates are off: its card goes too" "$(cards)$(lists)" '["ok",null,[],[],[]]'
+begin; echo UPDATE=0 >>"$H/settings.conf"; night tidy_run >/dev/null; is "updates are off from the start: no list is made" "$(ls "$S/apps" 2>/dev/null)" ""
+begin; : >"$T/refuse"; night app_down one >/dev/null; rm "$T/refuse"; heard >/dev/null; mv "$S/apps" "$T/apps.kept"; mkdir "$S/apps"; night send_owed >/dev/null; rmdir "$S/apps"; mv "$T/apps.kept" "$S/apps"
+is "the list cannot be read: nothing said, nothing forgotten" "$(sent) $(xargs <"$S/owed")" "0 one down"
+begin; : >"$T/units/tidyhome-tidy.timer"; night app_down one >/dev/null; night tidy_off >/dev/null; night tidy_on >/dev/null; : >"$T/enabled"
+is "on again with an app that is down: the line speaks of no night" "$(night eval 'systemctl() { case "$1" in is-enabled) echo enabled ;; is-active) echo active ;; esac; }; tidy_line' >/dev/null; cat "$T/said")" "on, no night yet"
+rm -f "$T/enabled" "$T/units/tidyhome-tidy.timer"
+
+# --- the last night of a version before 1.4.0
+begin; rm "$S/night"; night app_down one >/dev/null; night app_up one >/dev/null; is "the word of an older version outlives an app that was down in between" "$(lists)" '["ok",null,[],[],[]]'
 
 # --- too long without an update: 14 nights, 3 without the registry
 begin; tries() { local d; for ((d = $1; d <= $2; d++)); do at $((d * DAY - (d % 2) * 1700)); night app_failed one "${3:-it failed}" "${4:-0}" >/dev/null; night tidy_run >/dev/null; done; }
@@ -1389,7 +1444,9 @@ rm "$H/settings.conf"; at $((90 * DAY)); night tidy_run >/dev/null; tries 91 92;
 begin; night app_failed one x >/dev/null; night app_skipped one $'its data\tare in\na volume' >/dev/null; night tidy_run >/dev/null
 is "it cannot be updated: no fault, and why" "$(lists) $(cat "$S/reasons")" '["ok",null,[],[],["one"]] one	its data are in a volume'
 night app_moving two >/dev/null; is "one is being updated" "$(lists) $([ "$(cat "$S/pid")" -gt 1 ] && echo pid)" '["busy","two",[],[],["one"]] pid'
-echo $$ >"$S/pid"; night tidy_status >/dev/null; is "status: which one it is" "$(grep -c '^Being updated now: two$' "$T/said")" 1
+echo $$ >"$S/pid"; mkdir -p "$T/noproc/$$"; echo "9000.1 1" >"$T/noproc/uptime"
+sed -i "s/^{\"at\":[0-9]*/{\"at\":$((base - 9999))/" "$S/status.json"; night eval 'PROC="$T/noproc"; tidy_status' >/dev/null; is "status: the server started anew since: nothing is being updated" "$(grep -c '^Being updated now' "$T/said")" 0
+sed -i "s/^{\"at\":[0-9]*/{\"at\":$base/" "$S/status.json"; night eval 'PROC="$T/noproc"; tidy_status' >/dev/null; is "status: which one it is" "$(grep -c '^Being updated now: two$' "$T/said")" 1
 night app_moving >/dev/null; is "no more: the night is as it was" "$(lists) $(of at)" "[\"ok\",null,[],[],[\"one\"]] $base"
 for i in ../one 'a b' 'a"b' ''; do night app_skipped "$i" x >/dev/null; done; is "a name that is no folder of an app is not written down" "$(cut -f1 "$S/apps")" one
 fresh; docks; app one </dev/null; night app_down one >/dev/null; is "down before the first night" "$(lists)" '["down",null,["one"],[],[]]'

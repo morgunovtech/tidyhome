@@ -14,8 +14,9 @@ note() { echo "$1" >&2; }
 leave() { # images|logs|trash SENTENCE: what this night leaves alone, and why. It is repeated in public issues: no names, no full stop
   note "$2."
   [ "$DRY" = 0 ] || return 0
-  grep -qxF "$1"$'\t'"$2" "$(state left-alone)" 2>/dev/null ||
-    { cat "$(state left-alone)" 2>/dev/null; printf '%s\t%s\n' "$1" "$2"; } | keep left-alone
+  local text=""
+  [ ! -e "$(state left-alone)" ] || text="$(cat "$(state left-alone)" 2>/dev/null)" || return 1
+  [[ $'\n'"$text"$'\n' = *$'\n'"$1"$'\t'"$2"$'\n'* ]] || keep left-alone "${text:+$text$'\n'}$1"$'\t'"$2"
 }
 dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGUMENTS…: Docker that hangs must not hold the night
 
@@ -52,7 +53,8 @@ seen() { SEEN="${OLD[$1]:-$CLOCK}"; NEW[$1]=$SEEN; }   # KEY -> SEEN, the second
 marks() { local key; for key in "${!NEW[@]}"; do printf '%s\t%s\n' "${NEW[$key]}" "$key"; done; }
 remember() { # NAME: what was seen this time takes the place of the marks before; always before anything is deleted
   [ "$DRY" = 0 ] || return 0
-  marks | keep "seen-$1"
+  local text
+  text="$(marks)" && keep "seen-$1" "$text"
 }
 blocks() { echo $((($1 + 4095) / 4096 * 4096)); }   # BYTES -> what a file of this size takes on the disk
 LOST=""
