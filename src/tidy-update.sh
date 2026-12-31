@@ -605,6 +605,7 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   aloud "Trying its present version on the copy, to know what to compare with. This takes two minutes at least, and ten or more if it is slow."
   rehearse "$1" "" "$at" || rc=$?
   if [ $rc != 0 ]; then
+    journal "$1: a rehearsal of its present version: $WHY"   # what the night says of it is shorter
     [ $rc = 2 ] || [ "$WHY" = "$NO_PROOF" ] || WHY="$NOTHING_TO_COMPARE"
     [[ "$WHY" != "$NO_PROOF" && "$WHY" != "$NOTHING_TO_COMPARE" ]] || UNTRIED=1
     wipe "$at"; return 2
