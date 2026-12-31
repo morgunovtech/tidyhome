@@ -332,12 +332,20 @@ hand_case() { # what a person, or anything else, has changed while an update was
 }
 
 # Is the version before really back? Only then its copy may go.
-group_proof() { side_by_side proof_case gone down anchor disk elsewhere names silence half amount; }
+group_proof() { side_by_side proof_case door gone down anchor disk elsewhere names silence half amount; }
 proof_case() {
   local n="$1" old was file=/var/lib/casaos/apps/probe/docker-compose.yml kept=/DATA/.tidyhome/kept/probe
   installed "$n" || { is "$n: a machine" no yes; return; }
   has "$n" 1.1.0; has "$n" 1.6.0; old="$(in_it "$n" data_sum)"
   case "$n" in
+    door) # all is back, but what runs under the name of the old version is another image
+      stop_at "$n" woken move_to 1.6.0
+      in_it "$n" sh -c 'i=127.0.0.1:5000/probe; was=$(docker image inspect -f "{{.Id}}" $i:1.0.0); docker rm -f probe; docker tag $i:1.1.0 $i:1.0.0; cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose up -d --pull never; docker tag $was $i:1.0.0' >/dev/null 2>&1; answers "$n"
+      is "$n: it bears the name, and is another one" "$(in_it "$n" docker inspect -f '{{.Config.Image}}' probe) $(in_it "$n" version_now)" "127.0.0.1:5000/probe:1.0.0 1.1.0"
+      is "$n: the copy does not go" "$(night "$n" 'finish_rest; copies_ready; read_kept probe; judged() { return 0; }; said let_out probe still') $(night "$n" marks_left)" "1: what runs is not the version before, as it was probe:back,data-back,started"
+      for was in 'rm -f $KEPT/data-back|it is not known whether its data are the old ones' 'at_home() { WHY=nowhere; return 1; }|nowhere' 'spoilt() { WHY=unknown; return 2; }|unknown'; do
+        is "$n: nor with: ${was%|*}" "$(night "$n" "finish_rest; copies_ready; read_kept probe; judged() { return 0; }; as_before() { return 0; }; cp -a \$KEPT/data-back /run/mark; ${was%|*}; said let_out probe still; cp -a /run/mark \$KEPT/data-back" | cut -d' ' -f2-) $(night "$n" marks_left)" "${was#*|} probe:back,data-back,started"
+      done ;;
     gone|down) # the new version has run, and its container is not there any more
       if [ "$n" = gone ]; then stop_at "$n" up move_to 1.1.0; in_it "$n" docker rm -f probe >/dev/null
       else night "$n" 'works() { WHY="?"; return 2; }; move_to 1.1.0' >/dev/null; in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose down' >/dev/null 2>&1; fi
