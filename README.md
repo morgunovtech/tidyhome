@@ -2,7 +2,7 @@
 
 The ZimaOS home screen you already know, showing what you actually need to know about a NAS: disks, backup, power, network, and whether anything speaks against a restart.
 
-[Install](#install) · [What it adds](#what-it-adds) · [The night clean-up](#the-night-clean-up) · [Remove](#remove) · [As is](#as-is) · MIT (fonts: OFL)
+[Install](#install) · [What it adds](#what-it-adds) · [App updates at night](#app-updates-at-night) · [The night clean-up](#the-night-clean-up) · [Remove](#remove) · [As is](#as-is) · MIT (fonts: OFL)
 
 | ZimaOS 1.8.1 | The same server with TidyHome |
 |---|---|
@@ -10,7 +10,9 @@ The ZimaOS home screen you already know, showing what you actually need to know 
 
 *Same window, same apps, same figures: a demo server, everything on it is invented. The pictures are of version 1.2.0.*
 
-TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and [it comes off again](#remove) without a trace on ZimaOS. **At night it also deletes** old Docker images, build cache, very large logs and what has lain long in the network trash: [what exactly, and how to switch it off](#the-night-clean-up). That does not come back. It is unofficial and not made by IceWhale.
+**From 1.4.0 on it also updates your apps by itself, at night, and that is on after the installation or the update.** A new version is first tried on a copy of the app's data. If the app does not work with it, the former version comes back with its data. It does not update ZimaOS or itself, and it leaves an app alone if it cannot copy its data. The first update comes a day after the first night of 1.4.0 at the earliest. To switch it off: `UPDATE=0` in the settings; for single apps: `UPDATE_SKIP`; to go back: `tidy back`. [How it works, and what it cannot see](#app-updates-at-night).
+
+TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and [it comes off again](#remove) without a trace on ZimaOS. **At night it deletes** old Docker images, build cache, very large logs and what has lain long in the network trash: [what exactly, and how to switch it off](#the-night-clean-up). That does not come back. It is unofficial and not made by IceWhale.
 
 ## What it adds
 
@@ -19,7 +21,7 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 - **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
 - **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
 - **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
-- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
+- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, an app update under way, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
 - **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
@@ -48,29 +50,136 @@ TidyHome is not another dashboard. The address, the login, the apps, the wallpap
 
 **Stable: the stock screen is always underneath**
 
-- No file of ZimaOS is changed. If the service of the screen stops, crashes or is removed, the stock screen is back.
-- After a ZimaOS update TidyHome first checks that it knows the new page. If it does not, the screen stays off and `check` tells you why. The night clean-up goes on.
+- No file of ZimaOS's own system is changed. (An app update changes the files of that app, see [below](#app-updates-at-night).) If the service of the screen stops, crashes or is removed, the stock screen is back.
+- After a ZimaOS update TidyHome first checks that it knows the new page. If it does not, the screen stays off and `check` tells you why. The night service goes on.
 - If the figures stop coming, the page returns to the stock look by itself.
 - `?native` at the end of the address shows the stock screen at any time.
 
 **Light**
 
-- No container, no database, no open port, nothing to log in to. Two small services: one for the screen, one for the night.
+- No container of its own, no database, no open port, nothing to log in to. Two small services, one for the screen and one for the night, and a third that only looks after each start of the server whether an app update was cut off. While a new version is tried at night, a second copy of that app runs for some minutes.
 - The one for the screen sleeps when nobody is looking: about 0.07 % of one core, 1.2 % while the screen is open (measured on a ZimaBoard 2).
 - A sleeping hard disk is not woken, neither to read its health nor to empty its trash.
 
 **Fast**
 
 - The browser does less than a third of the work of the stock screen: 130–160 ms of processor time in 30 seconds against 480–540 ms ([how it was measured](docs/MEASUREMENTS.md)).
-- The code and the fonts are part of the page. The only other site ever asked is open-meteo.com, for the weather, and only if you choose a city.
+- The code and the fonts are part of the page. The only other site the page ever asks is open-meteo.com, for the weather, and only if you choose a city. What the night service asks is under [Privacy](#privacy).
 
 | Settings | On a phone |
 |---|---|
 | ![The settings window: names, tile size, the list of widgets](docs/images/settings.webp) | <img src="docs/images/phone.webp" alt="The same screen on a phone, three tiles in a row" width="260"> |
 
+## App updates at night
+
+**It changes your apps, and it is on from the day you install it.** To switch it off, put this line into `/etc/tidyhome/settings.conf`. It counts from the next app on, also in a night that is at work:
+
+```
+UPDATE=0
+```
+
+The [night clean-up](#the-night-clean-up) goes on then. `sudo /etc/tidyhome/tidyhome tidy off` switches off both.
+
+**To leave out single apps**, tick them on the home screen: tile **Home screen** → App updates. What one user ticks counts for all. Or name them in the settings: `UPDATE_SKIP=jellyfin,immich`. The names are those of the folders in `/var/lib/casaos/apps`.
+
+**To go back** to the version before the last update, with the data of then:
+
+```bash
+sudo /etc/tidyhome/tidyhome tidy back APP
+```
+
+It works for 7 days after an update, and it asks first.
+
+**The first update** comes a day after the first night of 1.4.0 at the earliest, so you have a day to say no. **To see which apps it would look after**, and which not and why, without changing anything: `sudo /etc/tidyhome/tidyhome tidy --dry-run`. It does not ask whether there is a new version.
+
+**What it never does:** update ZimaOS or TidyHome; touch a container that is no app of ZimaOS; change more in a `docker-compose.yml` than the version of the image; update an app whose data it cannot copy.
+
+### How a night goes
+
+The updates come first, then the clean-up. The app that was looked at the longest ago is the first. For each app:
+
+1. **Is there a new version?** It asks the registry the image comes from: Docker Hub, `ghcr.io`, `lscr.io` or `quay.io`, without an account.
+2. **A copy of the data.** Most of it is copied while the app runs. For the last part the app is paused, so that the copy is of one moment.
+3. **The present version is tried on the copy**, to know what a working app answers. Then **the new version, on a fresh copy.** Both run without network to the outside, without ports and without devices. Your app goes on running meanwhile. A version has up to 10 minutes for its first good answer.
+4. **The change.** The data are copied once more, the new version takes the place of the old one, and it is watched in the same way. At the end of the night it is looked at again.
+5. **The way back.** If it does not work, the old version comes back with the data from the copy, and the new one is not tried again for 7 days.
+
+If the old version does not work either, the app is **down**: the widget Tidy is red and names it, ZimaOS shows a notice, and a message goes to `NOTIFY_URL` if you have set one.
+
+**The waits**
+
+- Each app is updated once a week at most.
+- A big step, such as from 1.9 to 2.0, waits until it has been seen for 7 days. AdGuard Home waits so for a step from 0.107 to 0.108 too. A tag that moves, such as `latest`, waits only if its images say their version.
+- It goes through one major version at a time, and first to the newest of the present one.
+- A version that was built half a year or more before the one you run is of an older line, and is passed over for good.
+- An app that cannot be proved to work on its copy is tried again after 7 days.
+- A version you went back from is not offered again, only one after it.
+- After four hours the night begins with no other app. It goes on the next night.
+
+An image with a full version, such as `1.2.3`, gets a newer one of the same kind. A shorter tag, such as `latest` or `16`, stays as it is, and what it stands for is fetched anew.
+
+**The pause.** In one update an app is paused three times: before each of the two trials and before the change. In our [measurement](docs/MEASUREMENTS.md) one pause was up to 4 seconds. With a slow disk or very many files it is longer; after 2 minutes the copying is given up, the app goes on and is not updated that night. At the change the app is away for as long as the new version takes to start.
+
+### Where the copies lie, and how much room they take
+
+All of it is in `/DATA/.tidyhome`, which only root can open.
+
+| Folder | What | How long |
+|---|---|---|
+| `kept/APP` | the data of the app from before its last update | 7 days after a good update; one that did not end well stays |
+| `aside/APP/DATE` | what an app wrote after an update, if it went back | 30 days; `sudo /etc/tidyhome/tidyhome tidy` names the folder. With `TIDY=0` or after `tidy off` nothing is cleared away here |
+| `try` | the copy for the trial | until the trial is over |
+
+A copy is as large as the data of the app. An update is begun only if there is room for one with 3 GB to spare, and the change is made only if there would be room for a way back too: that is about twice the data of the app. A trial also needs as much free memory as the app uses, and 512 MB more. If something of that is missing, the app stays as it is.
+
+A folder outside `/DATA/AppData` is copied up to 5 GB. A larger one, or one that another app uses too, such as your films, is left out if no database is found in it. The trial sees it empty, and **what the new version changes there does not come back**.
+
+### By hand
+
+`… tidy try APP` tries the version a night would take, or an image you name, and changes nothing in the app. It takes up to half an hour or so, and pauses the app for a moment, once or twice.
+
+`… tidy back APP` stops the app and brings back the old version and the old data. What was written since then is set aside and **not merged**: you find it in `/DATA/.tidyhome/aside`. If you have changed the app by hand since the update, or a disk is not there, it says so and changes nothing.
+
+Neither works while a night is at work. A night that a power cut or `tidy off` has cut off in the middle of a change is finished first: after the next start of the server, in the next night, or at once by `sudo /etc/tidyhome/tidyhome tidy finish`. That happens with `UPDATE=0` and `TIDY=0` too, for until then the app may stand still.
+
+### Which apps are left alone
+
+`sudo /etc/tidyhome/tidyhome tidy` names each of them and why. The home screen does too.
+
+- One that is switched off, or that runs with other settings than its `docker-compose.yml` says.
+- One whose container was renamed by hand.
+- One to which a whole disk is open, such as all of `/DATA`, if it may write there.
+- One that shares processes, memory or network with another container.
+- One that keeps data in a Docker volume or in the container itself, or uses a folder in `/DATA/AppData` together with another app.
+- One with a database in a large or shared folder outside `/DATA/AppData`.
+- One whose image is from another registry, was built by you, or is fixed by its digest (`@sha256:…`).
+- One that shows nothing on its copy by which one could tell that it works. That can happen if it needs a device or the internet.
+- One that opens a port by chance in its trial, another one each time: it will most likely be refused.
+- One with so many small files that the last part of the copy takes more than 2 minutes.
+
+### What it cannot see or do
+
+- **A page that opens is not yet an app that works.** It compares the answers of the pages, the health check of the app, and for seven apps something of their own (AdGuard Home, Calibre-Web Automated, Home Assistant, Jellyfin, RomM, Syncthing, Tailscale). So it notices a version that is wholly broken, not one in which a single function is.
+- A database called `.jpg`, or by another ending of pictures, films, sounds or books, may be missed. Then it is not copied.
+- Settings that an app keeps as plain files in the container itself are not noticed, and are lost with the update.
+- What an app writes between the last copy and the change, or after the update, is set aside on a way back and not merged.
+- A Redis that belongs to an app and gets no new version keeps running, and what it holds is not taken back.
+- If one folder of an app has grown much and a later one has shrunk, the room may run short during the copy. That costs a night.
+- After a power cut in the very moment in which an app starts, Docker may hold its port until the server is started again. The reason then says so.
+- The label `com.docker.compose.depends_on` of an updated container is empty. TidyHome does not need it; another tool might.
+- It was tried on test machines with made-up apps, and not yet on a real server.
+
+**Settings**, in `/etc/tidyhome/settings.conf`:
+
+| Setting | What it does |
+|---|---|
+| `UPDATE=0` | no app is updated |
+| `UPDATE_SKIP=jellyfin,immich` | these apps are not updated: the names of their folders, separated by commas |
+| `NOTIFY_URL=https://…` | an address that takes a text by POST, such as that of ntfy. It gets the title of an app that is down after an update, and once more when it works again |
+
 ## The night clean-up
 
-**It deletes, and it is on from the day you install it.** Every night it frees the disk of what Docker and the network trash leave behind. To switch it off, and on again:
+**It deletes, and it is on from the day you install it.** Every night it frees the disk of what Docker and the network trash leave behind. This switches it off, and on again, together with the [app updates](#app-updates-at-night):
 
 ```bash
 sudo /etc/tidyhome/tidyhome tidy off
@@ -81,19 +190,20 @@ An update leaves it off if you switched it off. The home screen works without it
 
 | What goes | When | What stays |
 |---|---|---|
-| Docker images that nothing needs | after 7 days in a row in which no container, not even a stopped one, and no app of ZimaOS needed them | images you built yourself and never pushed to a registry; and one former image for the way back, see below |
+| Docker images that nothing needs | after 7 days in a row in which no container, not even a stopped one, and no app of ZimaOS needed them | images you built yourself and never pushed to a registry; and one former image, see below; and what a [way back](#app-updates-at-night) needs |
 | Docker's build cache | unused for 7 days | what was used since |
 | The log of a container, if it is over 100 MB (`json-file`, Docker's usual kind) | the same night | its last 10 MB, packed, for you to read: see below |
 | Files in the network trash: `.trash/smb` on `/DATA` and on the disks in `/media`, where ZimaOS puts what was deleted over the network | after 30 days in it, by the date of the file system and by what the clean-up has seen itself; and nothing in its first 30 days on your server, nor in the first 30 of a disk that is new to it | everything outside that folder |
+| Copies of the data of apps in `/DATA/.tidyhome` | 7 days after a good update, 30 days for what was set aside: see [above](#where-the-copies-lie-and-how-much-room-they-take) | the copy of an update that did not end well |
 | Empty folders in the network trash | when they have been empty and unchanged for an hour: they do not wait 30 days themselves, but the first 30 days of the server and of a new disk count for them too, or as many as `TRASH_DAYS` says if that is more | `.trash/smb` itself |
 
-**Never deleted:** containers, volumes, `/DATA/AppData`, your files outside the network trash, the trash of the Files app of ZimaOS, anything on a cloud drive.
+**Never deleted by the clean-up:** containers, volumes, `/DATA/AppData`, your files outside the network trash, the trash of the Files app of ZimaOS, anything on a cloud drive.
 
 What went does not come back, except that Docker downloads an image again when an app needs it.
 
-**The way back after a bad update.** Of every repository (the name of an image without its version) that an app or a container uses, one former image stays: the one with the newest build date. That need not be the one you used last. Two apps on different versions of the same image, say `postgres`, have one former image between them.
+**A former image stays.** For an update you made yourself: of every repository (the name of an image without its version) that an app or a container uses, one former image stays: the one with the newest build date. That need not be the one you used last. Two apps on different versions of the same image, say `postgres`, have one former image between them.
 
-**See the list first.** This shows what would go now, and changes nothing:
+**See the list first.** This shows what would go now, after the list of the app updates, and changes nothing:
 
 ```bash
 sudo /etc/tidyhome/tidyhome tidy --dry-run
@@ -101,9 +211,9 @@ sudo /etc/tidyhome/tidyhome tidy --dry-run
 
 It is there once TidyHome is installed. On the first day it can only name build cache and logs: images need 7 days, the trash 30. It makes no packed copies, so it can name a log that the night then leaves alone. It also makes its list when the clean-up is switched off, though no night will delete anything then.
 
-**When.** Between 04:30 and 05:00 by the clock of the server; if the server was off then, after its next start.
+**When.** Between 04:30 and 05:00 by the clock of the server; if the server was off then, after its next start. The app updates come before it, so it may be hours later until the clean-up is done.
 
-**When in doubt it leaves things alone.** If Docker does not answer, or the clock of the server went back or far ahead, the whole night is left out. After more than 3 days without a night, because the server or the clean-up was off, the first night deletes nothing either, and the days in between do not count as age. If something cannot be checked on the way, the night stops there, and the widget says at what. Only the build cache is passed over: the logs and the trash are still cleaned. If it cannot tell which images your apps need, no image goes. A disk that sleeps or is read-only is left for another night, and the widget does not mention it, unless the disk turned read-only during the clean-up. A disk that sleeps every night at that hour is never cleaned, so choose another hour for it.
+**When in doubt it leaves things alone.** If Docker does not answer, or the clock of the server went back or far ahead, the whole night is left out, the app updates too. After more than 3 days without a night, because the server or the night service was off, the first night deletes and updates nothing either, and the days in between do not count as age. If something cannot be checked on the way, the night stops there, and the widget says at what. Only the build cache is passed over: the logs and the trash are still cleaned. The copies of apps have their turn in any case. If it cannot tell which images your apps need, no image goes. A disk that sleeps or is read-only is left for another night, and the widget does not mention it, unless the disk turned read-only during the clean-up. A disk that sleeps every night at that hour is never cleaned, so choose another hour for it.
 
 **What it did.** The widget **Tidy** says when the last night was, how much was freed so far, and why something was left alone. Freed can be too much: every image counts with its full size, also the layers it shares with images that stay. Empty folders count as nothing. `sudo /etc/tidyhome/tidyhome tidy` says the same in the terminal, and when the next night is. The images and logs by name, and the number of files and of empty folders from each trash, are in `sudo journalctl -u tidyhome-tidy`.
 
@@ -119,7 +229,7 @@ The next copy of the same container takes its place; otherwise it stays until yo
 
 | Setting | What it does |
 |---|---|
-| `TIDY=0` | the clean-up does nothing |
+| `TIDY=0` | the night does nothing: no clean-up and no app update. Only an update that was cut off is still finished |
 | `TIDY_AT=04:30` | when it starts, and up to half an hour later. A change counts after `sudo /etc/tidyhome/tidyhome tidy on`, or after an update |
 | `TRASH_DAYS=30` | how long a file stays in the network trash. `0`: for ever, and empty folders stay too. A smaller number does not shorten the first 30 days, a larger one makes them longer, for files and for empty folders |
 | `TRASH_SKIP=/media/Archive` | disks whose trash is left alone, separated by commas; a folder stands for its whole disk. If a disk or a folder in it is not there, **no** trash is emptied that night, on any disk, and the widget says so |
@@ -130,11 +240,11 @@ If you take a folder out of the trash at the very moment its files are being del
 
 ## Install
 
-**Before you install:** it runs as root, every user of your ZimaOS sees [its figures](#privacy), and **every night it deletes** [old Docker images, build cache, large logs and old network trash](#the-night-clean-up) until you switch that off. Not for a server that is open to the internet.
+**Before you install:** it runs as root, every user of your ZimaOS sees [its figures](#privacy), **at night it [updates your apps](#app-updates-at-night)**, and **every night it deletes** [old Docker images, build cache, large logs and old network trash](#the-night-clean-up), until you switch that off. Not for a server that is open to the internet.
 
 You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). There are two ways; take one.
 
-**As a ZimaOS module.** One line, nothing to answer, so nobody asks you about the night clean-up either: it is on.
+**As a ZimaOS module.** One line, nothing to answer, so nobody asks you about the app updates and the night clean-up either: they are on.
 
 ```bash
 sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
@@ -157,16 +267,16 @@ Either way, reload the page of your server, the first time with Ctrl+Shift+R. Th
 | Command | What it does |
 |---|---|
 | `sudo /etc/tidyhome/tidyhome check` | is it on, if not why, and what to do next |
-| `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again; neither changes the night clean-up |
-| `… tidyhome tidy` | how the last night went, and when the next one is |
+| `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again; neither changes what happens at night |
+| `… tidyhome tidy` | how the last night went, which apps are not updated and why, and when the next night is |
 | `… tidyhome tidy --dry-run` | which apps the night would look at for a new version, which not and why, and what it would delete now; changes nothing |
 | `… tidyhome tidy try APP` | tries the new version of an app on a copy of its data; the app is paused for a moment and stays as it is. `try APP IMAGE` tries an image of your choice |
 | `… tidyhome tidy back APP` | an app back to the version before its last update, with its data of then; what was written since is set aside. It asks first |
-| `… tidyhome tidy off` / `… tidyhome tidy on` | the night clean-up off / on |
+| `… tidyhome tidy off` / `… tidyhome tidy on` | the whole night off / on: the app updates and the clean-up |
 | `… tidyhome figures` | the figures the page gets, as JSON |
 | `… tidyhome uninstall` | takes everything away |
 
-To update, do the same again, for the module with `zpkg install --force`. Nothing updates by itself. Your layout and settings stay. If you change from one way to the other, the installer says first who brings the updates from then on (for the module: in `journalctl -u tidyhome-module`).
+To update, do the same again, for the module with `zpkg install --force`. TidyHome does not update itself, only your apps. Your layout and settings stay. If you change from one way to the other, the installer says first who brings the updates from then on (for the module: in `journalctl -u tidyhome-module`).
 
 **To check a download** (from 1.2 on), take `SHA256SUMS` from [the same release](https://github.com/morgunovtech/tidyhome/releases/latest) into the folder of the file:
 
@@ -191,6 +301,22 @@ sudo zpkg remove tidyhome
 The second one alone gives the stock screen back too, within about a minute, but leaves both services, waiting, and their files; the night then deletes nothing. It does not if you ran `install.sh` over the module: then `uninstall` first.
 
 Both services, the files, the layouts saved on the server and the packed logs in `/etc/tidyhome/state` go. A night that the timer started is stopped, and `tidy off` stops it too. For one started by hand (`tidy run`) or an installation, `uninstall` waits up to a minute; if that is still at work then, it says so and removes nothing. An update of an app that was cut off is finished first, which may take many minutes; if that does not work, nothing is removed either, and it says what is left and in which folder the data are. Broken off, it can be given again. Images that were fetched for updates stay in Docker; `sudo docker images` shows them. Copies of the data of apps from before their updates stay in `/DATA/.tidyhome`, if there are any. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it. What the night has deleted stays deleted.
+
+**Back to 1.3.2.** It knows nothing of the app updates. So finish an update that was cut off first, or that app stays stopped. If there is none, this says nothing:
+
+```bash
+sudo /etc/tidyhome/tidyhome tidy finish
+```
+
+Then install 1.3.2. It leaves `tidyhome-finish.service` behind, which does nothing then, and its `uninstall` does not remove it. This does:
+
+```bash
+sudo systemctl disable tidyhome-finish.service
+sudo rm -f /etc/systemd/system/tidyhome-finish.service
+sudo systemctl daemon-reload
+```
+
+The copies in `/DATA/.tidyhome` stay until you delete that folder. Once somebody changes the layout under 1.3.2, it drops from their profile which apps they have left out (`skip`, `unskipped`) and that the word about the updates was read (`toldUpdates`). If you come back to 1.4.0, choose these apps again; `UPDATE_SKIP` stays.
 
 **Back to 1.2.0.** Its installer drops `/etc/tidyhome/state`: what the clean-up remembers, and the packed logs. The two units of the night stay behind and do nothing, also after the `uninstall` of 1.2.0. This removes them:
 
@@ -247,20 +373,33 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue. It wo
 ## Privacy
 
 - Nothing is collected and nothing is sent to the author.
-- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night clean-up: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, and the reasons why images, logs or trash were left alone. Those reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
+- **For the app updates** the server asks the registries of your apps for new versions, at night: `registry-1.docker.io` and `auth.docker.io`, `ghcr.io`, `lscr.io`, `quay.io`. They see the address of your server and which images it asks for, as with every download by Docker. With `UPDATE=0` they are not asked.
+- If you set `NOTIFY_URL`, that address gets the title of an app that is down after an update, and nothing else.
+- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, and the reasons why images, logs or trash were left alone. Those reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own. Of the app updates they do name the apps: which one is being updated, which is down, which could not be updated for long, which is left alone, and why. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
 - If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
 
 ## How it works
 
 The system partition of ZimaOS is read-only. At start the service of the screen makes a copy of the home page in memory, adds one style and one script to it, and lays the copy over the original with a bind mount. The figures lie in one file in memory that only root can read; a link to it in the ZimaOS profile of each user lets ZimaOS itself give them to who is signed in. Stop that service and all of it is gone. It runs as root because mounting and reading disk health need it.
 
-The night clean-up is a service of its own, started by a timer of systemd. It asks Docker what is needed, writes what it has seen to `/etc/tidyhome/state`, and deletes. It runs as root too.
+The night is a service of its own, started by a timer of systemd. It updates the apps as told [above](#how-a-night-goes), asks Docker what is needed, writes what it has seen to `/etc/tidyhome/state`, and deletes. It runs as root too.
 
-So read them before you trust them, three Bash files with comments: [`src/tidyhome`](src/tidyhome) for the screen, [`src/tidy`](src/tidy) for the night and [`src/tidy-clean.sh`](src/tidy-clean.sh) for all that is deleted. [SECURITY.md](SECURITY.md) lists what guards the deletion.
+So read them before you trust them, Bash files with comments:
+
+- [`src/tidyhome`](src/tidyhome): the screen
+- [`src/tidy`](src/tidy): the night, and what you ask for by hand
+- [`src/tidy-clean.sh`](src/tidy-clean.sh): the clean-up
+- [`src/tidy-registry.sh`](src/tidy-registry.sh): which versions there are
+- [`src/tidy-apps.sh`](src/tidy-apps.sh): what an app is made of, and whether it works
+- [`src/tidy-choose.sh`](src/tidy-choose.sh): whether an app gets a new version, and which
+- [`src/tidy-update.sh`](src/tidy-update.sh): the copy and the trial
+- [`src/tidy-move.sh`](src/tidy-move.sh): the change and the way back
+
+[SECURITY.md](SECURITY.md) lists what guards the deletion and the updates.
 
 ## As is
 
-A personal project, made for one ZimaBoard 2 and shared because others look for the same things. No warranty (see [LICENSE](LICENSE)), no promise of support or of an answer by some date. An update of ZimaOS may switch the screen off until somebody adapts it. What the night deleted nobody can bring back. Disk health is what the disk itself reports: it is no replacement for a backup.
+A personal project, made for one ZimaBoard 2 and shared because others look for the same things. No warranty (see [LICENSE](LICENSE)), no promise of support or of an answer by some date. An update of ZimaOS may switch the screen off until somebody adapts it. What the night deleted nobody can bring back. An app update can go wrong in a way the night does not notice, and its copy is there for 7 days only. Disk health is what the disk itself reports: it is no replacement for a backup.
 
 ## Take part
 
@@ -270,7 +409,7 @@ Fork it, change it, send it back. Bugs and figures a NAS owner misses are the mo
 
 | Where | What |
 |---|---|
-| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome` (in `state` what the night remembers and the packed logs); in `/etc/systemd/system` `tidyhome.service`, `tidyhome-tidy.service`, `tidyhome-tidy.timer` and `tidyhome-finish.service`; `tidyhome.json` and `tidyhome-now.json` in the ZimaOS profile of each user; `uninstall` removes these |
+| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome` (in `state` what the night remembers and the packed logs); `/DATA/.tidyhome` with the copies of the data of apps, which `uninstall` leaves there for you to delete; in `/etc/systemd/system` `tidyhome.service`, `tidyhome-tidy.service`, `tidyhome-tidy.timer` and `tidyhome-finish.service`; `tidyhome.json` and `tidyhome-now.json` in the ZimaOS profile of each user; `uninstall` removes all but the copies. An updated app keeps its new version |
 | Each browser | the last layout and city (`gs-screen`, `gs-cards`, `gs-page`), so the page opens without a jump; it goes when you clear the site data of your server |
 | Accounts, keys, servers | none |
 
