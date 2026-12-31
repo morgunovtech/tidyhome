@@ -391,6 +391,8 @@ proof_case() {
     silence) # the way back is done but for its last step, and Docker does not answer once
       stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'
       is "$n: not known is not spoilt" "$(night "$n" 'before spoilt; spoilt() { own_boxes() { return 1; }; real_spoilt "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(in_it "$n" version_now)" "1: Docker does not answer dear 1.0.0"
+      is "$n: nor is it when Docker falls silent later" "$(night "$n" 'before turned; before described; before image_id
+        turned() { image_id() { return 1; }; described() { described() { real_described "$@"; }; image_id() { real_image_id "$@"; }; return 1; }; real_turned "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary)" "1: Docker does not answer dear"
       is "$n: what was written since stays in the app" "$(night "$n" night) $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(night "$n" marks_left)" "yes dear none" ;;
     half) # a person asks for a way back that has brought the data back already
       stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'

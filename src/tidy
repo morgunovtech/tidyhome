@@ -495,7 +495,7 @@ tidy_run() {
 the_night() {
   local good
   problem
-  for good in "${STATE:?}"/*.new; do [[ "${good##*/}" = refused-* ]] || rm -f "$good" 2>/dev/null; done   # what a power cut left half written. An app may be called "x.new"
+  rm -f "${STATE:?}"/*.new 2>/dev/null   # what a power cut left half written
   # The state first: a night that cannot remember what it did does nothing. And it is "unknown" until the end is reached:
   # a night cut off by a power loss must not leave the good word of the one before it.
   # Marks of an age without the clock they were made by could be from before a jump: they begin anew.
