@@ -227,6 +227,19 @@ as_made 1000 Europe/London; change '.[0].Config.Env += ["ZONE=x"]'; is "values: 
 is "values: nobody else can read them" "$(stat -c %a "$DESK/a.values")" 600
 rm "$R/etc/localtime"
 
+# The .env beside the file sets one of these names too: what we give would win, and nobody knows whether it did for ZimaOS.
+app a "$zoned"; as_made 1000 Europe/London; at_zone ../usr/share/zoneinfo/Europe/London
+beside() { printf "$2" >"$APPS/a/.env"; is ".env: $1" "$(says faithful a)" "$3"; }   # WHAT TEXT ANSWER
+as_made 1001 Europe/London; beside "two of them, and it runs with those" 'PUID=1001\nPGID=1001\n' "$BOTH_GIVE"; as_made 1000 Europe/London
+for i in 'PGID=1005' '  PUID=1' 'export TZ=UTC' '\texport  AppID=x' 'PUID = 1' 'A=1\nPUID= 1\n' 'DefaultPassword="x"' "DefaultUserName='x'" 'PUID' 'export TZ' 'A=1\r\nPUID\r\n' 'PUID=1000\r\n' 'TZ: UTC' \
+  '\xef\xbb\xbfPUID=1' 'A="x" PUID=2' 'A="x # y" PUID=2' 'A=1\rTZ=UTC' '# a word\nPGID=' '"PUID"=1' '\xc2\xa0PUID\xc2\xa0=1' 'A="1\n2"\nPUID=1'; do beside "$i" "$i" "$BOTH_GIVE"; done
+for i in '' '\n' 'A=1\nB="two words"\n' '# PUID=1001\nA=1\n' '  #TZ=UTC' 'A=1 # PUID=2' 'MYTZ=1\nTZ_OF=2\nPUIDS=3\nX_PGID=4\npuid=5\n' 'USER=${PUID}:$PGID\nZONE=${TZ:-UTC}\n' 'A=PUID\n'; do beside "other names only: $i" "$i" yes; done
+printf 'A=%070000d' 1 >"$APPS/a/.env"; is ".env: too long" "$(says faithful a)" "$ENV_UNREAD"
+rm "$APPS/a/.env"; mkdir "$APPS/a/.env"; is ".env: a folder" "$(says faithful a)" "$ENV_UNREAD"; rmdir "$APPS/a/.env"
+ln -s /nowhere "$APPS/a/.env"; is ".env: a link to nowhere" "$(says faithful a)" "$ENV_UNREAD"
+rm "$APPS/a/.env"; echo TZ=UTC >"$T/env-elsewhere"; ln -s "$T/env-elsewhere" "$APPS/a/.env"; is ".env: a link is followed, as Compose does" "$(says faithful a)" "$BOTH_GIVE"
+rm "$APPS/a/.env"; is ".env: there is none any more" "$(says faithful a)" yes; rm "$R/etc/localtime"
+
 # An image with a tag and a digest: ZimaOS leaves the digest out when it makes the container.
 sum=sha256:$(printf '%064d' 1)
 app a '{"web":{"image":"maker/thing:1.2.3"},"db":{"image":"docker.io/x/db:9@'"$sum"'"}}'
@@ -1133,6 +1146,8 @@ Y
   is "real: as its files say" "$(says faithful "$one")" yes
   is "real: its data" "$(data "$one")" "2 copy /DATA/AppData/tidyapps one;"
   is "real: every way to say how to start" "$(says faithful "$three")" yes
+  echo 'PGID=1005' >"$APPS/$three/.env"; is "real: its .env sets a name of ZimaOS" "$(says faithful "$three")" "$BOTH_GIVE"
+  echo 'OTHER=1005' >"$APPS/$three/.env"; is "real: its .env sets another" "$(says faithful "$three")" yes; rm "$APPS/$three/.env"
   not() { # WHAT SED: the file of the third app says something else now
     cp "$APPS/$three/docker-compose.yml" "$T/keep"; sed -i "$2" "$APPS/$three/docker-compose.yml"
     ! cmp -s "$T/keep" "$APPS/$three/docker-compose.yml" || { echo "FAIL  real: $1 was not changed"; bad=1; }

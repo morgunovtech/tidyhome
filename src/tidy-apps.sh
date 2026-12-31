@@ -34,6 +34,7 @@ DESK="" SPEC="" REAL=""
 cannot() { printf 'why\t%s\n' "$1"; return 1; }   # SENTENCE: the no of a function that prints
 APART="its settings on the disk are not those it runs with" NAMELESS="its docker-compose.yml names a value that is not known"
 NO_DEVICE="a device its docker-compose.yml names is not there" OTHER_DEVICES="it has other devices than its docker-compose.yml names"
+BOTH_GIVE="its .env sets a name that ZimaOS fills in too, so it cannot be told which one counts" ENV_UNREAD="its .env cannot be read"
 
 # --- the app as Compose reads it
 desk() { # DESK: where the specs of this night lie. One fixed name: whoever works here holds the lock, so nobody else does
@@ -54,6 +55,24 @@ server_zone() { # -> the time zone of the server. ZimaOS reads it from this link
 }
 give() { # APP [ZONE]: from now on these are its values. Without a time zone Compose says of a file that names it that it is not set, and that is a no
   ( umask 077; printf '%s\n' "${GIVEN[@]}" ${2:+"TZ=$2"} >"$DESK/$1.values" ) 2>/dev/null
+}
+sets_given() { # APP: 0: the .env in its folder sets one of these names too, or that cannot be told, and WHY says it. For Compose what it is given counts more
+  # than .env, but which one ZimaOS took when it made the app nobody knows. 1: there is none, or it sets other names only
+  # Compose takes "export NAME=", blanks around everything, ":" for "=", a name alone, and goes on reading behind a value in quotes. So the
+  # name counts wherever it stands before one of the two signs or alone in its line; "$NAME" in the value of another does not.
+  local LC_ALL=C at="$APPS/$1/.env" text line name bom=$'\xef\xbb\xbf' part='[^A-Za-z0-9_]' before='(^|[^][A-Za-z0-9_.${-])'
+  [ -e "$at" ] || [ -L "$at" ] || return 1
+  WHY="$ENV_UNREAD"
+  [ -f "$at" ] && text="$(set -o pipefail; timeout 5 head -c 65537 "$at" 2>/dev/null | tr '\r\0' '\n\n')" && [ "${#text}" -le 65536 ] || return 0
+  WHY="$BOTH_GIVE"
+  while IFS= read -r line; do
+    [[ ! "$line" =~ ^[[:space:]]*# ]] || continue
+    [[ "$line" = *[\"\'\`]* ]] || line="${line%%[[:space:]]#*}"   # a remark; between quotes it could be a part of the value
+    for name in "${GIVEN[@]%%=*}" TZ AppID; do
+      [[ ! "$line" =~ $before$name$part*[=:] && ! "$line" =~ ^$part*(export$part+)?$name$part*$ ]] || return 0
+    done
+  done <<<"${text#"$bom"}"
+  WHY=""; return 1
 }
 by_compose() { # SECONDS APP ARGUMENTS…: the one way Compose is called for an app, to read it and to start it. What it says on stderr is the caller's
   # Nothing of our own environment gets in, or a $HOME in the file would become ours. DOCKER_CONFIG: the home folder of root is read-only on ZimaOS.
@@ -203,7 +222,7 @@ SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) en
       else ($has | bridged) == ($m | bridged) and $in == [$m | bridged] end;'
 faithful() { # APP: what runs is what the files say. Else to make it anew would change more than the version
   local mine zone
-  read_spec "$1" || return 1
+  ! sets_given "$1" && read_spec "$1" || return 1
   mine="$(own_boxes "$1")" || { WHY="Docker does not answer"; return 1; }
   mine="$(made_of "$mine")" || { [ $? = 1 ] && WHY="$APART" || WHY="$UNCLEAR"; return 1; }
   ! as_said "$1" "$mine" || { WHY=""; return 0; }
