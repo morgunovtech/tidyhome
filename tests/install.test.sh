@@ -138,6 +138,8 @@ done
 t "TIDY=0: an update" bash install.sh --yes
 t "TIDY=0: an update keeps it" grep -qx TIDY=0 $DIR/settings.conf
 chmod 600 $DIR/settings.conf; bash install.sh --yes >/dev/null 2>&1; t "settings that were closed stay closed" test "$(stat -c %a $DIR/settings.conf)" = 600
+setpriv --reuid=65534 --regid=65534 --clear-groups bash $G check >/tmp/gs-on 2>&1; t "check, without root: it says that it could not read them" grep -q '^settings.conf is closed to this user' /tmp/gs-on
+$G check >/tmp/gs-on; t "check, with root: not a word of that" not grep -q 'is closed' /tmp/gs-on
 chmod 644 $DIR/settings.conf
 rm -f $S/status.json; systemctl start $N.service
 t "TIDY=0: a night does nothing and says so" state off
@@ -153,9 +155,9 @@ t "off: and starts with the server" systemctl is-enabled $N.timer
 $G check >/tmp/gs-on; t "off: check answers 1" test $? = 1
 t "off: check says that it was switched off" grep -q 'it was switched off' /tmp/gs-on
 t "on again" $G on
-kill -9 "$(systemctl show -p MainPID --value tidyhome)"; sleep 2
+kill -9 "$(systemctl show -p MainPID --value tidyhome)"; for _ in {1..40}; do [ "$(sum)" != "$before" ] || break; sleep 0.5; done
 t "killed: ZimaOS's own page to the byte" test "$(sum)" = "$before"
-systemctl restart tidyhome; sleep 1
+systemctl restart tidyhome; for _ in {1..40}; do ! $G check >/dev/null 2>&1 || break; sleep 0.5; done
 t "started again" $G check
 # Another add-on over the same page is not touched.
 $G off >/dev/null; cp $WWW/index.html /tmp/other.html; echo '<!-- other -->' >>/tmp/other.html
@@ -267,6 +269,15 @@ cp /tmp/gs-out /tmp/gs-on; t "uninstall while the lock is held: says why" grep -
 kill $held 2>/dev/null; wait
 if [ -f $G ]; then
   same "a refused uninstall"; t "a refused uninstall: the night service is on again" timer
+  # Broken off while it waits. KILL is a power cut: nothing is left to put anything back, so nothing may be switched off yet.
+  was_on() { [ "$(systemctl is-enabled "$N.timer" tidyhome-finish.service | xargs)" = "enabled enabled" ]; }
+  for i in INT TERM KILL; do
+    hold; { timeout -s $i 3 bash $G uninstall >/tmp/gs-on 2>&1; } 2>/dev/null
+    t "uninstall broken off by $i: both services of the night start with the server as before" was_on
+    [ $i = KILL ] || { t "uninstall broken off by $i: the timer runs again" timer; t "uninstall broken off by $i: it says so" grep -q '^Stopped: nothing was removed' /tmp/gs-on; }
+    kill $held 2>/dev/null; wait; same "uninstall broken off by $i"
+  done
+  systemctl start $N.timer
   $G tidy off >/dev/null; hold
   t "uninstall while the lock is held, the night service off: refused" not env TIDYHOME_WAIT=1 $G uninstall
   kill $held 2>/dev/null; wait
@@ -370,7 +381,7 @@ if [ $small = 1 ]; then
 fi
 # Nothing may begin while the files go: the lock is held until they are gone.
 mkdir /tmp/gs-bin
-printf '#!/bin/bash\n[[ "$*" != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm
+printf '#!/bin/bash\n[[ " $* " != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm
 ( flock 8; sleep 3; : >/tmp/gs-night ) 8>$LOCK & sleep 1
 t "uninstall in the middle of a night" env PATH="/tmp/gs-bin:$PATH" $G uninstall
 t "waited for its end" test -e /tmp/gs-night

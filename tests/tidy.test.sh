@@ -1400,6 +1400,15 @@ is "down once more before anybody heard that it worked: not a word" "$(sent)$(xa
 begin; : >"$T/refuse"; night app_down one >/dev/null; rm "$T/refuse"; heard >/dev/null; rm -r "$R/var/lib/casaos/apps/one"; night tidy_run >/dev/null; is "it was taken away: nothing is owed" "$(sent)$(xargs <"$S/owed")" 0
 begin; : >"$T/refuse"; night app_down one >/dev/null; rm "$T/refuse"; heard >/dev/null; echo TRASH_DAYS=9 >"$H/settings.conf"; night tidy_run >/dev/null; is "no address any more: nothing is owed" "$(ls "$S/owed" 2>/dev/null)" ""
 
+begin; : >"$T/refuse"; night app_down one >/dev/null; night app_up two >/dev/null; night eval 'read_owed; owe two up' >/dev/null
+for i in {1..6}; do at $((i * DAY)); night tidy_run >/dev/null; done; is "six nights in vain: both are still owed" "$(sort "$S/owed" | xargs)" "one down 6 two up 6"
+heard >/dev/null; at $((7 * DAY)); night tidy_run >/dev/null; is "the seventh is the last one, and the journal says so" "$(sent) $(xargs <"$S/owed") $(grep -c 'for seven nights' "$T/journal")" "1 one down 7 2"
+rm "$T/refuse"; at $((8 * DAY)); night tidy_run >/dev/null; is "after that none is tried" "$(sent) $(xargs <"$S/owed")" "0 one down 7"
+night app_up one >/dev/null; is "nor that it works again: nobody heard that it was down" "$(sent)$(xargs <"$S/owed")" 0
+begin; : >"$T/refuse"; night eval 'sync() { echo "${*##*/}" >>"$T/synced"; }; app_down one' >/dev/null; rm "$T/refuse"; is "what is owed is on the disk" "$(grep -cx 'owed state' "$T/synced")" 1
+is "no answer about a notice is no yes, whatever jq says to nothing" "$(night eval 'bus() { :; }; jq() { return 0; }; card_there x')" 1
+begin; echo "it was cut off" >"$S/why"; night write_status off >/dev/null; night tidy_on >/dev/null; is "on again: the old reason is gone" "$(ls "$S/why" 2>/dev/null)" ""; rm -f "$T/enabled" "$T/units/tidyhome-tidy.timer"
+
 # --- the list is whole, or it is the old one: a program that is killed must not make it shorter
 begin; night app_down one >/dev/null; night app_done two >/dev/null; cp "$S/apps" "$T/apps.good"
 for i in awk cat sort grep sed jq; do printf '%s\n' '#!/bin/bash' 'kill -9 $$' >"$T/bin/$i"; done; chmod +x "$T/bin"/{awk,cat,sort,grep,sed,jq}
@@ -1621,10 +1630,10 @@ is "from its start to its end the night is at work" "$(xargs <"$T/peeks") $(of s
 anew; rm -rf "$COPIED"; was="$(of at) $(of state)"
 is "at the start: nothing was cut off: not even the lock is asked for" "$(rm -f "$T/lock"; did tidy_finish)$(ls "$T/lock" 2>/dev/null)" ""
 mkdir -p "$COPIED/kept/a" "$COPIED/kept/b"; : >"$COPIED/kept/b/started"; : >"$COPIED/kept/b/good"; is "at the start: a copy that is only kept is nothing to finish" "$(did tidy_finish)" ""
-rm "$COPIED/kept/b/good"; echo ': >"$COPIES/kept/b/good"' >"$T/all.does"; is "at the start: an update was cut off: it is finished, and nothing else is done" "$(did tidy_finish)" "rest all "
+rm "$COPIED/kept/b/good"; echo ': >"$COPIES/kept/b/good"' >"$T/all.does"; is "at the start: an update was cut off: it is finished, and nothing else is done" "$(did "OUT=1; tidy_finish")" "rest all "
 is "at the start: the last night is as it was" "$(of at) $(of state)" "$was"
-rm -r "$COPIED"; echo x >"$S/frozen"; is "at the start: a container is paused" "$(did tidy_finish)" "rest all "
-echo TIDY=0 >"$H/settings.conf"; echo x >"$S/frozen"; is "at the start: with TIDY=0 as well" "$(did tidy_finish)" "rest all "
+rm -r "$COPIED"; echo x >"$S/frozen"; is "at the start: a container is paused" "$(did "OUT=1; tidy_finish")" "rest all "
+echo TIDY=0 >"$H/settings.conf"; echo x >"$S/frozen"; is "at the start: with TIDY=0 as well" "$(did "OUT=1; tidy_finish")" "rest all "
 echo x >"$S/frozen"; flock "$T/lock" sleep 3 & sleep 0.5; is "at the start: somebody else is at work" "$(TIDYHOME_WAIT=1 did tidy_finish) $(says 'nothing was done')" " 1"; wait
 flock "$T/lock" bash -c 'sleep 1; rm "$1"' _ "$S/frozen" & sleep 0.5; is "at the start: who had the lock has done it" "$(did tidy_finish)" ""; wait
 mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; rm "$H/settings.conf"; night write_status ok >/dev/null
@@ -1636,8 +1645,8 @@ is "at the start: the disk of the apps is not there yet" "$(did "$wakes"'OUT=1; 
 rm "$COPIED/kept/a/good"; : >"$T/docker.silent"
 is "at the start: after half an hour it gives up, says why, and is no failed unit" "$(N=99 hour "$wakes"'OUT=1; tidy_finish') $(called)$(wc -l <"$T/slept") $(says 'Docker does not answer') $(of state) $(cat "$S/why")" "0 30 1 unknown $unfinished_yet"
 rm -f "$T/slept"; night write_status ok >/dev/null; is "by hand: one try, and why" "$(hour "$wakes tidy_finish") $(called)$(ls "$T/slept" 2>/dev/null) $(says 'Docker does not answer')" "1  1"
-rm "$T/docker.silent"; echo 'return 1' >"$T/all.does"; night write_status ok >/dev/null; is "at the start: it could not be finished: that is told" "$(did tidy_finish) $(of state) $(cat "$S/why")" "rest all  unknown $unfinished_yet"
-rm "$S/why"; night write_status off >/dev/null; is "at the start: switched off: the word stays" "$(did tidy_finish) $(of state)" "rest all  off"
+rm "$T/docker.silent"; echo 'return 1' >"$T/all.does"; night write_status ok >/dev/null; is "at the start: it could not be finished: that is told" "$(did "OUT=1; tidy_finish") $(of state) $(cat "$S/why")" "rest all  unknown $unfinished_yet"
+rm "$S/why"; night write_status off >/dev/null; is "at the start: switched off: the word stays" "$(did "OUT=1; tidy_finish") $(of state)" "rest all  off"
 rm -r "$COPIED" "$T/all.does"; mv "$R/DATA" "$R/later"; night write_status ok >/dev/null
 is "at the start: that disk never comes: so much is told, and no more" "$(N=99 did "$wakes"'OUT=1; tidy_finish') $(of state) $(cat "$S/why")" " unknown whether an update of an app was cut off could not be seen"
 mv "$R/later" "$R/DATA"; rm -f "$T/journal"
@@ -1693,6 +1702,10 @@ steps=clean_one
 
 # --- the words of the command
 anew
+for i in "try a x:1" "back a --yes"; do
+  # shellcheck disable=SC2086
+  ( id() { echo 1; }; export -f id; bash "$H/tidy" $i ) >"$T/said" 2>&1; is "\"$i\" without root: the whole command, and 2" "$? $(cat "$T/said")" "2 This needs root: sudo /etc/tidyhome/tidyhome tidy $i"
+done
 for i in "try" "try a b c" "back" "back a yes" "back a --yes more"; do
   # shellcheck disable=SC2086
   bash "$H/tidy" $i >"$T/said" 2>&1; is "\"$i\": how it is meant" "$? $(says '^usage: tidyhome tidy .*try APP \[IMAGE\]|back APP \[--yes\]')" "2 1"
@@ -1716,6 +1729,16 @@ is "try: and the list is as it was" "$(files_of "$S")" "$was"
 is "try: a container with another name: a night would not take a new version, and no registry is asked" "$(hour 'called_right() { WHY="it has another name"; return 1; }; tidy_try a') $(says '^Nothing was tried: it has another name') $(called | grep -c registry)" "2 1 0"
 echo 'WHY="its registry did not answer"; app_failed "$1" "$WHY" 1; return 2' >"$T/newer.does"; hour tidy_try a >/dev/null; is "try: no answer: no failure of a night" "$(says 'its registry did not answer') $(files_of "$S")" "1 $was"
 is "try: an app that does not run" "$(app off </dev/null; hour tidy_try off) $(called) $(says 'it is switched off')" "2 rest  1"
+anew; is "try: not the name of an image: said before anything is announced" \
+  "$(hour 'next_images() { printf "why\tthis is not the name of an image\n"; return 1; }; tidy_try a --yes') $(called) $(says '^Nothing was tried: this is not the name of an image\. The app was not touched') $(says 'is paused')" "2 rest  1 0"
+# The groups run in the background, where Bash is deaf to Ctrl+C for good: so this one begins with ears.
+by_hand() { rm -f "$T/steps"; env --default-signal=INT bash -c '. "$H/tidy"; tidy_settings; . "$T/pieces"; "$@"' _ "$@" >"$T/said" 2>&1; echo $?; }
+export H
+for sign in "INT 130" "TERM 143"; do
+  anew; echo "kill -${sign% *} \$BASHPID; sleep 5" >"$T/try.does"; is "try: broken off by ${sign% *}: its copy goes at once, and it says so" "$(by_hand tidy_try a repo/x:9) $(called) $(says '^Stopped\. .*the app itself stays as it was')" "${sign#* } rest try a repo/x:9 rest 60  1"
+done
+anew; mkdir -p "$COPIED/try" "$R/DATA/AppData"; is "finish, by hand: what a trial that was killed has left goes too" "$(hour tidy_finish) $(called) $(says 'is cleared away')" "0 rest 180  1"
+anew; mkdir -p "$COPIED/try" "$R/DATA/AppData"; : >"$T/rest.fails"; is "finish, by hand: and if it does not go, it says so" "$(hour tidy_finish) $(says 'could not be cleared away: it is paused')" "1 1"
 anew; echo 'return 1' >"$T/try.does"; is "try: it does not work: so the command says" "$(hour tidy_try a)" 1
 anew; cut_up; is "try: its last update is not finished" "$(hour tidy_try a) $(called) $(says 'cut off')" "2 rest  1"
 anew; printf '%s\ta\n%s\tb\n' "$((base + DAY - 5))" "$((base + DAY - 5))" >"$S/seen-untried"
@@ -1732,15 +1755,25 @@ is "back: a connection that is lost does not end it" "$(cat "$T/hup")" "trap -- 
 for i in 1 2; do echo "return $i" >"$T/back.does"; is "back: its answer is passed on: $i" "$(hour tidy_back a)" "$i"; done
 anew; : >"$T/rest.fails"; is "back: another app is still paused" "$(hour tidy_back a) $(called) $(says 'Nothing was changed')" "2 rest  1"
 
+anew; cut_up; echo 'kill -INT $BASHPID; sleep 5' >"$T/back.does"; rm -f "$T/enabled"
+is "back: broken off, and the nights are off: none is promised" "$(by_hand tidy_back a) $(says 'in the middle\. The next start of the server finishes it, or now')" "130 1"
+: >"$T/enabled"; is "back: broken off, and they are on" "$(by_hand tidy_back a) $(says 'in the middle\. The next night or the next start of the server finishes it, or now')" "130 1"; rm -f "$T/enabled"
+
 # --- off, and before everything is removed
 anew; is "off: nothing was cut off" "$(hour tidy_off) $(called) $(of state)" "0  off"
 anew; cut_up; echo ': >"$COPIES/kept/a/good"; app_done a' >"$T/all.does"
-is "off: what was cut off is finished, and it says so first" "$(hour tidy_off) $(called) $(of state) $(grep -n 'may take many minutes' "$T/said" | cut -d: -f1)" "0 rest all  off 1"
-anew; cut_up; echo 'mkdir -p "$COPIES/aside/a"; mv "$COPIES/kept/a" "$COPIES/aside/a/2026-01-01-000000"' >"$T/all.does"
-is "off: it was changed by hand meanwhile: that is said, and where its data are" "$(hour tidy_off) $(says "^  a: .*by hand.* are in $COPIED/aside/a\.")" "0 1"
-anew; cut_up; is "off: it cannot be finished: off all the same, and where the data are" "$(hour tidy_off) $(of state) $(says "$COPIED/kept/a\.")" "1 off 1"
+is "off: what was cut off is finished, and it says so first" "$(hour tidy_off) $(called) $(of state) $(grep -n 'may take many minutes' "$T/said" | cut -d: -f1)" "0 rest 180 all  off 1"
+is "off: of one that nobody spoke of, that it is finished" "$(says '^  a: its last update is finished$')" 1
+anew; cut_up; echo 'mkdir -p "$COPIES/aside/a"; mv "$COPIES/kept/a" "$COPIES/aside/a/1"; journal "a: it was changed by hand. Its data from before are in $COPIES/aside/a/1"' >"$T/all.does"
+is "off: it was changed by hand meanwhile: that is said, and where its data are" "$(hour tidy_off) $(says "^  a: ") $(says "^  a: .*by hand.* are in $COPIED/aside/a/1$")" "0 1 1"
+anew; cut_up; echo 'rm -r "$COPIES/kept/a"; journal "a: its last update was cut off, and the version before is there"' >"$T/all.does"
+is "off: TidyHome itself has put it right: not a word of a hand, nor of data that are nowhere" "$(hour tidy_off) $(says '^  a: ') $(says '^  a: its last update was cut off, and the version before is there$') $(says 'by hand') $(says aside)" "0 1 1 0 0"
+anew; flock "$T/lock" sleep 3 & sleep 0.5; is "off: somebody is at work: the timer is off already, and it says so" "$(TIDYHOME_WAIT=1 hour tidy_off) $(says '^The timer is off.*once more: .* tidy off$')" "1 1"; wait
+anew; cut_up; is "off: it cannot be finished: off all the same, and where the data are" "$(hour tidy_off) $(of state) $(says "$COPIED/kept/a$")" "1 off 1"
 leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave ); }
-is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a\.")" "1 1"
+is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a$") $(says 'move the folder named above')" "1 1 1"
+anew; echo x >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'still paused') $(says 'folder named above')" "1 1 0"
+anew; : >"$T/rest.fails"; is "leave: what a trial has left does not go: nothing may go" "$(leave) $(called) $(says 'What a trial of an update has left could not be cleared away')" "1 rest 180  1"
 is "leave: only for who has the lock" "$(hour tidy_leave 9>&-) $(called)" "1 "
 # Whether that folder can be trusted is asked of a real disk: tests/update.test.sh.
 anew; mkdir -p "$COPIED"/{kept,gone,aside/a}; is "leave: empty folders go" "$(leave) $(ls -d "$COPIED" 2>/dev/null)" "0 "

@@ -163,7 +163,7 @@ unused() { # APP [IMAGES]: what was fetched for APP and is not of IMAGES goes, a
   mapfile -t lines <<<"$all"
   for i in "${!lines[@]}"; do
     IFS=$'\t' read -r app name how <<<"${lines[i]}"
-    if refused "$app" "${name##*[:@]}"; then how="${how:+back}"
+    if refused "$app" "$(version_of "$name")"; then how="${how:+back}"
     elif [ "$how" = used ]; then
       # How long a former image stays is a matter for "clean_images".
       if [ ! -d "$APPS/$app" ] || { [ "$app" = "$1" ] && gone "$name"; }; then unset "lines[i]"; fi
@@ -179,7 +179,7 @@ unused() { # APP [IMAGES]: what was fetched for APP and is not of IMAGES goes, a
     use_of "$name"
     case $? in
       0) lines[i]="$app"$'\t'"$name"$'\t'used; continue ;;
-      3) refused "$app" "${name##*[:@]}" || { lines[i]="$app"$'\t'"$name"$'\t'used; continue; } ;;
+      3) refused "$app" "$(version_of "$name")" || { lines[i]="$app"$'\t'"$name"$'\t'used; continue; } ;;
       1) dock 300 rmi "$name" >/dev/null ;;   # by name and without -f: Docker refuses once more what is in use
     esac
     ! gone "$name" || unset "lines[i]"
@@ -232,8 +232,11 @@ by_variable() { # IMAGE, words on stdin: one with a variable may mean it, for it
         if (index(full name, head) == 1 || index(head, full repo "@") == 1 || digest && index(head, full repo ":") == 1) hit = 1
       }
     }
+    # An anchor may stand between: "image: &name ${X}". Its "&" is no word here, so what follows "image:" and comes before a variable is one.
+    /^[$]/ { anchor[last] = 1 }
+    last == "image:" || last == ":" && before == "image" { called[$0] = 1 }
     { before = last; last = $0 }
-    END { exit !hit }'
+    END { for (i in anchor) if (i in called) hit = 1; exit !hit }'
 }
 runs_on() { # APP MOVERS, after read_spec -> "service<TAB>image" for each of them, by the numbers of the images
   own_boxes "$1" | jq -r --arg m "$2" "$WORDS"'($m | split("\n")) as $m | [.[] | labelled("service") as $n | select(any($m[]; . == $n)) | "\($n)\t\(.Image)"] | sort[]' 2>/dev/null

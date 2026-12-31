@@ -19,7 +19,7 @@ VERSION=1.3.2
 TESTED="1.8.1"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-UNIT=tidyhome.service
+UNIT=tidyhome.service ME="$0"   # ME: how a person calls it
 WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these seven: another place only for a test
 MODULE="${TIDYHOME_MODULE:-/usr/share/tidyhome}"  # where the module of ZimaOS (tidyhome.raw, installed with zpkg) lies
 RUN="${TIDYHOME_RUN:-/run/tidyhome}"
@@ -714,6 +714,7 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
   if [ -f "$HERE/from-module" ]; then echo "Installed as a ZimaOS module: a new version comes with \"zpkg install --force\"."
   elif [ -f "/etc/systemd/system/$UNIT" ]; then echo "Installed with install.sh: a new version comes with a new install.sh."
   else echo "Not installed."; fi
+  [ ! -e "$HERE/settings.conf" ] || [ -r "$HERE/settings.conf" ] || echo "settings.conf is closed to this user, so what it says is not counted here. With it: sudo /etc/tidyhome/tidyhome check"
   if [ -f "$HERE/tidy" ]; then
     late="$(bash "$HERE/tidy" line 2>/dev/null)"
     # Without the full stop behind a command: it is there to be copied.
@@ -770,7 +771,7 @@ the_screen() { # is TidyHome on the screen, why not, and what to do. 0 yes, 1 no
   esac
   return 1
 }
-root() { [ "$(id -u)" = 0 ] || { echo "This needs root: sudo $0 $1" >&2; exit 1; }; }
+root() { [ "$(id -u)" = 0 ] || { echo "This needs root: sudo $ME$(printf ' %q' "$@")" >&2; exit "${NO_ROOT:-1}"; }; }   # THE COMMAND, all its words
 checked() { # what "check" says, in one piece: a reader that stops early, as "| head -3", is told nothing of a broken pipe
   local text answer
   text="$(check)"; answer=$?
@@ -789,37 +790,46 @@ off() {
   bare || { echo "Could not take the page away; a restart of the server does." >&2; return 1; }
   echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
 }
-# Nothing was removed, so the nights go on. Left off, the next update would take that for the user's own "tidy off".
-night_back() { systemctl enable --quiet tidyhome-finish.service 2>/dev/null; [ "$night" != enabled ] || systemctl enable --quiet --now tidyhome-tidy.timer; }
+night_back() { [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer; }   # nothing was removed, so the nights go on
 uninstall() {
-  local night screen copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  local night screen fetched="" copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
   trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
+  # Only stopped, until nothing of an update is left: whatever ends this program before that, even a power cut, the next start of the server
+  # finds both services switched on as they were, finishes the update, and this command can be given again.
   night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)"
-  systemctl disable --now tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
-  systemctl disable --now tidyhome-finish.service 2>/dev/null   # an older version had none
+  trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 130' INT; trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 143' TERM
+  systemctl stop tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
+  systemctl stop tidyhome-finish.service 2>/dev/null   # an older version had none
   { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
   # An app must not be left in the middle of an update when nobody is there any more to finish it.
   [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" leave || {
-    night_back; echo "An update of an app is not finished: nothing was removed. Put that app right, or move the folder named above out of $copies, and run this again." >&2; return 1; }
+    night_back; echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." >&2; return 1; }
+  trap '' INT TERM   # a few seconds from here to the end, and half of it is no good state
   screen="$(systemctl is-enabled "$UNIT" 2>/dev/null)"
   systemctl disable --now "$UNIT" 2>/dev/null
   # Nothing was removed: after the restart that is asked for, the screen is there again too.
   bare || {
     [ "$screen" != enabled ] || systemctl enable --quiet "$UNIT"
     night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
+  systemctl disable tidyhome-tidy.timer 2>/dev/null; systemctl disable tidyhome-finish.service 2>/dev/null
   [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" no-cards 2>/dev/null   # our notices on ZimaOS's own screen
   rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.{service,timer} /etc/systemd/system/tidyhome-finish.service
   rm -f /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
   systemctl daemon-reload
   # The saved layouts (the link went with "bare"): one small file in the ZimaOS profile of each user.
   rm -f /var/lib/casaos/*/tidyhome.json
-  rm -rf /etc/tidyhome /etc/tidyhome.new /etc/tidyhome.old
+  [ ! -s /etc/tidyhome/state/fetched ] || fetched=1
+  # This program last: cut off here, the same command does the rest. "tidy" before its parts, for without them it would only refuse.
+  rm -rf /etc/tidyhome.new /etc/tidyhome.old; rm -f /etc/tidyhome/tidy
+  find /etc/tidyhome -mindepth 1 -maxdepth 1 ! -name tidyhome -exec rm -rf {} + 2>/dev/null
+  rm -rf /etc/tidyhome
   rm -f /run/tidyhome-tidy.lock
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
   [ ! -e "$copies" ] || echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."
+  [ -z "$fetched" ] || echo "Images that were fetched for updates stay in Docker, for apps may need them. To see all images: sudo docker images"
   [ ! -d "$MODULE" ] || echo "The module it came in is still there. To remove it too: sudo zpkg remove tidyhome"
 }
 

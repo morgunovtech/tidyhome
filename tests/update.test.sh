@@ -793,7 +793,12 @@ group_needed() { # who needs a refused image: a container, a file of another app
   is "one that may mean it keeps it" "$left" "$(printf '1.0.0 1.1.0, %.0s' 1 2 3 4 5 6 7)"
   is "so it is with the names of Docker Hub, and with a digest" "$(night i 'may_mean() { printf "image:\n%s\n" "$1" | by_variable "$2" && echo "$1"; }; may_mean "docker.io/library/ngi\$X" nginx:1.2.3; may_mean "nginx:\$X" docker.io/library/nginx:1.2.3
     may_mean "docker.\$X" a/b:1.2.3; may_mean "a/b:\$X" a/b@sha256:12; may_mean "a/c:\$X" a/b:1.2.3; may_mean "a/b:2\$X" a/b:1.2.3; may_mean "a/b:1.2.3" a/b:1.2.3; echo end' | xargs)" 'docker.io/library/ngi$X nginx:$X docker.$X a/b:$X end'
+  is "an anchor before the variable, at the image itself or elsewhere, changes nothing" "$(in_it i sh -c 'printf "services:\n  a:\n    image: &i \${R}:1.1.0\n" >$1' sh "$other"; anew_i; new 0 'PASSES=2;' >/dev/null; images_of i
+    in_it i sh -c 'printf "x-i: &i \${R}:1.1.0\nservices:\n  a:\n    image: *i\n" >$1' sh "$other"; anew_i; new 0 'PASSES=2;' >/dev/null; images_of i)" $'1.0.0 1.1.0\n1.0.0 1.1.0'
   is "it goes when that file is gone" "$(in_it i rm -r /var/lib/casaos/apps/other; new 1 "$none" >/dev/null; images_of i)" 1.0.0
+  # One that goes by its digest: refused is "sha256:…", all of it.
+  is "sent back, one without a tag goes too" "$(anew_i; new 0 "$none"' D="$(docker pull $IMAGE:1.1.0 | sed -n "s/^Digest: //p")"; docker rmi $IMAGE:1.1.0 >/dev/null; docker pull -q $IMAGE@$D >/dev/null; mkdir -p -m 700 $STATE
+    printf "probe\t%s\tused\n" "$IMAGE@$D" >$STATE/fetched; refuse probe "$D" always; echo $IMAGE@$D >/run/it;' >/dev/null; in_it i sh -c 'docker image inspect "$(cat /run/it)" >/dev/null 2>&1 && echo there; '"$lines"'; echo end' | xargs)" end
   is "what was fetched for an app that is gone goes too" "$(anew_i; new 0 "$none"' docker pull -q $IMAGE:1.1.0 >/dev/null; mkdir -p -m 700 $STATE; printf "gone\t%s\n" "$IMAGE:1.1.0" >$STATE/fetched;' >/dev/null; images_of i; in_it i sh -c "$lines")" 1.0.0
   is "for two of them as well" "$(new 0 "$none"' docker pull -q $IMAGE:1.1.0 >/dev/null; mkdir -p -m 700 $STATE; printf "%s\t$IMAGE:1.1.0\n" gone lost >$STATE/fetched;' >/dev/null; images_of i; in_it i sh -c "$lines")" 1.0.0
   # In use, and later sent back by a person: a copy that is set aside holds it for a while.
@@ -873,11 +878,11 @@ group_hands() { # the commands a person gives, on whole machines: try, back, off
   local n kept=/DATA/.tidyhome/kept/probe
   tidy() { in_it "$1" env TIDYHOME_PATIENCE=12 TIDYHOME_SECOND_LOOK=2 bash /etc/tidyhome/tidyhome "${@:2}" >"$T/$GROUP.$1" 2>&1; echo $?; }   # NAME COMMAND
   told() { grep -c -- "$2" "$T/$GROUP.$1"; }
-  cut_up() { # NAME: the plug is pulled when the new version has just been started
+  cut_up() { # NAME [STEP]: the plug is pulled there, or when the new version has just been started
     in_it "$1" sh -c 'docker pull -q 127.0.0.1:5000/probe:1.1.0 >/dev/null; rm -f /run/cut'
-    in_it "$1" env TIDYHOME_CUT=up bash /bench/moves.sh move_to 1.1.0 >/dev/null 2>&1 &
+    in_it "$1" env TIDYHOME_CUT="${2:-up}" bash /bench/moves.sh move_to 1.1.0 >/dev/null 2>&1 &
     for _ in {1..300}; do in_it "$1" test -e /run/cut && break; sleep 0.2; done
-    is "$1: the change was cut" "$(in_it "$1" cat /run/cut)" up; power_cut "$1"
+    is "$1: the change was cut" "$(in_it "$1" cat /run/cut)" "${2:-up}"; power_cut "$1"
   }
   for n in h u; do
     machine "$n" && in_it "$n" app_at 1.0.0 || return 1
@@ -886,12 +891,19 @@ group_hands() { # the commands a person gives, on whole machines: try, back, off
   is "try: the version of the night works on a copy" "$(tidy h tidy try probe) $(told h '^  probe: from .*:1.0.0 to .*:1.1.0$')$(told h '^This version works on a copy')$(told h '^The app itself stays')" "0 111"
   is "try: the app is as it was, and nothing is left" "$(in_it h version_now), $(in_it h data_says) $(in_it h sh -c 'ls -d /DATA/.tidyhome/try /run/tidyhome-tidy.lock-apps 2>/dev/null; docker ps -aq --filter label=tidyhome.rehearsal' | wc -l)" "1.0.0, whole, step 1 0"
   is "back: there is nothing to go back to" "$(tidy h tidy back probe --yes) $(told h 'There is no version of probe to go back to')" "2 1"
+  cut_up h changed
+  is "off: TidyHome puts the version before back, and says just that" \
+    "$(tidy h tidy off) $(told h '^  probe: its last update was cut off.*, and the version before is there$') $(told h 'by hand') $(told h aside) $(in_it h version_now)" "0 1 0 0 1.0.0"
   cut_up h
   is "off: what was cut off is finished first" "$(tidy h tidy off) $(told h 'may take many minutes') $(in_it h version_now) $(in_it h ls "$kept" | grep -c '^good$')" "0 1 1.1.0 1"
   is "back: not without a question" "$(tidy h tidy back probe) $(told h 'Nothing was changed') $(in_it h version_now)" "2 1 1.1.0"
   is "back: the version before, with its data of then" "$(tidy h tidy back probe --yes) $(in_it h version_now), $(in_it h data_says)" "0 1.0.0, whole, step 1"
+  # A rehearsal that was killed, and a Docker that says nothing: with TidyHome gone nobody would take it away.
+  in_it h sh -c 'docker network create --label tidyhome.rehearsal=1 left; mkdir -m 700 /DATA/.tidyhome/try; printf "#!/bin/sh\nexit 1\n" >/run/silent; chmod +x /run/silent; mount --bind /run/silent "$(command -v docker)"' >/dev/null
+  is "uninstall: what a trial has left cannot be cleared away: nothing is removed" "$(tidy h uninstall) $(told h 'could not be cleared away') $(told h 'nothing was removed') $(in_it h ls -d /etc/tidyhome/tidy /DATA/.tidyhome/try | wc -l)" "1 1 1 2"
+  in_it h sh -c 'umount "$(command -v docker)"'
   is "uninstall: everything goes but the data that were set aside, and it names them" \
-    "$(tidy h uninstall) $(told h 'stay in /DATA/.tidyhome') $(in_it h sh -c 'ls -d /etc/tidyhome 2>/dev/null; ls /DATA/.tidyhome/aside') $(in_it h version_now)" "0 1 probe 1.0.0"
+    "$(tidy h uninstall) $(told h 'stay in /DATA/.tidyhome')$(told h 'stay in Docker.*docker images$') $(in_it h sh -c 'docker network ls -q --filter label=tidyhome.rehearsal; ls -d /etc/tidyhome /DATA/.tidyhome/try 2>/dev/null; ls /DATA/.tidyhome/aside') $(in_it h version_now)" "0 11 probe 1.0.0"
   cut_up u; in_it u sh -c "echo 99 >$kept/format"
   is "uninstall: it cannot be finished: nothing is removed, and the folder is named" "$(tidy u uninstall) $(told u 'nothing was removed') $(told u "$kept") $(in_it u ls -d /etc/tidyhome/tidy "$kept" | wc -l)" "1 1 1 2"
   in_it u sh -c "echo 1 >$kept/format"

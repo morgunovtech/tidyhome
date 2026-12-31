@@ -200,7 +200,7 @@ if [ "$night" = off ]; then say "   The night service stays off, as you left it.
 else bash "$DIR/tidyhome" tidy on || say "   The screen does not need it, the installation goes on. Try again: sudo $DIR/tidyhome tidy on"; fi
 # Its marks and copies have come along as they were.
 # shellcheck disable=SC1091  # its own file
-! ( set +e; . "$DIR/tidy"; cut_off ) || say "   An update of an app was cut off before. The next night or the next start of the server finishes it, or now: sudo $DIR/tidyhome tidy finish"
+! ( set +e; . "$DIR/tidy"; cut_off ) || say "   An update of an app was cut off before. The next $([ "$night" = off ] || echo "night or the next ")start of the server finishes it, or now: sudo $DIR/tidyhome tidy finish"
 screen=0; bash "$DIR/tidyhome" on || screen=$?
 if [ "$screen" = 2 ]; then
   say ""
