@@ -40,6 +40,9 @@ hosts+="$(grep -oE 'https?://[A-Za-z0-9.-]+' $asks | sort -u | grep -vxE 'https:
 # shellcheck disable=SC2016  # the words of the files
 ! grep -nE '\bwait +"?\$' src/tidyhome src/tidy src/tidy-*.sh install.sh || no "how a program ended is asked with wait, and Bash now and then answers wrong: see \"steps\" in src/tidy"
 ! grep -nE 'sudo tidyhome( |$)' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh || no "a command nobody has: it lies in no PATH, its name is /etc/tidyhome/tidyhome"
+# These files are loaded into one program, src/tidy after all the others: a second function of the same name would take the place of the first without a word.
+twice="$(grep -hoE '^ *[a-z_][a-z_0-9]*\(\)' src/tidy src/tidy-*.sh | tr -d ' ' | sort | uniq -d)"
+[ -z "$twice" ] || no "two functions have the same name: $twice"
 # What ZimaOS 1.8.1 has not. A program that is not there does not stop anything here: it is a "no" on every server, and on no other Linux.
 scripts=(src/tidyhome src/tidy src/tidy-*.sh install.sh)
 absent="$(grep -v '^#' tests/update/not-on-zimaos | tr -s ' ' '\n' | grep -vxE 'host|last|wall' | tr '\n' '|')"   # these three are words of our own too

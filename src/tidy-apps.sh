@@ -607,7 +607,7 @@ ask_app() { # http|https ADDRESS PORT PATH [OPTION…]: the one place where an a
 }
 # What curl itself writes at its end, whatever became of the question. Without it curl was killed or never ran, and that is no word about the app.
 OVER="=asked="
-told() { # ADDRESS PORT PATH [OPTION…] -> SAID, what the app answers there. 1: nothing, or an error. 2: the program that asks has failed, or another one, so nobody knows
+page_says() { # ADDRESS PORT PATH [OPTION…] -> SAID, what the app answers there. 1: nothing, or an error. 2: the program that asks has failed, or another one, so nobody knows
   local how
   SAID="$(ask_app http "$1" "$2" "$3" -f -w "$OVER" "${@:4}" | head -c 262144 | LC_ALL=C tr -d '\000'; printf '\n%s' "${PIPESTATUS[*]}")"
   how="${SAID##*$'\n'}" SAID="${SAID%$'\n'*}"
@@ -751,9 +751,9 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       v="$(dock "$(within 20)" exec "$3" tailscale status --json)"; ! hung $? "$3" || return 2
       is_true "$p" <<<"$v" ;;
     jellyfin) # with its database read, or it would offer the first setup
-      told "$4" 8096 /health || return
+      page_says "$4" 8096 /health || return
       [ "$SAID" = Healthy ] || return 1
-      told "$4" 8096 /System/Info/Public || return
+      page_says "$4" 8096 /System/Info/Public || return
       is_true '.StartupWizardCompleted == true' <<<"$SAID" ;;
     syncthing)
       v="$(dock "$(within 20)" exec "$3" curl -fkLsS -m 5 127.0.0.1:8384/rest/noauth/health)"; ! hung $? "$3" || return 2
@@ -766,10 +766,10 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       v="$(jq -rn --arg i "$5" "$WORDS"'$i | image | .tag' 2>/dev/null)" || return 2
       [ -n "$v" ] && ! floating "$v" || v=""   # a tag that is fetched anew names no version to ask for
       v="${v#v}"   # "4.0.1-slim" is another image with the program 4.0.1
-      told "$4" 8080 /api/heartbeat || return
+      page_says "$4" 8080 /api/heartbeat || return
       is_true --arg v "$v" '.SYSTEM.SHOW_SETUP_WIZARD == false and (.SYSTEM.VERSION | type == "string" and . != "" and ($v == "" or . == $v or . == ($v | split("-")[0])))' <<<"$SAID" ;;
     homeassistant) # in recovery mode it answers too, with nothing of the house loaded
-      told "$4" 8123 /manifest.json -o /dev/null || return
+      page_says "$4" 8123 /manifest.json -o /dev/null || return
       p="$(dock "$(within 20)" inspect -f '{{.State.StartedAt}}' "$3")"; ! hung $? "$3" || return 2
       [ -n "$p" ] || return 1
       # Restarted from its own page it goes on in the same log.
