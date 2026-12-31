@@ -1,7 +1,7 @@
 #!/bin/bash
 # Which version comes next, and what the registries of images are asked: bash tests/registry.test.sh
 # The registries are made up: a small web server on 127.0.0.1, and a curl in front of the real one that leads the four real
-# names there and writes down how it was called. Needs Bash 5, curl, jq and python3; no root, no Docker, no network.
+# names there and writes down how it was called. Needs Bash 5, curl, jq and python3, and root for one part (a full disk); no Docker, no network.
 #   TIDYHOME_ONLINE=1   asks the four real registries for one public image each, and nothing else
 # shellcheck disable=SC2016,SC1091,SC2154,SC2030,SC2031
 set -u
@@ -68,7 +68,42 @@ next 28.0.8 28.0.1 "28.0.8 28.0.9 29.0.1" 28.0.9
 next 29.0.1 28.0.1 "28.0.8 28.0.9 29.0.1" 28.0.9 28.0.8
 next "" 28.0.9 "29.0.1 30.0.0" 29.0.1           # no major version is jumped over
 next 29.0.0 28.0.9 "29.0.1 29.0.0 30.0.0" 29.0.1
-next 1.2.4 1.2.3 "1.2.4 1.2.5" "1.2.5" "\\" "a b" "*"
+next 1.2.4 1.2.3 "1.2.4 1.2.5" "1.2.5" "\\" "a b" "*" "<=" "<=x" "<=*"
+next 1.2.4 a/b:1.2.3 "1.2.4 1.2.5" 127.0.0.1:5000/a/b:1.2.5
+# Behind the version: a build and the number of a distribution may change, any other word with a number is another flavour.
+next 2.17.9-pg16 2.17.2-pg16 "2.18.0-pg17 2.17.9-pg16 2.17.9-pg17 2.17.2-pg17"
+next "" 2.17.2-pg16 "2.18.0-pg17 2.17.2-pg17 3.0.0-pg-16"
+next "" 1.2.3-pg-16 "1.2.4-pg-17"
+next 1.2.4-pg-16 1.2.3-pg-16 "1.2.4-pg-16 1.2.5-pg-17"
+next 1.2.4-cuda12-3 1.2.3-cuda12-9 "1.2.5-cuda13-1 1.2.4-cuda12-3"
+next 1.2.4-php8.2-fpm-alpine3.21 1.2.3-php8.2-fpm-alpine3.20 "1.2.5-php8.3-fpm-alpine3.21 1.2.4-php8.2-fpm-alpine3.21"
+next "" 1.2.3-python3 "1.2.4-python4"
+next "" 1.2.3-arm32v7 "1.2.4-arm64v8 1.2.4-arm32v8"
+next 1.2.4-arm32v7 1.2.3-arm32v7 "1.2.4-arm32v7 1.2.5-arm32v6"
+next 1.2.4-alpine3.20 1.2.3-alpine3.20 "1.2.4-alpine3.21 1.2.4-alpine3.20 1.2.4-alpine3.19"
+next 1.2.5-alpine3.22 1.2.3-alpine3.20 "1.2.4-alpine3.20 1.2.5-alpine3.21 1.2.5-alpine3.22 1.2.5-alpine3.9"
+next "" 1.2.3-alpine3.20 "1.2.3-alpine3.21"
+next "" 1.2.3-ubuntu22.04 "1.2.3-ubuntu24.04"
+next 1.2.4-debian13 1.2.3-debian12 "1.2.4-debian13"
+next 1.2.3-debian-12-r6 1.2.3-debian-12-r5 "1.2.3-debian-13-r5 1.2.3-debian-13-r7 1.2.3-debian-12-r6"
+next "" 1.2.3-debian-12-r5 "1.2.3-debian-13-r5 1.2.3-debian-13-r4"
+next 1.2.3-10 1.2.3-9 "1.2.3-10 1.2.3-8"
+next 1.2.3b12 1.2.3b9 "1.2.3b12 1.2.3b10"
+next 1.2.3-build12 1.2.3-build9 "1.2.3-build12"
+next 1.2.3-build.12 1.2.3-build.9 "1.2.3-build.12"
+# An old line that carries the number of something else: a higher major number, built years before.
+next 14.3.9 5.3.2 "14.3.9 20.04.1 5.3.1"        # numbers alone cannot tell; the date of the image can
+next 20.04.1 5.3.2 "14.3.9 14.2.0 20.04.1" "<=14.3.9"
+next "" 5.3.2 "14.3.9 14.2.0 20.04.1" "<=14.3.9" "<=20.04.1"
+next 6.0.0 5.3.2 "14.3.9 20.04.1 6.0.0" "<=14.3.9"
+next 14.4.0 5.3.2 "14.3.9 14.4.0 20.04.1" "<=14.3.9"
+next "" 5.3.2 "14.3.9 14.4.0 20.04.1" "<=14.3.9" 14.4.0     # refused in the ordinary way: 14 is still the next one
+next 14.4.0 5.3.2 "14.3.9 14.4.0" "<=14.3.9" "<=14.2.0"     # the higher of two marks counts
+next 14.4.0 5.3.2 "14.3.9 14.4.0" "<=14.2.0" "<=x/y:14.3.9"
+next 1.2.5 1.2.3 "1.2.4 1.2.5" "<=1.2.4"
+next 2.0.0 1.2.3 "1.2.4 1.2.5 2.0.0" "<=1.2.5"
+next 5.0.0-r1-ls9 4.0.0-r1-ls5 "5.0.0-r1-ls8 5.0.0-r1-ls9" "<=5.0.0-r1-ls8"
+next 6.0.0-ls1 4.0.0-ls5 "5.0.0-ls9 6.0.0-ls1" "<=5.0.0"
 printf '%s\n' '1.2.4$(touch hacked)' '1.2.5;id' '`id`1.2.6' '../1.2.7' '1.2.8 1.2.9' '-1.2.9' $'1.2.9\r' '1.2.4' >"${T:=$(mktemp -d)}/nasty"
 is "names with letters of the shell are not versions" "$(next_tag 1.2.3 <"$T/nasty")" 1.2.4
 is "a tag longer than a tag can be" "$(printf '1.2.%0130d\n1.2.4\n' 9 | next_tag 1.2.3)" 1.2.4
@@ -80,7 +115,7 @@ is "the newest of 10000" "$got" 1.10000.0-r10000-ls10000
 if [ $at -lt 2000 ]; then ok "10000 tags in under 2 seconds"; else no "10000 tags" "$at ms"; fi
 if command -v busybox >/dev/null; then   # the awk of ZimaOS may be this one
   mkdir "$T/box"; ln -s "$(command -v busybox)" "$T/box/awk"
-  is "the same with the awk of BusyBox" "$(PATH="$T/box:$PATH"; echo "$(next_tag 1.2.0-r1-ls1 <"$T/many") $(printf '28.0.9\n29.0.1\n28.0.8\n' | next_tag 28.0.1 28.0.9) $(echo 1.91.0 | next_tag tailscale/tailscale:1.90.0) $(echo 1.91.0 | next_tag 1.90.0) $(next_tag 1.2.3 <"$T/nasty")")" "1.10000.0-r10000-ls10000 28.0.8  1.91.0 1.2.4"
+  is "the same with the awk of BusyBox" "$(PATH="$T/box:$PATH"; echo "$(next_tag 1.2.0-r1-ls1 <"$T/many") $(printf '28.0.9\n29.0.1\n28.0.8\n' | next_tag 28.0.1 28.0.9) $(echo 1.91.0 | next_tag tailscale/tailscale:1.90.0) $(echo 1.91.0 | next_tag 1.90.0) $(next_tag 1.2.3 <"$T/nasty") $(printf '%s\n' 2.18.0-pg17 2.17.9-pg16-alpine3.21 2.17.9-pg16-alpine3.20 | next_tag 2.17.2-pg16-alpine3.20) $(printf '%s\n' 14.3.9 20.4.1 | next_tag 5.3.2 '<=14.3.9')")" "1.10000.0-r10000-ls10000 28.0.8  1.91.0 1.2.4 2.17.9-pg16-alpine3.20 20.4.1"
 else echo "skip  the awk of BusyBox: not here"; fi
 
 # --- floating
@@ -138,6 +173,7 @@ class H(http.server.BaseHTTPRequestHandler):
             scope = q.get("scope", [""])[0]
             if "/denied:" in scope: return self.say(403, {"errors": []})
             if "/busytoken:" in scope: return self.say(503)
+            if "/hurriedtoken:" in scope and open(sys.argv[1] + "/asked").read().count("hurriedtoken:pull") < 2: return self.say(429)
             if "/notoken:" in scope: return self.say(200, {"token": "a\"\nurl = \"http://127.0.0.1/evil"})
             return self.say(200, {"access_token" if host == "quay.io" else "token": "SECRET." + scope.split(":")[1].replace("/", "_")})
         name, _, last = path[4:].partition("/tags/list" if "/tags/list" in path else "/manifests/")
@@ -161,12 +197,16 @@ class H(http.server.BaseHTTPRequestHandler):
         if kind == "pages":
             if page == 3: return self.say(200, {"name": name, "tags": ["3.0.0"]})
             return self.say(200, {"name": name, "tags": ["%d.0.0" % page, "%d.0.1" % page]}, **nxt("%s?last=%d&n=1000" % (base, page + 1)))
+        if kind in ("upper", "spaced", "unread"):
+            if page: return self.say(200, {"tags": ["2.0.0"]})
+            return self.say(200, {"tags": ["1.0.0"]}, Link={"upper": '<%s?last=1>; REL="NEXT"', "spaced": '<%s?last=1>; title=x; rel = "last Next"', "unread": '%s?last=1; rel=NEXT'}[kind] % base)
+        if kind == "long": return self.say(200, {"tags": ["1.%d.0" % (page * 1000 + i) for i in range(1000)]}, **(nxt("%s?last=%d" % (base, page + 1)) if page < 29 else {}))
         if kind == "absolute":
             if page: return self.say(200, {"tags": ["2.0.0"]})
             return self.say(200, {"tags": ["1.0.0"]}, Link=['<https://evil.example/>; rel="prev"', '<https://%s%s?last=1>; rel=next' % (host, base)])
         if kind in ("hurried", "hiccup"):   # ghcr.io says 429 now and then in the middle of a long list, and a moment later all is well
             n = open(sys.argv[1] + "/asked").read().count(self.path + " auth=Bearer")
-            if page == 1 and n < 3: return self.say(429 if kind == "hurried" else 502, {"errors": []})
+            if page == 1 and n < 2: return self.say(429 if kind == "hurried" else 502, {"errors": []})
             return self.say(200, {"tags": ["2.0.0"]}) if page else self.say(200, {"tags": ["1.0.0"]}, **nxt(base + "?last=1"))
         if kind == "half": return self.say(503) if page else self.say(200, {"tags": ["1.0.0"]}, **nxt(base + "?last=1"))
         if kind == "expired":
@@ -234,8 +274,10 @@ get "the bench on 127.0.0.1, without a token" "127.0.0.1:$port/a/open" "1.2.3 la
 get "the bench with a token" "127.0.0.1:$port/a/b:1.0" "1.2.3 latest"
 get "all pages" a/pages "0.0.0 0.0.1 1.0.0 1.0.1 2.0.0 2.0.1 3.0.0"; is "one token for all of them" "$(grep -c '/token' "$T/asked")" 1
 get "the next page as a whole address, among other links" quay.io/a/absolute "1.0.0 2.0.0"
+for i in upper spaced; do get "the next page written another way: $i" a/$i "1.0.0 2.0.0"; done
 get "a token that ran out in the middle" a/expired "1.0.0 2.0.0"
 get "a registry that wants a moment of rest" a/hurried "1.0.0 2.0.0"
+get "the same where the tokens are" a/hurriedtoken "1.2.3 latest"
 get "a registry that stumbles" a/hiccup "1.0.0 2.0.0"
 get "an image without tags" a/nulltags ""
 get "what is no tag is not passed on" a/nasty "1.0.0 $(printf 'x%.0s' {1..128}) 2.0.0"
@@ -243,7 +285,7 @@ get "what is no tag is not passed on" a/nasty "1.0.0 $(printf 'x%.0s' {1..128}) 
 wrong "half a list is no list" 1 "its registry was not reached" tags a/half
 wrong "a registry that is ill" 1 "its registry was not reached" tags a/busy
 wrong "a registry that has had enough of us" 1 "its registry was not reached" tags a/many
-is "it is asked five times and then left in peace" "$(grep -c 'auth=Bearer' "$T/asked")" 5
+is "it is asked once more and then left in peace" "$(grep -c 'auth=Bearer' "$T/asked")" 2
 wrong "no token because it is ill" 1 "its registry was not reached" tags a/busytoken
 wrong "an answer cut short" 1 "its registry was not reached" tags a/cut
 wrong "nobody there" 1 "its registry was not reached" tags 127.0.0.1:1/a/b
@@ -252,7 +294,7 @@ REGISTRY_TOTAL=0 wrong "a time for all pages together" 1 "its registry was not r
 wrong "a private image" 0 "its registry does not show it to everybody" tags a/denied
 wrong "a token that does not help" 0 "its registry does not show it to everybody" tags a/never
 wrong "an image that is gone" 0 "its registry does not know it" tags a/gone
-for i in nothing html errors texttags twice moved basic; do wrong "a strange answer: $i" 0 "its registry gave an answer*" tags "a/$i"; done
+for i in unread nothing html errors texttags twice moved basic; do wrong "a strange answer: $i" 0 "its registry gave an answer*" tags "a/$i"; done
 wrong "a token with a line of its own" 0 "its registry gave an answer*" tags a/notoken; is "it is not used" "$(grep -c evil "$T/config")" 0
 for i in evilrealm localrealm userrealm longrealm plainrealm; do wrong "a stranger to get the token from: $i" 0 "its registry gave an answer*" tags "ghcr.io/a/$i"; is "it is not asked" "$(hosts)" "https://ghcr.io"; done
 for i in evillink otherlink samelink shelllink locallink; do wrong "a next page that is none: $i" 0 "its registry gave an answer*" tags "ghcr.io/a/$i"; is "it is not asked" "$(hosts) $(grep -c '/v2/' "$T/asked")" "https://ghcr.io 2"; done
@@ -275,6 +317,22 @@ wrong "no digest told" 0 "its registry gave an answer*" digest_of a/b:nodigest
 wrong "a strange digest" 0 "its registry gave an answer*" digest_of a/b:strange
 wrong "no digest without a network" 1 "its registry was not reached" digest_of 127.0.0.1:1/a/b
 wrong "no digest of a pinned one" 0 "its image is pinned by digest" digest_of "a/b@$want"
+# Half a list is no list, also when it is the disk that is full. An older reason must not be taken for the one of now.
+WHY=old UNREACHED=1; tags a/b >"$T/out"; digest_of a/b >"$T/out"; is "all is well: no reason is left from before" "$WHY$UNREACHED" 0
+full() { # WHAT FILE COMMAND…
+  WHY=old UNREACHED=1; "${@:3}" >"$2" 2>"$T/words"; got="$?|$UNREACHED|$WHY|$(cat "$T/words")"
+  is "$1" "$got" "1|0|there is no room to write down what its registry said|"
+}
+full "nowhere to write the list" /dev/full tags a/b
+full "nowhere to write the digest" /dev/full digest_of a/b
+mkdir "$T/small"
+if mount -t tmpfs -o size=100k none "$T/small" 2>/dev/null; then
+  trap 'kill $server 2>/dev/null; umount "$T/small"; rm -rf "$T"' EXIT
+  full "a list of 30000 on a disk too small for it" "$T/small/list" tags a/long
+  [ ! -d "$T/box" ] || PATH="$T/box:$PATH" full "the same with the awk of BusyBox" "$T/small/list" tags a/long
+  is "that disk is full" "$(($(stat -f -c %a "$T/small")))" 0
+  TMPDIR="$T/small" tags a/long >"$T/out"; is "no room for temporary files: none is needed" "$? $WHY $(sort -u "$T/out" | wc -l)" "0  30000"
+else echo "skip  a full disk: needs root"; fi
 is "no word of the server or curl on the screen" "$(tags a/busy 2>&1; tags a/cut 2>&1; tags a/nasty 2>&1 >/dev/null)" ""
 is "the test left nothing behind" "$(ls hacked 2>/dev/null)$(cat "$T/server.err")" ""
 exit $bad

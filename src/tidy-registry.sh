@@ -3,13 +3,16 @@
 # defines functions, asks when it is told to, and changes nothing on the server.
 #   tags IMAGE                    all its tags, one a line; the whole list or nothing
 #   digest_of IMAGE[:TAG]         sha256:… of what the tag points at now
-#   next_tag CURRENT [REFUSED…]   tags on stdin -> the version to go to, or nothing. CURRENT is a tag or a whole IMAGE:TAG;
-#                                 an image that numbers its versions in a way of its own (Tailscale) is only known by the latter
+#   next_tag CURRENT [REFUSED…]   tags on stdin -> the version to go to, or nothing. All of them are tags or whole IMAGE:TAG;
+#                                 an image that numbers its versions in a way of its own (Tailscale) is only known by the latter.
+#                                 "<=TAG" refuses all up to TAG with the major number of TAG. A new major version is only a
+#                                 candidate: some lists hold old tags with the number of something else (14.3.9 beside 5.3.2,
+#                                 five years older), so the caller compares the dates of the images and refuses such a line so
 #   floating TAG                  0: the tag is no version, it is fetched anew
 #   big_step IMAGE OLD NEW        0: this step has to wait a week
 # tags and digest_of return 1 when they do not know, with WHY, a sentence without names and without a full stop, and UNREACHED:
 #   1  the registry was not reached, is ill or has had enough of us: a matter of the network, tomorrow it may be another
-#   0  it was reached and there is nothing to be had: waiting will not help
+#   0  anything else: there is nothing to be had, or no room to write it down
 # Both are variables, so call them as "tags IMAGE >FILE", not as "$(tags IMAGE)": a subshell would lose the reason.
 #
 # Everything a registry says is the word of a stranger. Only the hosts of REGISTRIES are asked, whatever it points to; no
@@ -20,13 +23,23 @@ REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"
 REGISTRY_WAIT=30              # seconds for one answer
 REGISTRY_TOTAL=300            # and for all the pages of one image
 REGISTRY_PAGES=100
-REGISTRY_PAUSE=1              # seconds, before a registry that said "not now" is asked again
+REGISTRY_PAUSE=2              # seconds, before a registry that said "not now" is asked once more
 REGISTRY_BYTES=$((2 << 20))   # of one answer; a page of 1000 tags takes about 70 KB
 WHY="" UNREACHED=0
 REG_HOST="" REG_NAME="" REG_TAG="" REG_TOKEN="" REG_END=0 REG_STATUS=0 REG_BODY=""
 declare -gA REG_SAID=()       # those lines of the last answer's head that matter here
 
 registry_gave_up() { UNREACHED=$1 WHY="$2"; return 1; }   # 1|0 SENTENCE
+registry_print() { # LINES…: all of them, or 1. The code of a program that writes is not enough: that of BusyBox awk is 0 on a full disk
+  local LC_ALL=C out was=0 all size=$#
+  for all; do size=$((size + ${#all})); done
+  # A file is counted afterwards. "out" is what stdout is here: inside $(…) it is another.
+  { if [ -f /proc/self/fd/1 ]; then exec {out}>&1; was="$(wc -c <"/proc/self/fd/$out")"; else out=""; fi; } 2>/dev/null
+  { [ $# = 0 ] || printf '%s\n' "$@"; } 2>/dev/null && { [ -z "$out" ] || [ "$(wc -c 2>/dev/null <"/proc/self/fd/$out")" = $((was + size)) ]; }
+  was=$?
+  [ -z "$out" ] || exec {out}>&-
+  [ $was = 0 ] || registry_gave_up 0 "there is no room to write down what its registry said"
+}
 registry_strange() { registry_gave_up 0 "its registry gave an answer TidyHome does not understand"; }
 
 registry_image() { # IMAGE[:TAG] -> REG_HOST REG_NAME REG_TAG, read the way Docker reads it
@@ -47,7 +60,7 @@ registry_image() { # IMAGE[:TAG] -> REG_HOST REG_NAME REG_TAG, read the way Dock
     { registry_gave_up 0 "the name of its image is not one TidyHome can read"; return 1; }
   REG_HOST="$host" REG_NAME="$image"
 }
-registry_tag() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; }
+registry_tag() { local LC_ALL=C; [ ${#1} -le 128 ] && [[ "$1" == [A-Za-z0-9_]* && "$1" != *[!A-Za-z0-9._-]* ]]; }   # no =~: that takes 3 s for 30000
 
 registry_ask() { # GET|HEAD HOST PATH [TOKEN] -> REG_STATUS REG_SAID REG_BODY. The only place that speaks to anybody
   local LC_ALL=C url="https://$2$3" only="=https" wait=$((REG_END - SECONDS)) how=(-D -) line key code
@@ -81,6 +94,10 @@ registry_ask() { # GET|HEAD HOST PATH [TOKEN] -> REG_STATUS REG_SAID REG_BODY. T
   if [ $code = 63 ] || [ ${#REG_BODY} -gt "$REGISTRY_BYTES" ]; then registry_long; return 1; fi
   [ $code = 0 ] || { registry_gave_up 1 "its registry was not reached"; return 1; }
 }
+registry_again() { # like registry_ask. ghcr.io says "too many requests" in the middle of a long list, to everybody at once, and means less than a second
+  registry_ask "$@" || return 1
+  case "$REG_STATUS" in 429|5??) sleep "$REGISTRY_PAUSE"; registry_ask "$@" ;; esac
+}
 registry_long() { registry_gave_up 0 "its registry has more to say than TidyHome reads"; }
 registry_refusal() { # what REG_STATUS means when it is not 200
   case "$REG_STATUS" in
@@ -102,69 +119,77 @@ registry_token() { # after a 401 -> REG_TOKEN, one for everybody. Where to get i
     at="${at#"$from"}" && [[ "$at" =~ ^/[A-Za-z0-9._/-]*$ ]] || { registry_strange; return 1; }
   [[ ! "$said" =~ service=\"([A-Za-z0-9._:-]+)\" ]] || service="service=${BASH_REMATCH[1]}&"
   # The right to read our own image, not what the registry proposes.
-  registry_ask GET "${from#*://}" "$at?${service}scope=repository:$REG_NAME:pull" || return 1
+  registry_again GET "${from#*://}" "$at?${service}scope=repository:$REG_NAME:pull" || return 1
   [ "$REG_STATUS" = 200 ] || { registry_refusal; return 1; }
   REG_TOKEN="$(printf '%s' "$REG_BODY" | jq -rn 'input | (.token // .access_token) | strings' 2>/dev/null)"
   [ ${#REG_TOKEN} -le 16384 ] && [[ "$REG_TOKEN" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || { REG_TOKEN=""; registry_strange; return 1; }
 }
-registry_get() { # GET|HEAD PATH: 0 with the answer
-  local try token=1
-  # ghcr.io says "too many requests" in the middle of a long list, to everybody at once, and means less than a second.
-  for try in 1 2 3 4 5; do
-    registry_ask "$1" "$REG_HOST" "$2" "$REG_TOKEN" || return 1
-    if [ "$REG_STATUS" = 401 ] && [ $token = 1 ]; then   # a token may run out among many pages: each may ask for one, once
-      token=0
-      registry_token && registry_ask "$1" "$REG_HOST" "$2" "$REG_TOKEN" || return 1
-    fi
-    case "$REG_STATUS" in 200) return 0 ;; 429|5??) [ "$try" = 5 ] || sleep "$REGISTRY_PAUSE" ;; *) break ;; esac
-  done
-  registry_refusal
+registry_get() { # GET|HEAD PATH: 0 with the answer. A token may run out among many pages, so each page may ask for one, once
+  registry_again "$1" "$REG_HOST" "$2" "$REG_TOKEN" || return 1
+  if [ "$REG_STATUS" = 401 ]; then
+    registry_token && registry_again "$1" "$REG_HOST" "$2" "$REG_TOKEN" || return 1
+  fi
+  [ "$REG_STATUS" = 200 ] || registry_refusal
 }
 
 registry_next() { # PATH -> NEXT, the path of the page after it, or empty. 1: there is one, but not where it could be
   local LC_ALL=C link="${REG_SAID[link]:-}" list="/v2/$REG_NAME/tags/list?"
+  local rel='<([^<>]*)>[^<>]*;[[:space:]]*[Rr][Ee][Ll][[:space:]]*=[[:space:]]*"?([A-Za-z-]+[[:space:]]+)*[Nn][Ee][Xx][Tt]'
   NEXT=""
-  if [[ "$link" =~ \<([^\<\>]*)\>[^\<\>]*\;\ *rel=\"?next ]]; then
+  if [[ "$link" =~ $rel ]]; then
     NEXT="${BASH_REMATCH[1]#"https://$REG_HOST"}"
     [ "$NEXT" != "$1" ] && [ ${#NEXT} -le 4096 ] && [[ "$NEXT" == "$list"* ]] && [[ "${NEXT#"$list"}" =~ ^[A-Za-z0-9._~%\&=+:/,-]+$ ]]
-  else [[ "$link" != *next* ]]; fi
+  else [[ "${link,,}" != *next* ]]; fi
+}
+registry_page() { # REG_BODY -> PAGE, the tags in it; 1 if it is no list, or not all of it came through
+  local LC_ALL=C one
+  # An answer that is no list is an error, not a list without tags. "null" is how registries write an empty one.
+  # The empty line at the end is the proof that jq came that far; it cannot be a tag.
+  mapfile -t PAGE < <(printf '%s' "$REG_BODY" | jq -rn '[inputs] | if length == 1 and (.[0] | type == "object" and has("tags") and (.tags | type == "array" or . == null))
+    then (.[0].tags // [] | .[] | strings | select(length > 0 and (explode | all(. > 32 and . < 127)))), "" else error end' 2>/dev/null)
+  [ ${#PAGE[@]} -gt 0 ] && [ -z "${PAGE[-1]}" ] || return 1
+  unset 'PAGE[-1]'
+  for one in "${!PAGE[@]}"; do registry_tag "${PAGE[one]}" || unset "PAGE[one]"; done
 }
 tags() { # IMAGE
-  local page path list="" pages=0 NEXT
+  local path list=() pages=0 NEXT PAGE
+  WHY="" UNREACHED=0
   registry_image "$1" || return 1
   REG_TOKEN="" REG_END=$((SECONDS + REGISTRY_TOTAL)) path="/v2/$REG_NAME/tags/list?n=1000"
   while [ -n "$path" ]; do
     [ $((pages += 1)) -le "$REGISTRY_PAGES" ] || { registry_long; return 1; }
     registry_get GET "$path" || return 1
-    # An answer that is no list is an error, not a list without tags. "null" is how registries write an empty one.
-    page="$(printf '%s' "$REG_BODY" | jq -rn '[inputs] | if length == 1 and (.[0] | type == "object" and has("tags") and (.tags | type == "array" or . == null))
-      then .[0].tags // [] | .[] | strings | select(explode | all(. > 32 and . < 127)) else error end' 2>/dev/null)" &&
-      registry_next "$path" || { registry_strange; return 1; }
-    list+="$page"$'\n' path="$NEXT"
+    registry_page && registry_next "$path" || { registry_strange; return 1; }
+    list+=("${PAGE[@]}") path="$NEXT"
   done
-  LC_ALL=C awk 'length($0) <= 128 && /^[A-Za-z0-9_][A-Za-z0-9._-]*$/' <<<"$list"
+  registry_print "${list[@]}"
 }
 
 digest_of() { # IMAGE[:TAG]
   local LC_ALL=C
+  WHY="" UNREACHED=0
   registry_image "$1" || return 1
   REG_TOKEN="" REG_END=$((SECONDS + REGISTRY_TOTAL))
   registry_get HEAD "/v2/$REG_NAME/manifests/$REG_TAG" || return 1
   [[ "${REG_SAID[docker-content-digest]:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || { registry_strange; return 1; }
-  echo "${REG_SAID[docker-content-digest]}"
+  registry_print "${REG_SAID[docker-content-digest]}"
 }
 
 # --- versions. The version in a tag is its first number of three or more parts. A shorter one (29, 16.2) is a line somebody
 # chose to stay on, so such a tag is fetched anew and never turned into another.
 floating() { local LC_ALL=C; registry_tag "$1" && ! [[ "$1" =~ [0-9]+\.[0-9]+\.[0-9]+ ]]; }
 
-# Of the same form is a tag whose digits differ and nothing else; what stands before the version is the same to the digit
-# (pg14-1.2.3 is for the data of a PostgreSQL 14). The version only grows, the numbers behind it decide where it is equal.
+# Of the same form is a tag whose letters are the same. So are the numbers before the version (pg14-1.2.3 is for the data of a
+# PostgreSQL 14), and behind it those that belong to a word (pg16, cuda12, php8.2, python3): another one is another flavour.
+# Free are there only a number by itself, -rN, -lsN, bN, buildN, and that of alpine, debian or ubuntu.
+# The version only grows. Where it is equal, a higher build is newer (-3, -r2, -ls321), another distribution is not; of several
+# tags of the version chosen that with the distribution of now goes first.
 # The newest within the major version; if there is none, the newest of the next one there is. A refused tag is passed over, but a
 # major version whose tags are all refused is not jumped over: an app may only be able to read the data of the one before it.
+# Those under "<=" are as if they were not there: they are no versions of this line at all.
 # Numbers are compared as text, by length and then by letters: awk would round the long ones.
 next_tag() { # CURRENT [REFUSED…], tags on stdin
-  local tag="$1" even=0 WHY UNREACHED REG_HOST REG_NAME REG_TAG
+  local tag="$1" even=0 one no="" WHY UNREACHED REG_HOST REG_NAME REG_TAG
   shift
   if [[ "$tag" == *[:/]* ]]; then
     registry_image "$tag" || return 0
@@ -172,36 +197,73 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
     [ "$REG_NAME" != tailscale/tailscale ] || even=1   # its odd minor versions are test builds
   fi
   registry_tag "$tag" || return 0
-  LC_ALL=C CURRENT="$tag" REFUSED="$*" EVEN=$even awk '
+  for one; do
+    [[ "$one" != "<="* ]] || no+=" <="
+    one="${one#"<="}" one="${one##*:}"
+    if registry_tag "$one"; then no+="$one "; else no="${no%" <="}"; fi
+  done
+  LC_ALL=C CURRENT="$tag" REFUSED="$no" EVEN=$even awk '
     function form(t) { gsub(/[0-9]+/, "0", t); return t }
     function order(a, b) { # two numbers of any length: -1, 0 or 1
       sub(/^0+/, "", a); sub(/^0+/, "", b)
       if (length(a) != length(b)) return length(a) < length(b) ? -1 : 1
       return (a "x") == (b "x") ? 0 : (a "x") < (b "x") ? -1 : 1
     }
-    function compare(a, b,   i, n, x, y) { # all the numbers in two texts of one form, the first that differs decides
-      gsub(/[^0-9]+/, " ", a); gsub(/[^0-9]+/, " ", b)
-      n = split(a, x, " "); split(b, y, " ")
-      for (i = 1; i <= n; i++) if (order(x[i], y[i])) return order(x[i], y[i])
+    function compare(a, b,   i, n, m, x, y) { # numbers with dots or spaces between them, the first that differs decides
+      n = split(a, x, /[. ]/); m = split(b, y, /[. ]/)
+      for (i = 1; i <= n || i <= m; i++) if (order(x[i], y[i])) return order(x[i], y[i])
       return 0
     }
-    function cut(t) { # -> before, version, major, minor
+    function cut(t,   word, number, plain) { # -> before, version, major, minor; behind: flavour, build, distro, free
       if (!match(t, /[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*/)) return 0
-      before = substr(t, 1, RSTART - 1); version = substr(t, RSTART, RLENGTH)
+      before = substr(t, 1, RSTART - 1); version = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
       split(version, part, "."); major = part[1]; minor = part[2]
+      flavour = build = distro = free = ""
+      while (match(t, /[0-9]+(\.[0-9]+)*/)) {
+        word = substr(t, 1, RSTART - 1); number = plain = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+        flavour = flavour word; word = tolower(word)
+        sub(/[^a-z]+$/, "", word); sub(/^.*[^a-z]/, "", word)
+        if (word == "" || word ~ /^(r|ls|b|build)$/) build = build " " number
+        else if (word ~ /^(alpine|debian|ubuntu)$/) distro = distro " " number
+        else { flavour = flavour number; continue }
+        free = free " " number; gsub(/[0-9]+/, "#", plain); flavour = flavour plain
+      }
+      flavour = flavour t
       return 1
     }
     function dated(n) { return order(n, "1899") > 0 }   # 2021.12.1 is a day, and no newer than 4.0.1
-    BEGIN {
-      now = ENVIRON["CURRENT"]; if (!cut(now)) exit
-      now_form = form(now); now_before = before; now_major = major
-      n = split(ENVIRON["REFUSED"], list, " "); for (i = 1; i <= n; i++) refused[list[i]] = 1
+    function gone(   i, c) { # is the tag just cut under a "<="
+      for (i = 1; i <= marks; i++) if (!order(major, mark_major[i])) {
+        c = compare(version, mark_version[i])
+        if (c < 0 || c == 0 && (flavour != mark_flavour[i] || compare(build, mark_build[i]) <= 0)) return 1
+      }
+      return 0
     }
-    length($0) <= 128 && form($0) == now_form && cut($0) && before == now_before {
-      if (dated(major) != dated(now_major) || ENVIRON["EVEN"] + 0 && minor !~ /[02468]$/ || compare($0, now) <= 0) next
-      if (!order(major, now_major)) { if (!($0 in refused) && (here == "" || compare($0, here) > 0)) here = $0; next }
+    function better(v, s, f,   c) { # is the tag just cut to be preferred to this one
+      if (c = compare(version, v)) return c > 0
+      if ((distro == now_distro) != (s == now_distro)) return distro == now_distro
+      return compare(free, f) > 0
+    }
+    BEGIN {
+      now = ENVIRON["CURRENT"]
+      n = split(ENVIRON["REFUSED"], list, " ")
+      for (i = 1; i <= n; i++) {
+        if (substr(list[i], 1, 2) != "<=") refused[list[i]] = 1
+        else if (cut(substr(list[i], 3))) { mark_major[++marks] = major; mark_version[marks] = version; mark_build[marks] = build; mark_flavour[marks] = flavour }
+      }
+      if (!cut(now)) exit
+      now_form = form(now); now_before = before; now_major = major; now_version = version
+      now_flavour = flavour; now_build = build; now_distro = distro
+    }
+    length($0) <= 128 && form($0) == now_form && cut($0) && before == now_before && flavour == now_flavour {
+      if (dated(major) != dated(now_major) || ENVIRON["EVEN"] + 0 && minor !~ /[02468]$/) next
+      c = compare(version, now_version); if (c < 0 || c == 0 && compare(build, now_build) <= 0 || gone()) next
+      if (!order(major, now_major)) {
+        if (!($0 in refused) && (here == "" || better(hv, hs, hf))) { here = $0; hv = version; hs = distro; hf = free }
+        next
+      }
       if (next_major == "" || order(major, next_major) < 0) { next_major = major; there = "" }
-      if (!order(major, next_major) && !($0 in refused) && (there == "" || compare($0, there) > 0)) there = $0
+      if (!order(major, next_major) && !($0 in refused) && (there == "" || better(tv, ts, tf))) { there = $0; tv = version; ts = distro; tf = free }
     }
     END { if (here != "") print here; else if (there != "") print there }'
 }

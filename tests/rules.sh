@@ -14,6 +14,7 @@ hosts="$(grep -oE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhom
 rest=(); for i in src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer; do [ "$i" = $asks ] || rest+=("$i"); done
 ! grep -hnE '\b(curl|wget)\b|/dev/(tcp|udp)/' "${rest[@]}" | grep -v '127\.0\.0\.1' | grep -vE '^[0-9]+: *#' || no "a service asks somebody outside this server"
 [ "$(grep -E '^ *REGISTRIES\+?=' $asks)" = 'REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"' ] || no "the list of registries is not the one agreed on"
+! grep -nE 'REGISTRIES' "${rest[@]}" || no "the list of registries is touched outside its own file"
 hosts="$(grep -vE '^ *#' $asks | grep -oE '\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(io|com|org|net|dev|tech|app|sh|me)\b' | sort -u | grep -vxE '((registry-1|auth|index)\.)?docker\.io|(ghcr|lscr|quay)\.io')"
 hosts+="$(grep -oE 'https?://[A-Za-z0-9.-]+' $asks | sort -u | grep -vxE 'https://(auth\.docker|ghcr)\.io|http://127\.0\.0\.1')"
 [ -z "$hosts" ] || no "a registry that is not on the list: $hosts"
