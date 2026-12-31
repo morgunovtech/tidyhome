@@ -157,7 +157,7 @@ X
 }
 group_answers() {
   local page=$'health\tprobe\tnone\npage\tprobe\t8080\thttp\t200\t=\t=probe\n' i v want began
-  local fell="one of its containers has stopped or was started again" differs="it does not answer as it did before"
+  local fell="one of its containers has stopped or was started again" differs="it does not answer as it did before" unknown="there is no way to tell whether it works"
   machine a && machine b || return 1
   for i in a b; do
     good_data "$i"; in_place "$i" 1.0.0; rehearsed "$i" 1.0.0
@@ -182,7 +182,17 @@ group_answers() {
   in_it a docker kill -s KILL "$(in_it a docker inspect -f '{{.Id}}' probe)" >/dev/null; in_it a docker start probe >/dev/null; sleep 1
   is "started by hand after a kill" "$(asks a 2 verdict here)" works
   in_it a sh -c 'kill -9 "$(docker inspect -f "{{.State.Pid}}" probe)"'; for _ in {1..50}; do [ "$(restarts a)" = "running 1" ] && break; sleep 0.1; done
-  is "Docker had to start it again" "$(asks a 2 verdict here) | $(asks a 2 verdict here still)" "$fell | works"
+  is "Docker had to start it again before it answered" "$(asks a 2 verdict here) | $(asks a 2 verdict here still)" "works | works"
+  asks a 5 verdict here >"$T/killed" & i=$!; sleep 3; in_it a sh -c 'kill -9 "$(docker inspect -f "{{.State.Pid}}" probe)"'; wait "$i"
+  is "and after it" "$(cat "$T/killed")" "$fell"
+  # An app ends when its database is not ready yet, and Docker starts it again: here so many times.
+  for i in "2 works" "30 $fell"; do
+    in_place a 1.1.0; in_it a sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i "s|^    command: .*|    command: [sh, -c, \"echo x >>/n; [ \$\$(wc -l </n) -gt $1 ] \|\| exit 1; exec sh /run.sh\"]|" docker-compose.yml &&
+      DOCKER_CONFIG=/run/asks-docker docker compose up -d' _ "${i%% *}" >/dev/null 2>&1
+    is "it ends ${i%% *} times before its first answer" "$(asks a 2 verdict here)" "${i#* }"
+    [ "$i" != "2 works" ] || is "and was started as often" "$(restarts a)" "running 2"
+  done
+  in_place a 1.1.0
   in_it a docker pause probe >/dev/null; is "paused it does not run" "$(asks a 2 verdict here still)" "$fell"; in_it a docker unpause probe >/dev/null
 
   rehearsed a 1.0.0 ', "healthcheck": {"test": ["CMD", "true"], "interval": "1s"}'
@@ -190,7 +200,11 @@ group_answers() {
   rehearsed a 1.0.0 ', "healthcheck": {"test": ["CMD", "false"], "interval": "1s", "retries": 1}'
   is "one that fails, with a page that is right" "$(asks a 2 verdict try) | $(asks a 2 settled_answer probe try)" "$differs | why"$'\t'"its own health check does not pass"
   rehearsed a 1.0.0 ', "command": ["sleep", "100"]'
-  is "nothing to check it by" "$(asks a 2 settled_answer probe try)" "why"$'\t'"there is nothing to check it by"
+  is "no way to tell" "$(asks a 2 settled_answer probe try)" "why"$'\t'"$unknown"
+  # A sound database stands beside it: that one is no proof, and its health is compared all the same.
+  local db='}, "db": {"image": "127.0.0.1:5000/probe:1.0.0", "command": ["sleep", "1000"], "healthcheck": {"test": ["CMD", "true"], "interval": "1s"}'
+  rehearsed a 1.4.0 "$db"; is "an app with an error beside a sound database" "$(asks a 2 settled_answer probe try) | $(asks a 2 verdict try)" "why"$'\t'"$unknown | $differs"
+  rehearsed a 1.0.0 "$db"; is "a sound one beside it" "$(asks a 2 settled_answer probe try | grep -v ^box)" $'health\tdb\thealthy\n'"${page%$'\n'}"
 
   # On the network of the server the registry of the machine is in the same list of ports.
   in_it a sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i -e "/^    networks:/,/^    restart:/{/restart:/!d}" -e "s/^    hostname: probe/    network_mode: host/" docker-compose.yml && DOCKER_CONFIG=/run/asks-docker docker compose up -d' >/dev/null 2>&1
