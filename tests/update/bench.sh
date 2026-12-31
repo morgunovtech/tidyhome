@@ -5,14 +5,21 @@
 # A power cut is a kill of all its processes at once: nothing gets to finish or to tidy up. The kernel under it lives on,
 # so what a program wrote and did not sync is still there: a forgotten sync is not found here.
 BENCH="tidyhome-bench-$$"   # the machines of this run; GROUP goes into the name, so groups need not know of each other
-IMAGE="tidyhome-bench:$(cd tests/update && cat Dockerfile daemon.json systemctl boot.sh inside.sh docker-compose.yml probe/* | sha256sum | cut -c1-12)"
+# The tag is a checksum of the architecture and of every file here, with its name and mode: other files are another image.
+image_tag() { { uname -m; tar -C "$1" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu -cf - .; } | sha256sum | cut -c1-12; }
+IMAGE="tidyhome-bench:$(image_tag tests/update)"
 
 box() { echo "$BENCH-${GROUP:-bench}-$1"; }
 start() { # NAME IMAGE
   docker run -d --name "$(box "$1")" --hostname "$1" --label "tidyhome.bench=$BENCH" --init --privileged --cgroupns private \
-    --tmpfs /run --tmpfs /tmp --tmpfs /root:ro -v /var/lib/docker -v /DATA "$2" >/dev/null && in_it "$1" ready
+    --tmpfs /run --tmpfs /tmp --tmpfs /root:ro -v /DATA "$2" >/dev/null && in_it "$1" ready
 }
-in_it() { docker exec "$(box "$1")" bash /bench/inside.sh "${@:2}"; }
+in_it() { # a step that hangs is ended after 9 minutes, before GitHub ends the job without a word
+  local rc=0
+  timeout 540 docker exec "$(box "$1")" bash /bench/inside.sh "${@:2}" || rc=$?
+  [ $rc != 124 ] || echo "FAIL  no end in 9 minutes: $*" >&2
+  return $rc
+}
 machine() { # NAME
   start "$1" "$IMAGE" && tar -C src -cf - . | docker exec -i "$(box "$1")" tar -C /etc/tidyhome --no-same-owner -xf -
 }

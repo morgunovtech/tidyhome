@@ -20,7 +20,7 @@ sudo TIDYHOME_TEST=1 bash tests/install.test.sh
 sudo TIDYHOME_TEST=1 bash tests/update.test.sh          # all groups at the same time; or name one: bad, good, late, power
 ```
 
-It takes its containers and images away at the end; `TIDYHOME_BENCH_KEEP=1` leaves the image of the machine for the next run. What a test can ask of a machine: `tests/update/bench.sh` and `inside.sh`.
+It takes its containers and images away at the end; the build cache of Docker, some hundred megabytes, stays (`docker builder prune` clears it, and that of everybody else); `TIDYHOME_BENCH_KEEP=1` leaves the image of the machine for the next run. What a test can ask of a machine: `tests/update/bench.sh` and `inside.sh`.
 
 `bench.sh` makes a folder that looks like the web page of ZimaOS, out of `demo/page.html`. The pages of ZimaOS belong to IceWhale and are not in this repository. If you have a server, copy its `/usr/share/casaos/www` and give the folder to `bench.sh` and `ui.mjs` as the argument: then the tests run on the real page.
 
