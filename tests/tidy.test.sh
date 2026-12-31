@@ -1834,11 +1834,14 @@ is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a$") $(s
 anew; echo - >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'An app may still be paused.*sudo docker unpause NAME\.') $(says 'folder named above')" "1 1 0"
 anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"
 is "leave: and which one, how to wake it, and that Docker is silent" "$(leave) $(says '^  a may still be paused.*sudo docker unpause 000000000000\.') $(says '^  Docker does not answer\. Start it')" "1 1 1"
+anew; cut_up; : >"$T/docker.silent"
+is "leave: Docker is silent, and an app is half changed: its folder is not to be moved away as if that were all" "$(leave) $(says 'Put that app right') $(says 'folder named above')" "1 0 0"
+is "leave: and what the way out means for it" "$(says "^  Docker does not answer\. Start it") $(says "gone for good: move $COPIED to another place.*Do not delete it: the newest data of an app may lie only there, and an app that an update has stopped stays stopped until Docker is back")" "1 1"
 # A server whose Docker is broken must be able to get rid of TidyHome.
 anew; : >"$T/rest.fails"; : >"$T/docker.silent"; is "leave: Docker is silent, and nothing of an update is there: it may go" "$(leave) $(cat "$T/said")" "0 "
 for sign in kept/a kept/.a aside/a try; do
   anew; : >"$T/rest.fails"; : >"$T/docker.silent"; mkdir -p "$COPIED/$sign"; : >"$COPIED/$sign/good"
-  is "leave: Docker is silent, and there is $sign: nothing may go, and why" "$(leave) $(says '^  Docker does not answer.*Start it') $(says "move $COPIED to another place") $(ls "$COPIED/$sign")" "1 1 1 good"
+  is "leave: Docker is silent, and there is $sign: nothing may go, and why" "$(leave) $(says '^  Docker does not answer.*Start it') $(says "move $COPIED to another place.*Do not delete it") $(ls "$COPIED/$sign")" "1 1 1 good"
 done
 anew; : >"$T/rest.fails"; is "leave: what a trial has left does not go: nothing may go" "$(leave) $(called) $(says 'What a trial of an update has left could not be cleared away')" "1 rest 180  1"
 is "leave: only for who has the lock" "$(hour tidy_leave 9>&-) $(called)" "1 "

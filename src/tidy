@@ -962,12 +962,16 @@ tidy_off() {
   echo "The night service is off. The home screen stays as it is. Back: $AGAIN on"
 }
 
+without_docker() { # for who wants to remove TidyHome. A server whose Docker is gone must be able to get rid of it, and what that leaves behind is said
+  echo "  Docker does not answer$1. Start it, or restart the server, then run this again." >&2
+  [ ! -e "$COPIES" ] || echo "  If Docker is gone for good: move $COPIES to another place, then run this again. Do not delete it: the newest data of an app may lie only there, and an app that an update has stopped stays stopped until Docker is back." >&2
+}
 tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands it on. 1: something of an update is left, and nothing may be removed
   local dir WHY=""
   [ "/proc/self/fd/9" -ef "$LOCK" ] && flock -n 9 || { echo "This is a part of: sudo /etc/tidyhome/tidyhome uninstall" >&2; return 1; }
   if cut_off; then
     put_right_aloud || {
-      docker_answers || echo "  Docker does not answer. Start it, or restart the server, then run this again." >&2
+      docker_answers || { without_docker ""; return 1; }
       for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || { echo "  Put that app right, or move the folder named above out of $COPIES." >&2; break; }; done
       return 1; }
   else   # a rehearsal, or the rest of a copy that was being deleted
@@ -978,8 +982,7 @@ tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands
       # shellcheck disable=SC2119
       finish_all
     elif left_a_trace; then   # without one a broken Docker is no reason to stay
-      echo "  Docker does not answer, so what updates of apps have left here cannot be looked after. Start it, or restart the server, then run this again." >&2
-      [ ! -e "$COPIES" ] || echo "  If Docker is gone for good: move $COPIES to another place, there may be data of apps in it. Then run this again." >&2
+      without_docker ", so what updates of apps have left here cannot be looked after"
       return 1
     fi
   fi
