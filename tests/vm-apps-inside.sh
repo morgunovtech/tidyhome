@@ -242,13 +242,22 @@ declare -A WHY_NOT=([jellyfin]="a device its docker-compose.yml names is not the
 left_alone() { # NAME: as the store has it, it is not touched, for just this reason
   local dir was; dir="$(dir_of "$1")"; was="$(sign "$dir")"
   patient 300 $G tidy try "$dir"; says <"$S/said"
-  grep -qF "Nothing was tried: ${WHY_NOT[$1]}" "$S/said"; ok $? "$1: as the store has it, it is left alone: ${WHY_NOT[$1]}"
+  grep -qE "^(Nothing was tried|It could not be tried): ${WHY_NOT[$1]}\." "$S/said"; ok $? "$1: as the store has it, it is left alone: ${WHY_NOT[$1]}"
   [ "$(sign "$dir")" = "$was" ]; ok $? "$1: nothing of it has changed"
 }
+witness() { # what ends in a rehearsal, when, with which code, and what it said last: the night service clears all that away
+  local at what name code
+  docker events --filter type=container --filter event=start --filter event=die --filter event=oom --filter event=destroy --filter label=com.docker.compose.project=tidyhome-try \
+    --format '{{.Time}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.Attributes.exitCode}}' | while read -r at what name code; do
+    echo "$(date -d "@$at" +%T) $what $name $code"; [ "$what" != die ] || docker logs --tail 12 "$name" 2>&1 | grep -viE 'password|secret|token|key' | cut -c1-300
+  done >>"$S/ended"
+}
+testimony() { say "what has happened in the rehearsals:" | says; tail -160 "$S/ended" 2>/dev/null | says; journalctl --no-pager -b -o short-iso -u $N -t $N | grep -i rehears | tail -20 | says; }
 rehearse() { # NAME: "tidy try", and nothing of the app has changed
   local dir was rc t0; dir="$(dir_of "$1")" t0=$(up); was="$(sign "$dir")"
   patient 900 $G tidy try "$dir"; rc=$?
   grep -viE 'password|secret|token' "$S/said" | says
+  [ $rc = 0 ] || testimony
   case $rc in
     0) say "RESULT $1: tidy try: the new version works on a copy (in $(($(up) - t0)) s)" ;;
     1|2) ok 1 "$1: tidy try: $([ $rc = 1 ] && echo "it does not work on a copy" || echo "not tried"): $(grep -E 'does not pass|could not be tried|Nothing was tried' "$S/said" | tail -1)" ;;
@@ -272,7 +281,7 @@ after_night() { # NAME SINCE
   if [ "$new" != "$old" ]; then
     say "RESULT $1: updated from $old to $new"; UPDATED+=("$1")
   else
-    ok 1 "$1: not updated from $old: ${said:-nothing was said about it}"
+    ok 1 "$1: not updated from $old: ${said:-nothing was said about it}"; testimony
     untouched "$1"; ok $? "$1: its file is as it was, to the byte"
     [ -n "$said" ]; ok $? "$1: the journal says why it was not updated"
   fi
@@ -398,6 +407,7 @@ first() {
   # The first day after the installation no app is updated: that day is over.
   echo $((EPOCHSECONDS - 90000)) >$STATE/updates-since
 
+  witness &
   head_of "the apps"
   for name in "${NAMES[@]}"; do install "$name"; done
   for name in "${NAMES[@]}"; do
