@@ -771,7 +771,7 @@ room_back() { # with a copy in KEPT: there is room to bring the data back and to
   WHY="there is not enough free room to bring its data back, $((short / 1024 + 1)) MB more are needed"; return 1
 }
 way_open() { # APP: everything the way back needs is there, but for the room. Asked before the first byte changes, for "rsync --delete" to a wrong place would empty it
-  local n kind from all service old was new now binds
+  local n kind from all service old was new now binds others=() real=()
   in_time && read_kept "$1" || return 1
   now="$(amount "$KEPT")" || { WHY="its copy cannot be read"; return 1; }
   [ "$now" = "$(cat "$KEPT/amount")" ] || { WHY="$TORN"; return 1; }
@@ -783,16 +783,18 @@ way_open() { # APP: everything the way back needs is there, but for the room. As
   old_file "$1" && at_home || return 1
   all="$(described container)" || { WHY="$SILENT"; return 1; }
   binds="$(jq -r --arg dir "$APPS/$1" "$WORDS"'.[] | select(labelled("project.working_dir") != $dir) | .Mounts[]? | select(.Type == "bind" and .RW != false) | .Source' <<<"$all" 2>/dev/null)" || return 1
-  [ -z "$binds" ] || binds="$(tr '\n' '\0' <<<"$binds" | xargs -0 realpath -m -- 2>/dev/null)" || { WHY="the folders of the other apps cannot be told"; return 1; }
+  if [ -n "$binds" ]; then   # one answer for each of them, or some folder of another app would not be seen
+    mapfile -t others <<<"$binds"; mapfile -d '' -t real < <(realpath -mz -- "${others[@]}" 2>/dev/null)
+    [ "${#real[@]}" = "${#others[@]}" ] || { WHY="the folders of the other apps cannot be told"; return 1; }
+  fi
   while IFS=$'\t' read -r -u 3 n kind from; do
     [ "$kind" = copy ] || continue
     WHY="another app uses one of its folders now"
-    while IFS= read -r now; do
-      [ -n "$now" ] || continue
+    for now in ${real[@]+"${real[@]}"}; do
       # As data_of has it: a file manager sees the folders of all apps and shares nothing with this one.
       ! inside "$from" "$ROOT/DATA/AppData" || ! window "$now" || continue
       ! inside "$now" "$from" && ! inside "$from" "$now" || return 1
-    done <<<"$binds"
+    done
   done 3<"$KEPT/folders"
   WHY=""
 }

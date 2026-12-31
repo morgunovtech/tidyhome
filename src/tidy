@@ -937,7 +937,7 @@ tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands
 known_app() { # APP: it is here. Else its right name can be read
   local list
   ! named "$1" || [ ! -f "$APPS/$1/docker-compose.yml" ] || return 0
-  list="$(in_turn | LC_ALL=C sort | xargs)"
+  list="$(in_turn | LC_ALL=C sort | paste -sd ' ' -)"
   echo "There is no app \"${1//[[:cntrl:]]/}\" here. The apps: ${list:-none}" >&2
   return 1
 }

@@ -193,7 +193,7 @@ layers_of() { # IMAGE[:TAG|@DIGEST] -> "digest<TAB>bytes" for each layer of the 
   REG_TOKEN="" REG_END=$((SECONDS + REGISTRY_TOTAL))
   for _ in 1 2; do
     registry_tag "${ref#sha256:}" && registry_get GET "/v2/$REG_NAME/manifests/$ref" || return 1
-    list="$(printf '%s' "$REG_BODY" | jq -r --arg m "$(uname -m)" 'def digest: strings | select(test("^sha256:[0-9a-f]{64}$"));
+    list="$(printf '%s' "$REG_BODY" | jq -r --arg m "$(uname -m)" 'def digest: strings | select(startswith("sha256:") and length == 71 and (.[7:] | explode | all(.[]; (. >= 48 and . <= 57) or (. >= 97 and . <= 102))));
       ({x86_64: "amd64", aarch64: "arm64"}[$m] // $m) as $arch
       | if .manifests then [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest | digest][0] // error("none")
         else .layers[] | "\(.digest | digest)\t\(.size | numbers | select(. >= 0 and . < 1e13) | floor)" end' 2>/dev/null)" && [ -n "$list" ] || { registry_strange; return 1; }
