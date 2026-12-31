@@ -28,6 +28,7 @@ MEMORY=$((512 * 1024))                              # KB that stay free beside a
 OURS=tidyhome.rehearsal                             # the label by which a rehearsal is found again
 BRIDGE=tidyhome-try0                                # the name of its network card on the server, which the wall is built around
 NO_ROOM="there is not enough free room for a copy of its data" NO_MEMORY="there is not enough free memory to try it"
+NOTHING_TO_COMPARE="its present version does not work on a copy, so there is nothing to compare with"
 BUSY="" HALF="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0
 declare -A REVIVED=()                               # how often a container of the rehearsal was started again
 
@@ -579,7 +580,7 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   aloud "Trying its present version on the copy, to know what to compare with. This takes two minutes at least, and ten or more if it is slow."
   rehearse "$1" "" "$at" || rc=$?
   if [ $rc != 0 ]; then
-    [ $rc = 2 ] || [ "$WHY" = "$NO_PROOF" ] || WHY="its present version does not work on a copy, so there is nothing to compare with"
+    [ $rc = 2 ] || [ "$WHY" = "$NO_PROOF" ] || WHY="$NOTHING_TO_COMPARE"
     wipe "$at"; return 2
   fi
   [ -n "${2:-}" ] || { wipe "$at"; return 0; }

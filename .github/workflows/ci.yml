@@ -38,7 +38,7 @@ jobs:
   update:   # updates of apps with a real Docker; the groups are those of the script, and it checks that
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    strategy: { fail-fast: false, matrix: { group: [answers, bad, copy, cut, fall, good, late, parts, person, power, spoil, trial, wall, whole] } }
+    strategy: { fail-fast: false, matrix: { group: [answers, bad, choose, copy, cut, dates, fall, good, images, latest, late, needed, parts, person, power, spoil, trial, wall, whole] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo TIDYHOME_TEST=1 bash tests/update.test.sh ${{ matrix.group }}
@@ -60,7 +60,7 @@ jobs:
           unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
           mkdir from-tar && tar -xzf dist/tidyhome.tar.gz -C from-tar
           sudo unsquashfs -q -d from-module dist/tidyhome.raw
-          for f in tidyhome tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidyhome-tidy.service tidyhome-tidy.timer; do   # root runs these at night
+          for f in tidyhome tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-choose.sh tidyhome-tidy.service tidyhome-tidy.timer; do   # root runs these at night
             cmp "src/$f" "from-tar/$f"; cmp "src/$f" "from-module/usr/share/tidyhome/src/$f"
           done
           test -x from-tar/tidyhome

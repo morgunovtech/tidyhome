@@ -13,13 +13,15 @@ set -u
 # What a night deletes. Without this file the steps are not found, and the night ends at the first of them.
 # shellcheck source=src/tidy-clean.sh
 . "$HERE/tidy-clean.sh"
-# How apps are updated: which version there is, what an app is made of, and the update itself. Functions only, all three.
+# How apps are updated: which version there is, what an app is made of, the update itself, and who gets one tonight. Functions only.
 # shellcheck source=src/tidy-registry.sh
 . "$HERE/tidy-registry.sh"
 # shellcheck source=src/tidy-apps.sh
 . "$HERE/tidy-apps.sh"
 # shellcheck source=src/tidy-update.sh
 . "$HERE/tidy-update.sh"
+# shellcheck source=src/tidy-choose.sh
+. "$HERE/tidy-choose.sh"
 
 TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer
 UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these five: another place only for a test

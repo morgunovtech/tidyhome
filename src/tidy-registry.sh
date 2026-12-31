@@ -9,7 +9,8 @@
 #                                 candidate: some lists hold old tags with the number of something else (14.3.9 beside 5.3.2,
 #                                 five years older), so the caller compares the dates of the images and refuses such a line so
 #   floating TAG                  0: the tag is no version, it is fetched anew
-#   big_step IMAGE OLD NEW        0: this step has to wait a week
+#   big_step IMAGE OLD NEW        0: this step has to wait a week, and STEP is what to remember it by: "29", or "1.2" where a minor one counts
+#   far_apart OLD NEW             0: more than one major number lies between them
 # tags and digest_of return 1 when they do not know, with WHY, a sentence without names and without a full stop, and UNREACHED:
 #   1  the registry was not reached, is ill or has had enough of us: a matter of the network, tomorrow it may be another
 #   0  anything else: there is nothing to be had, or no room to write it down
@@ -18,14 +19,16 @@
 # Everything a registry says is the word of a stranger. Only the hosts of REGISTRIES are asked, whatever it points to; no
 # redirect is followed; what is not a tag, a digest, a token or a next page by its letters is not used and not printed.
 # No keys: what is asked here, anybody can ask.
-# shellcheck disable=SC2034  # WHY and UNREACHED are for the caller
+# shellcheck disable=SC2034  # WHY, UNREACHED and STEP are for the caller
 REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"
 REGISTRY_WAIT=30              # seconds for one answer
 REGISTRY_TOTAL=300            # and for all the pages of one image
 REGISTRY_PAGES=100
 REGISTRY_PAUSE=2              # seconds, before a registry that said "not now" is asked once more
 REGISTRY_BYTES=$((2 << 20))   # of one answer; a page of 1000 tags takes about 70 KB
-WHY="" UNREACHED=0
+WHY="" UNREACHED=0 STEP=""
+# These reasons last: nobody but a person can change them.
+ELSEWHERE="its registry is not one TidyHome asks" CLOSED="its registry does not show it to everybody" UNKNOWN="its registry does not know it"
 REG_HOST="" REG_NAME="" REG_TAG="" REG_TOKEN="" REG_END=0 REG_STATUS=0 REG_BODY=""
 declare -gA REG_SAID=()       # those lines of the last answer's head that matter here
 
@@ -53,7 +56,7 @@ registry_image() { # IMAGE[:TAG] -> REG_HOST REG_NAME REG_TAG, read the way Dock
     docker.io|index.docker.io) host=registry-1.docker.io; [[ "$image" == */* ]] || image="library/$image" ;;
     ghcr.io|lscr.io|quay.io) ;;
     *) [[ "$host" =~ ^127\.0\.0\.1:[0-9]{1,5}$ ]] ||   # the test bench
-         { registry_gave_up 0 "its registry is not one TidyHome asks"; return 1; } ;;
+         { registry_gave_up 0 "$ELSEWHERE"; return 1; } ;;
   esac
   local part='[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*'
   [ ${#image} -le 255 ] && [[ "$image" =~ ^$part(/$part)*$ ]] && registry_tag "$REG_TAG" ||
@@ -106,8 +109,8 @@ registry_again() { # like registry_ask. ghcr.io says "too many requests" in the 
 registry_long() { registry_gave_up 0 "its registry has more to say than TidyHome reads"; }
 registry_refusal() { # what REG_STATUS means when it is not 200
   case "$REG_STATUS" in
-    401|403) registry_gave_up 0 "its registry does not show it to everybody" ;;
-    404) registry_gave_up 0 "its registry does not know it" ;;
+    401|403) registry_gave_up 0 "$CLOSED" ;;
+    404) registry_gave_up 0 "$UNKNOWN" ;;
     408|429|5??) registry_gave_up 1 "its registry was not reached" ;;
     *) registry_strange ;;
   esac
@@ -292,5 +295,14 @@ big_step() { # IMAGE OLD NEW
   registry_series "$2" $minor || return 1
   old=$SERIES
   registry_series "$3" $minor || return 1
-  [ "$old" != "$SERIES" ]
+  [ "$old" != "$SERIES" ] && STEP="$SERIES"
+}
+far_apart() { # OLD NEW, like those of big_step. Where one of them says nothing they are not
+  local old SERIES
+  registry_series "$1" 0 || return 1
+  old=$SERIES
+  registry_series "$2" 0 || return 1
+  [ "$old" != "$SERIES" ] || return 1
+  [ ${#old} -le 15 ] && [ ${#SERIES} -le 15 ] || return 0
+  [ $((SERIES - old)) -gt 1 ] || [ $((old - SERIES)) -gt 1 ]
 }
