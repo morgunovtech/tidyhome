@@ -29,7 +29,7 @@ OURS=tidyhome.rehearsal                             # the label by which a rehea
 BRIDGE=tidyhome-try0                                # the name of its network card on the server, which the wall is built around
 NO_ROOM="there is not enough free room for a copy of its data" NO_MEMORY="there is not enough free memory to try it"
 BUSY="" HALF="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0
-declare -A AGAIN=()                                 # how often a container of the rehearsal was started again
+declare -A REVIVED=()                               # how often a container of the rehearsal was started again
 
 # Our own files in $DESK begin with a dot, for there each app has files with its name.
 aloud() { [ "$ALOUD" = 0 ] || echo "$1"; }   # SENTENCE: for the person who waits
@@ -467,8 +467,8 @@ revive() { # what has ended is started again, each one five times at most: many 
   for id in $ids; do
     ! full || return 2
     [ "$(dock 60 inspect -f '{{.State.OOMKilled}}' "$id")" != true ] || { WHY="$NO_MEMORY"; return 2; }
-    AGAIN[$id]=$((${AGAIN[$id]:-0} + 1))
-    [ "${AGAIN[$id]}" -le 5 ] || { WHY="$FELL"; return 1; }
+    REVIVED[$id]=$((${REVIVED[$id]:-0} + 1))
+    [ "${REVIVED[$id]}" -le 5 ] || { WHY="$FELL"; return 1; }
     dock 60 start "$id" >/dev/null
   done
 }
@@ -486,7 +486,7 @@ try_start() { # [SERVICE…]: 0, or the return codes of rehearse. It may fail be
 }
 try_up() { # APP IMAGES FOLDER: the return codes of rehearse
   local all net tail="" moving list others=() end rc=0
-  AGAIN=()
+  REVIVED=()
   read_spec "$1" && cast_images "$1" "$2" && cast_folders "$3" || return 2
   moving="$(movers "$1")" || { WHY="${moving#*$'\t'}"; return 2; }
   [ "$(own_kind "$1")" != tailscale ] || tail="${moving%%$'\n'*}"
