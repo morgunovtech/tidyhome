@@ -246,18 +246,18 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
       for (i = 1; i <= n || i <= m; i++) if (order(x[i], y[i])) return order(x[i], y[i])
       return 0
     }
-    function cut(t,   word, number, plain) { # -> before, version, major, minor; behind: flavour, build, distro, inner, free
+    function cut(t,   word, number, plain, bare) { # -> before, version, major, minor; behind: flavour, build, distro, inner, free
       if (!match(t, /[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*/)) return 0
       before = substr(t, 1, RSTART - 1); version = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
       split(version, part, "."); major = part[1]; minor = part[2]
       flavour = build = distro = inner = free = ""
       while (match(t, /[0-9]+(\.[0-9]+)*/)) {
         word = substr(t, 1, RSTART - 1); number = plain = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
-        flavour = flavour word; word = tolower(word)
+        flavour = flavour word; word = tolower(word); bare = word ~ /^[^a-z]*v$/   # "_v2.0.13" is that of a part inside, "-php-v8.2.1" is not
         sub(/[^a-z]+$/, "", word); sub(/^.*[^a-z]/, "", word)
         if (word == "" || word ~ /^(r|ls|b|build)$/) build = build " " number
         else if (word ~ /^(alpine|debian|ubuntu)$/) distro = distro " " number
-        else if (word == "v" && number ~ /\..*\./) { split(number, part, "."); flavour = flavour part[1] "/"; inner = inner " " number }
+        else if (bare && number ~ /\..*\./) { split(number, part, "."); flavour = flavour part[1] "/"; inner = inner " " number }
         else { flavour = flavour number; continue }
         free = free " " number; gsub(/[0-9]+/, "#", plain); flavour = flavour plain
       }

@@ -109,6 +109,8 @@ next 5.2.3_v2.0.13-ls470 5.2.3_v2.0.13-ls468 "5.2.3_v2.0.13-ls470 5.2.3_v2.1.3-l
 next "" 5.2.3_v2.0.13-ls468 "5.2.3_v2.1.3-ls471 5.2.3_v2.0.14-ls468"
 next "" 5.2.3_v1.2.19-ls468 "5.3.2_v2.1.3-ls497"                         # its major number is chosen by a person
 next 5.3.3_v1.2.20-ls1 5.2.3_v1.2.19-ls468 "5.3.3_v1.2.20-ls1 5.3.4_v2.1.3-ls2 5.3.4_v12.1.3-ls2"
+next "" 1.2.3-php-v8.2.1 "1.2.4-php-v8.4.1 1.2.4-php-v8.2.2"                 # with a word before it, it is what the word says
+next 1.2.4-php-v8.2.1 1.2.3-php-v8.2.1 "1.2.4-php-v8.2.1 1.2.5-php-v8.4.1"
 next "" 1.2.3-cuda-v12 "1.2.4-cuda-v13"
 next 4.0.0-pg16 2.0.0-pg16 "3.0.0-pg17 4.0.0-pg16"                       # a major version there is only in another flavour
 next 1.2.3-10 1.2.3-9 "1.2.3-10 1.2.3-8"

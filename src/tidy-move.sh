@@ -412,6 +412,9 @@ spoken() { # APP FILE [SERVICE]: the last line of FILE, for the journal
     *"port is already allocated"*|*"address already in use"*) cause="its port is taken" ;;
     *"no such image"*) cause="its image is not on this server" ;;
     *"no such device"*|*"error gathering device information"*) cause="a device it needs is not there" ;;
+    *"network "*" not found"*|*"no such network"*|*"network "*"could not be found"*) cause="a network it needs is not there" ;;
+    *" name "*"already in use"*) cause="another container has its name" ;;
+    *"bind source path does not exist"*) cause="a folder it needs is not there" ;;
     *"permission denied"*) cause="a permission is missing" ;;
   esac
   name="$(awk -F '\t' -v s="${3:-${MOVING[0]}}" '$1 == s { print $4; exit }' "$KEPT/boxes")"

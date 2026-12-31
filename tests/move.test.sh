@@ -660,6 +660,10 @@ Error: listen tcp 0.0.0.0:80: bind: address already in use|its port is taken
 Error: No such image: a/b:1|its image is not on this server
 Error: error gathering device information while adding custom device|a device it needs is not there
 Error: mkdir /DATA/x: Permission denied|a permission is missing
+Error response from daemon: network 5f0c1a not found|a network it needs is not there
+network proxy declared as external, but could not be found|a network it needs is not there
+Error response from daemon: Conflict. The container name "/probe" is already in use by container "5f0c1a"|another container has its name
+Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /media/x|a folder it needs is not there
 X
   in_it w sh -c 'cd /var/lib/casaos/apps && cp -a probe jellyfin && sed -i -e "s|      icon:.*|      icon: https://cdn.example.org/Apps/jellyfin/icon.png|" -e "s|      TZ: .*|&\n      MYSQL_DATABASE: jellyfin|" jellyfin/docker-compose.yml'
   is "the address of its icon and its own name hold nothing back" "$(in_it w bash /bench/moves.sh 'echo "Error: mkdir /DATA/AppData/jellyfin/config: no space left on device" >/run/said; KEPT=/run/kept MOVING=(probe); spoken jellyfin /run/said')" "Compose said: Error: mkdir /DATA/AppData/jellyfin/config: no space left on device … See: docker logs probe"
