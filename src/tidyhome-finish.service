@@ -1,7 +1,9 @@
 [Unit]
 Description=tidyhome: finishes an update of an app that a power cut has broken off (unofficial)
 Documentation=https://github.com/morgunovtech/tidyhome
-ConditionPathExists=/etc/tidyhome/tidy
+# An older TidyHome put over this one leaves this unit behind, and knows no "finish". It has no such file, so the unit does nothing then, and
+# that is no error.
+ConditionPathExists=/etc/tidyhome/tidy-move.sh
 After=docker.service
 
 [Service]

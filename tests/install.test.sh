@@ -63,6 +63,10 @@ t "systemd understands the units" systemd-analyze verify /etc/systemd/system/$N.
 t "what a power cut breaks off is ended at a start of the server" systemctl is-enabled $F9
 echo x >$S/frozen; systemctl start $F9; t "it ends it" gone_soon $S/frozen
 t "and that is no failure" not systemctl is-failed $F9
+# A version before 1.4.0 put over this one leaves the unit behind, and knows no "finish". It never had this file.
+mv /etc/tidyhome/tidy-move.sh /tmp/gs-move; systemctl start $F9; sleep 1
+t "an older version does not start it, and that is no failure either" test "$(systemctl show -p ConditionResult --value $F9) $(systemctl show -p ActiveState --value $F9)" = "no inactive"
+mv /tmp/gs-move /etc/tidyhome/tidy-move.sh
 was="$(cat $S/status.json)"; echo x >$S/frozen
 ( flock 8; sleep 4 ) 8>$LOCK & sleep 1
 systemctl start --no-block $N.service; sleep 1; systemctl kill -s KILL $N.service
