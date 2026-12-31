@@ -19,11 +19,13 @@
 # data_of prints a line for each folder or file of the app that matters, "number<TAB>copy|out<TAB>path". The number is its place
 # among the folders in the spec, the path the real one ("lies" leads from a path in the spec to it).
 #   copy   must be copied for a way back. One that lies in another goes with it and has no line of its own
-#   out    belongs to the app and was left out on purpose: it is large or shared, and no database was found in it. The new version
-#          must not be tried with it, and what it changes there does not come back
+#   out    belongs to the app and was left out on purpose: it is large or shared, and no database was found in it, or it is one of
+#          the seven apps whose data are known to lie elsewhere. The new version must not be tried with it, and what it changes
+#          there does not come back
 # A folder without a line that lies in no "copy" either is none of its data: it can only read it, or it is of the running system.
-# What the search cannot know: it finds databases. Settings in plain files (JSON, YAML) that an app keeps in the container itself,
-# in no folder of the disk, are not noticed, and they are gone when the container is made anew.
+# What the search cannot know: it finds databases, but none that bears the name of a picture, a film, a sound or a book. Settings
+# in plain files (JSON, YAML) that an app keeps in the container itself, in no folder of the disk, are not noticed, and they are
+# gone when the container is made anew.
 # shellcheck disable=SC2016  # $ in single quotes: variables of jq and of the shell that find starts
 LARGE="${TIDYHOME_LARGE:-$((5000000000 / 1024))}"   # KB: a folder outside /DATA/AppData up to this size is copied
 LOOK="${TIDYHOME_LOOK:-120}"                        # seconds to look through one folder. Both: other values only for a test
@@ -168,11 +170,12 @@ SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) en
     and (($v.user // "") == "" or .Config.User == ($v.user | said)) and (.HostConfig.Privileged == true) == ($v.privileged == true);
   def same_folders($v): ([.Mounts[]? | select(.Type == "bind") | [(.Source | clean), (.Destination | clean), .RW]] | unique)
     == ([$v.volumes[]? | select(.type == "bind") | [(.source | said | clean), (.target | said | clean), (.read_only != true)]] | unique);
+  def bridged: if . == "default" then "bridge" else . end;
   def same_networks($v; $s): .HostConfig.NetworkMode as $has | (.NetworkSettings.Networks // {} | keys) as $in | ($v.network_mode // "") as $m
     | if $m == "" then ([$v.networks // {"default": null} | keys[] | ($s.networks[.].name // ($s.name + "_" + .)) | said] | unique) as $nets
         | any($nets[]; . == $has) and $in == $nets
       elif $m | startswith("service:") or startswith("container:") then $has | startswith("container:")
-      else ($has == $m or ($m == "bridge" and $has == "default")) and $in == [if $m == "default" then "bridge" else $m end] end;'
+      else ($has | bridged) == ($m | bridged) and $in == [$m | bridged] end;'
 faithful() { # APP: what runs is what the files say. Else to make it anew would change more than the version
   local mine
   read_spec "$1" || return 1
@@ -217,6 +220,11 @@ own_data() { # KIND -> the folders, as the app sees them, that a new version may
 
 # --- the data
 inside() { [[ "$1/" = "${2%/}/"* ]]; }   # PATH FOLDER: is it the folder itself or something in it
+own_place() { # TARGET KIND: may its own data lie there? It is one of these folders, holds one or lies in one
+  local t
+  for t in $(own_data "$2"); do ! inside "$1" "$t" && ! inside "$t" "$1" || return 0; done
+  return 1
+}
 lies() { # PATH, after "mounts" -> REAL, where on a disk it really is. 1: that is no plain place on a disk, and WHY says what is wrong
   local top base disk at
   case "$1/" in
@@ -239,27 +247,41 @@ lies() { # PATH, after "mounts" -> REAL, where on a disk it really is. 1: that i
   done
 }
 
-# What find starts for a heap of files: is one of them a SQLite database, whatever its name? Without a file: one was found by its name.
+# By name: PostgreSQL, MariaDB, MongoDB, Redis, LMDB, LevelDB and RocksDB (MANIFEST), bbolt, H2 (*.mv.db) and whatever calls itself
+# *.db, but for the small pictures of Windows.
+SIGNS=(-name PG_VERSION -o -name ibdata1 -o -name WiredTiger -o -name '*.wt' -o -name dump.rdb -o -name appendonly.aof -o -name appendonlydir
+  -o -name data.mdb -o -name 'MANIFEST-[0-9]*' -o -name '*.bolt' -o -iname '*.db' ! -iname thumbs.db ! -iname ehthumbs.db)
+# Pictures, films, sounds, subtitles and books are not opened: a hard disk needs minutes for some ten thousand of them. So a
+# database that bears such a name is not found.
+MEDIA=()
+for t in jpg jpeg png webp gif heic avif bmp tif tiff svg raw cr2 nef arw dng mp4 mkv avi mov m4v webm ts m2ts mpg mpeg wmv \
+  mp3 flac m4a m4b aac ogg opus wav wma srt ass sub idx nfo epub mobi azw3 pdf cbz cbr; do MEDIA+=(! -iname "*.$t"); done
+unset t
+# What find starts for a heap of files: is one of them a SQLite database, whatever its name?
 # A file that went away meanwhile is none; one that is there and cannot be read could be one.
 PEEK='set -o pipefail
-  if [ $# = 0 ]; then n=1 rc=0; else
-    n="$(head -qc 16 -- "$@" 2>/dev/null | { tr "\0" "\n" | grep -cF "SQLite format 3" || :; })"; rc=$?; fi
+  n="$(head -qc 16 -- "$@" 2>/dev/null | { tr "\0" "\n" | grep -cF "SQLite format 3" || :; })"; rc=$?
   [ "$n" = 0 ] || { echo found; kill "$PPID"; exit; }
   [ $rc = 0 ] || for f; do [ ! -e "$f" ] || head -c 16 -- "$f" >/dev/null 2>&1 || { echo unread; exit; }; done'
-looked() { # PATH SECONDS [FOLDER…]: it was looked through, but for these folders in it, and no database lies there.
+looked() { # PATH SECONDS [FOLDER…]: it was looked through, but for these places in it, and no database lies there.
   # 1: one does, or that is not known, and WHY says it
-  local out rc top="$1" long="$2" but=()
+  local out top="$1" long="$2" begun=$SECONDS p but=()
   WHY="a database lies in a large folder outside /DATA/AppData"
   [ "$long" -gt 0 ] || return 1
   shift 2
-  while [ $# != 0 ]; do but+=(-path "$top/$1" -prune -o); shift; done
-  # By name: PostgreSQL, MariaDB, MongoDB, Redis, LMDB, LevelDB and RocksDB (MANIFEST), bbolt, H2 (*.mv.db) and whatever calls itself
-  # *.db, but for the small pictures of Windows. A device in the layer of a container marks a file that was deleted there.
+  for p; do   # find takes a path for a pattern, and one that fits more than the place itself would hide data
+    p="$top/$p" p="${p//\\/\\\\}" p="${p//\*/\\*}" p="${p//\?/\\?}" p="${p//\[/\\[}"
+    but+=(-path "$p" -prune -o)
+  done
+  # A device in the layer of a container marks a file that was deleted there.
   # Not -xdev: nothing is mounted in there, and a subvolume of btrfs would be passed over.
-  out="$(LC_ALL=C timeout -k 5 "$long" find "$top" ${but[@]+"${but[@]}"} -type c -o \( -name PG_VERSION -o -name ibdata1 -o -name WiredTiger -o -name '*.wt' \
-    -o -name dump.rdb -o -name appendonly.aof -o -name appendonlydir -o -name data.mdb -o -name 'MANIFEST-[0-9]*' -o -name '*.bolt' \
-    -o -iname '*.db' ! -iname thumbs.db ! -iname ehthumbs.db \) -exec bash -c "$PEEK" _ \; -o -type f -size +15c -exec bash -c "$PEEK" _ {} + 2>/dev/null)"; rc=$?
-  [ $rc = 0 ] && [ -z "$out" ] && WHY=""
+  but+=(-type c -o)
+  # The names first, and the first one ends it: they cost little, and the reading is slow.
+  out="$(LC_ALL=C timeout -k 5 "$long" find "$top" "${but[@]}" \( "${SIGNS[@]}" \) -exec sh -c 'echo found; kill "$PPID"' \; 2>/dev/null)" && [ -z "$out" ] || return 1
+  long=$((long - SECONDS + begun))
+  [ "$long" -gt 0 ] || return 1
+  out="$(LC_ALL=C timeout -k 5 "$long" find "$top" "${but[@]}" -type f -size +15c "${MEDIA[@]}" -exec bash -c "$PEEK" _ {} + 2>/dev/null)" && [ -z "$out" ] || return 1
+  WHY=""
 }
 nothing() { # FOLDER FIND-TEST…: it was looked through, and nothing in it is of that kind
   local out
@@ -316,8 +338,8 @@ MOUNTS=' def unclean: explode | any(.[]; . < 32 or . == 127);
         | if .Type == "bind" then "other\t" + (.Source | cut | clean) elif .Type == "volume" then "theirs\t" + .Name else empty end) end'
 
 data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
-  local all list moving kind a b c d e f i j n t mode from begun shared SIZE
-  local -a nums=() modes=() of=() pids=() tos=() froms=() others=() wraps=() volumes=() got=() paths=() out=() where=()
+  local all list moving main known kind a b c d e f i j n t mode from begun shared SIZE
+  local -a nums=() modes=() of=() pids=() tos=() froms=() others=() wraps=() seen=() volumes=() got=() paths=() out=() where=()
   local -A layer=() keeps=()
   all="$(described container)" || { cannot "Docker does not answer"; return; }
   read_spec "$1" || { cannot "$WHY"; return; }
@@ -334,6 +356,7 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
     esac
   done <<<"$list"
   moving="$(movers "$1")" || { printf '%s\n' "$moving"; return 1; }
+  main="${moving%%$'\n'*}" known="$(own_kind "$1")"
   for t in ${volumes[@]+"${volumes[@]}"}; do
     IFS=$'\t' read -r a b c <<<"$t"
     n=0; [[ $'\n'"$moving"$'\n' != *$'\n'"$a"$'\n'* ]] || n=1
@@ -378,6 +401,9 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
       # Shared: whatever its size, it is nobody's to roll back.
       [ $shared = 1 ] || kilobytes "$REAL" || { cannot "one of its folders cannot be measured"; return; }
       if [ -z "$SIZE" ] || [ "$SIZE" -gt "$LARGE" ]; then
+        # Of the seven it is known where their data lie: films, or pictures fetched from the internet, are not searched. That is
+        # known of the program itself, not of a database that somebody runs beside it.
+        if [ -n "$known" ] && [ "${of[i]}" = "$main" ] && ! own_place "${tos[i]}" "$known"; then out+=("${nums[i]}"$'\t'"out"$'\t'"$REAL"); continue; fi
         [ $shared = 0 ] && t="a large folder outside /DATA/AppData" || t="a folder that another app uses too"
         looked "$REAL" $((LOOK - SECONDS + begun)) || { cannot "a database lies in $t"; return; }
         # An app in PHP writes its new program over the old one there, and the old image does not start on that.
@@ -388,7 +414,7 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
     got+=("${nums[i]}") paths+=("$REAL")
   done
   # The seven apps: what a new version may rewrite must be in the copy, wherever it lies. What counts is the folder mounted nearest to it.
-  for t in $(own_data "$(own_kind "$1")"); do
+  for t in $(own_data "$known"); do
     e="" n=0
     for i in "${!tos[@]}"; do ! inside "$t" "${tos[i]}" || [ "${#tos[i]}" -le "${#e}" ] || e="${tos[i]}"; done
     for i in "${!tos[@]}"; do
@@ -407,7 +433,10 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
   done
   while read -r t; do
     [ -z "${keeps[$t]:-}" ] || continue
-    [ -d "${layer[$t]:--}" ] && looked "${layer[$t]}" "$LOOK" tmp var/tmp run var/run var/cache || { cannot "its data lies in the container itself"; return; }
+    # Where something of the disk is mounted, Docker has made an empty file or folder of that name in the layer.
+    seen=()
+    for i in "${!tos[@]}"; do [ "${of[i]}" != "$t" ] || ! same_place "${froms[i]}" "${pids[i]}" "${tos[i]}" || seen+=("${tos[i]#/}"); done
+    [ -d "${layer[$t]:--}" ] && looked "${layer[$t]}" "$LOOK" tmp var/tmp run var/run var/cache ${seen[@]+"${seen[@]}"} || { cannot "its data lies in the container itself"; return; }
   done <<<"$moving"
   {
     [ "${#out[@]}" = 0 ] || printf '%s\n' "${out[@]}"

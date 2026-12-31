@@ -81,7 +81,7 @@ boxes() { # NAME: its containers anew, as Docker makes them from the spec, each 
   while IFS=$'\t' read -r p from to; do
     mkdir -p "$T/layer/$p" "$T/proc/$p/root"
     [ -n "$to" ] || continue
-    to="${to%/}"; printf -v from %b "$from"; mkdir -p "$(dirname "$T/proc/$p/root$to")"
+    to="${to%/}"; printf -v from %b "$from"; printf -v to %b "$to"; mkdir -p "$(dirname "$T/proc/$p/root$to")"
     [ -L "$T/proc/$p/root$to" ] || ln -s "$from" "$T/proc/$p/root$to"
   done < <(jq -r --arg n "$1" '.[] | select(.Id | startswith("id-" + $n + "-")) | .State.Pid as $p | [$p], (.Mounts | sort_by(.Destination | length)[] | select(.Type == "bind") | [$p, .Source, .Destination]) | @tsv' "$D/container.json")
 }
@@ -179,6 +179,11 @@ differs "a folder less" '.[0].Mounts |= .[1:]'
 differs "another network mode" '.[1].HostConfig.NetworkMode = "host"'
 differs "another network" '.[0].HostConfig.NetworkMode = "x" | .[0].NetworkSettings.Networks = {x: {}}'
 differs "one network more, beside the bridge" '.[1].NetworkSettings.Networks.x = {}'
+change '.[1].HostConfig.NetworkMode = "default"'; is "faithful: Docker says default for the bridge" "$(says faithful a)" yes; boxes a
+app a "$(jq -c '.db.network_mode = "default"' <<<"$two")"; change '.[1] |= (.HostConfig.NetworkMode = "bridge" | .NetworkSettings.Networks = {bridge: {}})'
+is "faithful: and bridge for the default" "$(says faithful a)" yes
+change '.[1].HostConfig.NetworkMode = "host" | .[1].NetworkSettings.Networks = {host: {}}'; is "faithful: the default is not the host" "$(says faithful a)" "$APART"
+app a "$two"
 differs "a variable from nowhere" '.[0].Config.Env += ["KEY=mine"]'
 differs "a real key in the place of the placeholder" '.[0].Config.Env |= map(if startswith("OPENAI") then "OPENAI_API_KEY=mine" else . end)'
 differs "a variable of the image with another value" '.[0].Config.Env |= map(if startswith("PATH") then "PATH=/mine" else . end)'
@@ -274,11 +279,37 @@ rm "$T/slow/head"; printf '#!/bin/bash\necho "12 x" | tr " " "\\t"; exit 1\n' >"
 ( PATH="$T/slow:$PATH"; is "data: half an answer about the size" "$(data)" "why one of its folders cannot be measured;"; exit $bad ) || bad=1
 sed -i 's/12 x/9000 x/' "$T/slow/du"
 ( PATH="$T/slow:$PATH"; is "data: half of it is too large already" "$(data)" "1 copy /DATA/AppData/a;2 out /media/Films/large;3 out /media/Films/small;"; exit $bad ) || bad=1
+rm "$T/slow/du"; printf '#!/bin/bash\n[ "$1" = -k ] || exec %s "$@"\n[ "$4" != find ] || sleep 2\nexec "${@:4}"\n' "$(type -P timeout)" >"$T/slow/timeout"; chmod +x "$T/slow/timeout"
+( PATH="$T/slow:$PATH" LOOK=2; is "data: no time is left after the names" "$(data)" "$base"; exit $bad ) || bad=1
+rm "$T/slow/timeout"
 php="why its program lies in a large folder outside /DATA/AppData;"
 : >"$R/media/Films/large/version.php"; is "data: its program lies in the large folder" "$(data)" "$php"
 mv "$R/media/Films/large/version.php" "$R/media/Films/large/deep/INDEX.PHP"; is "data: its program, one level down" "$(data)" "$php"
 ( PATH="$T/box:$PATH"; is "data: its program, with the find of BusyBox" "$(data)" "$php"; exit $bad ) || bad=1
 mv "$R/media/Films/large/deep/INDEX.PHP" "$R/media/Films/large/deep/er/"; is "data: two levels down it is no program" "$(data)" "1 copy /DATA/AppData/a;2 out /media/Films/large;3 copy /media/Films/small;"
+# A hard disk needs minutes to open some ten thousand files: here each one costs five thousandths of a second. "read" says which.
+cat >"$T/slow/head" <<X
+#!/bin/bash
+if [ "\$2" = 16 ]; then printf '%s\\n' "\${@:4}" >>"$T/read"; n=\$(((\$# - 3) * 5)); sleep "\$((n / 1000)).\$(printf %03d \$((n % 1000)))"; fi
+exec "$(type -P head)" "\$@"
+X
+chmod +x "$T/slow/head"
+many="$R/media/Films/many"; mkdir -p "$many"; big /media/Films/many
+ext="jpg jpeg png webp gif heic avif bmp tif tiff svg raw cr2 nef arw dng mp4 mkv avi mov m4v webm ts m2ts mpg mpeg wmv mp3 flac m4a m4b aac ogg opus wav wma srt ass sub idx nfo epub mobi azw3 pdf cbz cbr"
+awk -v d="$many" -v e="$ext" 'BEGIN { n = split(e " " toupper(e), x, " "); for (i = 0; i < 50000; i++) printf "%s/%d.%s%c", d, i, x[i % n + 1], 0 }' | xargs -0 truncate -s 99
+app a "$(one '/DATA/AppData/a|/config' '/media/Films/many|/films')"
+quick() { # WHAT ANSWER READ: found in seconds, and only these files were opened
+  local begun=$SECONDS; : >"$T/read"
+  is "many: $1" "$(data)" "$2"; is "many: $1, in seconds" "$([ $((SECONDS - begun)) -le 8 ] && echo yes)" yes
+  is "many: $1, opened" "$(sed 's|.*/||' "$T/read" | sort -u | xargs)" "$3"
+}
+for i in "$T/slow" "$T/slow:$T/box"; do ( PATH="$i:$PATH"
+  quick "fifty thousand pictures" "1 copy /DATA/AppData/a;2 out /media/Films/many;" ""
+  printf 'SQLite format 3\0 and more' >"$many/library"; quick "a database among them" "$base" library
+  : >"$many/PG_VERSION"; quick "one known by its name, and nothing is read before" "$base" ""; rm "$many/library" "$many/PG_VERSION"
+  printf 'SQLite format 3\0 and more' >"$many/xjpg"; quick "a name that only ends like a picture" "$base" xjpg; rm "$many/xjpg"
+  exit $bad ) || bad=1; done
+rm -rf "${many:?}" "${T:?}/slow/head"
 app a "$(one '/DATA/AppData/a|/config' '/media/Films/large/film.mkv|/film')"; is "data: a large file by itself" "$(data)" "1 copy /DATA/AppData/a;2 out /media/Films/large/film.mkv;"
 is "large means more than 5 GB, and looking takes two minutes" "$(unset TIDYHOME_LARGE TIDYHOME_LOOK; . src/tidy-apps.sh; echo $((LARGE * 1024 / 1000000)) "$LOOK")" "4999 120"
 
@@ -376,6 +407,16 @@ app a "$(one '/run/docker.sock|/run/docker.sock' '/etc/localtime|/etc/localtime'
 app a "$(one '/media/Films/large|/films')"; layer "with films that are left out" "$itself" app/library
 app a "$(one '/DATA/AppData/a|/config|ro')"; layer "with settings it only reads" "$itself" app/library
 app a "$(one '/DATA/AppData/a/a file|/settings')"; layer "with a single file" "$itself" app/library
+printf x >"$R/DATA/AppData/a/one.db"; app a "$(one '/DATA/AppData/a/one.db|/app/one.db')"
+layer "a single file of the disk leaves an empty one of its name" "1 copy /DATA/AppData/a/one.db;" app/one.db
+layer "but not beside it" "$itself" app/one.db2/library; layer "nor another *.db" "$itself" app/two.db
+printf x >"$R/DATA/own/one.db"; app a "$(one '/DATA/own/one.db|/app/one.db|ro' '/DATA/own/one.db|/[a]?*\x/one.db|ro')"
+layer "a file it only reads" "" app/one.db
+layer "a place with signs of a pattern" "" '[a]?*\x/one.db'; for i in 'a?*\x' '[a]b*\x' '[a]?b\x' '[a]?*x'; do layer "which stand for nothing else: $i" "$itself" "$i/one.db"; done
+( PATH="$T/box:$PATH"; layer "that place, with the find of BusyBox" "" '[a]?*\x/one.db'; layer "and nothing else" "$itself" '[a]?b\x/one.db'; exit $bad ) || bad=1
+rm "$T/proc/$(of a-web)/root/app/one.db"; layer "a file that is not mounted there after all" "$itself" app/one.db
+app a "$(one '/DATA/AppData/a/one.db|/app/one.db' | jq -c '.job = {image: "maker/thing:1.2.3"}')"; layer "what is mounted in another part does not count" "$itself" app/one.db job
+rm "$R/DATA/AppData/a/one.db" "$R/DATA/own/one.db"
 app a "$(one '/DATA/AppData/a|/config' | jq -c '.job = {image: "maker/thing:1.2.3"}')"; layer "a second part that moves" "$itself" app/library job
 
 # --- shared with another app
@@ -434,6 +475,20 @@ no "Syncthing with a nearer folder that was left out" "$(sync '/DATA/AppData/a|/
 no "Syncthing, the nearer one written first" "$(sync '/media/Films/books|/var/syncthing/config' '/DATA/AppData/a|/var/syncthing')" "$own"
 no "Syncthing with a name that only begins the same" "$(sync '/DATA/AppData/a|/var/sync')" "$own"
 no "Jellyfin with its settings nowhere" "$(one '/DATA/AppData/a|/data' | jq -c '.web.image = "jellyfin/jellyfin"')" "$own"
+# RomM fetches pictures and a catalogue by itself. Where its own data lie is known, so what lies elsewhere is not searched.
+romm() { one '/DATA/AppData/a|/romm/assets' '/DATA/AppData/a|/romm/config' '/DATA/AppData/a|/redis-data' '/DATA/AppData/a|/var/lib/mysql' "$@" | jq -c '.web.image = "rommapp/romm:4.0.1"'; }
+rich="$R/media/Films/rich"; big /media/Films/rich; printf 'SQLite format 3\0 and more' >"$rich/launchbox.v1.sqlite"; : >"$rich/index.php"
+fine="1 copy /DATA/AppData/a;5 out /media/Films/rich;"
+app a "$(romm '/media/Films/rich|/romm/resources')"; is "own data: RomM with its large catalogue" "$(data)" "$fine"
+( LOOK=1; mkdir -p "$T/late"; printf '#!/bin/bash\nsleep 30\n' >"$T/late/du"; chmod +x "$T/late/du"; PATH="$T/late:$PATH"; is "own data: its size need not be known" "$(data)" "$fine"; exit $bad ) || bad=1
+app b "$(one '/media/Films/rich|/x')"; is "own data: another app uses the catalogue too" "$(data)" "$fine"; alone
+no "the same catalogue of an app nobody knows" "$(romm '/media/Films/rich|/romm/resources' | jq -c '.web.image = "x/y:1.0.0"')" "a database lies in a large folder outside /DATA/AppData"
+for i in /romm/assets/deep /romm; do no "RomM with a large database at $i" "$(romm "/media/Films/rich|$i")" "a database lies in a large folder outside /DATA/AppData"; done
+rm "$R/DATA/AppData/a/deep"
+no "Calibre with a large library that holds one" "$(books '/DATA/AppData/a|/config' '/media/Films/rich|/calibre-library')" "a database lies in a large folder outside /DATA/AppData"
+app a "$(romm '/media/Films/rich|/romm/assetsx')"; is "own data: a name that only begins the same" "$(data)" "$fine"
+no "a database beside RomM" "$(romm | jq -c --arg f "$rich" '.db = {image: "postgres:16", volumes: [[$f, "/var/lib/postgresql/data"]]}')" "a database lies in a large folder outside /DATA/AppData"
+rm -rf "${rich:?}"
 alone; clear_desk
 
 # --- does it work: a page and what of it is compared
@@ -671,33 +726,40 @@ kill "$server"; wait 2>/dev/null; server=""
 alone; clear_desk
 
 # --- a real Docker
-real_gone() { # only what this test made: its projects, one container, one volume and its images
+# Two of these may run at once: all it makes in Docker bears a name of this run, and only that is taken away.
+me="tidyapps-$(od -An -N5 -tx1 /dev/urandom | tr -d ' \n')"
+real_gone() { # its projects, one container, one volume, one network and its images
   local p
   umount "$R/DATA/AppData/tidyapps one" 2>/dev/null
-  docker rm -f -v tidyapps-other >/dev/null 2>&1
-  for p in tidyapps-one tidyapps-two tidyapps-three; do docker compose -f "$APPS/$p/docker-compose.yml" down -v -t 0 >/dev/null 2>&1; done
-  docker network rm tidyapps-extra >/dev/null 2>&1; docker volume rm tidyapps-dev >/dev/null 2>&1
-  docker rmi tidyapps/thing:1.0.0 tidyapps/held:1.0.0 >/dev/null 2>&1
+  docker rm -f -v "$me-other" >/dev/null 2>&1
+  for p in "$me-one" "$me-two" "$me-three"; do docker compose -f "$APPS/$p/docker-compose.yml" down -v -t 0 >/dev/null 2>&1; done
+  docker network rm "$me-extra" >/dev/null 2>&1; docker volume rm "$me-dev" >/dev/null 2>&1
+  docker rmi "$me/thing:1.0.0" "$me/held:1.0.0" >/dev/null 2>&1
 }
 PATH="$WAS"
 if [ "$(id -u)" != 0 ] || ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then echo "skip  a real Docker: it needs root and Docker with Compose"
-elif [ -n "$(docker ps -aq --filter name=tidyapps-)$(docker images -q 'tidyapps/*')" ]; then echo "skip  a real Docker: something of this test is there already"
 else
   made=1
+  # Thirty ports in a row that nobody listens on; the numbers in the kernel's list are hexadecimal.
+  while :; do
+    port=$((10000 + RANDOM % 600 * 30)) i=0
+    while [ $i -lt 30 ] && ! grep -qi "$(printf ':%04X [0-9A-F]*:0000 ' $((port + i)))" /proc/net/tcp /proc/net/tcp6; do i=$((i + 1)); done
+    [ $i != 30 ] || break
+  done
   # Nothing is downloaded: the images hold one program of this machine, which sleeps, and its libraries.
   sleep="$(realpath "$(type -P sleep)")"; mapfile -t libs < <(ldd "$sleep" | grep -oE '/[^ ]+')
   tar -hcf "$T/image.tar" "$sleep" "${libs[@]}" 2>/dev/null
-  docker import --change "CMD [\"$sleep\", \"500\"]" --change 'ENV A=1 B=x' --change 'USER 0' "$T/image.tar" tidyapps/thing:1.0.0 >/dev/null
-  docker import --change 'VOLUME /held' "$T/image.tar" tidyapps/held:1.0.0 >/dev/null
+  docker import --change "CMD [\"$sleep\", \"500\"]" --change 'ENV A=1 B=x' --change 'USER 0' "$T/image.tar" "$me/thing:1.0.0" >/dev/null
+  docker import --change 'VOLUME /held' "$T/image.tar" "$me/held:1.0.0" >/dev/null
   for i in one two; do
-    mkdir -p "$APPS/tidyapps-$i" "$R/DATA/AppData/tidyapps $i"
+    mkdir -p "$APPS/$me-$i" "$R/DATA/AppData/tidyapps $i"
     [ $i = one ] && what=thing || what=held
-    cat >"$APPS/tidyapps-$i/docker-compose.yml" <<Y
-name: tidyapps-$i
+    cat >"$APPS/$me-$i/docker-compose.yml" <<Y
+name: $me-$i
 services:
   zeta:
-    image: tidyapps/$what:1.0.0
-    container_name: tidyapps-$i-zeta
+    image: $me/$what:1.0.0
+    container_name: $me-$i-zeta
     command: ["$sleep", "600"]
     environment:
       PASS: 'a\$\$b "c" d'
@@ -707,7 +769,7 @@ services:
       - /etc/hostname:/etc/name:ro
       - /dev/null:/nothing
   alpha:
-    image: docker.io/tidyapps/$what:1.0.0
+    image: docker.io/$me/$what:1.0.0
     command: ["$sleep", "600"]
     network_mode: none
     volumes:
@@ -715,92 +777,95 @@ services:
 x-casaos:
   main: zeta
 Y
-    compose 60 "tidyapps-$i" up -d --pull never 2>"$T/said" || { echo "FAIL  a real Docker: the app did not start"; tail -3 "$T/said"; bad=1; }
+    compose 60 "$me-$i" up -d --pull never 2>"$T/said" || { echo "FAIL  a real Docker: the app did not start"; tail -3 "$T/said"; bad=1; }
   done
   # Every form in which a file may say how to start, as this version of Compose and of Docker writes it.
-  mkdir -p "$APPS/tidyapps-three"
-  cat >"$APPS/tidyapps-three/docker-compose.yml" <<Y
-name: tidyapps-three
+  mkdir -p "$APPS/$me-three"
+  cat >"$APPS/$me-three/docker-compose.yml" <<Y
+name: $me-three
 services:
   plain:
-    image: tidyapps/thing:1.0.0
+    image: $me/thing:1.0.0
     command: $sleep 600
     user: "1000"
     privileged: false
     environment: {A: "2", C: "p\$\$q", EMPTY: ""}
-    ports: ["18301:80", "127.0.0.1:18302:81/udp", "18310-18311:90-91", "82", "18320-18330:83", "0.0.0.0:18303:84"]
+    ports: ["$((port + 1)):80", "127.0.0.1:$((port + 2)):81/udp", "$((port + 10))-$((port + 11)):90-91", "82", "$((port + 20))-$((port + 29)):83", "0.0.0.0:$((port + 3)):84"]
   host:
-    image: tidyapps/thing:1.0.0
+    image: $me/thing:1.0.0
     entrypoint: ["$sleep"]
     command: "700"
     user: "0:0"
     privileged: true
     network_mode: host
-    ports: ["18305:80"]
+    ports: ["$((port + 5)):80"]
   bridge:
-    image: tidyapps/thing:1.0.0
+    image: $me/thing:1.0.0
     command: []
     network_mode: bridge
+  usual:
+    image: $me/thing:1.0.0
+    network_mode: default
   none:
-    image: tidyapps/thing:1.0.0
+    image: $me/thing:1.0.0
     command: ""
     network_mode: none
   empty:
-    image: tidyapps/thing:1.0.0
+    image: $me/thing:1.0.0
     entrypoint: ""
     command: ["$sleep", "300"]
 x-casaos:
   main: plain
 Y
-  compose 60 tidyapps-three up -d --pull never 2>"$T/said" || { echo "FAIL  a real Docker: the third app did not start"; tail -3 "$T/said"; bad=1; }
+  compose 60 "$me-three" up -d --pull never 2>"$T/said" || { echo "FAIL  a real Docker: the third app did not start"; tail -3 "$T/said"; bad=1; }
   # What a process sees is asked of the real /proc; the mounts stay the made-up ones.
-  for i in $(docker ps -q --filter name=tidyapps- | xargs docker inspect -f '{{.State.Pid}}'); do ln -s "/proc/$i" "$T/proc/$i"; done
-  one=tidyapps-one two=tidyapps-two three=tidyapps-three
+  for i in $(docker ps -q --filter name="$me-" | xargs docker inspect -f '{{.State.Pid}}'); do ln -s "/proc/$i" "$T/proc/$i"; done
+  one="$me-one" two="$me-two" three="$me-three"
   is "real: the apps" "$(apps | sort | xargs)" "$one $three $two"
-  is "real: the main one" "$(main_of $one)" zeta
-  is "real: the movers" "$(movers $one | xargs)" "zeta alpha"
-  is "real: it runs" "$(says runs $one)" yes
-  is "real: as its files say" "$(says faithful $one)" yes
-  is "real: its data" "$(data $one)" "2 copy /DATA/AppData/tidyapps one;"
-  is "real: every way to say how to start" "$(says faithful $three)" yes
+  is "real: the main one" "$(main_of "$one")" zeta
+  is "real: the movers" "$(movers "$one" | xargs)" "zeta alpha"
+  is "real: it runs" "$(says runs "$one")" yes
+  is "real: as its files say" "$(says faithful "$one")" yes
+  is "real: its data" "$(data "$one")" "2 copy /DATA/AppData/tidyapps one;"
+  is "real: every way to say how to start" "$(says faithful "$three")" yes
   not() { # WHAT SED: the file of the third app says something else now
     cp "$APPS/$three/docker-compose.yml" "$T/keep"; sed -i "$2" "$APPS/$three/docker-compose.yml"
     ! cmp -s "$T/keep" "$APPS/$three/docker-compose.yml" || { echo "FAIL  real: $1 was not changed"; bad=1; }
-    is "real: another $1 in the file" "$(says faithful $three)" "$APART"; cp "$T/keep" "$APPS/$three/docker-compose.yml"
+    is "real: another $1 in the file" "$(says faithful "$three")" "$APART"; cp "$T/keep" "$APPS/$three/docker-compose.yml"
   }
   not command 's/sleep 600$/sleep 601/'; not "command as a list" 's/"300"/"301"/'; not entrypoint '/entrypoint: \["/s/"]/", "1"]/'
   not user 's/user: "1000"/user: "1001"/'; not "answer to privileged" 's/privileged: true/privileged: false/'
-  not port 's/18301:80/18306:80/'; not "address of a port" 's/127.0.0.1:18302/18302/'; not "port of the host network" 's/18305:80/18306:80/'
+  not port "s/$((port + 1)):80/$((port + 6)):80/"; not "address of a port" "s/127.0.0.1:$((port + 2))/$((port + 2))/"; not "port of the host network" "s/$((port + 5)):80/$((port + 6)):80/"
   not "set of variables" 's/, C: [^,]*,/,/'
-  is "real: and as it was" "$(says faithful $three)" yes
-  docker network create tidyapps-extra >/dev/null; docker network connect tidyapps-extra $three-bridge-1
-  is "real: a network somebody added to the bridge" "$(says faithful $three)" "$APART"
-  docker network disconnect tidyapps-extra $three-bridge-1; is "real: and took away" "$(says faithful $three)" yes
-  up="$(docker inspect $three-plain-1 | jq -r '.[0].GraphDriver.Data.UpperDir // empty')"
+  is "real: and as it was" "$(says faithful "$three")" yes
+  docker network create "$me-extra" >/dev/null; docker network connect "$me-extra" "$three-bridge-1"
+  is "real: a network somebody added to the bridge" "$(says faithful "$three")" "$APART"
+  docker network disconnect "$me-extra" "$three-bridge-1"; is "real: and took away" "$(says faithful "$three")" yes
+  up="$(docker inspect "$three-plain-1" | jq -r '.[0].GraphDriver.Data.UpperDir // empty')"
   if [ -z "$up" ]; then
-    is "real: Docker does not tell where a container writes to" "$(data $three)" "why its data lies in the container itself;"
+    is "real: Docker does not tell where a container writes to" "$(data "$three")" "why its data lies in the container itself;"
   else
-    is "real: nothing in the container itself" "$(data $three)" ""
-    printf 'SQLite format 3\0 and more' >"/proc/$(docker inspect -f '{{.State.Pid}}' $three-plain-1)/root/library"
-    is "real: a database in the container itself" "$(data $three)" "why its data lies in the container itself;"
+    is "real: nothing in the container itself" "$(data "$three")" ""
+    printf 'SQLite format 3\0 and more' >"/proc/$(docker inspect -f '{{.State.Pid}}' "$three-plain-1")/root/library"
+    is "real: a database in the container itself" "$(data "$three")" "why its data lies in the container itself;"
   fi
-  is "real: an empty volume the image asks for" "$(data $two)" "2 copy /DATA/AppData/tidyapps two;"
-  echo x >"$(docker inspect $two-zeta | jq -r '.[0].Mounts[] | select(.Type == "volume").Source')/x"
-  is "real: and with a file in it" "$(data $two)" "why its data lies in a Docker volume;"
+  is "real: an empty volume the image asks for" "$(data "$two")" "2 copy /DATA/AppData/tidyapps two;"
+  echo x >"$(docker inspect "$two-zeta" | jq -r '.[0].Mounts[] | select(.Type == "volume").Source')/x"
+  is "real: and with a file in it" "$(data "$two")" "why its data lies in a Docker volume;"
   at="$R/DATA/AppData/tidyapps one"
-  mount -t tmpfs none "$at"; mkdir -p "$at/alpha"; is "real: a disk was mounted over the folder" "$(data $one)" "why $APART;"; umount "$at"
-  mv "$at" "$at.old"; mkdir -p "$at/alpha"; is "real: the folder was deleted and made again" "$(data $one)" "why $APART;"
-  rm -r "${at:?}"; mv "$at.old" "$at"; is "real: and it is back" "$(data $one)" "2 copy /DATA/AppData/tidyapps one;"
-  docker volume create -o type=none -o o=bind -o device="$at" tidyapps-dev >/dev/null
-  docker run -d --name tidyapps-other -v tidyapps-dev:/x tidyapps/thing:1.0.0 >/dev/null
-  is "real: another container has the folder as a volume" "$(data $one)" "why another app uses one of its folders;"
-  docker rm -f tidyapps-other >/dev/null; is "real: and it is gone" "$(data $one)" "2 copy /DATA/AppData/tidyapps one;"
-  docker network connect tidyapps-extra tidyapps-one-zeta
-  is "real: a network somebody added by hand" "$(says faithful $one)" "$APART"
-  docker network disconnect tidyapps-extra tidyapps-one-zeta; is "real: and took away" "$(says faithful $one)" yes
-  sed -i 's/ID: .*/ID: other/' "$APPS/$one/docker-compose.yml"; is "real: the file was changed since" "$(says faithful $one)" "$APART"
-  sed -i 's/ID: .*/ID: $AppID/' "$APPS/$one/docker-compose.yml"; is "real: and changed back" "$(says faithful $one)" yes
-  sed -i 's/"600"\]$/"600", "$NOBODY"]/' "$APPS/$one/docker-compose.yml"; is "real: a variable without a value" "$(says faithful $one)" "$APART"
-  docker stop -t 0 tidyapps-one-zeta >/dev/null; is "real: a part is stopped" "$(says runs $one)" "it is switched off"
+  mount -t tmpfs none "$at"; mkdir -p "$at/alpha"; is "real: a disk was mounted over the folder" "$(data "$one")" "why $APART;"; umount "$at"
+  mv "$at" "$at.old"; mkdir -p "$at/alpha"; is "real: the folder was deleted and made again" "$(data "$one")" "why $APART;"
+  rm -r "${at:?}"; mv "$at.old" "$at"; is "real: and it is back" "$(data "$one")" "2 copy /DATA/AppData/tidyapps one;"
+  docker volume create -o type=none -o o=bind -o device="$at" "$me-dev" >/dev/null
+  docker run -d --name "$me-other" -v "$me-dev:/x" "$me/thing:1.0.0" >/dev/null
+  is "real: another container has the folder as a volume" "$(data "$one")" "why another app uses one of its folders;"
+  docker rm -f "$me-other" >/dev/null; is "real: and it is gone" "$(data "$one")" "2 copy /DATA/AppData/tidyapps one;"
+  docker network connect "$me-extra" "$me-one-zeta"
+  is "real: a network somebody added by hand" "$(says faithful "$one")" "$APART"
+  docker network disconnect "$me-extra" "$me-one-zeta"; is "real: and took away" "$(says faithful "$one")" yes
+  sed -i 's/ID: .*/ID: other/' "$APPS/$one/docker-compose.yml"; is "real: the file was changed since" "$(says faithful "$one")" "$APART"
+  sed -i 's/ID: .*/ID: $AppID/' "$APPS/$one/docker-compose.yml"; is "real: and changed back" "$(says faithful "$one")" yes
+  sed -i 's/"600"\]$/"600", "$NOBODY"]/' "$APPS/$one/docker-compose.yml"; is "real: a variable without a value" "$(says faithful "$one")" "$APART"
+  docker stop -t 0 "$me-one-zeta" >/dev/null; is "real: a part is stopped" "$(says runs "$one")" "it is switched off"
 fi
 exit $bad
