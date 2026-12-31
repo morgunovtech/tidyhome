@@ -13,7 +13,7 @@ setup() {
 T="$(mktemp -d)" || exit 1
 mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; chattr -Rf -i "$T" 2>/dev/null; rm -rf "$T"' EXIT
 H="$T/home" S="$T/home/state" DAY=86400
-mkdir -p "$T/bin" "$T/units" "$T/module" "$H"
+mkdir -p "$T/bin" "$T/units" "$T/module" "$T/proc" "$H"; echo "5000.1 1" >"$T/proc/uptime"
 cp src/tidyhome src/tidy src/tidy-*.sh src/tidyhome-tidy.service src/tidyhome-tidy.timer "$H/"
 R="$T/root" D="$T/docker.has"
 export TIDYHOME_BUS="$T/bus.url" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
@@ -28,7 +28,8 @@ cat /proc/self/oom_score_adj >"$T/docker.oom"
 [ -d "$D" ] || exit 0
 have() { jq -ce --arg n "$1" '[.[] | select(.Id == $n or ((.RepoTags // []) + (.RepoDigests // []) | index($n)))][0] // empty' "$D/image.json"; }
 case "$1 $2" in
-  "ps -aq") jq -r '.[].Id' "$D/container.json" ;;
+  "ps -aq") [[ "$*" != *label=* ]] || exit 0   # nothing of a rehearsal is left
+    jq -r '.[].Id' "$D/container.json" ;;
   "image ls") jq -r '.[] | .Id, .Id' "$D/image.json" ;;   # one line for every name, as the real one
   "container inspect"|"image inspect")   # an entry for every name asked for, as the real one: two names of one image are two entries
     kind=$1; shift 2
@@ -79,7 +80,8 @@ steps="one two"
 night() { # the script anew, as at every start; prints the exit code
   rm -f "$T/steps" "$T/docker.asked" "$T/systemctl.asked"
   # shellcheck disable=SC2206
-  ( . "$H/tidy"; STEPS=($steps); tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
+  # The updates have the group "order"; to all others they would only write lines about apps that are made up.
+  ( . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || update_apps() { :; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
 }
 of() { grep -oE "\"$1\":(\"[a-z]*\"|[0-9]+|null)" "$S/status.json" | head -1 | cut -d: -f2 | tr -d '"'; }
 called() { [ ! -e "$T/steps" ] || tr '\n' ' ' <"$T/steps"; }
@@ -198,7 +200,7 @@ in_trash() { ls "$R$1/.trash/smb/s" | xargs -d '\n'; }
 tree() { ( cd "$R" && "$real" . -print0 | LC_ALL=C sort -z | tr '\n\0' '?\n' ); }
 gone() { tree >"$T/after"; diff "$T/before" "$T/after" | sed -n 's/^[<>] //p' | xargs -d '\n'; }   # everything that is not as it was
 nights() { local d; for ((d = $1; d <= $2; d += 3)); do at $((d * DAY)); night tidy_run >/dev/null; done; }
-place() { fresh; rm -rf "${T:?}/proc" "${T:?}/sys" "$T"/{asked-*,walk,batch,find.asked} "$H/settings.conf"; mkdir -p "$T/proc"; disk a /DATA ext4; }
+place() { fresh; rm -rf "${T:?}/proc" "${T:?}/sys" "$T"/{asked-*,walk,batch,find.asked} "$H/settings.conf"; mkdir -p "$T/proc"; echo "5000.1 1" >"$T/proc/uptime"; disk a /DATA ext4; }
 everywhere() { grep '^/' "$T/find.asked" | grep -c -- "${1:--xdev}"; }   # how often a whole folder was searched
 : >"$T/enabled"; : >"$T/units/tidyhome-tidy.timer"   # the night service is on, or the status speaks of that only
 export FIND="$real"
@@ -270,7 +272,9 @@ is "before the cut: a good night" "$was $(line | grep -c 'went well')" "ok 4079 
 severed() { cp "$S/status.json" "$T/midway"; read -r _ _ _ p _ <"/proc/$BASHPID/stat"; kill -9 "$p"; }   # the shell of the night itself
 steps="one severed two"
 is "cut off: really cut off" "$(night tidy_run 2>/dev/null) $(called)" "137 one 0 "
-is "cut off: not a good night" "$(of state)" unknown
+is "cut off: not a good night" "$(of state) $(of moving) $([ "$(cat "$S/pid")" -gt 1 ] && echo pid)" "busy null pid"
+sed -i "s/^{\"at\":[0-9]*/{\"at\":$EPOCHSECONDS/" "$S/status.json"; night eval 'last_night; echo "$night"' >/dev/null; cp "$T/midway" "$S/status.json"
+is "cut off: so the screen is told that it is not known" "$(grep -o '"state":"[a-z]*"' "$T/said")" '"state":"unknown"'
 is "cut off: what the earlier nights freed stays" "$(of freed) $(of since)" "4079 $base"
 is "cut off: it was written before the first step" "$(cmp "$T/midway" "$S/status.json" 2>&1)" ""
 is "cut off: said in words" "$(line)" "on, the last night (less than an hour ago) did not come to its end: it is still at work or was cut off"
@@ -296,7 +300,7 @@ rmdir "$S/status.json.new"
 # --- switched off, no module, already at work
 echo TIDY=0 >"$H/settings.conf"
 is "TIDY=0: ends well" "$(night tidy_run)" 0
-is "TIDY=0: off, nothing called, Docker not asked" "$(of state) $(called)$(cat "$T/docker.asked" 2>/dev/null)" "off "
+is "TIDY=0: off, nothing called, Docker only asked for what an update has left" "$(of state) $(called)$(grep -v 'label=tidyhome.rehearsal$' "$T/docker.asked")" "off "
 is "TIDY=0: a dry run still shows what would go" "$(night tidy_dry)$(called)" "0one 1 two 1 "
 rm "$H/settings.conf"; : >"$H/from-module"
 is "the module was removed: ends well" "$(night tidy_run)" 0
@@ -394,7 +398,7 @@ mkdir "$S/clock.new"; is "the clock cannot be written down: a failure, and nothi
 
 group_images() {
 # --- the cleaners themselves
-is "what a night does, and in which order" "$( . "$H/tidy"; echo "${STEPS[*]}")" "clean_images clean_builds clean_logs clean_trash clean_copies"
+is "what a night does, and in which order" "$( . "$H/tidy"; echo "${STEPS[*]}")" "clean_images clean_builds clean_logs clean_trash clean_copies clean_fetched"
 need_jq "images" || return 0
 
 steps=clean_images; stock; all="$(left)" rest="1 2 3 4 8 9 11 12 13 14 16 17 18"
@@ -402,7 +406,7 @@ runs 0 3 6; is "images: six days nobody's: all of them stay" "$(of state) $(left
 runs 7; is "images: seven days: nobody's go, everything else stays" "$(of state) $(left)" "ok $rest"
 is "images: four of them, and what they took" "$(of freed) $(says '1.0 kB  image')" "4000 4"
 is "images: never by force" "$(grep -c '^rmi' "$T/docker.asked") $(grep '^rmi' "$T/docker.asked" | grep -cE -- ' (-f|--force)')" "4 0"
-is "images: Docker is told nothing else that deletes" "$(grep -vcE '^(ps|image ls|image inspect|container inspect|rmi) ' "$T/docker.asked")" 0
+is "images: Docker is told nothing else that deletes" "$(grep -vcE '^(ps|network ls|image ls|image inspect|container inspect|rmi) ' "$T/docker.asked")" 0
 stock; runs 0 3; cp "$D/container.json" "$T/c.old"; jq --arg i "$(id 5)" '.[0].Image = $i' "$T/c.old" >"$D/container.json"
 runs 5; mv "$T/c.old" "$D/container.json"; runs 7 10 13; is "images: needed again for a night: the seven days begin anew" "$(left | grep -cw 5)" 1
 runs 14; is "images: and run out" "$(left | grep -cw 5)" 0
@@ -454,18 +458,19 @@ need_jq "the build cache" || return 0
 # --- the build cache
 steps=clean_builds; docks; echo 1.5MB >"$D/cache"; at 0
 night tidy_run >/dev/null; is "build cache: older than seven days, and what it took" "$(of freed) $(grep '^builder' "$T/docker.asked")" "1500000 builder prune -af --filter until=168h"
-is "build cache: nothing else is asked for" "$(grep -vcE '^(ps -q|builder prune .*)$' "$T/docker.asked")" 0
+is "build cache: nothing else is asked for" "$(grep -vcE '^(ps -q|builder prune .*|.* label=tidyhome.rehearsal)$' "$T/docker.asked")" 0
 runs 3 23 24; is "build cache: the clock ran ahead by 21 days: only what is older by as much" "$(grep '^builder' "$T/docker.asked")" "builder prune -af --filter until=672h"
 runs 27 30; is "build cache: seven days later: seven days again" "$(runs 31; grep '^builder' "$T/docker.asked")" "builder prune -af --filter until=168h"
 docks; at 0; night tidy_run >/dev/null; is "build cache: none: no line" "$(of state) $(says 'build')" "ok 0"
 : >"$D/builder.fails"; night tidy_run >/dev/null; is "build cache: Docker refuses: unknown" "$(of state)" unknown
-# The folder for the plugin of Docker: there for this one call, for root only, and never left behind.
+# The folder for the programs of Docker: one for the whole night, for root only, and never left behind.
 ours() { find "$T" -maxdepth 1 -name 'lock-*' | wc -l; }
 rm -f "$T/buildx.asked" "$T/docker.env"
 docks; echo 5MB >"$D/cache"; at 0; night tidy_run >/dev/null
-is "build cache: the plugin of Docker gets a folder of its own, beside the lock" "$(of state) $(of freed) $(sed -E 's/[^.]{6}$/X/' "$T/buildx.asked" 2>&1)" "ok 5000000 700 $T/lock-buildx.X"
+is "build cache: the plugin of Docker gets a folder of its own, beside the lock" "$(of state) $(of freed) $(cat "$T/buildx.asked" 2>&1)" "ok 5000000 700 $T/lock-apps/docker/buildx"
 is "build cache: it is gone afterwards" "$(wc -l <"$T/buildx.asked") $(ours)" "1 0"
-is "build cache: the other calls of Docker are as they were" "$(wc -l <"$T/buildx.asked") $(sort -u "$T/docker.env")" "1 "
+is "build cache: all other calls of Docker in the night have the same one" "$(wc -l <"$T/buildx.asked") $(sort -u "$T/docker.env")" "1 $T/lock-apps/docker/buildx$T/lock-apps/docker"
+rm "$T/docker.env"; night tidy_dry >/dev/null; is "build cache: a dry run makes none" "$(sort -u "$T/docker.env") $(ours)" " 0"
 : >"$D/builder.late"; rm -f "$T/buildx.asked"; night tidy_run >/dev/null
 is "build cache: the plugin fails: unknown, and the folder is gone too" "$(of state) $(wc -l <"$T/buildx.asked") $(ours)" "unknown 1 0"
 is "build cache: the plugin fails without a word: nothing is said for it" "$(cat "$S/why")" "the build cache could not be cleaned, the rest went on without it"
@@ -496,16 +501,9 @@ was="$(ours)"; pkill -TERM -s "$pid"; wait "$pid" 2>/dev/null
 for _ in {1..50}; do [ ! -e "$T/rm.asked" ] || break; sleep 0.1; done
 pkill -TERM -s "$pid"; /bin/rm "$T/bin/rm"
 for _ in {1..50}; do [ "$(ours)" != 0 ] || break; sleep 0.1; done
-is "build cache: the night is stopped while the plugin works: the folder is gone too" "$was $(ours)" "1 0"; rm -rf "$T"/lock-buildx.*
-# The same a moment earlier: the folder is made, but the night has not heard of it yet.
-rm -f "$T/buildx.asked"; printf '#!/bin/bash\ntrap "" TERM; made="$(%s "$@")"; : >"%s"; sleep 1; echo "$made"\n' "$(PATH=/usr/bin:/bin type -P mktemp)" "$T/made" >"$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
-setsid bash -c '. "$1/tidy"; STEPS=(clean_builds); tidy_settings; tidy_run' _ "$H" >/dev/null 2>&1 & pid=$!
-for _ in {1..100}; do [ ! -e "$T/made" ] || break; sleep 0.1; done
-was="$(ours)"; pkill -TERM -s "$pid"; wait "$pid" 2>/dev/null
-for _ in {1..50}; do [ "$(ours)" != 0 ] || break; sleep 0.1; done
-is "build cache: the night is stopped while the folder is made: it is gone too, and Docker is not asked" "$was $(ours) $(ls "$T/buildx.asked" 2>/dev/null)" "1 0 "; rm -rf "$T"/lock-buildx.* "$T/made"
-rm "$D/builder.hangs"; printf '#!/bin/bash\nexit 1\n' >"$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
-night tidy_run >/dev/null; rm "$T/bin/mktemp"
+is "build cache: the night is stopped while the plugin works: the folder is gone too" "$was $(ours)" "1 0"
+rm "$D/builder.hangs"; : >"$T/lock-apps"; printf '#!/bin/bash\n[[ "$*" != *lock-apps* ]] || exit 1\nexec /bin/rm "$@"\n' >"$T/bin/rm"; chmod +x "$T/bin/rm"; hash -r
+night tidy_run >/dev/null; /bin/rm "$T/bin/rm" "$T/lock-apps"; hash -r
 is "build cache: the folder cannot be made: unknown, and Docker is not asked to delete" "$(of state) $(of freed) $(grep -c '^builder' "$T/docker.asked")" "unknown 5000000 0"
 night tidy_run >/dev/null; is "build cache: and the night after it works by itself" "$(of state) $(of freed)" "ok 10000000"
 jq -n --arg o "$(ago 8)" --arg n "$(ago 6)" '[{Size: "2MB", InUse: "false", CreatedAt: $o, LastUsedAt: $o}, {Size: "4MB", InUse: "false", CreatedAt: $o, LastUsedAt: $n},
@@ -1479,8 +1477,138 @@ is "days the clock jumped over are none" "$(first $((hour + 5 * DAY + 5)))" $((h
 echo UPDATE=0 >>"$H/settings.conf"; is "UPDATE=0: none" "$(first $((hour + 5)))" 0
 }
 
+group_order() { # the order of a night, and what decides which app is looked at. The updates themselves have tests/update.test.sh and tests/move.test.sh
+updates=1; docks; COPIED="$T/copies"; export TIDYHOME_COPIES="$COPIED"
+printf '%s\n' '#!/bin/bash' 'echo "${*:4}" >>"$T/journal"' >"$T/bin/logger"; chmod +x "$T/bin/logger"
+# In the place of the finished pieces: each writes down that it was called. What an app does stands in $T/does.APP, to be read as a script.
+cat >"$T/pieces" <<'X'
+note() { echo "$*" >>"$T/steps"; }
+finish_rest() { note "rest${1:+ $1}"; [ ! -e "$T/rest.fails" ] || { WHY="it is paused, and Docker does not let it go on"; return 1; }; }
+finish_all() { note "all${1:+ $1}"; [ ! -e "$T/all.does" ] || . "$T/all.does"; }
+update_app() { local rc=0; WHY="it has the newest version" UNREACHED=0; note "$1"; [ ! -e "$T/does.$1" ] || . "$T/does.$1" || rc=$?; [ $rc != 0 ] || app_done "$1"; return $rc; }
+still_works() { note "still $1"; [ ! -e "$T/still.$1" ] || . "$T/still.$1"; }
+unused() { note "unused [$1]"; }
+clean_one() { note clean; printf '1000\timage\tx\n'; }
+X
+hour() { night eval '. "$T/pieces"; '"${1:-tidy_run}"; }   # with those pieces, "steps" as the settings of the group say
+did() { hour "$@" >/dev/null; called; }
+journaled() { cat "$T/journal" 2>/dev/null; rm -f "$T/journal"; }
+anew() { rm -rf "${S:?}" "$COPIED" "$T"/{does,still}.* "$T"/{all.does,rest.fails,journal,docker.silent} "$H"/{settings.conf,from-module}; docks; for i in a b c; do app "$i" </dev/null; done; at 0; did >/dev/null; at "$DAY"; rm -f "$T/journal"; }
+word_of() { awk -F'\t' -v n="$1" '$1 == n { print $2, $5 }' "$S/apps"; }
+moved() { printf 'since_when updated "%s" "$CLOCK"; WHY="it has a new version"\n' "$1" >"$T/does.$1"; }
+steps="clean_one clean_fetched"
+
+# --- a day of grace, then all in their order
+for i in c a b; do app "$i" </dev/null; done; at 0
+is "the first night: what was cut off, the clean-up, and no app yet" "$(did)" "rest all clean unused [] "
+is "the first night: when it was is written down" "$(cat "$S/updates-since") $(of state)" "$base ok"
+is "the first night: and that is told" "$(says 'No app is updated yet')" 1
+at $((DAY - 1900)); is "a night before the day is over: none yet" "$(did)" "rest all clean unused [] "
+at $((DAY - 1700)); is "the next night, half an hour early: all of them, before the clean-up" "$(did)" "rest all a b c clean unused [] "
+is "installed again: the day does not begin anew" "$(cat "$S/updates-since")" "$base"
+is "one line for each app in the journal" "$(journaled)" $'a: it has the newest version\nb: it has the newest version\nc: it has the newest version'
+is "and for the person who waits" "$(says '^  a: it has the newest version$')" 1
+JOURNAL_STREAM=8:1 hour >/dev/null; is "in the unit each line stands there once" "$(says '^  a:') $(journaled | grep -c '^a:')" "0 1"
+echo $((base + 90 * DAY)) >"$S/updates-since"; is "a day that lies ahead begins anew" "$(did)" "rest all clean unused [] "
+
+# --- who has waited longest
+anew; printf '%s\t%s\n' $((base - 50)) a $((base - 900)) b $((base - 70)) c >"$S/seen-looked"
+is "the one that has waited longest is the first" "$(did)" "rest all b c a clean unused [] "
+app d </dev/null; at $((2 * DAY)); is "a new one comes before all" "$(did)" "rest all d a b c clean unused [] "
+anew; echo 'kill -9 $BASHPID' >"$T/does.a"; hour >/dev/null 2>&1; at $((2 * DAY)); is "one that ends the night is not the first again" "$(did)" "rest all b c a "
+
+# --- what a failure stops
+anew; echo 'WHY="it does not start"; app_failed b "$WHY"; return 1' >"$T/does.b"
+is "one update fails: the others and the clean-up go on" "$(did) $(of state)" "rest all a b c clean unused []  ok"
+is "and why stands in the list" "$(word_of b)" "failed it does not start"
+anew; echo 'echo "9999.0 1" >"$T/proc/uptime"; WHY="it had the time"' >"$T/does.a"
+is "less than four hours: the next one" "$(did)" "rest all a b c clean unused [] "; echo "5000.1 1" >"$T/proc/uptime"
+anew; echo 'echo "19400.1 1" >"$T/proc/uptime"' >"$T/does.b"
+is "four hours: no other app, and the clean-up" "$(did)" "rest all a b clean unused [] "; echo "5000.1 1" >"$T/proc/uptime"
+is "and the journal says who waits" "$(journaled | grep '^c')" "c: it waits for the next night, this one has lasted for four hours"
+at $((2 * DAY)); is "and it is the first of the next night" "$(did)" "rest all c a b clean unused [] "
+
+# --- switches: what was cut off is finished whatever they say
+anew; echo UPDATE=0 >"$H/settings.conf"; is "UPDATE=0: no app, but what was cut off, and the clean-up" "$(did) $(of state)" "rest all clean unused []  ok"
+echo TIDY=0 >"$H/settings.conf"; is "TIDY=0: only what was cut off" "$(did) $(of state)" "rest all  off"
+rm "$H/settings.conf"; : >"$H/from-module"; is "the module was removed: only what was cut off" "$(did) $(of state)" "rest all  off"; rm "$H/from-module"
+echo UPDATE_SKIP=b >"$H/settings.conf"; is "a name that is left out: it is not touched, but what was cut off is finished" "$(did) $(word_of b)" "rest all a c clean unused []  skipped UPDATE_SKIP in the settings leaves it out"
+rm -r "$S"; echo UPDATE=0 >"$H/settings.conf"; at 0; hour >/dev/null; is "UPDATE=0 from the start: the day begins all the same" "$(cat "$S/updates-since")" "$base"
+anew; printf 'app_down a; app_done b\n' >"$T/all.does"; echo TIDY=0 >"$H/settings.conf"; hour >/dev/null
+is "TIDY=0: nothing to finish, and nothing was done" "$(says 'nothing was done')" 1
+echo x >"$S/frozen"; hour >/dev/null; is "TIDY=0: something was finished, and nothing else was done" "$(says 'nothing else was done')" 1
+is "TIDY=0: what became of the apps that were finished is written down" "$(word_of a | cut -d' ' -f1) $(of state)" "down off"
+anew; : >"$T/rest.fails"; is "a container stays paused: no app is touched, the clean-up goes on" "$(did) $(of state)" "rest all clean unused []  unknown"
+is "and it is said why" "$(cat "$S/why") | $(journaled)" "what an update has left could not be put right | Of an update that was cut off: it is paused, and Docker does not let it go on"
+
+# --- left out while the night is at work
+anew; echo UPDATE_SKIP=c >"$T/does.a"
+is "left out while another one is updated: it is not touched any more" "$(did)$(jq -c .skipped "$S/status.json")" 'rest all a b clean unused [] ["c"]'
+anew; echo 'UPDATE_SKIP=a' >"$T/does.c"; hour >/dev/null
+is "left out after its turn: the status knows it" "$(jq -c .skipped "$S/status.json") $(word_of a)" '["a"] skipped UPDATE_SKIP in the settings leaves it out'
+anew; echo UPDATE_SKIP=a >"$H/settings.conf"; echo 'UPDATE_SKIP=""' >"$T/does.c"; hour >/dev/null
+is "no longer left out after its turn: the status does not say it is" "$(jq -c .skipped "$S/status.json")" "[]"
+anew; echo 'app_skipped a "it is switched off"; return 1' >"$T/does.a"; hour >/dev/null
+is "one that cannot be updated stays in the list" "$(jq -c .skipped "$S/status.json") $(word_of a)" '["a"] skipped it is switched off'
+
+# --- one whose present version cannot be tried
+anew; echo 'UNTRIED=1 WHY="no proof"; app_skipped b "$WHY"; return 1' >"$T/does.b"; hour >/dev/null; rm "$T/does.b"
+at $((2 * DAY)); is "it could not be tried: it is not looked at the night after" "$(did) $(word_of b)" "rest all a c clean unused []  skipped no proof"
+for i in 3 4 5 6 7; do at $((i * DAY)); hour >/dev/null; done; is "nor on the sixth" "$(called)" "rest all a c clean unused [] "
+at $((8 * DAY - 1700)); is "a week later it is" "$(did)" "rest all b a c clean unused [] "
+anew; echo "$((base + DAY))	b" >"$S/seen-untried"; night eval 'read_clock; DRY=0; can_try b' >/dev/null; is "tried by hand with success: the week is over" "$(did)" "rest all a b c clean unused [] "
+anew; echo "$((base + DAY))	b" >"$S/seen-untried"; is "the list knows nothing of it: it says so much" "$(did) $(word_of b)" "rest all a c clean unused []  skipped it could not be tried on a copy a short time ago"
+anew; echo "$((base - 8 * DAY))	b" >"$S/seen-untried"; echo 'UNTRIED=0' >"$T/does.b"; hour >/dev/null; is "its present version works on a copy: the mark goes" "$(grep -c b "$S/seen-untried")" 0
+
+# --- the last look
+anew; moved b; is "one that was updated is looked at once more, after the clean-up" "$(did) $(of state)" "rest all a b c clean unused [] still b  ok"
+at $((2 * DAY)); rm "$T/does.b"; is "the night after: not again" "$(did)" "rest all a b c clean unused [] "
+anew; moved b; echo 'WHY="it falls again and again"; return 1' >"$T/still.b"; hour >/dev/null
+is "it has fallen since: that is what the list says" "$(word_of b) $(grep -c b "$S/seen-updated")" "failed it falls again and again 0"
+is "and the journal" "$(journaled | grep '^b' | tail -n 1)" "b: it falls again and again"
+for k in 2 3 4; do anew; moved b; echo "return $k" >"$T/still.b"; hour >/dev/null; is "still_works says $k: it has seen to that itself" "$(word_of b)" "ok "; done
+anew; mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; echo ': >"$TIDYHOME_COPIES/kept/a/good"' >"$T/all.does"
+is "an update that was only finished in this night is looked at too" "$(did)" "rest all a b c clean unused [] still a "
+
+# --- a clock that is wrong
+anew; mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; echo ': >"$TIDYHOME_COPIES/kept/a/good"' >"$T/all.does"; at $((-20 * DAY))
+is "the clock is wrong: only what was cut off" "$(did) $(of state)" "rest all still a  unknown"
+is "and the status says why" "$(grep -c 'clock' "$S/why")" 1
+rm -r "$S"; hour >/dev/null; is "no day of grace is counted by it" "$(ls "$S/updates-since" 2>/dev/null)" ""
+anew; echo 'WHY="it is refused"; return 1' >"$T/does.c"; is "a refused app is no reason to leave out the clean-up" "$(did) $(of state) $(ls "$S/why" 2>/dev/null)" "rest all a b c clean unused []  ok "
+
+# --- what the screen sees meanwhile
+anew; peek='cp "$S/status.json" "$T/peek"; jq -c "[.state, .moving]" "$T/peek" >>"$T/peeks"; [ "$(cat "$S/pid")" = $$ ] && echo pid >>"$T/peeks"'
+for i in all.does does.b; do echo "$peek" >"$T/$i"; done; rm -f "$T/peeks"; echo "app_moving b; $peek; app_moving; $peek" >"$T/does.b"; hour >/dev/null
+is "from its start to its end the night is at work" "$(xargs <"$T/peeks") $(of state)" "[busy,null] pid [busy,b] pid [busy,null] pid ok"
+
+# --- soon after the start of the server
+anew; rm -rf "$COPIED"; was="$(of at) $(of state)"
+is "at the start: nothing was cut off: not even the lock is asked for" "$(rm -f "$T/lock"; did tidy_finish)$(ls "$T/lock" 2>/dev/null)" ""
+mkdir -p "$COPIED/kept/a" "$COPIED/kept/b"; : >"$COPIED/kept/b/started"; : >"$COPIED/kept/b/good"; is "at the start: a copy that is only kept is nothing to finish" "$(did tidy_finish)" ""
+rm "$COPIED/kept/b/good"; is "at the start: an update was cut off: it is finished, and nothing else is done" "$(did tidy_finish)" "rest all "
+is "at the start: the last night is as it was" "$(of at) $(of state)" "$was"
+rm -r "$COPIED"; echo x >"$S/frozen"; is "at the start: a container is paused" "$(did tidy_finish)" "rest all "
+echo TIDY=0 >"$H/settings.conf"; echo x >"$S/frozen"; is "at the start: with TIDY=0 as well" "$(did tidy_finish)" "rest all "
+echo x >"$S/frozen"; flock "$T/lock" sleep 3 & sleep 0.5; is "at the start: somebody else is at work" "$(TIDYHOME_WAIT=1 did tidy_finish) $(says 'nothing was done')" " 1"; wait
+flock "$T/lock" bash -c 'sleep 1; rm "$1"' _ "$S/frozen" & sleep 0.5; is "at the start: who had the lock has done it" "$(did tidy_finish)" ""; wait
+
+# --- after the end of every night
+is "after the end: what is left goes, within a minute" "$(did tidy_rest)" "rest 60 "
+: >"$T/rest.fails"; is "after the end: it does not work: no error of the unit" "$(hour tidy_rest) $(journaled)" "0 Of an update that was cut off: it is paused, and Docker does not let it go on"
+mkdir "$T/lock-apps"; hour tidy_rest >/dev/null; is "after the end: the folder with the specs goes too" "$(ls -d "$T/lock-apps" 2>/dev/null)" ""
+
+# --- told to stop
+anew; echo ': >"$T/there"; sleep 30' >"$T/does.b"
+setsid bash -c '. "$1/tidy"; STEPS=(clean_fetched); tidy_settings; . "$T/pieces"; let_go() { echo "let go" >>"$T/steps"; }; tidy_run' _ "$H" >/dev/null 2>&1 & pid=$!
+for _ in {1..100}; do [ ! -e "$T/there" ] || break; sleep 0.1; done
+pkill -TERM -s "$pid"; rc=0; wait "$pid" 2>/dev/null || rc=$?
+is "it is told to stop: all is put back, no other app, no desk" "$rc $(tail -n 1 "$T/steps") $(grep -cx c "$T/steps") $(ls -d "$T/lock-apps" 2>/dev/null)" "143 let go 0 "
+is "and the status is not a good one" "$(of state) $(cat "$S/why")" "busy it is still at work or was cut off"
+}
+
 # The longest first, so that they begin first.
-ALL="many_files told finished left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
+ALL="many_files told finished order left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
 # A group that is not in the list would never run, and one without its function would check nothing.
 there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
 [ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }

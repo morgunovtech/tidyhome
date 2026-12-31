@@ -208,7 +208,7 @@ bytes() { # words like 1.5MB, one a line -> their sum in bytes
 }
 clean_builds() { # what Docker keeps to build faster, unused for seven days
   # "builder prune" is done by a plugin of Docker, buildx, which makes a folder for itself in the home folder of root. On
-  # ZimaOS that is read-only and the plugin gives up, so it gets one of its own beside the lock: the night can write there.
+  # ZimaOS that is read-only and the plugin gives up, so it gets the one that the night has for the programs of Docker.
   local days out sum
   days=$((7 + $(raised 7)))
   if [ "$DRY" = 1 ]; then
@@ -216,13 +216,11 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
       out="$(jq -r --argjson t $((NOW - days * 86400)) "$MOMENT"' (. // [])[] | select((.InUse | tostring) == "false")
         | select(((.LastUsedAt // "") | if . == "" then null else . end) // .CreatedAt | try (moment < $t) catch false) | .Size' <<<"$out" 2>/dev/null)" || return 1
   else
-    # The folder goes also when Docker fails, hangs or the night is stopped, even while it is being made. systemd then sends its
-    # signal twice: the first one waits for Docker to end, the second must not stop the "rm". When Docker refuses, a line
-    # of what it says goes to the journal only, for it may name a folder: the first that is no warning, in plain letters and cut.
-    out="$(own=""; trap 'trap "" TERM INT HUP; [ -z "$own" ] || rm -rf "$own"' EXIT; trap 'exit 1' TERM INT HUP
-      own="$(mktemp -d "${LOCK%.lock}-buildx.XXXXXX" 2>/dev/null)" || exit 1
-      BUILDX_CONFIG="$own" timeout 600 docker builder prune -af --filter "until=$((days * 24))h" </dev/null 2>"$own/.said" && exit
-      LC_ALL=C tr -c '\n -~' ' ' <"$own/.said" | awk 'NF { $1 = $1; if (said == "" || !/^WARN/) said = $0; if (!/^WARN/) exit }
+    # When Docker refuses, a line of what it says goes to the journal only, for it may name a folder: the first that is no
+    # warning, in plain letters and cut.
+    own_docker || return 1
+    out="$(timeout 600 docker builder prune -af --filter "until=$((days * 24))h" </dev/null 2>"$DESK/.said" && exit
+      LC_ALL=C tr -c '\n -~' ' ' <"$DESK/.said" | awk 'NF { $1 = $1; if (said == "" || !/^WARN/) said = $0; if (!/^WARN/) exit }
         END { if (said != "") print "Docker said: " substr(said, 1, 120) }' >&2; exit 1)" || return 1
     out="$(awk '/^Total/ { t = $NF } END { print t }' <<<"$out")"
   fi

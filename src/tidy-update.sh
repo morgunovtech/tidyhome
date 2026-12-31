@@ -29,7 +29,7 @@ OURS=tidyhome.rehearsal                             # the label by which a rehea
 BRIDGE=tidyhome-try0                                # the name of its network card on the server, which the wall is built around
 NO_ROOM="there is not enough free room for a copy of its data" NO_MEMORY="there is not enough free memory to try it"
 NOTHING_TO_COMPARE="its present version does not work on a copy, so there is nothing to compare with"
-BUSY="" HALF="" LOW="" LOW_ON="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0
+BUSY="" HALF="" LOW="" LOW_ON="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0 UNTRIED=""
 declare -A REVIVED=()                               # how often a container of the rehearsal was started again
 
 # Our own files in $DESK begin with a dot, for there each app has files with its name.
@@ -568,25 +568,31 @@ rehearse() { # APP IMAGES FOLDER [OLD]: without OLD its lasting answer goes to A
   WHY="$said"
   return $rc
 }
+no_copy() { [ "$WHY" = "$SILENT" ] || UNTRIED=1; }   # after "take": Docker that is silent says nothing about the app
 passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If the new one works, its copy stays in $COPIES/try, without "whole",
-  # and ANSWER is what the present version said in its rehearsal
+  # and ANSWER is what the present version said in its rehearsal. UNTRIED becomes 1 if there was no whole copy or the present version could
+  # not be proved on it, and 0 if it was: src/tidy does not try the first kind each night
   local at="$COPIES/try" rc=0 old
-  ANSWER=""
+  ANSWER="" UNTRIED=""
   # shellcheck disable=SC2119
   finish_rest && nobody_else && enough_memory "$1" && desk || return 2
   local TMPDIR="$DESK"   # as in "take"
   aloud "Copying its data. It is paused for a moment at the end of that."
-  take "$1" "$at" || return 2
+  take "$1" "$at" || { no_copy; return 2; }
   aloud "Trying its present version on the copy, to know what to compare with. This takes two minutes at least, and ten or more if it is slow."
   rehearse "$1" "" "$at" || rc=$?
   if [ $rc != 0 ]; then
     [ $rc = 2 ] || [ "$WHY" = "$NO_PROOF" ] || WHY="$NOTHING_TO_COMPARE"
+    [[ "$WHY" != "$NO_PROOF" && "$WHY" != "$NOTHING_TO_COMPARE" ]] || UNTRIED=1
     wipe "$at"; return 2
   fi
+  # shellcheck disable=SC2034  # src/tidy reads it
+  UNTRIED=0
   [ -n "${2:-}" ] || { wipe "$at"; return 0; }
   old="$ANSWER"
   # The present version has written to the copy.
-  take "$1" "$at" "$FOLDERS" && enough_memory "$1" || { wipe "$at"; return 2; }
+  take "$1" "$at" "$FOLDERS" || { no_copy; wipe "$at"; return 2; }
+  enough_memory "$1" || { wipe "$at"; return 2; }
   aloud "Trying the new version on a fresh copy. That can take ten minutes too."
   rehearse "$1" "$2" "$at" "$old" || rc=$?
   ANSWER="$old"
