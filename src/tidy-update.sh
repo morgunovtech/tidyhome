@@ -267,7 +267,8 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
   for _ in 1 2 3; do
     [ $copy = 1 ] || break
     # In this order: the time, the flush, the pass. A page that is clean after the flush gives its file a new time when it is written to.
-    began=$(ticks) now=$(($(date +%s) - 2)) rc=0
+    # 4 seconds early: a step of the clock of nearly 3 is not seen by clock_moved.
+    began=$(ticks) now=$(($(date +%s) - 4)) rc=0
     echo 0 >"$DESK/.mapped"
     flushed "$list" "$end" || { torn "$2"; return 1; }
     copied "$list" "$2" "$end" "$since" ${again[@]+"${again[@]}"} || rc=$?

@@ -461,10 +461,15 @@ group_whole() { # a copy is whole, or there is none
   # after the first of two passes; "later": after a copy that is there already, and is brought up to date. "sync" of the night
   # itself does nothing here, as if the state lay on another disk: else it would write out this page too, and hide the fault.
   # "back": as "closed", and the clock was 4 seconds ahead until then; "behind": as "later", and the clock was set back in the first of
-  # the two nights. There the copies do lie on another disk.
+  # the two nights. There the copies do lie on another disk. "little": the same with a step of 2.9 seconds, of which the server shows 2, and
+  # at the moment of a second where such a step does the most harm.
   local clock='date() { if [ "$*" = +%s ] && [ ! -e /run/back ]; then echo $(($(command date +%s) + 4)); else command date "$@"; fi; }; back() { : >/run/back; echo "btime 1796" >/run/stat; };'
+  local little='date() { local t; if [ "$*" = +%s ] && [ ! -e /run/back ]; then
+    command sync -f /DATA/AppData/probe   # so that the flush after it takes no second
+    while t=$(command date +%s%3N); [ $((t % 1000)) -lt 100 ] || [ $((t % 1000)) -gt 150 ]; do sleep 0.01; done; echo $(((t + 2900) / 1000)); else command date "$@"; fi; }
+    back() { : >/run/back; echo "btime 1798" >/run/stat; };'
   in_it h sh -c 'echo "btime 1800" >/run/stat; mount --bind /run/stat /proc/stat; mkdir /else; mount -t tmpfs none /else'
-  for i in open closed between later back behind; do
+  for i in open closed between later back behind little; do
     in_it h sh -c 'rm -f /run/back; echo "btime 1800" >/run/stat'
     in_it h sh -c 'rm -rf /run/close /run/at /DATA/.tidyhome/try /DATA/AppData/probe/data/count; sync'
     in_it h python3 -c 'import mmap, os, struct, subprocess, time
@@ -481,7 +486,8 @@ m.close(); f.close(); open("/run/closed", "w").close()' >/dev/null 2>"$T/count" 
         real_copied "$@"; sleep 0.2; : >/run/close; sleep 6; }' ;;
       later) sum='before thaw; thaw() { real_thaw; sleep 0.2; : >/run/close; sleep 0.3; }; take probe $T; sleep 3; thaw() { real_thaw; }' ;;
       back) sum="$clock"' before keep; keep() { : >/run/close; back; sleep 4; real_keep "$@"; }' ;;
-      behind) sum="$clock"' COPIES=/else/.tidyhome T=/else/.tidyhome/try; before keep; keep() { back; real_keep "$@"; }; before thaw; thaw() { real_thaw; sleep 0.2; : >/run/close; sleep 0.3; }
+      behind|little) sum="$clock"; [ "$i" = behind ] || sum="$little"
+        sum+=' COPIES=/else/.tidyhome T=/else/.tidyhome/try; before keep; keep() { back; real_keep "$@"; }; before thaw; thaw() { real_thaw; sleep 0.2; : >/run/close; sleep 0.3; }
         take probe $T; sleep 5; thaw() { real_thaw; }; keep() { real_keep "$@"; }' ;;
       *) sum='before keep; keep() { [ '$i' = open ] || { : >/run/close; sleep 0.3; }; real_keep "$@"; }; before thaw; thaw() { [ -e /run/at ] || cat /DATA/AppData/probe/data/count >/run/at; real_thaw; }' ;;
     esac
