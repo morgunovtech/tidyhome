@@ -5,6 +5,7 @@
 # the second and third time in the night that puts it right. Three ways to kill: the plug; "kill -9" of all of it; "kill -9" of the
 # program alone, while its rsync or its Compose goes on. After that at most three nights, and then either the old version works with its data to the
 # last byte and no copy is left, or the new one works with all of its data and the copy of the old ones is whole.
+# One end needs a hand: Docker may hold the port for good when a start is cut off. Then the server is restarted once, and the line says so.
 # A line for each run. The end: how often which way, at which steps, and "bad: 0". The same SEED makes the same choices, but not the same moments.
 # shellcheck disable=SC2016  # words of another shell
 set -uo pipefail
@@ -59,6 +60,8 @@ machine_of() { # NUMBER: its share of the runs, one after the other in one machi
       [ $((RANDOM % 2)) = 0 ] || break
     done
     for _ in 1 2 3; do said="$(night "$n" night 2>&1 | tail -n 1)"; [ "$said" != yes ] || break; done
+    # Docker itself may hold the port of a container whose start was cut off. Only its own new start helps, and that is what the night says.
+    if [[ "$said" = *"its port is taken"* ]]; then log+=" [port: server restarted]"; power_cut "$n"; said="$(night "$n" night 2>&1 | tail -n 1)"; fi
     [ "$said" = yes ] || bad+=" [the nights: $said]"
     answers "$n" || bad+=" [no answer]"
     ver="$(in_it "$n" version_now)" sum="$(in_it "$n" data_sum)" was="$(night "$n" marks_left)"

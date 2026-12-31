@@ -343,7 +343,6 @@ spoken() { # APP FILE: the last line of FILE, for the journal
   read_spec "$1" && is_true --arg line "$line" "$WORDS"' [.services[] | (.environment // {} | .[]?), (.command, .entrypoint | if type == "array" then .[] else . end)
     | select(. != null) | tostring | said | (., split("=")[1:][], (split("\n")[] | split(" ")[] | (., split("=")[1:][]))) | select(length >= 8)] | all(.[]; . as $v | $line | contains($v) | not)' "$SPEC" || line=""
   for stop in "exec:" "unable to start" '"' "'" '`'; do line="${line%%"$stop"*}"; done
-  WHY="it could not be started"
   if [ -n "${line// /}" ]; then echo "Compose said: ${line:0:150} … $where"; else echo "Compose could not start it. $where"; fi
 }
 up() { # APP: the services that move are made anew where the file says something else, and started. The others are not touched
@@ -352,6 +351,7 @@ up() { # APP: the services that move are made anew where the file says something
   compose "$(left 600)" "$1" up -d --no-deps --pull never --no-build "${MOVING[@]}" >/dev/null 2>"$DESK/.up.said" || rc=$?
   [ $rc = 0 ] || journal "$1: $(spoken "$1" "$DESK/.up.said")"
   WHY="it could not be started"
+  ! grep -q "port is already allocated" "$DESK/.up.said" || WHY="its port is taken; if no other app has it, a restart of the server helps"
   return $rc
 }
 wake() { # APP: what "halt" has stopped starts again, first those that stay. What a person had stopped stays so
