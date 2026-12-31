@@ -63,7 +63,8 @@ registry_image() { # IMAGE[:TAG] -> REG_HOST REG_NAME REG_TAG, read the way Dock
 registry_tag() { local LC_ALL=C; [ ${#1} -le 128 ] && [[ "$1" == [A-Za-z0-9_]* && "$1" != *[!A-Za-z0-9._-]* ]]; }   # no =~: that takes 3 s for 30000
 
 registry_ask() { # GET|HEAD HOST PATH [TOKEN] -> REG_STATUS REG_SAID REG_BODY. The only place that speaks to anybody
-  local LC_ALL=C url="https://$2$3" only="=https" wait=$((REG_END - SECONDS)) how=(-D -) line key code
+  local LC_ALL=C url="https://$2$3" only="=https" wait=$((REG_END - SECONDS)) how=(-D -) line key code="" end
+  end="end-$RANDOM-$RANDOM-$RANDOM"   # the last line, with how it ended: a word that no registry can say. Why so: "steps" in src/tidy
   REG_STATUS=0 REG_BODY="" REG_SAID=()
   case "$2" in
     127.0.0.1:*) url="http://$2$3" only="=http" ;;
@@ -83,16 +84,20 @@ registry_ask() { # GET|HEAD HOST PATH [TOKEN] -> REG_STATUS REG_SAID REG_BODY. T
         case "$key" in link|www-authenticate|docker-content-digest) REG_SAID[$key]="${REG_SAID[$key]:+${REG_SAID[$key]}, }${BASH_REMATCH[2]}" ;; esac
       fi
     done
-    REG_BODY="$(head -c $((REGISTRY_BYTES + 1)))"
+    REG_BODY="$(head -c $((REGISTRY_BYTES + 65)))"   # with room for the last line
   } 2>/dev/null < <(
     # The token goes in on stdin: the list of processes is open to everybody on the server.
     { [ -z "${4:-}" ] || printf 'header = "Authorization: Bearer %s"\n' "$4"; } |
       curl -q -s -g --proto "$only" --proto-redir "$only" --suppress-connect-headers --connect-timeout 10 -m "$wait" \
-        --max-filesize "$REGISTRY_BYTES" -A tidyhome "${how[@]}" -K - "$url" 2>/dev/null)
-  wait $!; code=$?
-  # 63: curl was told the length beforehand. Else head stops reading after the last byte allowed.
-  if [ $code = 63 ] || [ ${#REG_BODY} -gt "$REGISTRY_BYTES" ]; then registry_long; return 1; fi
-  [ $code = 0 ] || { registry_gave_up 1 "its registry was not reached"; return 1; }
+        --max-filesize "$REGISTRY_BYTES" -A tidyhome "${how[@]}" -K - "$url" 2>/dev/null
+    printf '\n\n%s %03d\n' "$end" $?)
+  if [[ "${REG_BODY: -$((${#end} + 4))}" == "$end "[0-9][0-9][0-9] ]]; then
+    code="${REG_BODY: -3}" REG_BODY="${REG_BODY:0:${#REG_BODY} - ${#end} - 4}"
+    REG_BODY="${REG_BODY%$'\n'}" REG_BODY="${REG_BODY%$'\n'}"
+  fi
+  # 63: curl was told the length beforehand. Else head stops reading before the last line.
+  if [ "$code" = 063 ] || [ ${#REG_BODY} -gt "$REGISTRY_BYTES" ]; then registry_long; return 1; fi
+  [ "$code" = 000 ] || { registry_gave_up 1 "its registry was not reached"; return 1; }
 }
 registry_again() { # like registry_ask. ghcr.io says "too many requests" in the middle of a long list, to everybody at once, and means less than a second
   registry_ask "$@" || return 1

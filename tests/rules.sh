@@ -21,6 +21,8 @@ hosts+="$(grep -oE 'https?://[A-Za-z0-9.-]+' $asks | sort -u | grep -vxE 'https:
 # shellcheck disable=SC2016  # the words of the file itself
 [ "$(grep -vE '^ *#' $asks | grep -cE '\b(curl|wget)\b|/dev/(tcp|udp)/')" = 1 ] && grep -qF 'curl -q -s -g --proto "$only" --proto-redir "$only"' $asks || no "the registries are asked in more than one place, or not by https alone"
 ! grep -nE -- '--insecure|--location|curl.* -[A-Za-z]*[kL]' $asks || no "a registry is believed without its certificate, or followed elsewhere"
+# shellcheck disable=SC2016  # the words of the files
+! grep -nE '\bwait +"?\$' src/tidyhome src/tidy src/tidy-*.sh install.sh || no "how a program ended is asked with wait, and Bash now and then answers wrong: see \"steps\" in src/tidy"
 ! grep -nE 'sudo tidyhome( |$)' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh || no "a command nobody has: it lies in no PATH, its name is /etc/tidyhome/tidyhome"
 [ $bad = 0 ] && echo "ok    the rules"
 exit $bad

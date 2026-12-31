@@ -24,9 +24,14 @@ dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGU
 # The seconds are those of CLOCK, which leaves out the days the clock of the server jumped over: a jump makes nothing old.
 declare -gA OLD=() NEW=()
 SEEN=0
+# How a program ended whose output is read in a loop: what it prints is followed by "end" and its code. Nothing else begins so:
+# a mark and a size begin with a digit, a path with "/", and a name cannot begin a new entry. Empty: it was cut off.
+# Why not by waiting for it: "steps" in src/tidy.
+ENDED=""
 read_marks() { # from stdin -> OLD. A mark that cannot be right is no mark: the thing is new again, and that only delays
   local at key
   while IFS=$'\t' read -r at key; do
+    [ "$at" != end ] || ENDED="$key"
     [[ "$at" =~ ^[1-9][0-9]{0,15}$ ]] && [ -n "$key" ] && [ "$at" -ge "$RELEASED" ] && [ "$at" -le "$CLOCK" ] || continue
     [ "${OLD[$key]:-0}" -ge "$at" ] || OLD[$key]=$at
   done
@@ -39,8 +44,9 @@ recall() { # NAME -> OLD
 recall_packed() { # NAME -> OLD. A list that is damaged or cut short is no list, not even its good lines: gzip knows only at its end
   OLD=() NEW=()
   [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1.gz")" ] || return 0
-  { read_marks; } < <(gzip -dc <"$(state "seen-$1.gz")" 2>/dev/null)
-  wait $! || OLD=()
+  ENDED=""
+  read_marks < <(gzip -dc <"$(state "seen-$1.gz")" 2>/dev/null; printf 'end\t%s\n' $?)
+  [ "$ENDED" = 0 ] || OLD=()
 }
 seen() { SEEN="${OLD[$1]:-$CLOCK}"; NEW[$1]=$SEEN; }   # KEY -> SEEN, the second it was first seen. A variable: a subshell could not remember
 marks() { local key; for key in "${!NEW[@]}"; do printf '%s\t%s\n' "${NEW[$key]}" "$key"; done; }
@@ -410,9 +416,12 @@ sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths
       # What somebody took away meanwhile is no trouble. What a disk that does not answer hides looks the same to Bash.
       [ "${#lost[@]}" = 0 ] || absent "${lost[@]}" || blind=1
       [ "${#names[@]}" != 0 ] || continue
-      while IFS= read -r -d '' file; do sizes+=("${file%% *}") found+=("${file#* }")
-      done < <(find "${names[@]}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +)
-      wait $! || vanished "${names[@]}" || blind=1
+      ENDED=""
+      while IFS= read -r -d '' file; do
+        case "$file" in "end "*) ENDED="${file#end }" ;; *) sizes+=("${file%% *}") found+=("${file#* }") ;; esac
+      done < <(find "${names[@]}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +; printf 'end %s\0' $?)
+      [ -n "$ENDED" ] || found=()   # the last one may be half a name
+      [ "$ENDED" = 0 ] || vanished "${names[@]}" || blind=1
       [ "${#found[@]}" != 0 ] || continue
       here "$key" "$number" || { if stat -c %d . >/dev/null 2>&1; then away=1; else blind=1; fi; break; }
       failed=0; [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null || failed=1
@@ -483,12 +492,14 @@ clean_trash() {
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
     [ $? = 1 ] || { rc=1; break; }
     recall_packed "files-${ids[i]}"
+    ENDED=""
     while IFS= read -r -d '' file; do
+      case "$file" in "end "*) ENDED="${file#end }"; continue ;; esac
       seen "${file@Q}"   # size, date and path: another file under the same name is a new one
       file="${file#* }"
       [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#"$trash"}")
-    done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
-    wait $! || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; look_anew; continue; }
+    done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +; printf 'end %s\0' $?)
+    [ "$ENDED" = 0 ] || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; look_anew; continue; }
     # Without these marks nobody would know tomorrow what is new: this trash waits for a night with room, the others do not.
     remember_packed "files-${ids[i]}" || { leave trash "The network trash of a disk is left alone: $LOST" || { rc=1; break; }; continue; }
     [ "${due[i]}" = 1 ] || continue
@@ -502,9 +513,12 @@ clean_trash() {
       printf '%s\ttrash\t%s (%s %s)\n' "$sum" "${at//[[:cntrl:]]/?}" "$n" "$file"
     fi
     [ -d "$trash" ] || continue   # somebody may have taken the whole trash away meanwhile
-    old=()
-    while IFS= read -r -d '' file; do old+=("${file#"$trash"}"); done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0)
-    wait $! || swept 1 "folders left empty"
+    old=() ENDED=""
+    while IFS= read -r -d '' file; do
+      case "$file" in "end "*) ENDED="${file#end }" ;; *) old+=("${file#"$trash"}") ;; esac
+    done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0; printf 'end %s\0' $?)
+    [ -n "$ENDED" ] || old=()
+    [ "$ENDED" = 0 ] || swept 1 "folders left empty"
     [ "${READONLY[$at]:-1}" = 0 ] || continue   # "swept" has looked anew: the disk can only be read now, or is gone
     out="$(sweep d "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "folders left empty"
     read -r _ n <<<"$out"   # a folder has a size of its own, but that is no file of anybody: it counts as nothing

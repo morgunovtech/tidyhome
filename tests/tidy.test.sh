@@ -1199,8 +1199,33 @@ steps="one two"; due; steps="one two"; mkdir "$S/freed.new"; night tidy_run >/de
 is "what was freed cannot be written down: the night stops, and says so" "$(of state) $(called) $(cat "$S/why")" "unknown one 0  it stopped, what was freed could not be written down"
 }
 
+group_finished() {
+# --- how a step ended, told right each time. Until 1.3.2 a good one was taken for a failed one about once in 3000, more often on a busy server
+at 0
+quick() { printf '1000\timage\ta\n24\tlog\tb\n'; }
+hurry() { # as many at once as there are CPUs, for six seconds
+  ( . "$H/tidy"; STEPS=(quick quick quick quick) DRY=1 wrong=0 end=$((SECONDS + 6))
+    while [ "$SECONDS" -lt "$end" ]; do steps >/dev/null || wrong=$((wrong + 1)); done; echo "$wrong" )
+}
+for ((i = $(nproc); i > 0; i--)); do hurry & done >"$T/wrong"; wait
+is "thousands of steps that end well: none is taken for a failed one" "$(sort -u "$T/wrong")" 0
+steps="killed two"; killed() { quick; kill -9 "$BASHPID"; }; night tidy_run >/dev/null
+is "a step that is cut off has failed, and what it did until then is counted" "$(of state) $(of freed) $(called)" "unknown 1024 "
+for i in 'end\t0' 'end-1-2-3\t0' 'why\t' '0'; do
+  steps="lies two"; lies() { quick; printf '5\timage\tx\n%b\n' "$i"; return 1; }; night tidy_run >/dev/null
+  is "a name with a line of its own ($i) does not make a failed step a good one" "$(of state) $(called)" "unknown "
+done
+steps="long"; long() { quick; return 141; }; night tidy_run >/dev/null; is "any other code is a failure" "$(of state)" unknown
+trash_setup; export FIND="$real"
+# The disk falls silent in the middle of a name: what was read of it is a name too, and that one is not due.
+place; for i in old old-new; do file 31 "/DATA/.trash/smb/s/$i"; done; nights 0 27
+printf '%s\n' '#!/bin/bash' '[[ "$*" = ./*-mtime* ]] || exec "$real" "$@"; printf "100 ./old-new\0100 ./old"; kill -9 $PPID' >"$T/half"; chmod +x "$T/half"
+real="$real" FIND="$T/half" nights 30 30
+is "a list of files that is cut off in the middle of a name: nothing goes" "$(of state) $(in_trash /DATA)" "unknown old old-new"
+}
+
 # The longest first, so that they begin first.
-ALL="many_files trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
+ALL="many_files finished trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
 # A group that is not in the list would never run, and one without its function would check nothing.
 there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
 [ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }

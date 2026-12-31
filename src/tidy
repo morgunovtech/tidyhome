@@ -129,19 +129,23 @@ stopped() { # STEP WHAT: adds to REASON where the night ended
   REASON="${REASON:+$REASON, and }it stopped$at, $2"
 }
 steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something, REASON says which
-  local s b kind name sum rc why
+  local s b kind name sum rc why end
+  # How a step ended is its own last line. To wait for its process would be shorter, but while other programs start in the loop
+  # Bash 5.2 now and then answers -1 for a step that ended well. The word before the code is a new one each night: no name of a
+  # file, an image or an app can say it. Without that line the step was cut off.
+  end="end-$RANDOM-$RANDOM-$RANDOM"
   TOTAL=0 TAKEN=0 REASON=""
   for s in ${STEPS[@]+"${STEPS[@]}"}; do
-    sum=0 why=""
+    sum=0 why="" rc=""
     while IFS=$'\t' read -r b kind name; do
+      if [ "$b" = "$end" ]; then rc="$kind"; break; fi
       if [ "$b" = room ] && [[ "$kind" =~ ^-?[0-9]{1,15}$ ]]; then TAKEN=$((TAKEN + kind)); continue; fi
       if [ "$b" = why ]; then why="$kind"; continue; fi   # in words, if the step knows more than that it failed
       [[ "$b" =~ ^[0-9]{1,15}$ ]] || continue
       sum=$((sum + 10#$b))
       # A file may be called anything: what would speak to the terminal is taken out.
       printf '  %8s  %s  %s\n' "$(size "$((10#$b))")" "${kind//[[:cntrl:]]/}" "${name//[[:cntrl:]]/}"
-    done < <("$s")
-    wait $!; rc=$?
+    done < <("$s"; printf '%s\t%s\n' "$end" $?)
     TOTAL=$((TOTAL + sum))
     # After every step: a night that is cut off has still counted what it did.
     [ "$DRY" = 1 ] || [ "$sum" = 0 ] || echo "$(($(number freed) + sum))" | keep freed ||
