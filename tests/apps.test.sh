@@ -841,6 +841,27 @@ fresh; touch "$D/silent"; later 2 "rm \"\$D/silent\""; is "works: Docker is slow
 fresh; read_spec a; touch "$D/silent"; is "works: it says nothing at all, and that is no word about the app" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; rm "$D/silent"
 fresh; later 0.8 "touch '$D/silent'"; is "works: or nothing any more" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; wait "$late"; rm "$D/silent"
 is "works: a fault is one" "$(says_page 8080 "500 No" ""; works a here "$want"; echo $?)" 1
+# After a pause Docker calls each container "unhealthy", whatever its last check said, until the next one has ended; after a start "starting".
+# That next one is waited for, and nothing else that is wrong with the app.
+checks() { change "(.[] | select(.Id == \"id-$1\")) |= (.State.Health = {Status: \"$2\", FailingStreak: $3} | .Config.Healthcheck = {Interval: (${4:-3} * 1000000000), Timeout: 1000000000, Retries: ${5:-0}})"; }   # APP-SERVICE STATUS FAILED [EVERY [RETRIES]]
+paused() { part "$two" db 8080; says_page 8080 "200 OK" "Thing 1.2.4"; checks a-db "$@"; }
+want="$(lines "$box" "$db" "$none" $'health\tdb\thealthy' "$first")"; want="${want/$'\t80\t'/$'\t8080\t'}"
+healed() { later "$1" "change '(.[] | select(.Id == \"id-a-db\")).State.Health = {Status: \"healthy\", FailingStreak: 0}'"; }
+# shellcheck disable=SC2086  # two words and more
+for i in "unhealthy 0" "unhealthy 2" "starting 0"; do
+  paused $i; is "check: $i, its next one has not come" "$(answer a here "$want" | grep '^health.db' | xargs)" "health db starting 9"
+done
+# shellcheck disable=SC2086
+for i in "unhealthy 3" "unhealthy 1 3 1"; do paused $i; is "check: $i, that is its own word" "$(answer a here "$want" | grep '^health.db' | xargs)" "health db unhealthy"; done
+paused unhealthy 0; healed 8; is "check: a companion that was paused, and its next check comes late" "$(tried)" yes; wait "$late"
+paused starting 0; healed 8; is "check: after a start as well" "$(tried)" yes; wait "$late"
+paused unhealthy 0; healed 8; is "check: before the update" "$(settled)" "health db healthy;health web none;page web 8080 http 200 = =thing #;"; wait "$late"
+paused unhealthy 0; is "check: and that has an end" "$(tried) $([ "$(cat "$T/took")" -ge 9 ] && [ "$(cat "$T/took")" -le 14 ] && echo yes)" "it does not answer as it did before yes"
+paused unhealthy 3; is "check: one that has failed is not waited for" "$(tried) $([ "$(cat "$T/took")" -le 8 ] && echo yes)" "it does not answer as it did before yes"
+paused unhealthy 0; says_page 8080 "500 No" "Error"; is "check: nor for an app that is broken anyway" "$(tried) $([ "$(cat "$T/took")" -le 8 ] && echo yes)" "it does not answer as it did before yes"
+paused unhealthy 0 3600; is "check: one that comes too late says nothing about the app" "$(CHECK_WAIT=8; works a here "$want"; echo "$? $WHY")" "2 its own health check has not spoken yet"
+paused unhealthy 0 3600; is "check: nor before the update" "$(CHECK_WAIT=5; settled_answer a here; echo $?)" "why"$'\t'"its own health check has not spoken yet"$'\n'2
+paused unhealthy 3; is "check: a failed one does" "$(settled_answer a here; echo $?)" "why"$'\t'"its own health check does not pass"$'\n'1
 # Somebody sets the clock back while an app is looked at that will never answer. $SECONDS of Bash goes back with it.
 for i in "works a here '$want'" "settled_answer a here"; do
   fresh; rm "$W/8080"; ( sleep() { SECONDS=$((SECONDS - 1000)); command sleep "$@"; }; eval "$i" >/dev/null; : >"$T/ended" ) & n=$!
@@ -911,7 +932,7 @@ listens a-web; health a-web healthy
 is "Calibre: its books are counted where they lie on the disk" "$(look)" "health web healthy;own calibre 3;"
 ( { echo "BEGIN EXCLUSIVE;"; sleep 1.5; echo "COMMIT;"; } | sqlite3 "$lib/calibre-library/metadata.db" ) & sleep 0.3; is "Calibre: its database is locked for a moment" "$(look)" "health web healthy;own calibre 3;"; wait $!
 is "Calibre: a rehearsal of it is asked about its copy" "$(change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'; look a try)" "health web healthy;own calibre 3;"
-health a-web starting; is "Calibre: not healthy yet" "$(look a try)" "health web starting;own calibre no;"
+health a-web starting; is "Calibre: not healthy yet" "$(look a try)" "health web starting 65;own calibre no;"
 boxes a; listens a-web; health a-web healthy
 want=$'box\tweb\truns\t0\tx@1\tmain\nhealth\tweb\thealthy\nown\tcalibre\t4'; is "Calibre: a book is missing" "$(tried)" "it does not answer as it did before"; is "Calibre: after a power cut that is no fault" "$(tried still)" yes
 printf 'x' | dd of="$lib/calibre-library/metadata.db" bs=1 seek=20 conv=notrunc 2>/dev/null; head -c 5000 /dev/zero | dd of="$lib/calibre-library/metadata.db" bs=1 seek=4000 conv=notrunc 2>/dev/null

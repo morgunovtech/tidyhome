@@ -506,7 +506,8 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
 # only root can open, and never goes to the status, the journal or into the arguments of a program. Its lines, by tabs:
 #   box     service, runs|restarts|stopped|missing, how often Docker had to start it again, container and since when it runs,
 #           main|moves|beside: the main service, one that moves with it, one that stays
-#   health  service, the health check of the image or of the file: healthy, starting, unhealthy, none
+#   health  service, the health check of the image or of the file: healthy, starting, unhealthy, none. "starting" is also what Docker calls
+#           unhealthy after a pause, until the next check has ended. One more field then: within how many seconds that will be
 #   page    service, port, http|https, code, =redirect, =title    "~" instead of the last two: another one at each look
 #   left    service, port, code                                   a page that is not compared, for it proves nothing. "~": another code at each
 #                                                                 look, or a port chosen by chance, which the rehearsal did not have
@@ -517,11 +518,13 @@ PATIENCE="${TIDYHOME_PATIENCE:-600}"         # seconds a new version has for its
 SECOND_LOOK="${TIDYHOME_SECOND_LOOK:-60}"    # seconds to the look after it: some fall only then
 STARTING="${TIDYHOME_STARTING:-120}"         # seconds in which it may end as often as it likes: after the tenth end Docker waits until the 103rd second
 #                                              before it starts it again. All three: other values only for a test
+CHECK_WAIT="${TIDYHOME_CHECK_WAIT:-1800}"    # seconds at most for the next health check of a container, if nothing else is missing. Some come every hour
 TRIAL=tidyhome-try                           # the project of a rehearsal
 FELL="one of its containers has stopped or was started again"
 NO_PROOF="there is no way to tell whether it works"
 DIFFERS="it does not answer as it did before"
 SILENT="Docker does not answer"
+UNCHECKED="its own health check has not spoken yet"
 WORKED=""                                    # the lines "box" of an app that "works" has called good: what has started since then has fallen
 
 # Each limit is one of "ticks" (tidy-update.sh), not of $SECONDS, which moves with the clock.
@@ -699,12 +702,17 @@ importing() { # APP: Calibre has files waiting in the folder it takes books from
 # The containers for the shell: the lines "box" and "health" of an answer, and for each one that runs
 #   ask  service, container, process, its private addresses with commas between them, image, folder with the library of Calibre, as in "box": role
 BOXES=' def shown: if . == null or . == "" or (explode | any(.[]; . < 32 or . == 127)) then "-" else . end;
+  def seconds($n; $usual): if ($n // 0) > 0 then $n / 1000000000 | ceil else $usual end;
+  def check: .State.Health as $h | (.Config.Healthcheck // {}) as $c
+    | if $h.Status == "starting" or ($h.Status == "unhealthy" and ($h.FailingStreak | type) == "number" and $h.FailingStreak < (if ($c.Retries // 0) > 0 then $c.Retries else 3 end))
+      then "starting\t\(([seconds($c.Interval; 30), seconds($c.StartInterval; 0)] | max) + seconds($c.Timeout; 30) + 5)"
+      else $h.Status | if shown == "-" then "none" else . end end;
   def role: if . == $main then "main" elif . as $n | any($moving | split("\n")[]; . == $n) then "moves" else "beside" end;
   $s[0] as $s | [.[] | select(if $place == "try" then labelled("project") == $trial else labelled("project.working_dir") == $dir and labelled("project") != $trial end)] as $mine
   | ($s.services | keys[] | . as $n | select(any($mine[]; labelled("service") == $n) | not) | "box\t\(.)\tmissing\t0\t-\t\(role)"),
     ($mine[] | (labelled("service") | shown) as $n | (.State.Status == "running") as $on
     | "box\t\($n)\t\(if $on then "runs" elif .State.Status == "restarting" then "restarts" else "stopped" end)\t\(.RestartCount // 0)\t\(.Id)@\(.State.StartedAt | shown)\t\($n | role)",
-      "health\t\($n)\t\(.State.Health.Status | if shown == "-" then "none" else . end)",
+      "health\t\($n)\t\(check)",
       if $on then "ask\t\($n)\t\(.Id)\t\(.State.Pid // 0)\t\(if .HostConfig.NetworkMode == "host" then "127.0.0.1"
           else [.NetworkSettings.Networks // {} | to_entries[] | .value.IPAddress | shown] | join(",") | if . == "" then "-" else . end end)\t\(.Config.Image | shown)\t\(
           first((.Mounts[]? | select(.Type == "bind" and (.Destination | clean) == "/calibre-library") | .Source | shown), "-"))\t\($n | role)"
@@ -779,7 +787,7 @@ speaker() { # ANSWER -> who in it proves that the app works: "main", or "moves" 
 }
 in_order() { # ANSWER: what the app says of itself is good. 1: not, or not yet, and WHY says it
   WHY="$FELL"; ! boxes_in "$1" | cut -f3 | grep -qvx runs || return 1
-  WHY="its own health check does not pass"; ! grep -qE $'^health\t[^\t]*\t(starting|unhealthy)$' <<<"$1" || return 1
+  WHY="its own health check does not pass"; ! grep -qE $'^health\t[^\t]*\t(starting|unhealthy)(\t|$)' <<<"$1" || return 1
   WHY="the check made for this app does not pass"; ! grep -q $'^own\t[^\t]*\tno$' <<<"$1" || return 1
   WHY="$NO_PROOF"; [ -n "$(speaker "$1")" ] || return 1
   WHY=""
@@ -850,12 +858,34 @@ waited_for() { # ANSWER KNOWN: a page in it has an error of the server (5xx), wh
   printf '%s\nnow\n%s\n' "$2" "$1" | awk -F '\t' '$0 == "now" { now = 1 } $1 != "left" || $4 !~ /^5/ { next } !now { known[$2, $3] = 1; next }
     !(($2, $3) in known) { new = 1 } END { exit !new }'
 }
+check_ahead() { # ANSWER -> DUE: within how many seconds the last of the health checks that are still to come has ended, 0: none is. SOUND: ANSWER as if they had passed
+  local line
+  DUE=0 SOUND=""
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^(health$'\t'[^$'\t']*$'\t')starting$'\t'([0-9]{1,9})$ ]]; then
+      [ "${BASH_REMATCH[2]}" -le "$DUE" ] || DUE="${BASH_REMATCH[2]}"
+      line="${BASH_REMATCH[1]}healthy"
+    fi
+    SOUND+="${SOUND:+$'\n'}$line"
+  done <<<"$1"
+}
+more_time() { # SENTENCE [SECONDS after it]: that check is all that is missing, so "end" of the loop that asks is moved, once. WHY is the sentence, or
+  # UNCHECKED if the check comes too late even so ("due" is "cut"): then nothing is known
+  local n until
+  [ "$due" = cut ] && WHY="$UNCHECKED" || WHY="$1"
+  [ -z "$due" ] || return 0
+  n="$(left "$CHECK_WAIT")" due=waits
+  [ "$DUE" -le "$n" ] || DUE="$n" due=cut WHY="$UNCHECKED"
+  until=$(($(ticks) + DUE + ${2:-0}))
+  [ "$until" -le "$end" ] || end="$until"
+  [ -z "${UNTIL:-}" ] || UNTIL="$end"
+}
 settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starting" is no answer yet
   # Lasting is what two looks in a row, a minute apart, have in common to the letter; in a rehearsal three, for its containers are
   # new, and a page that only says "starting" may stay for a minute. If an app says something else each time, three looks must
   # differ in the same places, and those are left out. A page with an error of the server (5xx) is waited for till the end, and is
   # then no proof of anything. So is a main service with nothing to show: it may open its page later than the others.
-  local end=$(($(ticks) + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who why="$SILENT" rc chance=""
+  local end=$(($(ticks) + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who why="$SILENT" rc chance="" due="" DUE SOUND
   [ "$2" != try ] || need=2
   while :; do
     rc=0; now="$(answer "$@")" || rc=$?
@@ -870,6 +900,8 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
       new=""
       if ! in_order "$now"; then
         last="" both="" held="" agreed=0 why="$WHY"
+        check_ahead "$now"
+        if [ "$DUE" != 0 ] && in_order "$SOUND"; then more_time "$why" $((3 * SECOND_LOOK)); why="$WHY"; fi
       else
         [ -n "$good" ] || [ "$(speaker "$now")" != main ] || good="$(boxes_in "$now")"
         why="$NO_PROOF" held=""
@@ -893,7 +925,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
     fi
     if [ "$(ticks)" -ge "$end" ]; then
       [ -z "$held" ] || [ -z "$(speaker "$held")" ] || { printf '%s\n' "$held"; return 0; }
-      cannot "$why"; [ $rc != 2 ] || return 2; return 1
+      cannot "$why"; [ $rc != 2 ] && [ "$why" != "$UNCHECKED" ] || return 2; return 1
     fi
     if [ -n "$last" ]; then sleep "$SECOND_LOOK"; else nap_short; fi
   done
@@ -901,7 +933,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
 works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were made or started a moment ago.
   # "still": they have run for longer, after a power cut for instance. How often Docker had to start them before this look does not
   # count then, nor do the books: since OLD was written down, some may have been deleted on purpose.
-  local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc UNTIL=""
+  local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc due="" DUE SOUND UNTIL=""
   WHY="$NO_PROOF"; [ -n "$(speaker "$want")" ] || return 1
   [ "${4:-}" != still ] || want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")"
   # The network of the house rests on these two.
@@ -915,10 +947,12 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
       WHY="$FELL"; unbroken "" "$before" "$now" "$minute" || return 1
       ! same_answer "$want" "$now" || break
       boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
+      check_ahead "$now"
+      if [ "$DUE" != 0 ] && same_answer "$want" "$SOUND"; then more_time "$DIFFERS"; fi
     else
       WHY="${now#*$'\t'}"
     fi
-    if [ "$(ticks)" -ge "$end" ]; then [ $rc != 2 ] || return 2; return 1; fi
+    if [ "$(ticks)" -ge "$end" ]; then [ $rc != 2 ] && [ "$WHY" != "$UNCHECKED" ] || return 2; return 1; fi
     nap_short
   done
   good="$(boxes_in "$now")" WORKED=""

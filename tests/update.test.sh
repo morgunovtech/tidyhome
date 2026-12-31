@@ -162,6 +162,7 @@ needs_database() { # NAME SECONDS [SILENT]: 1.1.0 in place, which ends at once u
   in_it "$1" sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i "s|^    command: .*|    command: [sh, -c, \"[ \$\$(date +%s) -ge $(($(date +%s) + $1)) ] \|\| exit 1; sleep $2; exec sh /run.sh\"]|" docker-compose.yml &&
     DOCKER_CONFIG=/run/asks-docker docker compose up -d' _ "$2" "${3:-0}" >/dev/null 2>&1
 }
+ill() { in_it "$1" sh -c 'docker inspect -f "{{.State.Health.Status}}" "$(docker ps -q --filter name=tidyhome-try-db)"'; }   # NAME: what Docker says of the database in the rehearsal
 group_answers() {
   local page=$'health\tprobe\tnone\npage\tprobe\t8080\thttp\t200\t=\t=probe\n' i v want began
   local fell="one of its containers has stopped or was started again" differs="it does not answer as it did before" unknown="there is no way to tell whether it works"
@@ -221,6 +222,13 @@ group_answers() {
   local db='}, "db": {"image": "127.0.0.1:5000/probe:1.0.0", "command": ["sleep", "1000"], "healthcheck": {"test": ["CMD", "true"], "interval": "1s"}'
   rehearsed a 1.4.0 "$db"; is "an app with an error beside a sound database" "$(asks a 2 settled_answer probe try) | $(asks a 2 verdict try)" "why"$'\t'"$unknown | $differs"
   rehearsed a 1.0.0 "$db"; is "a sound one beside it" "$(asks a 2 settled_answer probe try | grep -v ^box)" $'health\tdb\thealthy\n'"${page%$'\n'}"
+
+  # After a pause, as the copying makes one, Docker calls a container unhealthy until its next check, though the last one has passed.
+  rehearsed a 1.0.0 "${db/1s/20s}"; for _ in {1..40}; do [ "$(ill a)" != healthy ] || break; sleep 1; done
+  in_it a sh -c 'docker pause $1 && docker unpause $1' _ "$(in_it a docker ps -q --filter name=tidyhome-try-db)" >/dev/null
+  is "a database that was paused is ill for Docker" "$(ill a)" unhealthy; is "and its next check is waited for" "$(WAIT=4 asks a 2 verdict try) $(ill a)" "works healthy"
+  in_it a sh -c 'docker restart -t 0 $1' _ "$(in_it a docker ps -q --filter name=tidyhome-try-db)" >/dev/null
+  is "after a start as well" "$(ill a) $(WAIT=4 asks a 2 verdict try) $(ill a)" "starting works healthy"
 
   # On the network of the server the registry of the machine is in the same list of ports.
   in_it a sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i -e "/^    networks:/,/^    restart:/{/restart:/!d}" -e "s/^    hostname: probe/    network_mode: host/" docker-compose.yml && DOCKER_CONFIG=/run/asks-docker docker compose up -d' >/dev/null 2>&1

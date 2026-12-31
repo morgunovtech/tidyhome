@@ -518,18 +518,25 @@ try_up() { # APP IMAGES FOLDER: the return codes of rehearse
 }
 first_word() { # APP [OLD]: waits for the first good answer, and starts again what has ended. "works" and "settled_answer" bear only what
   # Docker itself starts again, and in a rehearsal it does not: for them one that has ended has fallen. The return codes of rehearse
-  local now rc end=$(($(ticks) + PATIENCE))
+  # shellcheck disable=SC2034  # "more_time" reads and sets "due"
+  local now rc end=$(($(ticks) + PATIENCE)) due="" why DUE SOUND
   while :; do
     ! full || return 2
     revive || return $?
     rc=0; now="$(answer "$1" try ${2+"$2" only})" || rc=$?
     if [ $rc != 0 ]; then WHY="${now#*$'\t'}"
-    elif [ $# = 1 ]; then ! in_order "$now" || return 0
+    elif [ $# = 1 ]; then
+      ! in_order "$now" || return 0
+      why="$WHY"
+      check_ahead "$now"
+      if [ "$DUE" != 0 ] && in_order "$SOUND"; then more_time "$why"; else WHY="$why"; fi
     else
       ! same_answer "$2" "$now" || return 0
       WHY="$FELL"; boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
+      check_ahead "$now"
+      if [ "$DUE" != 0 ] && same_answer "$2" "$SOUND"; then more_time "$WHY"; fi
     fi
-    [ "$(ticks)" -lt "$end" ] || { [ $rc != 2 ] || return 2; return 1; }
+    [ "$(ticks)" -lt "$end" ] || { [ $rc != 2 ] && [ "$WHY" != "$UNCHECKED" ] || return 2; return 1; }
     nap_short
   done
 }
