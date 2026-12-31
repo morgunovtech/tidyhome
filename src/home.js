@@ -53,6 +53,18 @@ var GS = (function () {
     });
     return out;
   }
+  /* Seconds by a name. */
+  function times(a) {
+    var out = {};
+    Object.keys(a && typeof a === "object" ? a : {})
+      .slice(0, 200)
+      .forEach(function (x) {
+        if (x.length < 200 && Number(a[x]) > 0) {
+          out[x] = Math.floor(Number(a[x]));
+        }
+      });
+    return out;
+  }
   function clean(s) {
     var order = list(s.order).filter(function (x) {
       return IDS.indexOf(x) >= 0;
@@ -78,6 +90,12 @@ var GS = (function () {
       place: place(s.place),
       /* The first word about the clean-up at night was shown. */
       told: s.told === true,
+      /* The same of the word that apps update themselves. */
+      toldUpdates: s.toldUpdates === true,
+      /* The apps that are not to be updated, by their folders. The night service (src/tidy, "read_skips") reads this list in the profile of every user. */
+      skip: list(s.skip),
+      /* When you took an app off that list, by the clock of the server: until a night has read it, the figures still say that the app is left out. */
+      unskipped: times(s.unskipped),
     };
   }
   function first() {
@@ -259,6 +277,15 @@ var GS = (function () {
       net: "Network",
       backup: "Backup",
       tidy: "Tidy",
+    },
+    /* What the night service told last, as it stands in the figures; undefined: an older one, or no figures yet. */
+    tidy: undefined,
+    /* A name as an app gives it: in one line, without the marks that would turn the text around it. */
+    title: function (text) {
+      return String(text)
+        .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
     },
     /* The figures of the server lie in the same profile, so ZimaOS gives them only to who is signed in. */
     figures: function () {
@@ -1192,6 +1219,9 @@ var GS = (function () {
     w.jobs.forEach(function (j) {
       stop.push([JOBS[j.k] || j.k, j.pct !== null ? j.pct + "%" : "running"]);
     });
+    if (d.tidy && d.tidy.moving) {
+      stop.push(["App update", app(d.tidy.moving)]);
+    }
     if (d.backup && d.backup.pct !== null) {
       stop.push(["Backup", d.backup.pct + "%"]);
     }
@@ -1437,7 +1467,9 @@ var GS = (function () {
         about: [
           "Looked at " +
             stamp(w.at / 1000) +
-            ": arrays and disks, ZimaOS updates, Time Machine, Jellyfin, files moving, the UPS" +
+            ": arrays and disks, ZimaOS updates, " +
+            (d.tidy && d.tidy.update !== undefined ? "app updates, " : "") +
+            "Time Machine, Jellyfin, files moving, the UPS" +
             (d.backup ? ", your backup." : "; no backup is set up.") +
             " Other apps are not asked.",
           usb && "USB: eject the disk in ZimaOS before you pull it out. “Yes” only says that nothing uses it now.",
@@ -1512,7 +1544,7 @@ var GS = (function () {
         return [when].concat(under("Backup", note, v));
       });
     },
-    /* The clean-up at night. A good night is a dot; what was left alone is said, or a quiet "OK" would hide that nothing is cleaned. */
+    /* The night: updates of apps and the clean-up. A good night is a dot; what was left alone is said, or a quiet "OK" would hide that nothing is cleaned. Which apps are not updated stands in the settings: it is no news. */
     tidy: function (d, n) {
       if (d.tidy === undefined) {
         return;
@@ -1520,20 +1552,25 @@ var GS = (function () {
       var t = d.tidy || {},
         says = nights(t),
         till = untouched(t),
-        news = says[0] !== SILENT && t.state !== "off";
+        on = t.state !== "off",
+        news = says.indexOf(SILENT) < 0 && on;
       hear("tidy", {
         name: "Tidy",
         says: says,
         rows: [
-          t.state === "busy" && ["Now", "at work"],
+          t.state === "busy" && ["Now", t.moving ? "updating " + app(t.moving) : "at work"],
           news && t.at > 0 && ["Last night", clock(t.at)],
           news && ["Freed" + (t.since > 0 ? " since " + (day(new Date(t.since * 1000)) || "today") : ""), freed(t.freed)],
         ],
         about: [
-          (t.state === "off" ? "When it is on, it clears" : "Each night it clears") + " old Docker images, build leftovers and very large logs of apps" +
+          (on ? "Each night it " : "When it is on, it ") + (t.update === 1 ? "updates your apps, then " : "") +
+            "clears old Docker images, build leftovers and very large logs of apps" +
             (t.days === 0 ? "." : ", and what has lain long enough in the network trash."),
+          soon(t),
+          on && t.update === 1 && "Which apps it leaves as they are, and why: settings, the tile Home screen.",
+          on && t.update === 0 && "Apps are not updated: UPDATE=0 in /etc/tidyhome/settings.conf.",
           news && till && "Nothing leaves the network trash before " + till + ".",
-          t.state !== "off" && "To switch it off: sudo /etc/tidyhome/tidyhome tidy off",
+          on && "To switch it off: sudo /etc/tidyhome/tidyhome tidy off",
         ],
       });
       tile("tidy", n, says, function () {
@@ -1552,22 +1589,62 @@ var GS = (function () {
       "The night service had no night yet, or has told nothing for two days. To look at it: sudo /etc/tidyhome/tidyhome tidy",
     ],
     BROOM = "M20 4l-7.5 7.5M9.5 9l5.5 5.5M9.5 9c-3 1-5.5 4-5.5 9.5c0 .9.6 1.5 1.5 1.5c5.5 0 8.5-2.5 9.5-5.5M8 20l2.5-3.5M4.5 16l3.5-1.5";
+  /* An app that is down is told whatever else there is to say. */
   function nights(t) {
     var left = t.left || [],
+      unfinished = ["Not finished", "warn", "", t.why || "To look at it: sudo /etc/tidyhome/tidyhome tidy"],
       say = {
-        ok: OK,
-        busy: OK,
+        ok: null,
+        busy: null,
         off: ["Off", "grey", "", "To switch it on: sudo /etc/tidyhome/tidyhome tidy on"],
-        unknown: ["Not finished", "warn", "", t.why || "To look at it: sudo /etc/tidyhome/tidyhome tidy"],
-        down: about("down", "bad", t.down, " did not come back after the night. Look at the log in ZimaOS."),
-        stale: about("behind", "warn", t.stale, " runs an older version than it should. Look at it in ZimaOS."),
-      };
-    if (!Object.prototype.hasOwnProperty.call(say, t.state)) {
-      return [SILENT];
+        unknown: unfinished,
+        down: t.why && unfinished,
+        stale: null,
+      },
+      is = function (word) {
+        return t.state === word || (t[word] || []).length > 0;
+      },
+      all = [
+        is("down") && about("down", "bad", t.down, fell),
+        own(say, t.state) ? say[t.state] : SILENT,
+        is("stale") &&
+          about("behind", "warn", t.stale, function (names) {
+            return behind(names, t);
+          }),
+      ].filter(Boolean);
+    if (left.length && t.state !== "off" && all.indexOf(SILENT) < 0) {
+      all.push([left.length + " left alone", "grey", "", left.join("\n")]);
     }
-    return [say[t.state], left.length > 0 && t.state !== "off" && [left.length + " left alone", "grey", "", left.join("\n")]].filter(
-      Boolean,
-    );
+    return faults(all).length ? all : [OK];
+  }
+  function own(o, key) {
+    return !!o && Object.prototype.hasOwnProperty.call(o, key);
+  }
+  function fell(names) {
+    return names.length > 1
+      ? names.join(", ") + ": they did not come back after an update, and neither did their former versions. Look at their logs in ZimaOS."
+      : (names[0] || "An app") + " did not come back after an update, and neither did its former version. Look at its log in ZimaOS.";
+  }
+  function behind(names, t) {
+    var why = (t.stale || [])
+      .map(function (id, i) {
+        return own(t.reasons, id) && [names[i], t.reasons[id]];
+      })
+      .filter(Boolean);
+    return names.length > 1
+      ? "They could not be updated for days." +
+          (why.length ? " The last reasons:" : "") +
+          why
+            .map(function (x) {
+              return "\n" + x[0] + ": " + x[1];
+            })
+            .join("")
+      : (names[0] || "An app") + " could not be updated for days." + (why.length ? " The last reason: " + why[0][1] + "." : "");
+  }
+  /* The night of the first updates, while it is still ahead: a day to say no. */
+  function soon(t) {
+    var left = t.update === 1 && t.state !== "off" ? t.first - today() : 0;
+    return left > 0 ? "Apps will update themselves from " + (left < 86400 ? "tonight" : "tomorrow night") + "." : "";
   }
   /* The network trash is left alone for as many days as settings.conf says, and never for less than 30 after installation. */
   /* A service before 1.3.2 does not tell the days. */
@@ -1581,16 +1658,13 @@ var GS = (function () {
       far = end - today() > 335 * 86400 && d.getFullYear() !== new Date(today() * 1000).getFullYear();
     return t.days !== 0 && t.since > 0 && end > today() ? (day(d) || "tonight") + (far ? " " + d.getFullYear() : "") : "";
   }
-  /* One app by its name; of several the number, and the names under it. "named": the words begin with a name, the line above the grid keeps its letters. */
-  function about(word, level, ids, what) {
-    var names = (ids || []).map(app);
+  /* One app by its name; of several the number, and the names under it, as "tell" puts them. "named": the words begin with a name, the line above the grid keeps its letters. */
+  function about(word, level, ids, tell) {
+    var names = (ids || []).map(function (id) {
+      return app(id);
+    });
     return Object.assign(
-      [
-        (names.length > 1 ? names.length + " apps are " : (names[0] || "An app") + " is ") + word,
-        level,
-        "",
-        (names.length > 1 ? names.join(", ") + ": each" : names[0] || "An app") + what,
-      ],
+      [(names.length > 1 ? names.length + " apps are " : (names.length ? app(ids[0], 16) : "An app") + " is ") + word, level, "", tell(names)],
       { named: names.length === 1 },
     );
   }
@@ -1618,10 +1692,19 @@ var GS = (function () {
       }
     });
   }
-  /* The name of an app by the id in the figures. */
-  function app(id) {
-    var img = document.querySelector('[data-app-key$="v2app/' + CSS.escape(id) + '"] img');
-    return (img && img.alt) || id;
+  /* The name of an app by the id in the figures. One that is written from the right is set apart, or it would turn the words beside it. "room": cut to so many letters, where the words after it must still be seen. */
+  function app(id, room) {
+    var img = document.querySelector('[data-app-key$="v2app/' + CSS.escape(id) + '"] img'),
+      name = GS.title((img && img.alt) || "") || id,
+      letters = Array.from(name);
+    if (room && letters.length > room) {
+      name =
+        letters
+          .slice(0, room - 1)
+          .join("")
+          .trim() + "…";
+    }
+    return /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(name) ? "\u2068" + name + "\u2069" : name;
   }
   /* The line above the grid: what the owner must do something about, the red first; nothing when all is well. */
   /* It stands where ZimaOS's bar was, so the grid does not move (home.css). A busy processor and a full memory pass by themselves: not here. */
@@ -2254,6 +2337,11 @@ var GS = (function () {
       fill(all);
     }
   }
+  /* For the settings: the clock of the server, and when the updates begin. */
+  GS.today = today;
+  GS.soon = function () {
+    return GS.tidy ? soon(GS.tidy) : "";
+  };
   function show() {
     if (!box) {
       return;
@@ -2345,6 +2433,7 @@ var GS = (function () {
             return !d[x];
           });
           GS.nobackup = d.backup === null;
+          GS.tidy = d.tidy || undefined;
           if (!d.disks.some(added)) {
             GS.absent.push("disks");
           }
@@ -2371,61 +2460,105 @@ var GS = (function () {
         busy = false;
       });
   }
-  /* The first word about the clean-up, once for all devices: it is shown only after the profile has kept that it was. From then on it is "unread" until "Got it": it leaves the page together with the widgets and comes back with them. The tab remembers that, too, or a page that loads itself again would lose it. */
+  /* What is told once for all devices: that there is a clean-up, and before the first night of updates that apps update themselves. One at a time, in this order. */
+  /* A word is shown only after the profile has kept that it was. From then on it is "unread" until "Got it": it leaves the page together with the widgets and comes back with them. The tab remembers that, too, or a page that loads itself again would lose it. */
   var word = null,
-    worded = false,
-    unread = noted();
+    asking = false,
+    WORDS = [
+      { key: "told", mark: "gs-word", text: firstWord },
+      { key: "toldUpdates", mark: "gs-word-updates", text: soon, part: "updates" },
+    ];
+  WORDS.forEach(function (w) {
+    w.unread = noted(w);
+  });
   function tellNights(t) {
     if (!t || ["ok", "busy", "unknown", "down", "stale"].indexOf(t.state) < 0) {
       hush();
       return;
     }
-    if (unread && GS.known && GS.now.told) {
-      if (!word) {
-        word = el("gs-word", "", [el("", firstWord(t)), button("gs-got", "Got it", got)]);
-        word.setAttribute("role", "status");
-        document.body.append(word);
-      }
+    if (!GS.known || asking) {
       return;
     }
-    if (worded || !GS.known || GS.now.told) {
+    var w = WORDS.filter(function (x) {
+      return (x.unread || !GS.now[x.key]) && x.text(t);
+    })[0];
+    if (w && w.unread && GS.now[w.key]) {
+      say(w, w.text(t));
       return;
     }
-    worded = true;
-    unread = false;
     hush();
+    if (!w || w.asked) {
+      return;
+    }
+    w.asked = asking = true;
+    w.unread = false;
     GS.load()
       .then(function () {
-        if (GS.now.told) {
+        if (GS.now[w.key]) {
           return;
         }
         /* Before the profile: the page may be loaded again while the answer is on its way. */
-        note(true);
-        return GS.save({ told: true }, true).then(function () {
-          unread = true;
+        var change = {};
+        change[w.key] = true;
+        note(w, true);
+        return GS.save(change, true).then(function () {
+          w.unread = true;
         });
       })
-      .catch(function () {});
+      .catch(function () {})
+      .finally(function () {
+        asking = false;
+      });
   }
-  function got() {
-    unread = false;
-    note(false);
+  function say(w, text) {
+    if (word && word.of !== w) {
+      hush();
+    }
+    if (!word) {
+      word = { of: w, e: el("gs-word" + (w.part ? " gs-choice" : ""), "", [el("")]) };
+      word.e.append(
+        w.part
+          ? el("gs-ways", "", [
+              button("gs-got gs-quiet", "Settings", function () {
+                got(w);
+                GS.open(w.part);
+              }),
+              gotIt(w),
+            ])
+          : gotIt(w),
+      );
+      word.e.setAttribute("role", "status");
+      document.body.append(word.e);
+    }
+    /* "Tomorrow night" becomes "tonight" while it stands there. */
+    if (word.e.firstChild.textContent !== text) {
+      word.e.firstChild.textContent = text;
+    }
+  }
+  function gotIt(w) {
+    return button("gs-got", "Got it", function () {
+      got(w);
+    });
+  }
+  function got(w) {
+    w.unread = false;
+    note(w, false);
     hush();
   }
   /* A browser may refuse the storage of the tab: then the word outlives an outage, but not a reload. */
-  function noted() {
+  function noted(w) {
     try {
-      return sessionStorage.getItem("gs-word") === "unread";
+      return sessionStorage.getItem(w.mark) === "unread";
     } catch (e) {
       return false;
     }
   }
-  function note(on) {
+  function note(w, on) {
     try {
       if (on) {
-        sessionStorage.setItem("gs-word", "unread");
+        sessionStorage.setItem(w.mark, "unread");
       } else {
-        sessionStorage.removeItem("gs-word");
+        sessionStorage.removeItem(w.mark);
       }
     } catch (e) {}
   }
@@ -2444,7 +2577,7 @@ var GS = (function () {
   }
   function hush() {
     if (word) {
-      word.remove();
+      word.e.remove();
       word = null;
     }
   }
@@ -3183,6 +3316,12 @@ var GS = (function () {
   function part(name, kids, hint) {
     return el("section", "", "", [el("h3", "", name)].concat(kids, hint ? [el("p", "", hint)] : []));
   }
+  /* A section that the window can be opened at. */
+  function section(id, e) {
+    e.dataset.gsSection = id;
+    e.tabIndex = -1;
+    return e;
+  }
   function offered(id) {
     return GS.absent.indexOf(id) < 0;
   }
@@ -3266,6 +3405,113 @@ var GS = (function () {
         ]);
       }),
     );
+  }
+  /* Whose choice it was is told by these two sentences of the night service ("read_skips" in src/tidy) and by nothing else. */
+  var BY_HOME = "it was left out on the home screen",
+    BY_FILE = "UPDATE_SKIP in the settings leaves it out";
+  /* While a night is at work, or was cut off, its list may still be that of the night before. */
+  function unread(t) {
+    return t.state === "busy" || t.state === "unknown";
+  }
+  /* Why an app is not updated: [the words, "somebody else has left it out"]. "": it is. */
+  function unmoved(id) {
+    var t = GS.tidy,
+      out = (t.skipped || []).indexOf(id) >= 0,
+      why = out && t.reasons && Object.prototype.hasOwnProperty.call(t.reasons, id) ? t.reasons[id] : "",
+      back = GS.now.unskipped[id];
+    if (GS.now.skip.indexOf(id) >= 0) {
+      return ["You left it out."];
+    }
+    if (why === BY_FILE) {
+      return ["UPDATE_SKIP in the settings on the server leaves it out.", true];
+    }
+    if (why === BY_HOME) {
+      return back && (t.at < back || unread(t))
+        ? ["Your choice counts from the next night on."]
+        : ["Another user left it out.", true];
+    }
+    return [!out ? "" : why ? "Not updated: " + why + "." : "Not updated. The reason is not known."];
+  }
+  /* The apps and their updates. Only what is left as it is, and why; that there is a new version is told nowhere, for the night brings it. null: an older night service. */
+  function updates() {
+    var t = GS.tidy;
+    if (!t || t.update === undefined) {
+      return null;
+    }
+    if (t.state === "off") {
+      return [el("p", "", "Tidy is switched off, so no app is updated. To switch it on: sudo /etc/tidyhome/tidyhome tidy on")];
+    }
+    if (!t.update) {
+      return [el("p", "", "Updates are switched off: UPDATE=0 in /etc/tidyhome/settings.conf on the server.")];
+    }
+    var names = {};
+    document.querySelectorAll('[data-app-key*="://v2app/"]').forEach(function (e) {
+      var id = e.dataset.appKey.split("/").pop(),
+        img = e.querySelector("img");
+      names[id] = GS.title((img && img.alt) || e.textContent) || id;
+    });
+    (t.skipped || []).forEach(function (id) {
+      names[id] = names[id] || id;
+    });
+    var rows = Object.keys(names).map(function (id, i) {
+        return [row(id, names[id], "gs-why-" + i), unmoved(id)[0]];
+      }),
+      lists = [true, false].map(function (left) {
+        return el(
+          "ul",
+          left ? "" : "gs-two",
+          "",
+          rows
+            .filter(function (r) {
+              return !!r[1] === left;
+            })
+            .map(function (r) {
+              return r[0];
+            }),
+        );
+      });
+    return [
+      el(
+        "p",
+        "",
+        (GS.soon() || "Each night Tidy updates your apps.") +
+          " A new version is tried on a copy of the data first. If it then does not work in its place, the former one comes back with its data. Tick an app to leave it as it is, for everybody on this server.",
+      ),
+    ].concat(lists);
+  }
+  function row(id, name, key) {
+    var why = el("p", "gs-reason"),
+      title = el("bdi", "", name),
+      box = check(false, "", function (on) {
+        var back = Object.assign({}, GS.now.unskipped),
+          skip = GS.now.skip.filter(function (x) {
+            return x !== id;
+          });
+        /* What a night has read since then is of no use any more. One that is still at work may not have read it yet. */
+        Object.keys(back).forEach(function (x) {
+          if (x === id || (back[x] < GS.tidy.at && !unread(GS.tidy))) {
+            delete back[x];
+          }
+        });
+        if (!on) {
+          back[id] = GS.today();
+        }
+        save({ skip: on ? skip.concat(id) : skip, unskipped: back });
+        say();
+      }),
+      input = box.querySelector("input");
+    function say() {
+      var v = unmoved(id);
+      why.textContent = v[0];
+      input.checked = !!v[1] || GS.now.skip.indexOf(id) >= 0;
+      input.disabled = !!v[1];
+    }
+    box.querySelector("span").append(title);
+    why.id = key;
+    input.setAttribute("aria-label", "Do not update " + name);
+    input.setAttribute("aria-describedby", key);
+    say();
+    return el("li", "gs-kept", "", [box, why]);
   }
   function size() {
     return el(
@@ -3368,7 +3614,8 @@ var GS = (function () {
   }
   GS.shut = shut;
   function fill() {
-    var x = el("button", "gs-close", "×");
+    var x = el("button", "gs-close", "×"),
+      apart = GS.known && updates();
     x.type = "button";
     x.setAttribute("aria-label", "Close");
     x.addEventListener("click", function () {
@@ -3410,6 +3657,7 @@ var GS = (function () {
         [apps()],
         "A hidden app keeps working. To change the order of apps, drag them on the screen.",
       ),
+      apart ? section("updates", part("App updates", apart)) : "",
       GS.nobackup ? part("Backup", backup()) : "",
       part("Layout", layout()),
       about(),
@@ -3428,7 +3676,8 @@ var GS = (function () {
     p.append(a, " · unofficial, not made by IceWhale · ", own);
     return p;
   }
-  GS.open = function () {
+  /* "at": the section that is wanted. */
+  GS.open = function (at) {
     if (win) {
       return;
     }
@@ -3450,6 +3699,11 @@ var GS = (function () {
       .finally(function () {
         if (win) {
           fill();
+          var e = at && win.querySelector('[data-gs-section="' + at + '"]');
+          if (e) {
+            e.focus();
+            e.scrollIntoView();
+          }
         }
       });
   };

@@ -1,6 +1,7 @@
 // A made-up server for looking at the screen without ZimaOS: invented figures, invented apps, nothing real.
 //   node demo/serve.mjs              the small stand-in page of this repository (demo/page.html)
 //   node demo/serve.mjs /path/to/www the real page of ZimaOS, if you have a copy of its folder /usr/share/casaos/www
+// DEMO=updates: an app is down after an update, one is behind, one is being updated; DEMO=first: the day before the first updates.
 // DEMO=alarm, unknown, many, both or stale shows a server in trouble, one that cannot be asked, one with many disks, one on
 // battery while it copies, one whose figures are old; DEMO='{"ups":null}' any figures you like.
 // Then open http://127.0.0.1:8377/?demo . Pages of ZimaOS belong to IceWhale and are not in this repository.
@@ -86,6 +87,14 @@ const SETS = {
     disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok" }), ...[1, 2, 3, 4, 5].map((i) => disk("disk", `Seagate Archive ${i}`, 10 * i, 1.5e12)), disk("disk", "Фотографии_2025😀архив", 60, 1.5e12)],
   }),
 };
+// What the night service told three hours ago, when it had put things in order.
+const night = (more) => ({
+  at: ago(3), state: "ok", moving: null, down: [], stale: [], skipped: ["demo4", "demo10", "demo13"], freed: 1.2e9, since: ago(30 * 24), days: 30, update: 1, first: 0, left: [], why: "",
+  reasons: { demo4: "it was left out on the home screen", demo10: "its data lies in a Docker volume", demo13: "there is no way to tell whether it works" },
+  ...more,
+});
+SETS.updates = () => ({ tidy: night({ state: "busy", moving: "demo8", down: ["demo3"], stale: ["demo5"], reasons: { ...night().reasons, demo5: "its registry was not reached" } }) });
+SETS.first = () => ({ tidy: night({ skipped: [], reasons: undefined, first: ago(-20) }) });
 const wish = process.env.DEMO || "{}";
 const given = SETS[wish] || (() => JSON.parse(wish));
 
@@ -112,8 +121,7 @@ function figures() {
     net: { up: true, link: 2500, rx: 812e9, tx: 96e9 },
     now: { at: t, jobs: [], macs: 0, ota: "idle", lost: false, moving: 0, usb: "free", ...now },
     ups: { status: "OL", charge: 100, load: 12, volt: 230, since: 0 },
-    // As if the night service had put things in order at night, three hours ago.
-    tidy: { at: Math.floor(t / 1e6) - 3 * 3600, state: "ok", moving: null, down: [], stale: [], skipped: [], freed: 1.2e9, since: Math.floor(t / 1e6) - 30 * 86400, days: 30, left: [], why: "" },
+    tidy: night(),
     page: "",
     ...other,
   };
