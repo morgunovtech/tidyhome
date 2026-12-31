@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs tidyhome on ZimaOS, or updates it. https://github.com/morgunovtech/tidyhome
 # What it does: checks that this is ZimaOS and whether its page is a known one; copies the files to /etc/tidyhome;
-# adds the service tidyhome.service for the screen and the timer tidyhome-tidy.timer for the night; starts them.
+# adds the service tidyhome.service for the screen and the timer tidyhome-tidy.timer for the night; starts them. tidyhome-finish.service ends an update that a power cut has broken off.
 # Nothing of ZimaOS is changed on the disk.
 #   sudo bash install.sh             asks before it changes anything
 #   sudo bash install.sh --dry-run   says what it would do and stops
@@ -51,7 +51,7 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
@@ -98,6 +98,7 @@ say "2. What will be done"
 say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
 say "   A second one tidies up at night, apart from the screen: tidyhome-tidy.timer"
+say "   A third one ends, at a start of the server, what a power cut has broken off: tidyhome-finish.service"
 [ -n "$why" ] || say "   Your home screen is shown through TidyHome. Your apps and their order stay."
 say "   Updates: $updates"
 say ""
@@ -138,7 +139,7 @@ unwritten() { stop "the new files could not be written to $NEW; perhaps the disk
 trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
 { rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
-  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-{clean,registry,apps,update}.sh "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"; } 2>/dev/null || unwritten
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-{clean,registry,apps,update,move,choose}.sh "$SRC"/tidyhome-{tidy.service,tidy.timer,finish.service} "$NEW/"; } 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
 { chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten
@@ -191,8 +192,10 @@ trap - HUP INT TERM
 exec 8>&-
 install -m 644 "$SRC/tidyhome.service" "$UNIT"
 night=on; ! night_off || night=off   # asked before the new timer is laid
-install -m 644 "$SRC/tidyhome-tidy.service" "$UNITS/"
+install -m 644 "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-finish.service" "$UNITS/"
 systemctl daemon-reload
+# Also when the night service stays off: an app that stands still in the middle of an update must not stay so.
+systemctl enable --quiet tidyhome-finish.service || say "   An update that a power cut breaks off will wait for the next night: tidyhome-finish.service could not be switched on."
 if [ "$night" = off ]; then say "   The night service stays off, as you left it. To switch it on: sudo $DIR/tidyhome tidy on"
 else bash "$DIR/tidyhome" tidy on || say "   The screen does not need it, the installation goes on. Try again: sudo $DIR/tidyhome tidy on"; fi
 screen=0; bash "$DIR/tidyhome" on || screen=$?

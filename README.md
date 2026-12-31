@@ -266,7 +266,7 @@ Fork it, change it, send it back. Bugs and figures a NAS owner misses are the mo
 
 | Where | What |
 |---|---|
-| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome` (in `state` what the night remembers and the packed logs); in `/etc/systemd/system` `tidyhome.service`, `tidyhome-tidy.service` and `tidyhome-tidy.timer`; `tidyhome.json` and `tidyhome-now.json` in the ZimaOS profile of each user; `uninstall` removes these |
+| Your server | the module `tidyhome`, if you chose it (`zpkg remove` takes it away); `/etc/tidyhome` (in `state` what the night remembers and the packed logs); in `/etc/systemd/system` `tidyhome.service`, `tidyhome-tidy.service`, `tidyhome-tidy.timer` and `tidyhome-finish.service`; `tidyhome.json` and `tidyhome-now.json` in the ZimaOS profile of each user; `uninstall` removes these |
 | Each browser | the last layout and city (`gs-screen`, `gs-cards`, `gs-page`), so the page opens without a jump; it goes when you clear the site data of your server |
 | Accounts, keys, servers | none |
 

@@ -16,7 +16,7 @@ left() {
   grep tidyhome /proc/self/mountinfo
 }
 clean() { [ -z "$(left)" ]; }
-clean_but_night() { ! left | grep -v 'tidyhome-tidy\.[a-z]*$'; }   # what is left is shown
+clean_but_night() { ! left | grep -v 'tidyhome-\(tidy\|finish\)\.[a-z]*$'; }   # what is left is shown
 within() { # $1 seconds, $2 what, the rest: what must become true
   local s=$1 what="$2" t0=$SECONDS; shift 2
   while [ $((SECONDS - t0)) -lt "$s" ]; do if "$@"; then ok 0 "$what (after $((SECONDS - t0)) s)"; return; fi; sleep 1; done

@@ -56,6 +56,21 @@ t "if memory runs out, the night is stopped first, and the screen like any other
 t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service
 t "a night: went well" state ok
+# What an update has left, under a real systemd. A line that names no container goes as soon as somebody looks after it.
+F9=tidyhome-finish.service
+gone_soon() { local _; for _ in {1..80}; do [ -e "$1" ] || return 0; sleep 0.25; done; return 1; }
+t "systemd understands the units" systemd-analyze verify /etc/systemd/system/$N.service /etc/systemd/system/$F9
+t "what a power cut breaks off is ended at a start of the server" systemctl is-enabled $F9
+echo x >$S/frozen; systemctl start $F9; t "it ends it" gone_soon $S/frozen
+t "and that is no failure" not systemctl is-failed $F9
+was="$(cat $S/status.json)"; echo x >$S/frozen
+( flock 8; sleep 4 ) 8>$LOCK & sleep 1
+systemctl start --no-block $N.service; sleep 1; systemctl kill -s KILL $N.service
+t "a night that was killed: what it has left goes right after it" gone_soon $S/frozen
+t "and the word of the last night stays" test "$(cat $S/status.json)" = "$was"
+systemctl reset-failed $N.service
+limits() { systemctl show -p "$1" --value "$N.service" "$F9" | xargs; }
+t "it may take its time to put things back" test "$(limits KillMode) $(limits TimeoutStopUSec)" = "control-group control-group 1min 30s 1min 30s"
 $G check >/tmp/gs-on; t "check: how the night went" grep -q '^Night service: on, the last night (less than an hour ago) went well\.$' /tmp/gs-on
 bash install.sh --dry-run 2>&1 | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/gs-named
 t "the plan names commands" test "$(grep -cE ' (tidy --dry-run|tidy off|uninstall)$' /tmp/gs-named)" = 3
@@ -91,6 +106,7 @@ t "the plan of an update: it stays off and deletes nothing" says "The night clea
 t "the plan of an update: not a word that something goes" not says "for 7 days"
 t "an update" bash install.sh --yes
 t "an update does not switch it on again" not systemctl is-enabled $N.timer
+t "but what is broken off would still be ended" systemctl is-enabled $F9
 t "an update keeps the settings" grep -q TIDY_AT=03:15 $DIR/settings.conf
 rm $DIR/settings.conf
 t "the night service on again" $G tidy on
