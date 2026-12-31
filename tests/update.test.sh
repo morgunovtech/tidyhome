@@ -640,6 +640,8 @@ group_choose() { # who is left alone, the week between two updates, the week of 
   app="$(same_app a)"
   is "not as its file says" "$(in_it a sed -i 's,Etc/UTC,Etc/GMT,' /var/lib/casaos/apps/probe/docker-compose.yml; tonight a 0; in_it a sed -i 's,Etc/GMT,Etc/UTC,' /var/lib/casaos/apps/probe/docker-compose.yml)" \
     "1: its settings on the disk are not those it runs with | skipped its settings on the disk are not those it runs with"
+  is "a person has renamed its container: that is seen before anything is fetched" "$(in_it a docker rename probe mine; tonight a 0; in_it a docker rename mine probe)" \
+    "1: one of its containers has another name than its docker-compose.yml gives it | skipped one of its containers has another name than its docker-compose.yml gives it"
   is "its data are not found" "$(tonight a 0 'data_of() { cannot "one of its folders is missing"; };')" "1: one of its folders is missing | skipped one of its folders is missing"
   is "Docker says nothing: that is no word about the app" "$(tonight a 0 'described() { return 1; };')" "1: Docker does not answer | failed Docker does not answer"
   is "in the middle of a change" "$(tonight a 0 'unfinished() { :; };')" "1: its last update is not finished yet | failed its last update is not finished yet"
@@ -854,7 +856,18 @@ group_night() { # whole nights, by the command that the unit starts: the update 
   power_cut p
   is "at the start of the server it is finished" "$(tidy p 0 finish >/dev/null; echo $?) $(in_it p version_now) $(in_it p ls /DATA/.tidyhome/kept/probe | grep -c '^good$') $(rest_of p)" "0 1.1.0 1 nothing"
   is "and after that there is nothing to do" "$(tidy p 0 finish; echo $?)" 0
-  gone n; gone p
+
+  # Between the update and the end of the night the new version falls, and Docker starts it again. The whole night, with nothing but the kill put in.
+  machine f && in_it f app_at 1.0.0 || return 1
+  in_it f sh -c 'cd /var/lib/registry/docker/registry/v2/repositories/probe/_manifests/tags && rm -r 1.[2-6].0 2.0.0'
+  tidy f 0 run >/dev/null; app="$(in_it f data_sum)"
+  is "it falls after its update: the old one is back before the night ends" "$(night f 'WARM=0; export TIDYHOME_NOW='$((now + 86400))'; before update_apps
+    update_apps() { real_update_apps; echo "then $(docker inspect -f "{{.Config.Image}}" probe)" >&2; kill -9 "$(docker inspect -f "{{.State.Pid}}" probe)"; sleep 5; }; tidy_settings; tidy_run' 2>"$T/$GROUP.fell" | grep '^  probe: ')
+$(grep "^then" "$T/$GROUP.fell") $(in_it f version_now) $(in_it f data_sum)" "  probe: it has a new version
+  probe: one of its containers has stopped or was started again
+then 127.0.0.1:5000/probe:1.1.0 1.0.0 $app"
+  is "and it is refused, not down" "$(night f 'refused probe 1.1.0 && echo refused; is_down probe || echo up' | xargs)" "refused up"
+  gone n; gone p; gone f
 }
 group_hands() { # the commands a person gives, on whole machines: try, back, off, and uninstall while an update is unfinished
   local n kept=/DATA/.tidyhome/kept/probe

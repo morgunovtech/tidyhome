@@ -332,7 +332,8 @@ may_move() { # APP. Also for a dry run: the one place that knows the order. 0: M
   # Who is down is looked after by finish_all and by a person.
   ! is_down "$1" || { WHY="it is down after an update"; return 1; }
   ENDS=fails; ! unfinished "$1" || { WHY="its last update is not finished yet"; return 1; }
-  ENDS=stays; runs "$1" && faithful "$1" || return 1
+  # "called_right" before anything is fetched: "move" would refuse such an app only after its rehearsal, every night.
+  ENDS=stays; runs "$1" && faithful "$1" && called_right "$1" || return 1
   list="$(data_of "$1")" && MOVERS="$(movers "$1")" || { list="${MOVERS:-$list}"; WHY="${list#*$'\t'}"; return 1; }
   ENDS=goes_on; ! lately "$1" || { WHY="less than a week has passed since its last update was begun"; return 1; }
   ENDS=fails; ! importing "$1" || { WHY="it is taking in books just now"; return 1; }

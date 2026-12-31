@@ -1670,6 +1670,7 @@ finish_all() { note all; [ ! -e "$T/all.does" ] || . "$T/all.does"; }
 clean_one() { printf '1000\timage\tx\n'; }
 runs() { WHY="it is switched off"; [ "$1" != off ]; }
 faithful() { return 0; }
+called_right() { return 0; }
 data_of() { [ "$1" != nodata ] || { printf 'why\tits data are not in folders\n'; return 1; }; echo /DATA/x; }
 movers() { echo app; }
 importing() { return 1; }
@@ -1712,6 +1713,7 @@ is "try: a version by its name: no registry is asked" "$(did tidy_try a repo/x:9
 echo 'WHY="it has the newest version"; app_done "$1"; return 1' >"$T/newer.does"; was="$(files_of "$S")"
 is "try: nothing newer: the app is left in peace" "$(hour tidy_try a) $(called) $(says '^Nothing was tried: it has the newest version\. The app was not touched')" "2 rest asks a registry for a unused []  1"
 is "try: and the list is as it was" "$(files_of "$S")" "$was"
+is "try: a container with another name: a night would not take a new version, and no registry is asked" "$(hour 'called_right() { WHY="it has another name"; return 1; }; tidy_try a') $(says '^Nothing was tried: it has another name') $(called | grep -c registry)" "2 1 0"
 echo 'WHY="its registry did not answer"; app_failed "$1" "$WHY" 1; return 2' >"$T/newer.does"; hour tidy_try a >/dev/null; is "try: no answer: no failure of a night" "$(says 'its registry did not answer') $(files_of "$S")" "1 $was"
 is "try: an app that does not run" "$(app off </dev/null; hour tidy_try off) $(called) $(says 'it is switched off')" "2 rest  1"
 anew; echo 'return 1' >"$T/try.does"; is "try: it does not work: so the command says" "$(hour tidy_try a)" 1

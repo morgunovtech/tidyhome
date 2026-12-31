@@ -548,6 +548,7 @@ put_right() { # what an update that was cut off has left. First of all and whate
   # shellcheck disable=SC2119  # as long as it takes
   finish_rest || { LEFT=1; journal "Of an update that was cut off: $WHY"; }
   for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || open+=("${dir##*/}"); done
+  # shellcheck disable=SC2119  # without a limit: neither unit has one either, and by hand a person waits
   finish_all || OPEN=1   # it tells the list and the journal of each app
   for dir in ${open[@]+"${open[@]}"}; do [ ! -e "$COPIES/kept/$dir/good" ] || unfinished "$dir" || FRESH[$dir]=-; done
 }
@@ -835,6 +836,7 @@ tidy_off() {
 tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands it on. 1: an update cannot be finished, and nothing may be removed
   local dir
   [ "/proc/self/fd/9" -ef "$LOCK" ] && flock -n 9 || { echo "This is a part of: sudo /etc/tidyhome/tidyhome uninstall" >&2; return 1; }
+  # shellcheck disable=SC2119
   if cut_off; then put_right_aloud || return 1
   else begin_work; finish_rest 60; finish_all; fi   # a rehearsal, or the rest of a copy that was being deleted
   # What was kept or set aside are data of apps: they stay. Only empty folders go.
@@ -858,7 +860,7 @@ choice() { # APP -> IMAGE, the one a night would take for it now. What it needs 
   local moving tag running id rc=0 ONLY_ASKED=1 SPENT="" IMAGES="" VERSION="" ID="" BUILT="" SAYS="" AWAY="" KEYS=()
   IMAGE=""
   read_clock; [ -z "$WHY" ] || return 1   # it decides what is refused and what has to wait
-  runs "$1" && faithful "$1" || return 1
+  runs "$1" && faithful "$1" && called_right "$1" || return 1
   moving="$(movers "$1")" || { WHY="${moving#*$'\t'}"; return 1; }
   moving="${moving%%$'\n'*}"
   IMAGE="$(named_image "$moving")" && running="$(runs_on "$1" "$(movers "$1")")" && [ -n "$IMAGE" ] && [ -n "$running" ] || { WHY="$SILENT"; return 1; }

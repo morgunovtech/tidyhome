@@ -80,6 +80,7 @@ t "and the word of the last night stays" test "$(cat $S/status.json)" = "$was"
 systemctl reset-failed $N.service
 limits() { systemctl show -p "$1" --value "$N.service" "$F9" | xargs; }
 t "it may take its time to put things back" test "$(limits KillMode) $(limits TimeoutStopUSec)" = "control-group control-group 1min 30s 1min 30s"
+t "and to carry through an update that has begun, however long its files take" test "$(limits TimeoutStartUSec | cut -d' ' -f1) $(limits RuntimeMaxUSec)" = "infinity infinity infinity"
 $G check >/tmp/gs-on; t "check: how the night went" grep -q '^Night service: on, the last night (less than an hour ago) went well\.$' /tmp/gs-on
 bash install.sh --dry-run 2>&1 | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/gs-named
 t "the plan names commands" test "$(grep -cE ' (tidy --dry-run|tidy off|uninstall)$' /tmp/gs-named)" = 3
