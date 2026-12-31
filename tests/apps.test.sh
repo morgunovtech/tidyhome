@@ -842,7 +842,7 @@ fresh; read_spec a; touch "$D/silent"; is "works: it says nothing at all, and th
 fresh; later 0.8 "touch '$D/silent'"; is "works: or nothing any more" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; wait "$late"; rm "$D/silent"
 is "works: a fault is one" "$(says_page 8080 "500 No" ""; works a here "$want"; echo $?)" 1
 # Somebody sets the clock back while an app is looked at that will never answer. $SECONDS of Bash goes back with it.
-for i in "works a here '$want'" "settled_answer a try"; do
+for i in "works a here '$want'" "settled_answer a here"; do
   fresh; rm "$W/8080"; ( sleep() { SECONDS=$((SECONDS - 1000)); command sleep "$@"; }; eval "$i" >/dev/null; : >"$T/ended" ) & n=$!
   sleep 12; is "the clock is set back: ${i%% *} ends all the same" "$(ls "$T/ended" 2>/dev/null)" "$T/ended"; kill $n 2>/dev/null; wait $n 2>/dev/null; rm -f "$T/ended"
 done
