@@ -104,6 +104,13 @@ next "" 1.2.3-ubuntu22.04 "1.2.3-ubuntu24.04"
 next 1.2.4-debian13 1.2.3-debian12 "1.2.4-debian13"
 next 1.2.3-debian-12-r6 1.2.3-debian-12-r5 "1.2.3-debian-13-r5 1.2.3-debian-13-r7 1.2.3-debian-12-r6"
 next "" 1.2.3-debian-12-r5 "1.2.3-debian-13-r5 1.2.3-debian-13-r4"
+next 5.3.2_v2.1.3-ls497 5.2.3_v2.0.13-ls468 "5.2.3_v2.0.13-ls470 5.3.2_v2.1.3-ls496 5.3.2_v2.1.3-ls497 5.3.2_v2.0.14-ls499"   # the version of a part inside
+next 5.2.3_v2.0.13-ls470 5.2.3_v2.0.13-ls468 "5.2.3_v2.0.13-ls470 5.2.3_v2.1.3-ls471"
+next "" 5.2.3_v2.0.13-ls468 "5.2.3_v2.1.3-ls471 5.2.3_v2.0.14-ls468"
+next "" 5.2.3_v1.2.19-ls468 "5.3.2_v2.1.3-ls497"                         # its major number is chosen by a person
+next 5.3.3_v1.2.20-ls1 5.2.3_v1.2.19-ls468 "5.3.3_v1.2.20-ls1 5.3.4_v2.1.3-ls2 5.3.4_v12.1.3-ls2"
+next "" 1.2.3-cuda-v12 "1.2.4-cuda-v13"
+next 4.0.0-pg16 2.0.0-pg16 "3.0.0-pg17 4.0.0-pg16"                       # a major version there is only in another flavour
 next 1.2.3-10 1.2.3-9 "1.2.3-10 1.2.3-8"
 next 1.2.3b12 1.2.3b9 "1.2.3b12 1.2.3b10"
 next 1.2.3-build12 1.2.3-build9 "1.2.3-build12"

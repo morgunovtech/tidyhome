@@ -209,13 +209,15 @@ floating() { local LC_ALL=C; registry_tag "$1" && ! [[ "$1" =~ [0-9]+\.[0-9]+\.[
 
 # Of the same form is a tag whose letters are the same. So are the numbers before the version (pg14-1.2.3 is for the data of a
 # PostgreSQL 14), and behind it those that belong to a word (pg16, cuda12, php8.2, python3): another one is another flavour.
-# Free are there only a number by itself, -rN, -lsN, bN, buildN, and that of alpine, debian or ubuntu.
+# Free are there only a number by itself, -rN, -lsN, bN, buildN, and that of alpine, debian or ubuntu. So is a second version, vN.N.N, of a
+# part inside (5.2.3_v2.0.13-ls468), but for its major number, and only together with a higher version of the app.
 # The version only grows. Where it is equal, a higher build is newer (-3, -r2, -ls321), another distribution is not; of several
 # tags of the version chosen that with the distribution of now goes first.
 # The newest within the major version; if there is none, the newest of the next one there is. A refused tag is passed over, and all that
 # is older within its major version: who sent one back did not ask for the one before it, which may well have the same fault. The mends
 # of a lower major version, that of now above all, go on. But a major version whose tags are all refused is not jumped over: an app may
-# only be able to read the data of the one before it.
+# only be able to read the data of the one before it. One that there is only in another flavour is not seen, and so it is jumped over: of
+# 3.0.0-pg17 and 4.0.0-pg16 the latter comes after 2.0.0-pg16.
 # "=TAG" is passed over by itself. Those under "<=" are as if they were not there: they are no versions of this line at all.
 # Numbers are compared as text, by length and then by letters: awk would round the long ones.
 next_tag() { # CURRENT [REFUSED…], tags on stdin
@@ -244,17 +246,18 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
       for (i = 1; i <= n || i <= m; i++) if (order(x[i], y[i])) return order(x[i], y[i])
       return 0
     }
-    function cut(t,   word, number, plain) { # -> before, version, major, minor; behind: flavour, build, distro, free
+    function cut(t,   word, number, plain) { # -> before, version, major, minor; behind: flavour, build, distro, inner, free
       if (!match(t, /[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*/)) return 0
       before = substr(t, 1, RSTART - 1); version = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
       split(version, part, "."); major = part[1]; minor = part[2]
-      flavour = build = distro = free = ""
+      flavour = build = distro = inner = free = ""
       while (match(t, /[0-9]+(\.[0-9]+)*/)) {
         word = substr(t, 1, RSTART - 1); number = plain = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
         flavour = flavour word; word = tolower(word)
         sub(/[^a-z]+$/, "", word); sub(/^.*[^a-z]/, "", word)
         if (word == "" || word ~ /^(r|ls|b|build)$/) build = build " " number
         else if (word ~ /^(alpine|debian|ubuntu)$/) distro = distro " " number
+        else if (word == "v" && number ~ /\..*\./) { split(number, part, "."); flavour = flavour part[1] "/"; inner = inner " " number }
         else { flavour = flavour number; continue }
         free = free " " number; gsub(/[0-9]+/, "#", plain); flavour = flavour plain
       }
@@ -291,14 +294,14 @@ next_tag() { # CURRENT [REFUSED…], tags on stdin
       }
       if (!cut(now)) exit
       now_form = form(now); now_before = before; now_major = major; now_version = version
-      now_flavour = flavour; now_build = build; now_distro = distro
+      now_flavour = flavour; now_build = build; now_distro = distro; now_inner = inner
       for (i = 1; i <= n; i++) if (list[i] !~ /^<?=/ && cut(list[i]) && before == now_before && dated(major) == dated(now_major)) {
         back_version[++backs] = version; back_major[backs] = major; back_build[backs] = build; back_flavour[backs] = flavour
       }
     }
     length($0) <= 128 && form($0) == now_form && cut($0) && before == now_before && flavour == now_flavour {
       if (dated(major) != dated(now_major) || ENVIRON["EVEN"] + 0 && minor !~ /[02468]$/) next
-      c = compare(version, now_version); if (c < 0 || c == 0 && compare(build, now_build) <= 0 || gone()) next
+      c = compare(version, now_version); if (c < 0 || c == 0 && (compare(build, now_build) <= 0 || inner != now_inner) || gone()) next
       if (!order(major, now_major)) {
         if (!($0 in refused) && !behind() && (here == "" || better(hv, hs, hf))) { here = $0; hv = version; hs = distro; hf = free }
         next

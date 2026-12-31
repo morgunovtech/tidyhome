@@ -88,7 +88,7 @@ described() { # container|image -> all of them in JSON. One may go away between 
     if [ "$1" = image ]; then ids="$(dock 60 image ls -aq --no-trunc)"; else ids="$(dock 60 ps -aq --no-trunc)"; fi || return 1
     [ -n "$ids" ] || { echo '[]'; return 0; }
     mapfile -t list < <(sort -u <<<"$ids")
-    out="$(dock 120 "$1" inspect "${list[@]}")" && jq -e --argjson n "${#list[@]}" 'length == $n' <<<"$out" >/dev/null 2>&1 &&
+    out="$(dock 120 "$1" inspect "${list[@]}")" && [ "$(jq --argjson n "${#list[@]}" 'length == $n' <<<"$out" 2>/dev/null)" = true ] &&
       { printf '%s\n' "$out"; return 0; }
   done
   return 1
@@ -191,7 +191,8 @@ clean_images() {
       # Without -f: Docker itself refuses what a container needs by now. That is no error, the image just stays.
       if [[ "$tags" = *" "* ]]; then   # by its id Docker deletes no image with several names; by its names, if they are still its own
         read -ra list <<<"$tags"
-        dock 60 image inspect "${list[@]}" | jq -e --arg i "$id" --argjson n "${#list[@]}" 'length == $n and all(.[]; .Id == $i)' >/dev/null 2>&1 || continue
+        # Not by "jq -e": when Docker says nothing at all, version 1.6 says yes.
+        [ "$(dock 60 image inspect "${list[@]}" | jq --arg i "$id" --argjson n "${#list[@]}" 'length == $n and all(.[]; .Id == $i)' 2>/dev/null)" = true ] || continue
       else list=("$id"); fi
       out="$(dock 300 rmi "${list[@]}")"; rc=$?
       [ "$rc" != 124 ] || return 1

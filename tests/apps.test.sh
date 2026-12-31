@@ -848,6 +848,15 @@ for i in "works a here '$want'" "settled_answer a try"; do
 done
 want="$(lines "$box" "$none")"; is "works: with nothing to go by" "$(tried)" "$NO_PROOF"
 
+# --- jq 1.6: with "-e" it says yes to an answer that is empty. Docker ends well and says nothing: that is no word about its images
+jq_16() { jq() { local rc=0; command jq "$@" || rc=$?; [ $rc != 4 ] || rc=0; return $rc; }; }
+is "jq 1.6: the stand-in says yes to nothing" "$(jq_16; jq -e .x </dev/null && echo yes)" yes
+is "jq 1.6: no list of images is no list" "$(jq_16; dock() { [ "$3" != ls ] || echo sha256:a; }; described image; echo $?)" 1
+is "jq 1.6: an image with two names stays when Docker does not say whose they are" "$(jq_16; DRY=0 CLOCK=$((3 * WEEK)) NOW=$((3 * WEEK))
+  recall() { :; }; remember() { :; }; seen() { SEEN=0; }; words() { echo "image: a/b:1"; }
+  described() { if [ "$1" = image ]; then echo '[{"Id":"sha256:old","Size":5,"Created":"1970-01-02T00:00:00Z","RepoTags":["c/d:1","c/d:2"],"RepoDigests":["c/d@sha256:1"]},{"Id":"sha256:new","Size":5,"Created":"1970-01-05T00:00:00Z","RepoTags":["c/d:3"],"RepoDigests":["c/d@sha256:2"]},{"Id":"sha256:mid","Size":5,"Created":"1970-01-04T00:00:00Z","RepoTags":["c/d:4"],"RepoDigests":["c/d@sha256:3"]}]'; else echo '[{"Image":"sha256:new","Config":{"Image":"c/d:3"}}]'; fi; }
+  dock() { echo "$2 $3" >>"$T/dock"; }; : >"$T/dock"; clean_images; cat "$T/dock")" "image inspect"
+
 # --- the seven
 own() { if o="$(own_answer "$1" "${2:-here}" id-a-web "$at" "${3:-x/y:1.2.3}" "${4:--}")"; then echo "yes $o"; else echo "no$o"; fi; }
 cat >"$T/bin/nslookup" <<'X'

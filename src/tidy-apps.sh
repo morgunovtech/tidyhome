@@ -59,7 +59,7 @@ read_spec() { # APP -> SPEC, the file with its compose as JSON. Read once, and a
   [ "$(cat "$DESK/$1.is" 2>/dev/null)" = "$is" ] || (
     umask 077
     : >"$DESK/$1.is" && compose 60 "$1" config --format json >"$DESK/$1.json" 2>"$DESK/$1.said" &&
-      jq -e '(.name | type) == "string" and (.services | type) == "object" and (.services | length) > 0' "$DESK/$1.json" >/dev/null 2>&1 &&
+      is_true '(.name | type) == "string" and (.services | type) == "object" and (.services | length) > 0' "$DESK/$1.json" &&
       printf '%s\n' "$is" >"$DESK/$1.is"
   ) || return 1
   SPEC="$DESK/$1.json" WHY=""
