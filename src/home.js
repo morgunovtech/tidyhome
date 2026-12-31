@@ -14,11 +14,10 @@ var GS = (function () {
   var root = document.documentElement,
     sheet = null,
     told = [],
-    sent = 0,
-    last = 0,
+    done = 0,
     line = Promise.resolve(),
     held = null,
-    missed = [];
+    waiting = [];
   function place(p) {
     var lat = p && Number(p.lat),
       lon = p && Number(p.lon);
@@ -125,14 +124,9 @@ var GS = (function () {
       return null;
     }
   }
-  function keep(s) {
-    try {
-      localStorage.setItem(KEEP, JSON.stringify(s));
-    } catch (e) {}
-  }
   /* Nobody has moved a widget yet, or the layout was reset. */
-  function usual() {
-    var s = Z.now;
+  function usual(p) {
+    var s = p || Z.now;
     return s.order.join() === IDS.join() && s.join.join() === JOIN.join() && !Object.keys(s.at).length;
   }
   /* The widgets by blocks: a joined one stands in the block of the one before it. The clock is ZimaOS's own card and always stands alone. */
@@ -164,32 +158,17 @@ var GS = (function () {
     });
     return all;
   }
-  /* Saves the blocks as they are given; "more" is saved in the same go. */
+  /* Saves the blocks as they are given; "more", a function, is saved in the same go. */
   function arrange(all, more) {
-    var at = {};
+    var made = { order: [], join: [], at: {} };
     all.forEach(function (b) {
-      at[b.ids[0]] = b.at;
+      made.order = made.order.concat(b.ids);
+      made.join = made.join.concat(b.ids.slice(1));
+      made.at[b.ids[0]] = b.at;
     });
-    return Z.save(
-      Object.assign(
-        {
-          order: [].concat.apply(
-            [],
-            all.map(function (b) {
-              return b.ids;
-            }),
-          ),
-          join: [].concat.apply(
-            [],
-            all.map(function (b) {
-              return b.ids.slice(1);
-            }),
-          ),
-          at: at,
-        },
-        more,
-      ),
-    );
+    return Z.save(function (s) {
+      return Object.assign({}, made, more && more(s));
+    });
   }
   function rule(key) {
     return key.indexOf("link:") === 0
@@ -252,21 +231,28 @@ var GS = (function () {
     });
   }
   /* One change laid over what the profile holds. */
-  function lay(s, c) {
-    return Object.assign({}, s, typeof c.change === "function" ? c.change(clean(s)) : c.change);
+  function lay(s, change) {
+    return Object.assign({}, s, typeof change === "function" ? change(clean(s)) : change);
   }
-  /* What the profile holds; the page shows it, with what is still unsaved, unless a newer change is on its way. An answer older than the last one is dropped. */
-  function take(n, s) {
-    if (n < last) {
-      return;
-    }
-    last = n;
-    held = s;
-    if (n === sent) {
-      Z.now = clean(missed.reduce(lay, s));
-      keep(s);
-      apply();
-    }
+  /* What the profile holds, with the changes that are still on their way. */
+  function show() {
+    Z.now = clean(waiting.reduce(lay, held));
+    try {
+      localStorage.setItem(KEEP, JSON.stringify(Z.now));
+    } catch (e) {}
+    apply();
+  }
+  /* Puts entries on a list or takes them off; what another window put there stays. */
+  function flip(key, ids, on) {
+    return function (s) {
+      var out = {};
+      out[key] = s[key]
+        .filter(function (x) {
+          return ids.indexOf(x) < 0;
+        })
+        .concat(on ? ids : []);
+      return out;
+    };
   }
   var Z = {
     now: kept() || first(),
@@ -318,6 +304,7 @@ var GS = (function () {
     usual: usual,
     phone: PHONE,
     arrange: arrange,
+    flip: flip,
     listen: function (f) {
       told.push(f);
     },
@@ -326,52 +313,38 @@ var GS = (function () {
       return line
         .catch(function () {})
         .then(function () {
-          var n = sent;
+          var n = done;
           return raw().then(function (s) {
             Z.known = true;
-            take(n, clean(s));
+            /* An answer from before the last change is dropped. */
+            if (n === done) {
+              held = clean(s);
+              show();
+            }
           });
         });
     },
-    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back, unless "stay" is set: then it is shown on, and goes out before the next change of this person. By itself nothing is sent again. */
+    /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back, and is not sent later. */
     /* A change that is a function gets what the profile holds and says what to change: so a list grows by one app, and is not written over with the one that this window knows. "bare": only the change is added, so that the usual layout is not written down for a person who has set nothing and never gets a later one. */
-    save: function (change, bare, stay) {
-      var n = ++sent,
-        mine = { change: change, bare: bare };
-      Z.now = clean(lay(Z.now, mine));
-      keep(Z.now);
-      apply();
+    save: function (change, bare) {
+      waiting.push(change);
+      show();
       line = line
         .catch(function () {})
         .then(raw)
         .then(function (s) {
-          var all = missed.concat(mine);
-          s = all.reduce(lay, s);
-          return call(
-            JSON.stringify(
-              all.every(function (c) {
-                return c.bare;
-              })
-                ? s
-                : clean(s),
-            ),
-          ).then(function () {
-            missed = [];
-            take(n, clean(s));
+          held = clean(s);
+          s = lay(s, change);
+          return call(JSON.stringify(bare ? s : clean(s))).then(function () {
+            held = clean(s);
           });
         })
-        .catch(function (e) {
-          if (stay) {
-            missed.push(mine);
-          }
-          take(n, held);
-          throw e;
+        .finally(function () {
+          done++;
+          waiting.shift();
+          show();
         });
       return line;
-    },
-    /* Is something still unsaved? With an app: is it so of the choice to leave that app out? */
-    unsaved: function (id) {
-      return missed.length > 0 && (id === undefined || held.skip.indexOf(id) < 0 !== Z.now.skip.indexOf(id) < 0);
     },
   };
   held = Z.now;
@@ -1961,7 +1934,7 @@ var GS = (function () {
         "Put on the screen",
         mine(function () {
           shut();
-          GS.save({ off: putback(f.part) }).catch(lost);
+          GS.save(GS.flip("off", [f.part])).catch(lost);
         }),
       ]);
     }
@@ -2002,7 +1975,7 @@ var GS = (function () {
         kin > 1 ? "Remove all disks" : "Remove",
         mine(function () {
           shut();
-          GS.save({ off: GS.now.off.concat(f.part) }).catch(lost);
+          GS.save(GS.flip("off", [f.part], true)).catch(lost);
           stock();
           tray.querySelector("button").focus();
         }),
@@ -2777,11 +2750,6 @@ var GS = (function () {
       return GS.absent.indexOf(x) < 0;
     });
   }
-  function putback(id) {
-    return GS.now.off.filter(function (x) {
-      return x !== id;
-    });
-  }
   /* The parts of a block that are on the screen now. */
   function live(b) {
     return b.ids.filter(function (id) {
@@ -2846,7 +2814,7 @@ var GS = (function () {
         "",
         off.map(function (id) {
           var b = button("gs-chip", GS.names[id], function () {
-            GS.save({ off: putback(id) }).catch(lost);
+            GS.save(GS.flip("off", [id])).catch(lost);
           });
           b.dataset.gsPut = id;
           return b;
@@ -2986,7 +2954,7 @@ var GS = (function () {
   }
   function land(s) {
     if (s.away) {
-      GS.save({ off: GS.now.off.concat(grab.ids) }).catch(lost);
+      GS.save(GS.flip("off", grab.ids, true)).catch(lost);
       return;
     }
     var all = s.all,
@@ -3014,7 +2982,7 @@ var GS = (function () {
       all.filter(function (b) {
         return b.ids.length;
       }),
-      grab.fresh ? { off: putback(mine[0]) } : null,
+      grab.fresh && GS.flip("off", mine),
     ).catch(lost);
   }
   function lift() {
@@ -3287,7 +3255,9 @@ var GS = (function () {
     note = null,
     rows = [],
     saving = 0,
-    UNSAVED = "Not saved: the server did not take it. It is sent again with your next change here.";
+    /* What was not saved: told until it is, or the window is shut. */
+    refused = {},
+    signedOut = false;
   var NAMES = GS.names;
   function el(tag, cls, text, kids) {
     var e = document.createElement(tag);
@@ -3304,43 +3274,72 @@ var GS = (function () {
     });
     return e;
   }
-  function tell(text, bad) {
-    note.textContent = text;
-    note.classList.toggle("gs-notsaved", !!bad);
+  function tell(text, undo) {
+    var names = Object.keys(refused).map(function (x) {
+        return refused[x];
+      }),
+      what = signedOut ? "Your sign-in ran out. Close this window, and the page signs in again." : names[1] ? "Set them again." : "Set it again.",
+      b = undo && el("button", "", "Undo");
+    note.replaceChildren(text);
+    if (b) {
+      b.type = "button";
+      b.addEventListener("click", undo);
+      note.append(b);
+    }
+    if (names.length) {
+      note.append(el("span", "gs-notsaved", "Not saved: " + names.join(", ") + ". " + what));
+    }
   }
-  function save(change, said, undo, bare) {
+  /* "more": the words after a success (said), what undoes it (undo) or a refusal (again), bare as in GS.save. */
+  function save(key, name, change, more) {
     var n = ++saving,
-      b;
-    tell("Saving…");
-    GS.save(change, bare, true).then(
+      m = more || {};
+    function end(text, undo) {
+      tell(n === saving ? text : "Saving…", n === saving && undo);
+    }
+    end("Saving…");
+    GS.save(change, m.bare).then(
       function () {
-        if (n === saving) {
-          tell(said || "Saved for every device");
-          if (undo) {
-            b = el("button", "", "Undo");
-            b.type = "button";
-            b.addEventListener("click", undo);
-            note.append(b);
-          }
-        }
+        delete refused[key];
+        signedOut = false;
+        end(m.said || "Saved for every device", m.undo);
       },
       function (e) {
-        if (n === saving && win) {
-          tell(e && e.message === "401" ? "Not saved: your sign-in ran out. Close this window, and the page signs in again." : UNSAVED, true);
-        }
+        refused[key] = name;
+        signedOut = !!e && e.message === "401";
+        end("", m.again);
       },
     );
   }
-  function check(on, label, go) {
+  /* A control that always shows what holds now. */
+  function follow(say) {
+    rows.push(say);
+    say();
+  }
+  function check(is, label, go) {
     var i = el("input"),
       l = el("label", "gs-check");
     i.type = "checkbox";
-    i.checked = on;
+    follow(function () {
+      i.checked = is();
+    });
     i.addEventListener("change", function () {
       go(i.checked);
     });
     l.append(i, el("span", "", label));
     return l;
+  }
+  /* A box that is empty while something stands on a list of the profile. */
+  function shown(key, id, name) {
+    return check(
+      function () {
+        return GS.now[key].indexOf(id) < 0;
+      },
+      name,
+      function (on) {
+        save(key + ":" + id, name, GS.flip(key, [id], !on));
+      },
+    );
   }
   function part(name, kids, hint) {
     return el("section", "", "", [el("h3", "", name)].concat(kids, hint ? [el("p", "", hint)] : []));
@@ -3355,13 +3354,25 @@ var GS = (function () {
     return GS.absent.indexOf(id) < 0;
   }
   function layout() {
-    var back = el("button", "", "Reset layout");
+    var back = el("button", "", "Reset layout"),
+      was = null;
+    function undo() {
+      save("layout", "Layout", was, { again: undo });
+    }
     back.type = "button";
     back.addEventListener("click", function () {
-      var was = { order: GS.now.order, join: GS.now.join, at: GS.now.at };
-      save({ order: null, join: null, at: null }, "Layout is reset on every device", function () {
-        save(was);
-      });
+      save(
+        "layout",
+        "Layout",
+        function (s) {
+          /* For Undo: your own layout, not the usual one of a reset before. */
+          if (!was || !GS.usual(s)) {
+            was = { order: s.order, join: s.join, at: s.at };
+          }
+          return { order: null, join: null, at: null };
+        },
+        { said: "Layout is reset on every device", undo: undo },
+      );
     });
     return [
       el(
@@ -3392,17 +3403,7 @@ var GS = (function () {
       Object.keys(NAMES)
         .filter(offered)
         .map(function (id) {
-          return el("li", "", "", [
-            check(GS.now.off.indexOf(id) < 0, NAMES[id], function (on) {
-              save({
-                off: on
-                  ? GS.now.off.filter(function (x) {
-                      return x !== id;
-                    })
-                  : GS.now.off.concat(id),
-              });
-            }),
-          ]);
+          return el("li", "", "", [shown("off", id, NAMES[id])]);
         }),
     );
     return [ul];
@@ -3421,17 +3422,7 @@ var GS = (function () {
         if (t.matches(GS.rule("link:" + name)) && GS.now.hide.indexOf("link:" + name) >= 0) {
           key = "link:" + name;
         }
-        return el("li", "", "", [
-          check(GS.now.hide.indexOf(key) < 0, name, function (on) {
-            save({
-              hide: on
-                ? GS.now.hide.filter(function (x) {
-                    return x !== key;
-                  })
-                : GS.now.hide.concat(key),
-            });
-          }),
-        ]);
+        return el("li", "", "", [shown("hide", key, name)]);
       }),
     );
   }
@@ -3477,7 +3468,6 @@ var GS = (function () {
   function updates() {
     var t = GS.tidy,
       names = {};
-    rows = [];
     if (t === undefined || (t && t.update === undefined)) {
       return null;
     }
@@ -3527,46 +3517,44 @@ var GS = (function () {
   function row(id, name, key) {
     var why = el("p", "gs-reason"),
       title = el("bdi", "", name),
-      box = check(false, "", function (on) {
-        var now = GS.today(),
-          t = GS.tidy;
-        save(
-          function (s) {
-            var back = Object.assign({}, s.unskipped),
-              skip = s.skip.filter(function (x) {
-                return x !== id;
+      box = check(
+        function () {
+          return !!unmoved(id)[1] || GS.now.skip.indexOf(id) >= 0;
+        },
+        "",
+        function (on) {
+          var now = GS.today(),
+            t = GS.tidy;
+          save(
+            "skip:" + id,
+            name,
+            function (s) {
+              var back = s.unskipped;
+              /* What a night has read since then is of no use any more. */
+              Object.keys(back).forEach(function (x) {
+                if (x === id || (t && back[x] < t.at && !atWork(t))) {
+                  delete back[x];
+                }
               });
-            /* What a night has read since then is of no use any more. */
-            Object.keys(back).forEach(function (x) {
-              if (x === id || (t && back[x] < t.at && !atWork(t))) {
-                delete back[x];
+              if (!on) {
+                back[id] = now;
               }
-            });
-            if (!on) {
-              back[id] = now;
-            }
-            return { skip: on ? skip.concat(id) : skip, unskipped: back };
-          },
-          "",
-          null,
-          true,
-        );
-      }),
+              return Object.assign({ unskipped: back }, GS.flip("skip", [id], on)(s));
+            },
+            { bare: true },
+          );
+        },
+      ),
       input = box.querySelector("input");
-    function say() {
-      var v = unmoved(id),
-        open = GS.unsaved(id);
-      why.textContent = open ? "Not saved yet: it is sent again with your next change here." : v[0];
-      why.classList.toggle("gs-notsaved", open);
-      input.checked = !!v[1] || GS.now.skip.indexOf(id) >= 0;
-      input.disabled = !!v[1];
-    }
-    rows.push(say);
     box.querySelector("span").append(title);
     why.id = key;
     input.setAttribute("aria-label", "Do not update " + name);
     input.setAttribute("aria-describedby", key);
-    say();
+    follow(function () {
+      var v = unmoved(id);
+      why.textContent = v[0];
+      input.disabled = !!v[1];
+    });
     return el("li", "gs-kept", "", [box, why]);
   }
   function size() {
@@ -3583,9 +3571,11 @@ var GS = (function () {
           l = el("label");
         i.type = "radio";
         i.name = "gs-size";
-        i.checked = GS.now.size === x[0];
+        follow(function () {
+          i.checked = GS.now.size === x[0];
+        });
         i.addEventListener("change", function () {
-          save({ size: x[0] });
+          save("size", "Tile size", { size: x[0] });
         });
         l.append(i, el("span", "", x[1]));
         return l;
@@ -3611,8 +3601,7 @@ var GS = (function () {
     go.type = "submit";
     none.type = "button";
     none.addEventListener("click", function () {
-      save({ place: null });
-      say();
+      save("place", "City", { place: null });
     });
     find.append(field, go, none);
     find.addEventListener("submit", function (e) {
@@ -3644,10 +3633,9 @@ var GS = (function () {
               b = el("button", "", name);
             b.type = "button";
             b.addEventListener("click", function () {
-              save({ place: { lat: c.latitude, lon: c.longitude, name: name } });
+              save("place", "City", { place: { lat: c.latitude, lon: c.longitude, name: name } });
               found.replaceChildren();
               field.value = "";
-              say();
             });
             return el("li", "", "", [b]);
           });
@@ -3659,7 +3647,7 @@ var GS = (function () {
           }
         });
     });
-    say();
+    follow(say);
     return [now, find, found];
   }
   function shut() {
@@ -3667,12 +3655,15 @@ var GS = (function () {
       win.remove();
       win = null;
       rows = [];
+      refused = {};
     }
   }
   GS.shut = shut;
   function fill() {
     var x = el("button", "gs-close", "×"),
-      apart = GS.known && updates();
+      apart;
+    rows = [];
+    apart = GS.known && updates();
     x.type = "button";
     x.setAttribute("aria-label", "Close");
     x.addEventListener("click", function () {
@@ -3695,9 +3686,15 @@ var GS = (function () {
       part(
         "App names",
         [
-          check(GS.now.names, "Show names under the icons", function (on) {
-            save({ names: on });
-          }),
+          check(
+            function () {
+              return GS.now.names;
+            },
+            "Show names under the icons",
+            function (on) {
+              save("names", "App names", { names: on });
+            },
+          ),
         ],
         "Hidden names appear under the pointer. On a touch screen they always stay.",
       ),
@@ -3720,9 +3717,8 @@ var GS = (function () {
       about(),
       note,
     );
-    if (GS.unsaved()) {
-      tell(UNSAVED, true);
-    }
+    /* Something was refused while the window was shut. */
+    tell("");
   }
   /* The version, where the project lives, and the way to ZimaOS's own page. */
   function about() {

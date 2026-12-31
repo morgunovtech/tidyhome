@@ -877,6 +877,8 @@ const upgraded = async (screen) => {
 const LONG = "The photographs of the whole family since nineteen hundred and eighty-four, volume 2: “the best”", RTL = "תמונות המשפחה 2024 (גיבוי)";
 const ROW = (name) => `[...document.querySelectorAll(".gs-window [data-gs-section=updates] li")].find((e) => e.querySelector("bdi").textContent === ${JSON.stringify(name)})`;
 const ROWOF = (name) => `(() => { const e = ${ROW(name)}, i = e?.querySelector("input"), n = i && document.getElementById(i.getAttribute("aria-describedby")); return e ? [i.checked, i.disabled, n?.textContent || ""].join("|") : "no row" })()`;
+// What the window says of the last change, and in it the changes that were not saved.
+const STATUS = `document.querySelector(".gs-window .gs-status")?.textContent`, WORDS = `(document.querySelector(".gs-window .gs-status .gs-notsaved")?.textContent ?? null)`;
 const openUpdates = async (t) => {
   await t.js(`document.querySelector(".gs-window")?.close()`);
   await t.until(`!document.querySelector(".gs-window")`);
@@ -884,7 +886,6 @@ const openUpdates = async (t) => {
   await t.until(`!!document.querySelector(".gs-window .gs-about")`);
   await t.js(`${SECTION}?.scrollIntoView()`);
 };
-const UNSAVED = (on) => `${on}|false|Not saved yet: it is sent again with your next change here.`;
 const choices = async (screen) => {
   const on = screen ? `${screen.width} pixels, ` : "";
   const odd = { demo7: "there is no way to tell whether it works", demo8: HTML, "no-tile": "it is switched off", constructor: "it is switched off", demo9: undefined };
@@ -950,10 +951,10 @@ const choices = async (screen) => {
     await t.until(`GS.tidy?.at === ${read.at}`, 6000);
     await openUpdates(t);
     ok((await t.js(ROWOF("Files"))) === "true|true|Another user left it out of the updates.", "updates: a night later it still is left out, so it is another user's choice", await t.js(ROWOF("Files")));
-    // A choice that was not saved is marked as such.
+    // A choice that was not saved goes back, and it is said which one.
     await t.js(`window.plain = fetch; ${REFUSED("POST")}`);
     await t.js(`${ROW("Recipes")}.querySelector("input").click()`);
-    ok(await t.until(`/Not saved/.test(document.querySelector(".gs-window .gs-status").textContent) && ${ROWOF("Recipes")} === ${JSON.stringify(UNSAVED(true))}`, 5000), "updates: a choice that was not saved is marked, and it is said", await t.js(ROWOF("Recipes")));
+    ok(await t.until(`${WORDS} === "Not saved: Recipes. Set it again." && ${ROWOF("Recipes")}.startsWith("false|false|")`, 5000), "updates: a choice that was not saved goes back, and it is said", [await t.js(WORDS), await t.js(ROWOF("Recipes"))]);
     await t.js(`window.fetch = plain`);
     for (const [what, change, words] of [
       ["the updates are off", { update: 0 }, /Updates are switched off: UPDATE=0 in \/etc\/tidyhome\/settings\.conf on the server\./],
@@ -1008,81 +1009,204 @@ const windows = async () => {
   ok(!a.errors.length && !b.errors.length, "two windows: no errors of ours", [...a.errors, ...b.errors]);
   a.close(), b.close(), s.stop();
 };
-// The server refuses some of the changes: what is not in the profile never looks saved, and goes out with the next change.
-const STATUS = `document.querySelector(".gs-window .gs-status")?.textContent`;
+// The server refuses some of the changes: they go back and are named until they are set again, and nothing is sent later.
+const SAVED = "Saved for every device", MINE = "true|false|You left it out of the updates.";
+// The boxes of a section by their words; the sizes, too.
+const BOX = (section, name) => `[...[...document.querySelectorAll(".gs-window section")].find((e) => e.querySelector("h3").textContent === ${JSON.stringify(section)}).querySelectorAll("label")].find((e) => e.textContent.trim() === ${JSON.stringify(name)}).querySelector("input")`;
+const click = (t, section, name) => t.js(`${BOX(section, name)}.click()`);
+// The answers in turn: 1 lets a change through, 0 refuses it, 401 says that the sign-in ran out. A little late, so that the next click comes before.
+const TURNS = `(() => { const ask = fetch; window.turns = []; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u) || o?.method !== "POST") return ask(u, o); window.posts++; const go = turns.shift(); await new Promise((r) => setTimeout(r, 300)); return go === 0 || go > 1 ? new Response("{}", { status: go || 500 }) : ask(u, o); }; })()`;
+const answered = async (t, what, turns, ...clicks) => {
+  const before = await t.js(`window.turns = [${turns}], posts`);
+  for (const x of clicks) await x();
+  ok(await t.until(`posts === ${before + clicks.length} && !/Saving/.test(${STATUS})`, 6000), `${what}: an answer comes`, await t.js(STATUS));
+  await wait(700);
+  ok((await t.js(`posts`)) === before + clicks.length, `${what}: nothing is sent again by itself`, await t.js(`posts`));
+};
+const says = async (t, what, saved, words) => {
+  const said = await t.js(STATUS);
+  ok(said === (saved || "") + (words || ""), `${what}: the window says "${saved || ""}" and "${words || ""}"`, said);
+  ok((await t.js(WORDS)) === (words || null), `${what}: what was not saved is marked`, await t.js(WORDS));
+};
 const unsaved = async () => {
-  const MINE = "true|false|You left it out of the updates.", SAVED = "Saved for every device";
   const start = async (skip) => {
     const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), t = await ready(s, { v: 1, told: true, toldUpdates: true, ...(skip && { skip }) });
-    // The answers in turn: 1 lets a change through, 0 refuses it. A little late, so that the next click comes before.
-    await t.js(`(() => { const ask = fetch; window.turns = []; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u) || o?.method !== "POST") return ask(u, o); window.posts++; const go = turns.shift(); await new Promise((r) => setTimeout(r, 300)); return go === 0 ? new Response("{}", { status: 500 }) : ask(u, o); }; })()`);
+    await t.js(TURNS);
     await openUpdates(t);
-    return [t, async (turns, ...names) => {
-      const before = await t.js(`window.turns = [${turns}], posts`);
-      for (const x of names) await tick(t, x);
-      ok(await t.until(`posts === ${before + names.length} && !/Saving/.test(${STATUS})`, 6000), `unsaved, ${turns}, ${names}: an answer comes`, await t.js(STATUS));
-      await wait(1000);
-      ok((await t.js(`posts`)) === before + names.length, `unsaved, ${turns}, ${names}: nothing is sent again by itself`, await t.js(`posts`));
-    }, () => { ok(!t.errors.length, "unsaved: no errors of ours", t.errors); t.close(), s.stop(); }];
+    return [t, (turns, ...names) => answered(t, `unsaved, ${turns}, ${names}`, turns, ...names.map((x) => () => tick(t, x))), () => { ok(!t.errors.length, "unsaved: no errors of ours", t.errors); t.close(), s.stop(); }];
   };
-  const look = async (t, what, skip, status, rows) => {
-    const p = await t.js(PROFILE), said = await t.js(STATUS), seen = [];
+  const look = async (t, what, skip, saved, words, rows) => {
+    const p = await t.js(PROFILE), seen = [];
     for (const x of Object.keys(rows)) seen.push(await t.js(ROWOF(x)));
     ok((p.skip || []).slice().sort().join() === skip, `${what}: the profile holds "${skip}"`, p);
-    ok(status === SAVED ? said === SAVED : /^Not saved: /.test(said) && (await t.js(`document.querySelector(".gs-status").classList.contains("gs-notsaved")`)), `${what}: the window says ${status}`, said);
+    await says(t, what, saved, words);
     ok(seen.join() === Object.values(rows).join(), `${what}: the boxes tell the truth`, seen);
     return p;
   };
+  const FREE = "false|false|";
   await Promise.all([
     (async () => {
       const [t, go, end] = await start();
       await go([0, 1], "Photos", "Music");
-      await look(t, "only the first refused", "demo3,demo5", SAVED, { Photos: MINE, Music: MINE });
+      await look(t, "only the first refused", "demo5", SAVED, "Not saved: Photos. Set it again.", { Photos: FREE, Music: MINE });
       end();
     })(),
     (async () => {
       const [t, go, end] = await start();
+      await t.js(`${ROW("Music")}.querySelector("input").focus()`);
       await go([1, 0], "Photos", "Music");
-      await look(t, "only the second refused", "demo3", "Not saved", { Photos: MINE, Music: UNSAVED(true) });
+      await look(t, "only the second refused", "demo3", "", "Not saved: Music. Set it again.", { Photos: MINE, Music: FREE });
+      ok(await t.js(`${ROW("Music")}.contains(document.activeElement)`), "only the second refused: the focus stays on the box");
       end();
     })(),
     (async () => {
       const [t, go, end] = await start();
       await go([0, 0], "Photos", "Music");
-      await look(t, "both refused", "", "Not saved", { Photos: UNSAVED(true), Music: UNSAVED(true) });
-      await openUpdates(t);
-      await t.shot("updates-unsaved");
-      await look(t, "both refused, the window opened again", "", "Not saved", { Photos: UNSAVED(true), Music: UNSAVED(true) });
+      await look(t, "both refused", "", "", "Not saved: Photos, Music. Set them again.", { Photos: FREE, Music: FREE });
       await go([1], "Notes");
-      await look(t, "both refused, then a third choice", "demo3,demo5,demo8", SAVED, { Photos: MINE, Music: MINE, Notes: MINE });
+      await look(t, "both refused, then a third choice", "demo8", SAVED, "Not saved: Photos, Music. Set them again.", { Photos: FREE, Music: FREE, Notes: MINE });
+      await t.shot("updates-unsaved");
+      await go([1], "Photos");
+      await look(t, "both refused, then one of them again", "demo3,demo8", SAVED, "Not saved: Music. Set it again.", { Photos: MINE, Music: FREE, Notes: MINE });
+      await openUpdates(t);
+      await look(t, "both refused, the window opened again", "demo3,demo8", "", "", { Photos: MINE, Music: FREE, Notes: MINE });
       end();
     })(),
     (async () => {
       const [t, go, end] = await start();
       await go([0, 1], "Photos", "Photos");
-      await look(t, "ticked and refused, then emptied", "", SAVED, { Photos: "false|false|" });
+      ok((await t.js(PROFILE)).skip.length === 0 && (await t.js(ROWOF("Photos"))).startsWith(FREE), "ticked and refused, then emptied: it is not left out", await t.js(PROFILE));
+      await says(t, "ticked and refused, then emptied", SAVED);
       await go([1, 0], "Photos", "Photos");
-      await look(t, "ticked, then emptied and refused", "demo3", "Not saved", { Photos: UNSAVED(false) });
+      await look(t, "ticked, then emptied and refused", "demo3", "", "Not saved: Photos. Set it again.", { Photos: MINE });
       await go([1], "Music");
-      const p = await look(t, "an emptied box goes out with the next choice", "demo5", SAVED, { Photos: "false|false|", Music: MINE });
-      ok(p.unskipped?.demo3 > 0, "an emptied box goes out with the next choice: and since when", p);
+      await look(t, "an emptied box that was refused does not go out later", "demo3,demo5", SAVED, "Not saved: Photos. Set it again.", { Photos: MINE, Music: MINE });
+      end();
+    })(),
+    (async () => {
+      const [t, , end] = await start();
+      await t.js(`window.turns = [0]`);
+      await tick(t, "Photos");
+      await openUpdates(t);
+      await look(t, "refused while the window was shut", "", "", "Not saved: Photos. Set it again.", { Photos: FREE });
+      await answered(t, "the sign-in ran out", [401], () => tick(t, "Music"));
+      await look(t, "the sign-in ran out", "", "", "Not saved: Photos, Music. Your sign-in ran out. Close this window, and the page signs in again.", { Photos: FREE, Music: FREE });
       end();
     })(),
     (async () => {
       const [t, go, end] = await start(["demo3"]);
       await go([0, 1], "Photos", "Photos");
-      const p = await look(t, "emptied and refused, then ticked", "demo3", SAVED, { Photos: MINE });
+      const p = await look(t, "emptied and refused, then ticked", "demo3", SAVED, "", { Photos: MINE });
       ok(!p.unskipped?.demo3, "emptied and refused, then ticked: it is not noted as taken off", p);
       end();
     })(),
     (async () => {
-      const [t, go, end] = await start();
-      await t.js(`window.turns = [0], document.querySelector(".gs-window input[type=checkbox]").click()`);
-      ok(await t.until(`/^Not saved: /.test(${STATUS}) && !document.querySelector(".gs-window input[type=checkbox]").checked`, 4000), "another setting that was refused: it is said, and the box keeps the choice", await t.js(STATUS));
+      const [t, go, end] = await start(), all = [["App names", "Show names under the icons"], ["Tile size", "Large"], ["Widgets", "CPU"], ["Apps on the screen", "Movies"]];
+      const shown = () => t.js(`[${all.map((x) => BOX(...x)).join()}].map((e) => e.checked).join()`), before = await shown();
+      await answered(t, "every kind of setting refused", [0, 0, 0, 0], ...all.map((x) => () => click(t, ...x)));
+      ok((await shown()) === before, "every kind of setting refused: all of them go back", [before, await shown()]);
+      await says(t, "every kind of setting refused", "", "Not saved: App names, Tile size, CPU, Movies. Set them again.");
       await go([1], "Photos");
-      ok(await t.until(`${PROFILE}.then((d) => d.names === false && d.skip.join() === "demo3")`, 3000) && (await t.js(STATUS)) === SAVED, "another setting that was refused goes out with the tick, too", await t.js(PROFILE));
+      const p = await t.js(PROFILE);
+      ok(p.names !== false && p.size !== "l" && !p.off?.length && !p.hide?.length && p.skip.join() === "demo3", "every kind of setting refused: none goes out with the tick", p);
       end();
     })(),
+  ]);
+};
+// Two windows, and the server refuses a change of the first: what the second has set since then stays.
+const refusedInOne = async () => {
+  const both = async (go) => {
+    const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), a = await ready(s), b = await ready(s);
+    for (const t of [a, b]) await t.js(TURNS), await openUpdates(t);
+    await go(a, b);
+    ok(!a.errors.length && !b.errors.length, "refused in one window: no errors of ours", [...a.errors, ...b.errors]);
+    a.close(), b.close(), s.stop();
+  };
+  const HIDE = "Apps on the screen", ids = (all) => (all || []).map((x) => x.split("/").pop()).sort().join();
+  await Promise.all([
+    both(async (a, b) => {
+      await answered(a, "a size refused", [0], () => click(a, "Tile size", "Small"));
+      await answered(b, "a size in the other window", [1], () => click(b, "Tile size", "Large"));
+      await answered(a, "a size refused, then a tick", [1], () => tick(a, "Music"));
+      const p = await a.js(PROFILE);
+      ok(p.size === "l" && p.skip.join() === "demo5", "a size refused: the later one of the other window stays", p);
+      ok(await a.js(`${BOX("Tile size", "Large")}.checked`), "a size refused: the window shows the one of the other window");
+      await says(a, "a size refused, then a tick", SAVED, "Not saved: Tile size. Set it again.");
+      await answered(b, "the other window takes another size", [1], () => click(b, "Tile size", "Medium"));
+      await answered(a, "a size refused again", [0], () => click(a, "Tile size", "Small"));
+      ok(await a.js(`${BOX("Tile size", "Medium")}.checked`), "a size refused: it goes back to what the profile holds now, not to what this window knew");
+    }),
+    both(async (a, b) => {
+      await answered(a, "an app hidden and refused", [0], () => click(a, HIDE, "Photos"));
+      await answered(b, "an app hidden in the other window", [1], () => click(b, HIDE, "Movies"));
+      await openUpdates(a);
+      await answered(a, "an app hidden and refused, then the names", [1], () => click(a, "App names", "Show names under the icons"));
+      const p = await a.js(PROFILE);
+      ok(ids(p.hide) === "demo4" && p.names === false, "an app hidden and refused: the one that the other window hid stays hidden", p);
+      await answered(b, "two windows hide: the second", [1], () => click(b, HIDE, "Notes"));
+      await answered(a, "two windows hide: the first", [1], () => click(a, HIDE, "Photos"));
+      ok(ids((await a.js(PROFILE)).hide) === "demo3,demo4,demo8", "two windows hide apps: all of them are hidden", await a.js(PROFILE));
+      await answered(b, "two windows show again: the second", [1], () => click(b, HIDE, "Movies"));
+      await answered(a, "two windows show again: the first", [1], () => click(a, HIDE, "Photos"));
+      ok(ids((await a.js(PROFILE)).hide) === "demo8", "two windows show apps again: neither hides them once more", await a.js(PROFILE));
+      await answered(b, "two windows take widgets off: the second", [1], () => click(b, "Widgets", "CPU"));
+      await answered(a, "two windows take widgets off: the first", [1], () => click(a, "Widgets", "RAM"));
+      ok(ids((await a.js(PROFILE)).off) === "cpu,ram", "two windows take widgets off: both are off", await a.js(PROFILE));
+    }),
+    both(async (a, b) => {
+      await answered(a, "a tick refused", [0], () => tick(a, "Photos"));
+      await answered(b, "a tick made and taken back in the other window", [1, 1], () => tick(b, "Photos"), () => tick(b, "Photos"));
+      await answered(a, "a tick refused, then another", [1], () => tick(a, "Notes"));
+      const p = await a.js(PROFILE);
+      ok(p.skip.join() === "demo8" && p.unskipped.demo3 > 0, "a tick refused: the later choice of the other window stays", p);
+    }),
+  ]);
+};
+// "Reset layout" and its Undo beside a refusal: the person's own layout is never lost.
+const reset = async () => {
+  const own = { order: ["clock", "tidy", "net", "cpu", "ram"], join: ["net"], at: { cpu: 2 } };
+  const start = async (go) => {
+    const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), t = await ready(s, { v: 1, told: true, toldUpdates: true, ...own });
+    await t.js(TURNS);
+    await openUpdates(t);
+    const mine = async () => { const p = await t.js(PROFILE); return p.order?.slice(0, 5).join() === own.order.join() && p.join?.join() === "net" && p.at?.cpu === 2; };
+    await go(t, mine, (what, turns, ...names) => answered(t, what, turns, ...names.map((x) => () => press(t, x))), () => t.js(`[...document.querySelectorAll(".gs-status button")].map((e) => e.textContent).join()`));
+    ok(!t.errors.length, "reset: no errors of ours", t.errors);
+    t.close(), s.stop();
+  };
+  const DONE = "Layout is reset on every deviceUndo", NOT = "Not saved: Layout. Set it again.";
+  await Promise.all([
+    start(async (t, mine, go, buttons) => {
+      await go("a reset refused", [0], "Reset layout");
+      ok((await mine()) && (await t.js(`!GS.usual()`)) && !(await buttons()), "a reset refused: the own layout stays, and there is nothing to undo", await t.js(PROFILE));
+      await says(t, "a reset refused", "", NOT);
+      await go("a reset refused, then again", [1], "Reset layout");
+      ok(!(await mine()) && (await t.js(`GS.usual()`)), "a reset refused, then again: the layout is reset", await t.js(PROFILE));
+      await says(t, "a reset refused, then again", DONE);
+      await go("its Undo", [1], "Undo");
+      ok(await mine(), "a reset refused, then again: Undo gives the own layout back", await t.js(PROFILE));
+      await says(t, "its Undo", SAVED);
+    }),
+    start(async (t, mine, go) => {
+      await go("a reset refused before a tick", [0], "Reset layout");
+      await answered(t, "a reset refused, then a tick", [1], () => tick(t, "Photos"));
+      ok((await mine()) && (await t.js(PROFILE)).skip.join() === "demo3", "a reset refused, then a tick: the own layout stays", await t.js(PROFILE));
+      await says(t, "a reset refused, then a tick", SAVED, NOT);
+    }),
+    start(async (t, mine, go, buttons) => {
+      await go("a reset", [1], "Reset layout");
+      await go("an Undo refused", [0], "Undo");
+      ok(!(await mine()) && (await buttons()) === "Undo", "an Undo refused: it is offered once more", await t.js(STATUS));
+      await go("an Undo refused, then again", [1], "Undo");
+      ok(await mine(), "an Undo refused, then again: the own layout is back", await t.js(PROFILE));
+      await go("two resets in a row", [1, 1], "Reset layout", "Reset layout");
+      await go("two resets in a row, the Undo", [1], "Undo");
+      ok(await mine(), "two resets in a row: Undo gives the own layout back, not the usual one", await t.js(PROFILE));
+      await go("two resets, the first refused", [0, 1], "Reset layout", "Reset layout");
+      await says(t, "two resets, the first refused", DONE);
+      await go("two resets, the first refused, the Undo", [1], "Undo");
+      ok(await mine(), "two resets, the first refused: Undo gives the own layout back", await t.js(PROFILE));
+    }),
   ]);
 };
 // While a night is at work nobody can say whether it has read a choice; at its end "skipped" is true for the time "at".
@@ -1387,7 +1511,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), unsaved(), atWork(), rare()],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
   news: () => [news(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],

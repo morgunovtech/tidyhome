@@ -1177,6 +1177,7 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   color: inherit;
 }
 .gs-window .gs-notsaved {
+  display: block;
   color: #ff7a70;
 }
 /* The panel of a tile, in the shape of that window. On a phone it lies at the bottom, under the thumb, and the tile above it stays in sight. */
