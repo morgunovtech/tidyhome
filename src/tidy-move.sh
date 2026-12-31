@@ -6,11 +6,16 @@
 #                         for seven days. 2: not known yet, finish_all looks again. 3: not even the old one works, the copy stays. 4: nothing
 #                         was changed
 #   finish_all [SECONDS]  what a night that was cut off, or could not tell, has left. The first thing of every night, whatever the settings say;
-#                         it needs no network, no clock and no registry. 1: something is still not finished. SECONDS: after that it begins
-#                         nothing more and ends with 1, for Docker may hang; a question to Docker that is under way may take a minute longer
-#   still_works APP       before the night ends, for an app that "move" or finish_all has called good in it. Has one of the containers that moved
-#                         been started anew since "works" saw it? Then the version before comes back, as after a "works" that said no. 0: nothing
-#                         has happened; 1, 2, 3: as for "move"; 4: a person has changed it meanwhile, and nothing was done
+#                         it needs no network, no clock and no registry. 1: something is still not finished. SECONDS: after that nothing more is
+#                         begun with an app. What has been begun with one, in this night or in an earlier one, is carried through however long its
+#                         files take, for until then the app stands still. Docker that does not answer ends it, with or without SECONDS: each
+#                         question to it has a limit of its own
+#   still_works APP SINCE before the night ends, for an app that "move" or finish_all has called good in it. SINCE: the second in which the night
+#                         began. Has Docker had to start one of the containers that moved since "works" saw it, or has one ended by itself? Then
+#                         the version before comes back, as after a "works" that said no. Did a person start it anew, "works" is asked once more.
+#                         0: it works; 1: as for "move"; 2: not known, and "good" is taken away, so finish_all looks again; 3: as for "move",
+#                         and the list of the apps says already that it is down; 4: nothing was done, for it was not called good in this night,
+#                         or a person has changed or stopped it meanwhile. After 2 too the journal and the list have it
 #   fallen APP SENTENCE   app_down, and the list of the apps says why
 #   unfinished APP        0: it is in the middle of a change
 #   back_app APP [--yes]  "tidyhome tidy back" for a person. 0: done; 1: it does not work now; 2: nothing was changed
@@ -22,7 +27,7 @@
 #   format               the number of this form: a version of TidyHome that does not know it leaves the copy alone
 #   docker-compose.yml   the file as it was; new.yml: as the update makes it
 #   images               service, image, its id, new image, its id: a line for each service that moves, with tabs
-#   boxes                service, restart policy, id and name, for all of its containers
+#   boxes                service, restart policy, id, name and id of the image, for all of its containers
 #   places               for each line of "folders": its number, d or f for a folder or a file, and which disk it lies on
 #   amount               how many files and bytes "data" holds
 #   binds                the folders in the file, to notice when a person has changed them
@@ -37,11 +42,11 @@
 #   data-back    the folders hold the old data, whole: they have come back, or it was proved that the new version had never run. Holds
 #                which containers had last run when
 #   good         the new version works. "ran" beside it has what "works" saw of its containers
-# An update is unfinished exactly while "started" is there and "good" is not. A copy that is not needed any more leaves "kept" in one
+# An update is unfinished exactly while "started" is there and "good" is not, or "back" is beside it: the plug was pulled between the two. A copy that is not needed any more leaves "kept" in one
 # piece and is deleted in $COPIES/gone, so half a copy never stands there. $COPIES/aside/APP/DATE has what a way back has replaced.
 # $COPIES/kept/.APP is the copy from the update before, until the new one is good. If nothing comes of that one it takes its place again.
 # After a way back the copy goes in one place only, "let_out", and only if all of this is seen at that moment: the old images run, under
-# their old names; the file names them; every folder is where it was; the data are the old ones; the app works. Else it stays.
+# their old names or those the file gives; Docker starts them as before; the file names them; every folder is where it was; the data are the old ones; the app works. Else it stays.
 # What was written after an update and is not in the app any more after a way back stands in the state, for the status to show it: the
 # file "set-aside", lines "APP<TAB>second of the copy<TAB>folder". A folder that is gone counts no more.
 # Never here: "compose down", "docker volume rm", "prune", "docker rm" of a container that has ever run.
@@ -49,9 +54,10 @@
 FORM=1
 KEEP_KEPT=$((7 * 86400)) KEEP_ASIDE=$((30 * 86400))
 PANEL="${TIDYHOME_PANEL:-/run/casaos/app-management.url}"   # where ZimaOS says at which port its panel is asked. Another place only for a test
-HAND="it was changed by hand meanwhile" TORN="its copy is not as it was made" FOREIGN="another project on this server has the same name"
+HAND="it was changed by hand meanwhile" HAND_FILE="its docker-compose.yml was changed by hand meanwhile" TORN="its copy is not as it was made" FOREIGN="another project on this server has the same name"
 GONE_APPS="the folder of the apps is not there, or nothing is in it"
-KEPT="" ASIDE="" SIDE="" MOVING=()
+WAYS_OUT="connect the one from before, or if that is gone for good, remove the app in ZimaOS and install it anew"
+KEPT="" ASIDE="" SIDE="" LOST="" MOVING=()
 
 at_step() { :; }   # NAME: between two steps. A test pulls the plug here
 in_time() { ! late || { WHY="the time for it was over"; return 1; }; }   # see finish_all
@@ -113,7 +119,7 @@ mark() { # NAME TEXT: a mark in $KEPT, whole and on the disk, or not there
   WHY="its copy cannot be written to"; return 1
 }
 unmark() { copies_ready "$KEPT" && rm -f "${KEPT:?}/$1" 2>/dev/null && sync "$KEPT" 2>/dev/null && return; WHY="its copy cannot be written to"; return 1; }   # NAME
-unfinished() { [ -e "$COPIES/kept/$1/started" ] && [ ! -e "$COPIES/kept/$1/good" ]; }
+unfinished() { [ -e "$COPIES/kept/$1/started" ] && { [ ! -e "$COPIES/kept/$1/good" ] || [ -e "$COPIES/kept/$1/back" ]; }; }
 folder_in() { # PATH in $COPIES: is made, with those above it
   local at="$COPIES" part parts
   IFS=/ read -ra parts <<<"${1#"$COPIES/"}"
@@ -143,7 +149,7 @@ lay_aside() { # APP: a person has changed the app. Its copy is not for this app 
   WHY="the folder for the copies cannot be written to"; return 1
 }
 read_kept() { # APP -> KEPT and MOVING, the services that move. 1: that is no copy to go back to
-  local service old was new now n kind from policy id name disk
+  local service old was new now n kind from policy id name disk image
   KEPT="$COPIES/kept/$1" MOVING=()
   named "$1" && copies_ready "$KEPT" || return 1
   WHY="its copy was made by another version of TidyHome"
@@ -155,8 +161,8 @@ read_kept() { # APP -> KEPT and MOVING, the services that move. 1: that is no co
     named "$service" && [ -n "$old" ] && [ -n "$new" ] && [[ "$was $now" =~ ^sha256:[0-9a-f]{64}\ sha256:[0-9a-f]{64}$ ]] || return 1
     MOVING+=("$service")
   done <"$KEPT/images"
-  while IFS=$'\t' read -r service policy id name; do
-    [ -n "$policy" ] && [ -n "$name" ] && [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
+  while IFS=$'\t' read -r service policy id name image; do
+    [ -n "$policy" ] && [ -n "$name" ] && [[ "$id $image" =~ ^[0-9a-f]{64}\ sha256:[0-9a-f]{64}$ ]] || return 1
   done <"$KEPT/boxes"
   while IFS=$'\t' read -r n kind disk; do [[ "$n" =~ ^[1-9][0-9]*$ && "$kind" = [df] && -n "$disk" ]] || return 1; done <"$KEPT/places"
   [ "$(cut -f1 "$KEPT/places")" = "$(cut -f1 "$KEPT/folders")" ] || return 1
@@ -176,13 +182,18 @@ disk_of() { # PATH -> by what its disk is known again. Of other file systems the
 }
 of_kind() { if [ "$1" = d ]; then [ -d "$2" ]; else [ -f "$2" ]; fi; }   # d|f PATH
 at_home() { # after read_kept: every folder and file of the app is there, where it was. If not, an app would start on an empty folder
-  local n kind from it disk
-  mounts || { WHY="$SILENT"; return 1; }
+  local n kind from it disk top
+  mounts || { WHY="which disks are there cannot be told"; return 1; }
   while IFS=$'\t' read -r -u 3 n kind from; do
+    # A disk that does not come back would keep the app waiting for ever, so these two sentences name it, and what a person can do.
+    top="${from#"$ROOT"}"
+    if [[ "$top" = /media/* ]]; then top="${top#/media/}"; top="/media/${top%%/*}"; else top=/DATA; fi
+    [ "$top" = /DATA ] || [ -n "${DEVICE[$top]:-}" ] || { WHY="the disk $top is not there: $WAYS_OUT"; return 1; }
     lies "$from" || return 1
     IFS=$'\t' read -r _ it disk < <(awk -F '\t' -v n="$n" '$1 == n' "$KEPT/places")
     WHY="one of its folders is not where it was"
-    [ "$REAL" = "$from" ] && of_kind "$it" "$from" && { [ "$disk" = any ] || [ "$disk" = "$(disk_of "$from")" ]; } || return 1
+    [ "$REAL" = "$from" ] && of_kind "$it" "$from" || return 1
+    [ "$disk" = any ] || [ "$disk" = "$(disk_of "$from")" ] || { WHY="another disk than before the update is at $top: $WAYS_OUT"; return 1; }
     [ "$kind" != copy ] || of_kind "$it" "$KEPT/data/$n" || return 1
   done 3<"$KEPT/folders"
   WHY=""
@@ -267,6 +278,25 @@ STANDS='($images | split("\n") | map(split("\t") | {key: .[0], value: .}) | from
       else (.Config.Image | image) as $i | if $i == ($m[1] | image) then "old" elif $i == ($m[3] | image) then "new" else "other" end end),
     (if .State.StartedAt | startswith("0001-") then "never" else "ran" end), .State.Status, .State.StartedAt, policy, (.Name // "/")[1:], .Image] | @tsv'
 STAND=""
+# The name Compose gives a container of the service $n, with the spec in $s
+CALLED='def called($n; $s): ($s.services[$n].container_name // "" | said) | if . == "" then "\($s.name)-\($n)-1" else . end;'
+called_right() { # APP, after read_spec: each of its containers bears the name that Compose gives it. One renamed by hand would have another name after an update
+  local all
+  all="$(own_boxes "$1")" || { WHY="$SILENT"; return 1; }
+  holds "one of its containers has another name than its docker-compose.yml gives it" "$CALLED"' all($mine[]; labelled("service") as $n | .Name[1:] == called($n; $s))' "$all" "$1"
+}
+known_image() { # NAME -> the number of the image it stands for here. 1: Docker says that there is none; 2: that cannot be told
+  local said
+  said="$(timeout "$(left 60)" docker image inspect -f '{{.Id}}' -- "$1" </dev/null 2>&1)" && grep -xE -m 1 'sha256:[0-9a-f]{64}' <<<"$said" && return
+  [[ "$said" = *"o such image"* ]] || return 2
+  return 1
+}
+is_image() { # NAME ID: the name stands for this image. 1: it does not; 2: not known, and WHY says so
+  local now rc=0
+  now="$(known_image "$1")" || rc=$?
+  [ $rc != 2 ] || { WHY="$SILENT"; return 2; }
+  [ "$now" = "$2" ]
+}
 stands() { # APP, after read_kept -> STAND, a line for each of its containers. 1: that cannot be told, or there are some that are not of the app as it was
   local all
   STAND=""
@@ -304,7 +334,7 @@ halt() { # APP: all of it stands still, and Docker does not start it by itself, 
   stands "$1" || return 1
   WHY="it cannot be stopped"
   mapfile -t ids < <(these '$1 != ""')
-  what="$(dock "$(left 60)" inspect -f '{{.State.Running}} {{.State.Paused}} {{.State.Restarting}} {{.HostConfig.RestartPolicy.Name}}' "${ids[@]}" | sort -u)" &&
+  what="$(set -o pipefail; dock "$(left 60)" inspect -f '{{.State.Running}} {{.State.Paused}} {{.State.Restarting}} {{.HostConfig.RestartPolicy.Name}}' "${ids[@]}" | sort -u)" &&
     [ "$what" = "false false false no" ] || return 1
   WHY=""
 }
@@ -315,12 +345,23 @@ unborn() { # APP: containers that were made and have never run, from a change th
   mapfile -t ids < <(these '$3 != "-" && $4 == "never"')
   [ "${#ids[@]}" = 0 ] || dock "$(left 60)" rm "${ids[@]}" >/dev/null || { WHY="$SILENT"; return 1; }
 }
-policies() { # what "halt" has taken away comes back, to those containers it was taken from
-  local id policy
+policies_now() { local all; all="$(described container)" && jq -r "$POLICY"' .[] | "\(.Id) \(policy)"' <<<"$all" 2>/dev/null; }   # -> "id policy" of all containers there are
+policies() { # what "halt" has taken away comes back, to those containers it was taken from. 1: not known, or Docker does not do it
+  local id policy now
   [ -e "$KEPT/halted" ] || return 0
+  now="$(policies_now)" || { WHY="$SILENT"; return 1; }
   while IFS=$'\t' read -r -u 3 id _ _ policy; do
-    [ "$policy" != no ] && [ "$(dock "$(left 60)" inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$id")" = no ] || continue
+    # Another one than "no" is of a person, and stays. A container that is not in this list is gone.
+    [ "$policy" != no ] && [[ $'\n'"$now"$'\n' = *$'\n'"$id no"$'\n'* ]] || continue
     dock "$(left 60)" update --restart="$policy" "$id" >/dev/null || { WHY="$SILENT"; return 1; }
+  done 3<"$KEPT/halted"
+}
+policies_back() { # it is so, seen now. 1: it is not, or not known
+  local id policy now
+  [ -e "$KEPT/halted" ] || return 0
+  now="$(policies_now)" || { WHY="$SILENT"; return 1; }
+  while IFS=$'\t' read -r -u 3 id _ _ policy; do
+    [ "$policy" = no ] || [[ $'\n'"$now"$'\n' != *$'\n'"$id no"$'\n'* ]] || { WHY="Docker does not start all of it with the server as before"; return 1; }
   done 3<"$KEPT/halted"
 }
 first_ones() { # after "stands": every container that would move is the very one from before the update
@@ -350,41 +391,54 @@ spoken() { # APP FILE [SERVICE]: the last line of FILE, for the journal
   for stop in "exec:" "unable to start" '"' "'" '`'; do line="${line%%"$stop"*}"; done
   if [ -n "${line// /}" ]; then echo "Compose said: ${line:0:150} … $where"; else echo "Compose could not start it. $where"; fi
 }
-up() { # APP: the services that move are made anew where the file says something else, and started. The others are not touched
-  local rc=0
-  in_time || return 1
-  compose "$(left 600)" "$1" up -d --no-deps --pull never --no-build "${MOVING[@]}" >/dev/null 2>"$DESK/.up.said" || rc=$?
-  [ $rc = 0 ] || journal "$1: $(spoken "$1" "$DESK/.up.said")"
+up() { # APP [SERVICE…]: the services that move, or these, are made anew where the file says something else, and started. The others are not touched
+  local rc=0 all=("${@:2}")
+  [ "${#all[@]}" != 0 ] || all=("${MOVING[@]}")
+  compose "$(left 600)" "$1" up -d --no-deps --pull never --no-build "${all[@]}" >/dev/null 2>"$DESK/.up.said" || rc=$?
+  [ $rc = 0 ] || journal "$1: $(spoken "$1" "$DESK/.up.said" "${all[0]}")"
   WHY="it could not be started"
   ! grep -q "port is already allocated" "$DESK/.up.said" || WHY="its port is taken; if no other app has it, a restart of the server helps"
   return $rc
 }
+made_again() { # APP, after "stands": containers that stay and are gone, after a "compose down" for instance, are made again, if the image the copy
+  # names is the one the file would get. LOST: a sentence, if one cannot be. 1: it could not be started, or not known
+  local service image name rc again=()
+  LOST=""
+  while IFS=$'\t' read -r -u 3 service image; do
+    name="$(jq -r --arg n "$service" "$WORDS"' .services[$n].image // "" | said' "$SPEC" 2>/dev/null)" rc=0
+    is_image "${name:--}" "$image" || rc=$?
+    case $rc in 0) again+=("$service") ;; 1) LOST="one of its containers is missing, and the image it was made from is not on this server any more" ;; *) return 1 ;; esac
+  done 3< <(awk -F '\t' 'FILENAME == ARGV[1] { moves[$1]; next } FILENAME == ARGV[2] { if (!($1 in moves)) want[$1] = $5; next } { delete want[$2] }
+    END { for (i in want) print i "\t" want[i] }' "$KEPT/images" "$KEPT/boxes" - <<<"$STAND")
+  [ "${#again[@]}" = 0 ] || up "$1" "${again[@]}"
+}
 wake() { # APP: what "halt" has stopped starts again, first those that stay. What a person had stopped stays so
   local ids all _
-  stands "$1" || return 1
+  stands "$1" && made_again "$1" && stands "$1" || return 1
   mapfile -t ids < <({ cat "$KEPT/halted" 2>/dev/null; echo now; printf '%s\n' "$STAND"; } | awk -F '\t' '$1 == "now" && NF == 1 { now = 1; next } !now { if ($3 == "ran") ran[$1]; next }
     $3 == "-" && $5 != "running" && ($1 in ran) { print $1 }')
   WHY="it could not be started"
+  [ "${#ids[@]}" = 0 ] || dock "$(left 180)" start "${ids[@]}" >/dev/null || return 1
+  mapfile -t ids < <(these '$3 == "-"')
   if [ "${#ids[@]}" != 0 ]; then
-    dock "$(left 180)" start "${ids[@]}" >/dev/null || return 1
     for _ in {1..60}; do   # two minutes for a database with a health check
-      ! late && all="$(dock "$(left 60)" inspect "${ids[@]}")" && is_true 'any(.[]; .State.Health.Status == "starting")' <<<"$all" || break
+      all="$(dock "$(left 60)" inspect "${ids[@]}")" || { WHY="$SILENT"; return 1; }
+      is_true 'any(.[]; .State.Running and .State.Health.Status == "starting")' <<<"$all" || break
       sleep 2
     done
   fi
   # The very containers from before need not be made anew. If one of them does not start, its network may be another one by now.
-  if first_ones; then
-    mapfile -t ids < <(these '$3 != "-" && $5 != "running"')
-    [ "${#ids[@]}" != 0 ] || { policies; return; }
-    ! dock "$(left 180)" start "${ids[@]}" >/dev/null || { policies; return; }
-  fi
-  up "$1" && policies
+  if first_ones && { mapfile -t ids < <(these '$3 != "-" && $5 != "running"'); [ "${#ids[@]}" = 0 ] || dock "$(left 180)" start "${ids[@]}" >/dev/null; }; then :
+  else up "$1" || return 1; fi
+  policies || return 1
+  [ -z "$LOST" ] || { WHY="$LOST"; return 1; }
 }
 alone() { # APP: Compose would touch nothing but the services that move. It takes the network of an app away, when that was made by another program, and
   # makes it anew: whoever else is in it would stay without one, or it cannot go, and the app is down
   local said nets all
   WHY="Compose cannot make it anew"
-  said="$(compose 120 "$1" --dry-run up -d --no-deps --pull never --no-build "${MOVING[@]}" 2>&1 >/dev/null)" && all="$(described container)" || return 1
+  said="$(compose 120 "$1" --dry-run up -d --no-deps --pull never --no-build "${MOVING[@]}" 2>&1 >/dev/null)" || return 1
+  all="$(described container)" || { WHY="$SILENT"; return 1; }
   nets="$(awk '{ for (i = 1; i + 2 <= NF; i++) if ($i == "Network" && $(i + 2) ~ /^Remov/) print $(i + 1) }' <<<"$said" | sort -u)"
   [ -n "$nets" ] || { WHY=""; return 0; }
   WHY="its network would have to be made anew, and it is not alone in it"
@@ -428,20 +482,22 @@ as_kept() { # APP, after read_kept -> SIDE: old, new, or other when a person has
 
 # --- the change
 packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1: the update is not one that could be taken back
-  local moving boxes list service new was old id n kind from it
+  local moving boxes list service new was old id n kind from it rc
   read_spec "$1" && moving="$(movers "$1")" || { [ -n "$WHY" ] || WHY="${moving#*$'\t'}"; return 1; }
   WHY="its images cannot be told"
   [ "$(cut -f1 <<<"$2" | sort)" = "$(sort <<<"$moving")" ] && boxes="$(own_boxes "$1")" || return 1
   WHY="$FOREIGN"; is_true --arg dir "$APPS/$1" "$WORDS"' all(.[]; labelled("project.working_dir") == $dir)' <<<"$boxes" || return 1
   WHY="its images cannot be told"
-  list="$(jq -r "$WORDS$POLICY"'.[] | [labelled("service"), policy, .Id, .Name[1:]] | @tsv' <<<"$boxes" 2>/dev/null)" && [ -n "$list" ] || return 1
+  list="$(jq -r "$WORDS$POLICY"'.[] | [labelled("service"), policy, .Id, .Name[1:], .Image] | @tsv' <<<"$boxes" 2>/dev/null)" && [ -n "$list" ] || return 1
   printf '%s\n' "$list" >"$3/boxes" || return 1
   while IFS=$'\t' read -r -u 3 service new; do
     [[ "$new" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || return 1
     old="$(jq -r --arg n "$service" "$WORDS"'.services[$n].image | said' "$SPEC" 2>/dev/null)" &&
       was="$(jq -r --arg n "$service" "$WORDS"'first(.[] | select(labelled("service") == $n)).Image' <<<"$boxes" 2>/dev/null)" && [ -n "$old" ] || return 1
-    WHY="the image it runs with is not on this server any more"; [ "$(image_id "$was")" = "$was" ] && [ -n "$was" ] || return 1
-    WHY="the new version is not on this server"; id="$(image_id "$new")" && [ -n "$id" ] || return 1
+    WHY="the image it runs with is not on this server any more"; [ -n "$was" ] && is_image "$was" "$was" || return 1
+    WHY="the new version is not on this server"; rc=0; id="$(known_image "$new")" || rc=$?
+    [ $rc != 2 ] || WHY="$SILENT"
+    [ $rc = 0 ] || return 1
     WHY="its images cannot be told"
     [ "$old" != "$new" ] || return 1
     printf '%s\t%s\t%s\t%s\t%s\n' "$service" "$old" "$was" "$new" "$id"
@@ -457,15 +513,23 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
   cp -p -- "$APPS/$1/docker-compose.yml" "$3/docker-compose.yml" 2>/dev/null && jq -Sc "$BINDS" "$SPEC" >"$3/binds" && echo "$FORM" >"$3/format" && alone "$1"
 }
 tags_to() { # 3|5: the tags that are fetched anew stand for the images in this column. 1: Docker does not do it
-  local service old was new now to
+  local service old was new now to rc
   while IFS=$'\t' read -r -u 3 service old was new now; do
     to="$was"; [ "$1" = 3 ] || to="$now"
     # On the way back also a plain one, if somebody has taken it away or given it to another image.
     [[ "$new" = *@* ]] || [ "$1" = 3 ] || continue
-    [ "$(image_id "$old")" = "$to" ] || { dock "$(left 60)" tag "$to" "$old" >/dev/null; [ "$(image_id "$old")" = "$to" ]; } || { WHY="the image of one of its versions is not on this server any more"; return 1; }
+    WHY="the image of one of its versions is not on this server any more" rc=0
+    is_image "$old" "$to" || rc=$?
+    [ $rc != 1 ] || { dock "$(left 60)" tag "$to" "$old" >/dev/null; is_image "$old" "$to" && rc=0; }
+    [ $rc = 0 ] || return 1
   done 3<"$KEPT/images"
+  WHY=""
 }
-silent() { ! late || { WHY="the time for it was over"; return 2; }; described container >/dev/null && return 1; WHY="$SILENT"; return 2; }   # after something failed: 2, it was Docker that said nothing; else 1
+silent() { # after something failed: 2, it was Docker that said nothing; else 1. Who has seen it say nothing has said so, and that it answers again proves nothing
+  [ "$WHY" != "$SILENT" ] && in_time || return 2
+  described container >/dev/null && return 1
+  WHY="$SILENT"; return 2
+}
 judged() { # APP [still]: what "works" says. When the time that finish_all has is too short for a good answer, a bad one is none
   local rc=0 full="$PATIENCE" PATIENCE
   PATIENCE="$(left "$full")"
@@ -480,10 +544,12 @@ settled() { # APP: the new version works
   [ ! -e "$COPIES/kept/.$1" ] || bury "kept/.$1" || :   # finish_all tries again
   WHY=""
 }
-as_before() { # after "stands": the services that move run the images from before, by their number, in containers with the names from before
-  awk -F '\t' 'FILENAME == ARGV[1] { image[$1] = $3; next } FILENAME == ARGV[2] { if ($1 in image) want[$1 "\t" $4]; next }
-    $3 == "-" { next } $5 != "running" || $9 != image[$2] || !(($2 "\t" $8) in want) { bad = 1 } { delete want[$2 "\t" $8] }
-    END { for (i in want) bad = 1; exit bad }' "$KEPT/images" "$KEPT/boxes" - <<<"$STAND"
+as_before() { # after "stands": the services that move run the images from before, by their number, one container for each. Its name is the one from
+  # before, or the one that Compose gives it: a person may have renamed it. What Compose calls it for the time being is neither
+  { cut -f1,4 "$KEPT/boxes" && jq -r "$WORDS$CALLED"' . as $s | .services | keys[] | "\(.)\t\(called(.; $s))"' "$SPEC" 2>/dev/null; } >"$DESK/.names" || return 1
+  awk -F '\t' 'FILENAME == ARGV[1] { image[$1] = $3; next } FILENAME == ARGV[2] { name[$1 "\t" $2]; next }
+    $3 == "-" { next } $5 != "running" || $9 != image[$2] || !(($2 "\t" $8) in name) || seen[$2]++ { bad = 1 }
+    END { for (i in image) if (!(i in seen)) bad = 1; exit bad }' "$KEPT/images" "$DESK/.names" - <<<"$STAND"
 }
 let_out() { # APP [still]: is the version before back, and does it work? Then its copy goes. No other place may take away a copy that a way back
   # has used. So here nothing is concluded from what was done before: all of it is looked at. 0; 1: no; 2: not known. The copy stays then
@@ -493,7 +559,7 @@ let_out() { # APP [still]: is the version before back, and does it work? Then it
   as_kept "$1" || { silent; return; }
   WHY="$HAND"; [ "$SIDE" = old ] || return 1
   WHY="what runs is not the version before, as it was"; as_before || return 1
-  at_home || return 2
+  at_home && policies_back || return 2
   [ -e "$KEPT/data-back" ] || { WHY="it is not known whether its data are the old ones"; return 1; }
   spoilt "$1" || rc=$?
   [ $rc != 0 ] || WHY="the new version has run on its data meanwhile"
@@ -505,11 +571,13 @@ let_out() { # APP [still]: is the version before back, and does it work? Then it
 come_back() { # APP [still], after "data-back": its data are the old ones. Now the file, the tags and its start. 0; 1: it does not work, the copy
   # stays; 2: not known yet
   local rc=0
+  in_time || return 2
+  local GIVE_UP=""   # from here on it is carried through
   rm -f "$APPS/$1/docker-compose.yml.tidyhome"
   at_home || return 2
   old_file "$1" || { silent; return; }
   put "$APPS/$1/docker-compose.yml" "$DESK/.back.yml" "$DESK/.was.yml" || rc=$?
-  [ $rc != 3 ] || { WHY="$HAND"; return 2; }
+  [ $rc != 3 ] || { WHY="$HAND_FILE"; return 2; }
   [ $rc = 0 ] || { WHY="its docker-compose.yml could not be changed back"; return 1; }
   at_step file-back
   tags_to 3 && unborn "$1" || { silent; return; }
@@ -518,13 +586,13 @@ come_back() { # APP [still], after "data-back": its data are the old ones. Now t
   at_step woken
   let_out "$1" "${2:-}"
 }
-undone() { mark data-back "$STAND" || return 2; come_back "$@"; }   # APP [still], after never_ran: its data have not been touched
+undone() { in_time && mark data-back "$STAND" || return 2; come_back "$@"; }   # APP [still], after never_ran: its data have not been touched
 move() { # APP IMAGES
   local at="$COPIES/try" known="$ANSWER" there rc=0 why new
   on_guard
   WHY="there is no new version for it"; [ -n "$2" ] || return 4
   WHY="its last update is not finished"; ! unfinished "$1" || return 4
-  runs "$1" && faithful "$1" || return 4
+  runs "$1" && faithful "$1" && called_right "$1" || return 4
   WHY="it is taking in new books"; ! importing "$1" || return 4
   there="$(settled_answer "$1" here "$known")" || { WHY="${there#*$'\t'}"; return 4; }
   new="$(not_asked "$there")"; [ -z "$new" ] || journal "$1: these pages prove nothing and are not compared: $new"
@@ -551,7 +619,8 @@ move() { # APP IMAGES
   at_step begun
   up "$1" || rc=$?
   at_step up
-  if [ $rc = 0 ] && stands "$1" && [ -z "$(these '$3 == "old" || $3 == "other"')" ] && awk -F '\t' 'FILENAME == ARGV[1] { image[$1] = $5; next } $3 != "-" { if ($9 != image[$2]) bad = 1; delete image[$2] }
+  stands "$1" || return 2
+  if [ $rc = 0 ] && [ -z "$(these '$3 == "old" || $3 == "other"')" ] && awk -F '\t' 'FILENAME == ARGV[1] { image[$1] = $5; next } $3 != "-" { if ($9 != image[$2]) bad = 1; delete image[$2] }
       END { for (i in image) bad = 1; exit bad }' "$KEPT/images" - <<<"$STAND"; then
     judged "$1" || rc=$?
     case $rc in
@@ -561,7 +630,6 @@ move() { # APP IMAGES
       2) return 2 ;;
     esac
   else
-    stands "$1" || return 2
     WHY="the new version could not be started"
   fi
   returns "$1"
@@ -577,20 +645,50 @@ returns() { # APP: WHY says what is wrong with its new version. That one is refu
     *) journal "$1: $why; the version before did not come back: $WHY. Its data from before are in $COPIES/kept/$1"; return 3 ;;
   esac
 }
-still_works() { # APP, see the head of this file
-  local now
+still_works() { # APP SINCE, see the head of this file
+  local at all now is rc=0
   on_guard
-  read_kept "$1" && [ -e "$KEPT/good" ] && [ -s "$KEPT/ran" ] || return 0   # no update of this night
-  as_kept "$1" || return 2
+  WHY="it was not called good in this night"
+  # By the second of the mark. One that lies ahead is of a clock that was wrong.
+  at="$(stat -c %Y -- "$COPIES/kept/$1/good" 2>/dev/null)" && [[ "${2:-}" =~ ^[0-9]{1,15}$ ]] && [ "$at" -ge "$2" ] && [ "$at" -le "$(date +%s)" ] && ! unfinished "$1" || return 4
+  read_kept "$1" || return 4
+  WHY="$TORN"; [ -s "$KEPT/ran" ] || return 4
+  as_kept "$1" || { looked_again "$1"; return; }
   [ "$SIDE" = new ] || [[ "$SIDE" = old && -z "$(pairs)" ]] || { WHY="$HAND"; return 4; }
   WHY="$SILENT"
-  now="$(own_boxes "$1" | jq -r '.[] | "\(.Id)@\(.State.StartedAt)\t\(.RestartCount // 0)\t\(.State.Status)"' 2>/dev/null)" && [ -n "$now" ] || return 2
+  all="$(own_boxes "$1")" && now="$(jq -r "$WORDS$POLICY"' .[] | [labelled("service") // "-", .Id, .State.StartedAt, .RestartCount // 0, .State.Status, policy] | @tsv' <<<"$all" 2>/dev/null)" || { looked_again "$1"; return; }
+  # fell: Docker had to start it, or it has ended by itself. off: a person has stopped it or taken it away; one that ends by itself is started
+  # again by Docker with these two policies. anew: another start, of a person, the panel or the server
+  is="$(awk -F '\t' 'FILENAME == ARGV[1] { if ($1 == "box" && $6 != "beside") { split($5, i, "@"); id[$2] = i[1]; start[$2] = i[2]; count[$2] = $4 } next }
+    !($1 in id) { next }
+    $2 != id[$1] { if ($5 == "running") other[$1]; next }
+    { there[$1]
+      if ($4 + 0 > count[$1] + 0 || $5 == "restarting" || $5 == "dead") fell = 1
+      else if ($5 != "running") { if ($5 == "paused" || $6 ~ /^(always|unless-stopped)$/) off = 1; else fell = 1 }
+      else if ($3 != start[$1] || $4 != count[$1]) anew = 1 }
+    END { for (i in id) if (!(i in there)) { if (i in other) anew = 1; else off = 1 }
+      print (fell ? "fell" : (off ? "off" : (anew ? "anew" : "same"))) }' "$KEPT/ran" - <<<"$now")"
   WHY=""
-  ! awk -F '\t' 'FILENAME == ARGV[1] { if ($6 != "beside") want[$5 "\t" $4]; next } $3 == "running" { delete want[$1 "\t" $2] } END { for (i in want) bad = 1; exit bad }' "$KEPT/ran" - <<<"$now" || return 0
-  WHY="$FELL"; journal "$1: after its update: $WHY"
-  rm -f "${KEPT:?}/halted" "${KEPT:?}/set-aside" && mark back "$(date +%s) bad" && unmark good || return 2
-  WHY="$FELL"
-  returns "$1"
+  case "$is" in
+    same) return 0 ;;
+    off) WHY="it was stopped by hand meanwhile"; return 4 ;;
+    anew)
+      judged "$1" still || rc=$?
+      [ $rc != 0 ] || ! settled "$1" || return 0
+      [ $rc = 1 ] || { looked_again "$1"; return; } ;;
+    *) WHY="$FELL" ;;
+  esac
+  all="$WHY"; journal "$1: after its update: $WHY"
+  rm -f "${KEPT:?}/halted" "${KEPT:?}/set-aside" && mark back "$(date +%s) bad" && unmark good || { looked_again "$1"; return; }
+  WHY="$all" rc=0
+  returns "$1" || rc=$?
+  case $rc in 2) unsure "$1" "$WHY" ;; 3) fallen "$1" "$WHY" ;; esac
+  return $rc
+}
+looked_again() { # APP: whether it still works is not known, and WHY says why. Without "good" the next night asks
+  local why="$WHY"
+  unmark good || :
+  unsure "$1" "$why"; WHY="$why"; return 2
 }
 
 # --- the way back
@@ -640,7 +738,7 @@ way_open() { # APP: everything the way back needs is there, but for the room. As
   as_kept "$1" || return 1
   [ "$SIDE" != other ] || { WHY="$HAND"; return 1; }
   while IFS=$'\t' read -r -u 3 service old was new now; do
-    [ "$(image_id "$was")" = "$was" ] || { WHY="the image of the version before is not on this server any more"; return 1; }
+    WHY="the image of the version before is not on this server any more"; is_image "$was" "$was" || return 1
   done 3<"$KEPT/images"
   old_file "$1" && at_home || return 1
   all="$(described container)" || { WHY="$SILENT"; return 1; }
@@ -664,7 +762,6 @@ data_back() { # APP, all of it stands still: its folders become what they were. 
     mark set-aside "$({ cat "$KEPT/set-aside" 2>/dev/null; echo "$ASIDE"; })" || return 1
   while IFS=$'\t' read -r -u 3 n kind from; do
     [ "$kind" = copy ] || continue
-    in_time || return 1
     to="$ASIDE/data/$n" there="$KEPT/data/$n"
     WHY="its data could not be brought back"
     if [ -f "$from" ]; then   # rsync would leave half a file beside it if it were killed. This one has a name we know, and the next try takes it away
@@ -709,6 +806,8 @@ back() { # APP [cut]: the version before with its data. 0: it is there and works
   local before calm=0 _
   on_guard; ASIDE=""
   way_open "$1" || { silent; return; }
+  in_time || return 2
+  local GIVE_UP=""   # from here on it is carried through: an app that stands still would do so every night if its files take longer than there is time
   unmark data-back && mark back "$(date +%s) ${2:-bad}" || return 1
   at_step back
   for _ in 1 2 3; do
@@ -729,18 +828,19 @@ back() { # APP [cut]: the version before with its data. 0: it is there and works
   at_step data-back
   come_back "$1"
 }
-turned() { # after as_kept: the file and the tags are of the old version again. Until then only somebody else can have taken a container away
+turned() { # after as_kept: the file and the tags are of the old version again. Until then only somebody else can have taken a container away. 2: not known
   local old was
   [ "$SIDE" = old ] || return 1
-  while IFS=$'\t' read -r -u 3 _ old was _; do [ "$(image_id "$old")" = "$was" ] || return 1; done 3<"$KEPT/images"
+  while IFS=$'\t' read -r -u 3 _ old was _; do is_image "$old" "$was" || return; done 3<"$KEPT/images"
 }
 spoilt() { # APP, after "data-back" and as_kept: 0: the new version has run since then, or may have, and its data are not the old ones any more. 1: it has
   # not. 2: not known
+  local rc=0
   stands "$1" || return 2
   awk -F '\t' 'FILENAME == ARGV[1] { seen[$1, $6]; next } $3 == "new" && $4 == "ran" && !(($1, $6) in seen) { bad = 1 } END { exit bad }' "$KEPT/data-back" - <<<"$STAND" || return 0
   ! awk -F '\t' 'FILENAME == ARGV[1] { if ($3 != "-" && $4 == "ran") want[$1]; next } { delete want[$1] } END { for (i in want) bad = 1; exit bad }' "$KEPT/data-back" - <<<"$STAND" || return 1
-  ! turned || return 1
-  described container >/dev/null || { WHY="$SILENT"; return 2; }
+  turned || rc=$?
+  case $rc in 0) return 1 ;; 1) return 0 ;; *) return 2 ;; esac
 }
 
 # --- what was broken off
@@ -758,16 +858,18 @@ finish_all() { # [SECONDS]
   for dir in "$COPIES"/kept/*; do
     app="${dir##*/}"
     [ -d "$dir" ] && [ ! -L "$dir" ] && named "$app" || continue
-    if late && [ ! -e "$dir/good" ]; then journal "$app: its last update is not finished: the time for it was over"; rc=1; continue; fi
+    # One that is on its way back stands still. It waits for nothing but a Docker that answers.
+    if late && { [ ! -e "$dir/good" ] || [ -e "$dir/back" ]; } && { ! on_its_way "$app" || ! dock 30 version >/dev/null; }; then journal "$app: its last update is not finished: the time for it was over"; rc=1; continue; fi
     finish "$app" || rc=1
   done
   late || ask_panel
   return $rc
 }
+on_its_way() { [ -e "$COPIES/kept/$1/back" ] || [ -e "$COPIES/kept/$1/data-back" ]; }   # APP: a way back has been begun with it
 finish() { # APP: 0: nothing is left to do
-  local rc=0 how="" cut=1 began=" before it began"
+  local rc=0 how="" cut=1 began=" before it began" GIVE_UP="$GIVE_UP"
   KEPT="$COPIES/kept/$1" ASIDE=""
-  if [ -e "$KEPT/good" ]; then [ ! -e "$COPIES/kept/.$1" ] || bury "kept/.$1"; return; fi
+  if [ -e "$KEPT/good" ] && [ ! -e "$KEPT/back" ]; then [ ! -e "$COPIES/kept/.$1" ] || bury "kept/.$1"; return; fi
   [ -e "$KEPT/started" ] || { drop "$1"; return; }   # nothing of the app had been changed yet
   # When the folder of the apps is not there, no app was removed. The list of the apps is left alone too: it would lose all of them.
   apps_there || { journal "$1: its last update is not finished: $WHY. Its data from before are in $KEPT"; return 1; }
@@ -778,6 +880,10 @@ finish() { # APP: 0: nothing is left to do
     lay_aside "$1" || { journal "$1: $WHY"; return 1; }
     journal "$1: it was removed in the middle of an update. Its data from before are in $ASIDE"; return 0
   fi
+  # Asked first, for each of the many questions below would wait for a Docker that hangs.
+  dock "$(left 30)" version >/dev/null || { WHY="$SILENT"; unsure "$1" "$WHY"; return 1; }
+  ! on_its_way "$1" || GIVE_UP=""
+  [ ! -e "$KEPT/good" ] || unmark good || { unsure "$1" "$WHY"; return 1; }   # the plug was pulled just when "back" had been written
   read_kept "$1" && as_kept "$1" || { unsure "$1" "$WHY"; return 1; }
   if [ "$SIDE" = other ]; then
     [ ! -e "$KEPT/back" ] || [ -e "$KEPT/data-back" ] || how=" Its folders were just being changed back, and may hold files of two versions."
@@ -890,7 +996,7 @@ back_app() { # APP [--yes]
   if [ $half = 1 ]; then come_back "$1" still || rc=$?; else back "$1" || rc=$?; fi
   case $rc in
     0) echo "$1 works again with $old.${ASIDE:+ What was written since is in $ASIDE.}"; journal "$1: went back to $old by hand"; app_done "$1"; return 0 ;;
-    2) echo "It is not known yet whether it works: $WHY. The next night looks again." ;;
+    2) echo "It is not known yet whether it works: $WHY. The next night looks again."; unsure "$1" "$WHY" ;;
     *)
       echo "It does not work: $WHY. Its data from before are in $COPIES/kept/$1."
       [ ! -e "$KEPT/halted" ] || fallen "$1" "$WHY" ;;   # nothing was stopped: it runs as before
@@ -913,7 +1019,7 @@ clean_copies() {
     [ -d "$path" ] && [ ! -L "$path" ] && [ ! -L "${path%/*}" ] || continue
     if [[ "$name" = kept/* ]]; then
       # Only of an update that has ended well. By its number, for the next copy of the app has the same name.
-      named "${name#kept/}" && [ -e "$path/good" ] && [ -e "$path/started" ] || continue
+      named "${name#kept/}" && [ -e "$path/good" ] && [ -e "$path/started" ] && [ ! -e "$path/back" ] || continue
       age=$KEEP_KEPT key="$name $(head -c 100 "$path/started" | tr -cd '0-9-')"
     else
       size="${name#aside/}"

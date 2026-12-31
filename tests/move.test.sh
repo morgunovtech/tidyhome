@@ -28,6 +28,11 @@ answers() { local _; for _ in {1..80}; do [ "$(in_it "$1" page_code)" != 200 ] |
 has() { in_it "$1" docker pull -q "127.0.0.1:5000/probe:$2" >/dev/null; }   # NAME VERSION: it is on the server
 how_it_is() { in_it "$1" sh -c 'docker inspect -f "{{.Id}} {{.State.StartedAt}} {{.HostConfig.RestartPolicy.Name}}" $(docker ps -aq --no-trunc | sort); cksum /var/lib/casaos/apps/*/docker-compose.yml; ls -R /DATA/.tidyhome | cksum'; }   # NAME
 policy() { in_it "$1" docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "${2:-probe}"; }
+with_side() { # NAME: a part that stays, beside the one that moves. Its image has a name of its own
+  in_it "$1" bash -c 'docker pull -q 127.0.0.1:5000/probe:1.1.0 && docker tag 127.0.0.1:5000/probe:1.1.0 side:1 && cd /var/lib/casaos/apps/probe &&
+    sed -i "s|^networks:|  side:\n    image: side:1\n    container_name: side\n    restart: unless-stopped\n    entrypoint: [sleep]\n    command: [\"100000\"]\n    stop_signal: SIGKILL\n&|" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1
+  answers "$1"
+}
 side_by_side() { # FUNCTION CASE…: each case in a machine of its own
   local i n=0 fun="$1"; shift
   for i; do
@@ -332,7 +337,7 @@ hand_case() { # what a person, or anything else, has changed while an update was
 }
 
 # Is the version before really back? Only then its copy may go.
-group_proof() { side_by_side proof_case door gone down anchor disk elsewhere names silence half amount; }
+group_proof() { side_by_side proof_case door gone down side anchor disk lost elsewhere names silence half amount; }
 proof_case() {
   local n="$1" old was file=/var/lib/casaos/apps/probe/docker-compose.yml kept=/DATA/.tidyhome/kept/probe
   installed "$n" || { is "$n: a machine" no yes; return; }
@@ -352,6 +357,22 @@ proof_case() {
       is "$n: the old version comes back with its data" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old"
       like "$n: the journal says where the rest is" "$(in_it "$n" cat /DATA/journal)" "is in /DATA/.tidyhome/aside/probe/2"
       is "$n: and the state" "$(in_it "$n" sh -c 'IFS="	" read -r app at path </etc/tidyhome/state/set-aside; [ "$at" -gt 1700000000 ] && echo "$app" && cat "$path/data/1/files/new"' | xargs)" "probe new" ;;
+    side) # "compose down" has taken away a part that stays as well
+      with_side "$n"
+      night "$n" 'works() { WHY="?"; return 2; }; move_to 1.1.0' >/dev/null; in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose down; docker rmi side:1' >/dev/null 2>&1
+      is "$n: without its image the night says what is missing" "$(night "$n" night) $(night "$n" marks_left)" "1: one of its containers is missing, and the image it was made from is not on this server any more probe:back,data-back,started"
+      like "$n: and so does the list" "$(in_it "$n" cat /etc/tidyhome/state/apps)" "it did not come back after an update: one of its containers is missing"
+      in_it "$n" docker tag 127.0.0.1:5000/probe:1.1.0 side:1
+      is "$n: with it all of the app is there again" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(in_it "$n" docker inspect -f '{{.State.Running}}' side) $(policy "$n" side)" "yes 1.0.0 $old true unless-stopped" ;;
+    lost) # another disk is in the place of the one its data were on
+      stop_at "$n" halted move_to 1.6.0
+      in_it "$n" sed -i 's/[^\t]*$/ext4-0123/' "$kept/places"
+      was="another disk than before the update is at /DATA: connect the one from before, or if that is gone for good, remove the app in ZimaOS and install it anew"
+      is "$n: the night names it, and the ways out" "$(night "$n" night) $(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" "1: $was false"
+      like "$n: so does the list" "$(in_it "$n" cat /etc/tidyhome/state/apps)" "$was"
+      like "$n: and the journal" "$(in_it "$n" cat /DATA/journal)" "$was"
+      in_it "$n" sh -c 'mkdir -p /var/lib/casaos/apps/another && echo "services: {}" >/var/lib/casaos/apps/another/docker-compose.yml; docker rm -f probe; rm -r /var/lib/casaos/apps/probe' >/dev/null
+      is "$n: the second way is one" "$(night "$n" night) $(night "$n" marks_left) $(in_it "$n" sh -c 'bash /bench/inside.sh data_sum /DATA/.tidyhome/aside/probe/*/data/1')" "yes none $old" ;;
     anchor) # the image is written in a way that Compose reads and this program does not
       is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
       for was in 's/image: /image: \&img /' 's/image: &img /"image": /'; do
@@ -368,9 +389,9 @@ proof_case() {
       in_it "$n" bash -c 'mkdir -p /DATA/second/films /media/Two && echo film >/DATA/second/films/one && mount --bind /DATA/second /media/Two && cd /var/lib/casaos/apps/probe &&
         sed -i "s|^    volumes:|&\n      - {type: bind, source: /media/Two/films, target: /films}|" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
       stop_at "$n" data-back move_to 1.6.0
-      is "$n: nothing is started on an empty folder" "$(night "$n" night) $(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" "1: one of its folders is missing false"
+      is "$n: nothing is started on an empty folder" "$(night "$n" night) $(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" "1: the disk /media/Two is not there: connect the one from before, or if that is gone for good, remove the app in ZimaOS and install it anew false"
       is "$n: the copy stays" "$(in_it "$n" data_sum "$kept/data/$(in_it "$n" awk '/AppData/ { print $1 }' "$kept/folders")")" "$old"
-      is "$n: nor if only the folder is there" "$(in_it "$n" mkdir -p /media/Two/films; night "$n" night) $(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" "1: one of its disks is not there false"
+      is "$n: nor if only the folder is there" "$(in_it "$n" mkdir -p /media/Two/films; night "$n" night) $(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" "1: the disk /media/Two is not there: connect the one from before, or if that is gone for good, remove the app in ZimaOS and install it anew false"
       is "$n: with the disk it goes on" "$(in_it "$n" mount --bind /DATA/second /media/Two; night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(in_it "$n" docker exec probe cat /films/one)" "yes 1.0.0 $old film" ;;
     elsewhere) # two folders on another disk, and a single file beside the other data
       in_it "$n" bash -c 'mkdir -p /media/Two && mount -t tmpfs -o size=200m two /media/Two && mkdir -p /media/Two/conf/deep /media/Two/more && cd /media/Two && echo old >conf/changed && echo old >conf/deep/gone && ln conf/changed conf/twin &&
@@ -391,8 +412,7 @@ proof_case() {
     silence) # the way back is done but for its last step, and Docker does not answer once
       stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'
       is "$n: not known is not spoilt" "$(night "$n" 'before spoilt; spoilt() { own_boxes() { return 1; }; real_spoilt "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(in_it "$n" version_now)" "1: Docker does not answer dear 1.0.0"
-      is "$n: nor is it when Docker falls silent later" "$(night "$n" 'before turned; before described; before image_id
-        turned() { image_id() { return 1; }; described() { described() { real_described "$@"; }; image_id() { real_image_id "$@"; }; return 1; }; real_turned "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary)" "1: Docker does not answer dear"
+      is "$n: nor is it when only the question for a tag has no answer" "$(night "$n" 'before turned; turned() { known_image() { return 2; }; real_turned "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary)" "1: Docker does not answer dear"
       is "$n: what was written since stays in the app" "$(night "$n" night) $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(night "$n" marks_left)" "yes dear none" ;;
     half) # a person asks for a way back that has brought the data back already
       stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'
@@ -411,7 +431,7 @@ proof_case() {
 }
 
 # What a person does while an update or a way back is at work, and what is not of the app
-group_meanwhile() { side_by_side meanwhile_case away edited back-edited foreign beside older closed limit fell panel; }
+group_meanwhile() { side_by_side meanwhile_case away edited back-edited edited-late foreign beside older closed limit slow fell again renamed policies both panel; }
 meanwhile_case() {
   local n="$1" old was apps=/var/lib/casaos/apps file=/var/lib/casaos/apps/probe/docker-compose.yml
   installed "$n" || { is "$n: a machine" no yes; return; }
@@ -446,6 +466,12 @@ meanwhile_case() {
       is "$n: and the copy with it" "$(in_it "$n" grep -c 'image: &img 127.0.0.1:5000/probe:1.6.0' "$file") $(night "$n" marks_left)" "1 probe:back,data-back,started"
       in_it "$n" sed -i 's/&img //' "$file"
       is "$n: put right, it is ended" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
+    edited-late) # in the very moment before the file is changed back
+      stop_at "$n" data-back move_to 1.6.0
+      is "$n: it is not written over, and the night says which file" "$(night "$n" 'before put; put() { [ "${3:-}" != "$DESK/.was.yml" ] || sed -i "s/^    restart: .*/&\n    stop_grace_period: 7s/" "$1"; real_put "$@"; }; night') $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file")" "1: its docker-compose.yml was changed by hand meanwhile 1"
+      like "$n: so do the list" "$(in_it "$n" cat /etc/tidyhome/state/apps)" "its last update is not finished: its docker-compose.yml was changed by hand meanwhile"
+      like "$n: and the journal" "$(in_it "$n" cat /DATA/journal)" "its last update is not finished: its docker-compose.yml was changed by hand meanwhile"
+      is "$n: the next night ends it, with what was written" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file") $(in_it "$n" data_sum)" "yes 1.0.0 1 $old" ;;
     foreign) # another project with the same name
       is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
       in_it "$n" bash -c 'mkdir -p /DATA/mine && cd /DATA/mine && printf "name: probe\nservices:\n  mydb: {image: \"127.0.0.1:5000/probe:1.0.0\", container_name: mydb, restart: always}\n  off: {image: \"127.0.0.1:5000/probe:1.0.0\", container_name: off}\n" >docker-compose.yml &&
@@ -455,7 +481,7 @@ meanwhile_case() {
       is "$n: nothing of it was touched" "$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' mydb off probe)" "$was"
       is "$n: nor is an update" "$(has "$n" 2.0.0; in_it "$n" docker start off >/dev/null; night "$n" move_to 2.0.0 | cut -c1-2) $(night "$n" marks_left)" "4: probe:good,started" ;;
     beside) # a part that stays, stopped for the way back when the person changes the app
-      in_it "$n" bash -c 'cd /var/lib/casaos/apps/probe && sed -i "s|^networks:|  side:\n    image: 127.0.0.1:5000/probe:1.1.0\n    container_name: side\n    restart: unless-stopped\n    entrypoint: [sleep]\n    command: [\"100000\"]\n    stop_signal: SIGKILL\n&|" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+      with_side "$n"
       stop_at "$n" halted move_to 1.6.0
       is "$n: it stands still" "$(in_it "$n" docker inspect -f '{{.State.Running}}' side) $(policy "$n" side)" "false no"
       in_it "$n" sh -c 'sed -i s/probe:1.6.0/probe:1.1.0/ /var/lib/casaos/apps/probe/docker-compose.yml; cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose up -d --no-deps probe' >/dev/null 2>&1
@@ -500,12 +526,56 @@ meanwhile_case() {
       is "$n: an update" "$(night "$n" move_to 1.1.0) $(in_it "$n" version_now)" "yes 1.1.0"
       is "$n: neither the network nor what stays was made anew" "$(in_it "$n" sh -c 'docker network inspect -f "{{.Id}} {{index .Labels \"com.docker.compose.config-hash\"}}" probe_default; docker inspect -f "{{.Id}}" side')" "$was"
       is "$n: both run, and are in it" "$(in_it "$n" docker inspect -f '{{.State.Running}} {{json .NetworkSettings.Networks.probe_default.Aliases}}' side probe | grep -c '^true .*\(side\|probe\)')" 2 ;;
+    slow) # the files take longer than the night has time
+      stop_at "$n" up move_to 1.6.0; was="$(how_it_is "$n")"
+      is "$n: too little time: nothing is begun" "$(night "$n" 'finish_rest; said finish_all 3' | cut -c1-2) $([ "$(how_it_is "$n")" = "$was" ] && echo same)" "1: same"
+      stop_at "$n" halted night
+      is "$n: an app that stands still is brought back all the same" "$(night "$n" 'before heard; heard() { [ "$2" != rsync ] || sleep 9; real_heard "$@"; }; finish_rest; said finish_all 7') $(in_it "$n" version_now) $(in_it "$n" data_sum) $(policy "$n")" "yes 1.0.0 $old always" ;;
     fell) # it falls after "works" has called it good
       is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
-      is "$n: it has not fallen" "$(night "$n" 'said still_works probe') $(in_it "$n" version_now)" "yes 1.1.0"
-      in_it "$n" sh -c 'echo later >/DATA/AppData/probe/data/files/later; kill -9 $(docker inspect -f "{{.State.Pid}}" probe)'; answers "$n"
-      is "$n: now it has, and the old one is back" "$(night "$n" 'said still_works probe') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "1: one of its containers has stopped or was started again 1.0.0 $old"
-      is "$n: it is refused" "$(night "$n" 'refused probe 1.1.0 && echo yes') $(night "$n" marks_left) $(night "$n" 'said still_works probe')" "yes none yes" ;;
+      is "$n: it has not fallen" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now)" "yes 1.1.0"
+      in_it "$n" sh -c 'echo later >/DATA/AppData/probe/data/files/later; kill -9 $(docker inspect -f "{{.State.Pid}}" probe)'; answers "$n"; was="$(how_it_is "$n")"
+      is "$n: an update of another night is not judged" "$(night "$n" 'said still_works probe $(($(date +%s) + 1)); said still_works probe') $([ "$(how_it_is "$n")" = "$was" ] && echo same)" $'4: it was not called good in this night\n4: it was not called good in this night same'
+      is "$n: now it has, and the old one is back" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "1: one of its containers has stopped or was started again 1.0.0 $old"
+      is "$n: it is refused" "$(night "$n" 'refused probe 1.1.0 && echo yes') $(night "$n" marks_left) $(night "$n" 'said still_works probe 0')" "yes none 4: it was not called good in this night" ;;
+    again) # what "still_works" makes of a person, of silence, and of no way back
+      is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
+      in_it "$n" docker restart -t 1 probe >/dev/null; answers "$n"
+      is "$n: a start by a person is no fall" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now) $(night "$n" marks_left)" "yes 1.1.0 probe:good,started"
+      in_it "$n" docker stop -t 1 probe >/dev/null; was="$(how_it_is "$n")"
+      is "$n: whom a person has stopped is left alone" "$(night "$n" 'said still_works probe 0') $([ "$(how_it_is "$n")" = "$was" ] && echo same)" "4: it was stopped by hand meanwhile same"
+      in_it "$n" docker start probe >/dev/null; answers "$n"
+      is "$n: Docker says nothing" "$(night "$n" 'before own_boxes; own_boxes() { return 1; }; said still_works probe 0') $(night "$n" marks_left)" "2: Docker does not answer probe:started"
+      like "$n: the list says so" "$(in_it "$n" cat /etc/tidyhome/state/apps)" "its last update is not finished: Docker does not answer"
+      is "$n: the next night looks again" "$(night "$n" night) $(in_it "$n" version_now) $(night "$n" marks_left)" "yes 1.1.0 probe:good,started"
+      in_it "$n" sh -c 'docker rmi -f 127.0.0.1:5000/probe:1.0.0; kill -9 $(docker inspect -f "{{.State.Pid}}" probe)' >/dev/null; answers "$n"
+      is "$n: it has fallen, and there is no way back" "$(night "$n" 'said still_works probe 0')" "3: the image of the version before is not on this server any more"
+      is "$n: it is on the list as down" "$(night "$n" 'is_down probe && echo down')" down
+      has "$n" 1.0.0
+      is "$n: the next night can" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
+    renamed) # its container bears another name than Compose gives it
+      in_it "$n" docker rename probe my-probe; was="$(how_it_is "$n")"
+      is "$n: no update" "$(night "$n" move_to 1.1.0)" "4: one of its containers has another name than its docker-compose.yml gives it"
+      is "$n: nothing was touched" "$([ "$(how_it_is "$n")" = "$was" ] && echo same) $(night "$n" marks_left)" "same none"
+      is "$n: met on the way back it is right under either name" "$(night "$n" 'called_right() { :; }; move_to 1.6.0') $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "1: it does not answer as it did before 1.0.0 $old none"
+      in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && sed -i "/container_name:/d" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+      is "$n: the name Compose makes up is right too" "$(in_it "$n" docker ps -a --format '{{.Names}}') $(night "$n" move_to 1.1.0)" "probe-probe-1 yes" ;;
+    policies) # Docker is silent just when it is asked for them
+      with_side "$n"
+      is "$n: not known is not done" "$(night "$n" 'before policies; before dock; before described; dock() { real_dock "$@"; }; described() { real_described "$@"; }
+        policies() { local rc=0; dock() { return 1; }; described() { return 1; }; real_policies "$@" || rc=$?; dock() { real_dock "$@"; }; described() { real_described "$@"; }; return $rc; }; move_to 1.6.0') $(night "$n" marks_left)" "2: Docker does not answer probe:back,data-back,started"
+      is "$n: nor does the door take it for done" "$(night "$n" 'policies() { :; }; night') $(policy "$n" side)" "1: Docker does not start all of it with the server as before no"
+      is "$n: the next night does it" "$(night "$n" night) $(policy "$n" side) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes unless-stopped 1.0.0 $old"
+      in_it "$n" rm -rf /etc/tidyhome/state/refused-probe
+      stop_at "$n" halted move_to 1.6.0
+      in_it "$n" sed -i 's|source: /DATA/AppData/probe/data|source: /DATA/AppData/probe|' "$file"
+      is "$n: other folders in the file, and Docker is silent" "$(night "$n" 'dock() { return 1; }; described() { return 1; }; night') $(night "$n" marks_left)" "1: Docker does not answer probe:back,started"
+      is "$n: later all that was stopped has its policy again" "$(night "$n" night) $(night "$n" marks_left) $(policy "$n") $(policy "$n" side)" "yes none always unless-stopped" ;;
+    both) # the plug was pulled when "back" was written and "good" was still there
+      is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
+      in_it "$n" sh -c 'echo "$(date +%s) bad" >/DATA/.tidyhome/kept/probe/back'
+      is "$n: it is not finished" "$(night "$n" 'unfinished probe && echo so; days 0 clean_copies; days 9 clean_copies')" so
+      is "$n: the night ends it" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "yes 1.0.0 $old none" ;;
   esac
   gone "$n"
 }
@@ -541,6 +611,8 @@ open(p, "w").write(t)'
   is "what is of no value is" "$(night w 'echo "Error: no such network" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose said: Error: no such network … See: docker logs probe"
   like "a port that Docker itself holds" "$(night w 'echo "Bind for 0.0.0.0:8080 failed: port is already allocated" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "port is already allocated … If no other app has this port, Docker itself holds it after a power cut: then a restart of the server helps"
   is "the status says so too" "$(night w 'copies_ready; compose() { echo "Bind for 0.0.0.0:8080 failed: port is already allocated" >&2; return 1; }; KEPT=/run/kept MOVING=(probe); said up probe')" "1: its port is taken; if no other app has it, a restart of the server helps"
+  # An image that is gone, and a Docker that does not say whether it is
+  is "there, gone, not known" "$(night w 'known_image "$IMAGE:1.1.0" | cut -c1-7; known_image "$IMAGE:7.0.0"; echo $?; timeout() { return 124; }; known_image "$IMAGE:7.0.0"; echo $?; said is_image "$IMAGE:1.1.0" x' | xargs)" "sha256: 1 2 2: Docker does not answer"
   # Versions that are refused
   is "an app called x.new keeps its own" "$(night w 'refuse x.new 1.0.0 always; refuse x 2.0.0; refusals x.new')" 1.0.0
   is "seven days begin when the clock is right" "$(night w 'export TIDYHOME_NOW=1000; CLOCK=1000 NOW=1000; refuse probe 3.0.0; refusals probe'; night w days 1 refusals probe; night w days 7 refusals probe; night w days 9 refusals probe)" $'3.0.0\n3.0.0\n3.0.0'
