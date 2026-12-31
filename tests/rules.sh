@@ -38,5 +38,11 @@ hosts+="$(grep -oE 'https?://[A-Za-z0-9.-]+' $asks | sort -u | grep -vxE 'https:
 # shellcheck disable=SC2016  # the words of the files
 ! grep -nE '\bwait +"?\$' src/tidyhome src/tidy src/tidy-*.sh install.sh || no "how a program ended is asked with wait, and Bash now and then answers wrong: see \"steps\" in src/tidy"
 ! grep -nE 'sudo tidyhome( |$)' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh || no "a command nobody has: it lies in no PATH, its name is /etc/tidyhome/tidyhome"
+# What ZimaOS 1.8.1 has not. A program that is not there does not stop anything here: it is a "no" on every server, and on no other Linux.
+scripts=(src/tidyhome src/tidy src/tidy-*.sh install.sh)
+absent="$(grep -v '^#' tests/update/not-on-zimaos | tr -s ' ' '\n' | grep -vxE 'host|last|wall' | tr '\n' '|')"   # these three are words of our own too
+! grep -nE "(^|[|;&(){]|\b(then|do|else|exec|env|nice|ionice|timeout|heard|sudo)\b)[^|;&(){#\"']* *(${absent%|})( |\$|\))" "${scripts[@]}" | grep -vE '^[^:]+:[0-9]+: *#' || no "a program that ZimaOS has not"
+# Its jq is built without regular expressions, and these words of jq end with an error there. In awk sub, gsub, match and split take a comma, in jq a semicolon.
+! grep -nE '\b(test|capture|scan|splits)\("|\b(sub|gsub|match|split|test|capture|scan|splits)\("([^"\\]|\\.)*" *;|\bmatch\("([^"\\]|\\.)*" *\)' "${scripts[@]}" || no "a word of jq that needs regular expressions, which the jq of ZimaOS has not"
 [ $bad = 0 ] && echo "ok    the rules"
 exit $bad

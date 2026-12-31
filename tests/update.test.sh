@@ -34,7 +34,9 @@ group_good() {
   is "compose of ZimaOS 1.8.1" "$(in_it a docker compose version --short 2>/dev/null)" 2.32.4
   is "live-restore, overlay2" "$(in_it a docker info -f '{{.LiveRestoreEnabled}} {{.Driver}}' 2>/dev/null)" "true overlay2"
   is "/root is read-only" "$(in_it a sh -c 'touch /root/x 2>/dev/null && echo written || echo no')" no
-  is "find, sed and awk are those of BusyBox" "$(in_it a sh -c 'for i in find sed awk; do $i --help 2>&1 | head -1 | cut -d" " -f1; done | xargs')" "BusyBox BusyBox BusyBox"
+  is "five programs are those of BusyBox" "$(in_it a sh -c 'for i in find sed awk cmp ionice; do $i --help 2>&1 | head -1 | cut -d" " -f1; done | sort | uniq -c | xargs')" "5 BusyBox"
+  is "jq is that of ZimaOS, without regular expressions" "$(in_it a bash -c 'jq --version; jq -n "\"a\" | test(\"a\")" >/dev/null 2>&1 || echo none' | tr '\n' ' ')" "jq-1.8.1 none "
+  is "what ZimaOS has not is hidden, but for the words of a test" "$(in_it a bash -c 'for i in $(grep -v "^#" /bench/not-on-zimaos); do type -P $i; done; echo end'), $(in_it a sh -c 'command -v xargs')" "end, /bench/extra/xargs"
   is "the data of Docker lie below /DATA" "$(in_it a sh -c '[ /DATA/.docker/overlay2 -ef /var/lib/docker/overlay2 ] && echo yes')" yes
   is "the files of this worktree" "$(in_it a cat /etc/tidyhome/tidy | cksum)" "$(cksum <src/tidy)"
 
@@ -615,8 +617,8 @@ group_fall() { # 1.3.0 ends after 40 seconds: only a late second look sees it
 
 # --- which version an app gets, and when. The rehearsal and the change itself are stand-ins here that say what they were given: PASSES and MOVES are
 # their answers, SAID their WHY.
-CHOICE='passes() { echo "try $(cut -f2 <<<"$2" | xargs)"; WHY="${SAID:-}"; return "${PASSES:-0}"; }
-  move() { echo "move $(cut -f2 <<<"$2" | xargs)"; WHY="${SAID:-}"; [ "${MOVES:-0}" != 1 ] || refuse "$1" "$(version_of "$2")"; return "${MOVES:-0}"; }
+CHOICE='passes() { echo "try $(cut -f2 <<<"$2" | paste -sd " " -)"; WHY="${SAID:-}"; return "${PASSES:-0}"; }
+  move() { echo "move $(cut -f2 <<<"$2" | paste -sd " " -)"; WHY="${SAID:-}"; [ "${MOVES:-0}" != 1 ] || refuse "$1" "$(version_of "$2")"; return "${MOVES:-0}"; }
   version_of() { local i; i="$(cut -f2 <<<"$1")"; if [[ "$i" = *@* ]]; then echo "${i#*@}"; else echo "${i##*:}"; fi; }
   unfinished() { [ -e "$COPIES/kept/$1/started" ] && [ ! -e "$COPIES/kept/$1/good" ]; }
   refused() { awk -F "\t" -v t="$2" -v now="$CLOCK" "\$2 == t && (\$1 == \"always\" || now - \$1 < 604800) { hit = 1 } END { exit !hit }" "$(state "refused-$1")" 2>/dev/null; }
@@ -626,7 +628,7 @@ CHOICE='passes() { echo "try $(cut -f2 <<<"$2" | xargs)"; WHY="${SAID:-}"; retur
   COUNTED=1;'
 tonight() { # NAME DAY [BEFORE]: the update of that night: "0: what became of it | its line in the list". Above it what the stand-ins were given
   night "$1" "$CHOICE"' CLOCK=$(($(now) + '"$2"' * 86400)); rm -f /run/pulls; '"${3:-}"'
-    update_app probe; echo "$?: $WHY | $(cut -f2,5 "$(state apps)" 2>/dev/null | xargs)"'
+    update_app probe; echo "$?: $WHY | $(echo $(cut -f2,5 "$(state apps)" 2>/dev/null))"'
 }
 forget() { in_it "$1" sh -c 'rm -rf /etc/tidyhome/state /DATA/.tidyhome'; }   # NAME: as if no night had been
 images_of() { in_it "$1" sh -c 'docker image ls --format "{{.Tag}}" 127.0.0.1:5000/probe | sort | xargs'; }   # NAME -> the tags that are here
@@ -645,7 +647,7 @@ group_choose() { # who is left alone, the week between two updates, the week of 
   local at=127.0.0.1:5000/probe app newest="0: it has the newest version | ok"
   machine a || return 1
   in_it a app_at 1.0.0
-  is "far apart, and what a big step is remembered by" "$(night a 'for i in "5.3.2 20.04.1" "5.3.2 6.0.0" "5.3.2 5.9.0" "6.0.0 4.9.0" "- 7.0.0" "v1 v3"; do far_apart $i && echo "$i"; done | xargs
+  is "far apart, and what a big step is remembered by" "$(night a 'for i in "5.3.2 20.04.1" "5.3.2 6.0.0" "5.3.2 5.9.0" "6.0.0 4.9.0" "- 7.0.0" "v1 v3"; do far_apart $i && echo "$i"; done | paste -sd " " -
     big_step x/y 28.1.0 29.0.0; echo $STEP; big_step adguard/adguardhome v1.1.0 v1.2.3; echo $STEP')" $'5.3.2 20.04.1 6.0.0 4.9.0 v1 v3\n29\n1.2'
 
   is "switched off" "$(in_it a docker stop -t 0 probe >/dev/null; tonight a 0; in_it a docker start probe >/dev/null)" "1: it is switched off | skipped it is switched off"
@@ -707,7 +709,7 @@ group_choose() { # who is left alone, the week between two updates, the week of 
 
   forget a
   is "without a clock to trust one app does not forget what another has written this night" "$(in_it a mkdir /var/lib/casaos/apps/more; night a 'COUNTED=0 CLOCK=$(now)
-    for i in updated steps; do since_when $i "probe"; since_when $i "more"; done; lately more && cut -f2 $STATE/seen-updated $STATE/seen-steps | sort | xargs'; in_it a rmdir /var/lib/casaos/apps/more)" "more more probe probe"
+    for i in updated steps; do since_when $i "probe"; since_when $i "more"; done; lately more && cut -f2 $STATE/seen-updated $STATE/seen-steps | sort | paste -sd " " -'; in_it a rmdir /var/lib/casaos/apps/more)" "more more probe probe"
 
   # Two images that move together.
   in_it a sh -c "docker pull -q $at:1.1.0 && docker tag $at:1.1.0 ${at%probe}part:1.1.0 && docker push -q ${at%probe}part:1.1.0 && docker rmi $at:1.1.0 ${at%probe}part:1.1.0" >/dev/null 2>&1

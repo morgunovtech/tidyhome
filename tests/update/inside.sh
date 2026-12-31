@@ -1,6 +1,8 @@
 #!/bin/bash
 # What a test can ask of the machine from the inside: in_it NAME app_at 1.0.0. Anything that is not a function here is run as a command.
 set -uo pipefail
+# A line of "sh" is a word of the test, and it may use what ZimaOS has not. All else sees only what a server has too.
+[ "${1:-}" != sh ] || PATH="$PATH:/bench/extra"
 APPS=/var/lib/casaos/apps DATA=/DATA/AppData/probe/data IMAGE=127.0.0.1:5000/probe
 VERSIONS="1.0.0 1.1.0 1.2.0 1.3.0 1.4.0 1.5.0 1.6.0 2.0.0"
 # /root is read-only as on ZimaOS, so a plugin of Docker that writes down its settings needs another folder. Only for the

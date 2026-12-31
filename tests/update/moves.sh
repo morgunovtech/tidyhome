@@ -45,7 +45,7 @@ move_to() { # VERSION: the move alone, as if the rehearsal had gone well
 update_to() { finish_rest; passes probe "$(new "$1")" || { echo "rehearsal: $WHY"; return; }; said move probe "$(new "$1")"; }   # VERSION: the whole way
 night() { finish_rest; said finish_all; }
 tonight() { # NUMBER: the whole night of the app so many days later, nothing in it a stand-in: "0: what became of it | its line in the list"
-  finish_rest; days "$1" update_app probe; echo "$?: $WHY | $(cut -f2,5 "$(state apps)" 2>/dev/null | xargs)"
+  finish_rest; days "$1" update_app probe; echo "$?: $WHY | $(echo $(cut -f2,5 "$(state apps)" 2>/dev/null))"
 }
 days() { export TIDYHOME_NOW=$(($(date +%s) + $1 * 86400)); mkdir -p "$STATE"; read_clock; CLOCK=$TIDYHOME_NOW NOW=$TIDYHOME_NOW COUNTED=1; "${@:2}"; }   # NUMBER COMMAND…: so many days later
 marks_left() { # each copy that is kept, with its marks

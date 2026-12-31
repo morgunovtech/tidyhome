@@ -672,7 +672,7 @@ together_case() { # what chooses the version, tries it and moves the app, one af
     old="$(in_it "$n" data_sum)"; comes_out 1.6.0
     is "$n: 1.6.0 is good on a copy, and bad in its place" "$(night "$n" tonight 8)" "$turned"
     is "$n: the one before is back with its data" "$(in_it "$n" version_now) $(in_it "$n" data_sum) $(policy "$n")" "1.1.0 $old always"
-    is "$n: the bad one is refused, by its image too" "$(night "$n" 'refusals probe | cut -c1-7 | sort -u | xargs')" "1.6.0 sha256:"
+    is "$n: the bad one is refused, by its image too" "$(night "$n" 'refusals probe | cut -c1-7 | sort -u | paste -sd " " -')" "1.6.0 sha256:"
     is "$n: its image is not kept" "$(in_it "$n" docker image ls -q "127.0.0.1:5000/night:1.6.0" | wc -l)" 0
   else
     machine "$n" && in_it "$n" app_at latest && answers "$n" || return 1
