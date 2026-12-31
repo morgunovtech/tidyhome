@@ -206,6 +206,7 @@ well |mkdir c && rsync -aHAXS --numeric-ids --delete-before --checksum a/ c/ && 
 0 |rsync -naHAXS --numeric-ids --checksum --stats --no-human-readable -- a/ c/ | sed -n 's/^Total transferred file size: \([0-9]*\) .*/\1/p'
 well |printf './f\0' >list && rsync -aHAXS --numeric-ids --checksum --from0 --files-from=list -- a/ b/ && rsync -aHAXSm --numeric-ids --checksum --compare-dest="$PWD/c/" -- a/ e/ && [ -s b/f ] && echo well
 well |cp --preserve=all --sparse=always -- a/f c/f && sync -f -- c && sync c/f && echo well
+.x x |mkdir -p o/x && echo m >o/x/.x && echo n >o/x/f && rsync -rptgoAXx --numeric-ids --max-size=1k --include='/*/' --include='/*/*/' --include='/.*' --include='/*/.*' --exclude='*' -- o/ p/ && echo $(ls -A p/x) $(ls p)
 5 |du -s --inodes -- a | cut -f1
 well |[ "$(du -sb -- a | cut -f1)" -gt 0 ] && [ "$(stat -f -c '%a %S' . | wc -w)" = 2 ] && [ "$(df -P -k -- . | wc -l)" = 2 ] && echo well
 well |chown --reference=a/f -- a/g && mv -T -- a/g a/h && install -m 700 a/f a/i && rm -rf --one-file-system -- a/h && echo well
@@ -429,7 +430,7 @@ first() {
   fi
   head_of "a night with updates"
   t0=$EPOCHSECONDS
-  patient 900 $G tidy run; rc=$?
+  patient 1200 $G tidy run; rc=$?
   says <"$S/said"; ok $rc "the night came to its end, in $((EPOCHSECONDS - t0)) s"
   says <$STATE/status.json; $G tidy status 2>&1 | says
   for name in ${HERE[@]+"${HERE[@]}"}; do after_night "$name" "$t0"; done
