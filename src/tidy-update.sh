@@ -651,6 +651,7 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   aloud "Trying the new version on a fresh copy. That can take ten minutes too."
   rehearse "$1" "$2" "$at" "$old" || rc=$?
   ANSWER="$old"
+  # shellcheck disable=SC2034  # src/tidy reads it
   [ $rc = 0 ] || [ "$WHY" != "$UNCHECKED" ] || UNTRIED=1
   [ $rc = 0 ] || wipe "$at"
   return $rc

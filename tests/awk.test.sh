@@ -3,7 +3,7 @@
 # Every awk program of src/ says the same under the awk of BusyBox, mawk and gawk, and complains under none. And what the night makes of an
 # app that it has updated: the same under each of them, and with an awk that fails it is "not known", never a fall.
 # Needs Bash 5, jq and GNU tools. An awk that is missing here is skipped, and says so; on GitHub (CI) that is a fault.
-# shellcheck disable=SC2016,SC2034,SC2329  # words of awk; what src/tidy reads and calls
+# shellcheck disable=SC2016,SC2030,SC2031,SC2034,SC2329  # words of awk; what src/tidy reads and calls, in a subshell for each question
 set -u
 cd "$(dirname "$0")/.." || exit 1
 { [ -n "${EPOCHREALTIME:-}" ] && command -v flock jq >/dev/null; } || { echo "skip  the awk programs: they need Bash 5, flock and jq"; exit 0; }

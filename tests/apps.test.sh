@@ -906,7 +906,7 @@ app a '{"web":{"image":"maker/thing:1.2.3","expose":["8080"]},"api":{"image":"ma
 change 'map(del(.Config.ExposedPorts) | .Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
 says_page 8080 "200 OK" "Thing"; for i in "404 No" "500 No"; do says_page 40001 "$i" "x"; began=$SECONDS; settled_answer a try >"$T/said"
   is "by chance: the main service has a good page with a name, and one more with ${i% *}" "$(grep -v '^box' "$T/said" | grep -c $'^page\tweb\t8080')$(speaker "$(cat "$T/said")")" 1main
-  is "by chance: and the time is not waited out, ${i% *}" "$([ $((SECONDS - began)) -lt $PATIENCE ] && echo yes)" yes; done
+  is "by chance: and the time is not waited out, ${i% *}" "$([ $((SECONDS - began)) -lt "$PATIENCE" ] && echo yes)" yes; done
 wipe_pages
 
 # --- the new version is there: does it work

@@ -843,18 +843,18 @@ data_back() { # APP, all of it stands still: its folders become what they were. 
   WHY=""
 }
 tell_aside() { # APP -> ASIDE, all folders this way back has filled, "A and B". The journal and the state name them
-  local path at="" line list="" name
-  ASIDE=""; read -r at 2>/dev/null <"$KEPT/started"; at="${at%%-*}"; whole_numbers "$at" 0 || at=0
+  local path began="" line list="" name
+  ASIDE=""; read -r began 2>/dev/null <"$KEPT/started"; began="${began%%-*}"; whole_numbers "$began" 0 || began=0
   while IFS= read -r path; do
     [ -d "$path" ] && [ -n "$(ls -A "$path/data" 2>/dev/null)" ] || continue
-    ASIDE+="${ASIDE:+ and }$path" list+="$1"$'\t'"$at"$'\t'"$path"$'\n'
+    ASIDE+="${ASIDE:+ and }$path" list+="$1"$'\t'"$began"$'\t'"$path"$'\n'
   done < <(cat "$KEPT/set-aside" 2>/dev/null)
   [ -n "$ASIDE" ] || return 0
   while IFS= read -r line; do
     IFS=$'\t' read -r name _ path <<<"$line"
     [ -n "$name" ] && [ -d "$path" ] && [[ $'\n'"$list" != *$'\n'"$line"$'\n'* ]] && list+="$line"$'\n'
   done < <(cat "$(state set-aside)" 2>/dev/null)
-  printf -v name '%(%Y-%m-%d %H:%M)T' "$at"
+  printf -v name '%(%Y-%m-%d %H:%M)T' "$began"
   journal "$1: what was written since $name is in $ASIDE, for 30 days"
   keep set-aside "${list%$'\n'}" || journal "$1: that something was set aside could not be written down"
 }
@@ -1007,10 +1007,10 @@ panel() { # APP [back], after read_kept
   [ $changed = 0 ] || { keep panel-stale 1; ask_panel; }
 }
 ask_panel() {
-  local at=""
+  local address=""
   [ -e "$(state panel-stale)" ] || return 0
-  read -r at 2>/dev/null < <(head -c 100 "$PANEL" 2>/dev/null)
-  [[ "$at" = http://127.0.0.1:* && "${at#http://127.0.0.1:}" =~ ^([1-9][0-9]{0,4})/?$ ]] &&
+  read -r address 2>/dev/null < <(head -c 100 "$PANEL" 2>/dev/null)
+  [[ "$address" = http://127.0.0.1:* && "${address#http://127.0.0.1:}" =~ ^([1-9][0-9]{0,4})/?$ ]] &&
     curl -q -s -f -g --noproxy '*' --proto =http -m 60 -o /dev/null -X POST -H "Content-Type: application/json" --data-raw '{}' "http://127.0.0.1:${BASH_REMATCH[1]}/v2/app_management/zimaapp/v2app/images/drift/list" 2>/dev/null &&
     { rm -f "$(state panel-stale)"; return 0; }
   journal "ZimaOS did not look again for updates of its apps; it is asked in the next night"

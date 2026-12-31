@@ -80,8 +80,8 @@ steps="one two"
 night() { # the script anew, as at every start; prints the exit code
   rm -f "$T/steps" "$T/docker.asked" "$T/systemctl.asked"
   # shellcheck disable=SC2206
-  # The updates have the groups "order" and "hand"; to all others they would only write lines about apps that are made up.
-  ( . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || { update_apps() { :; }; dry_updates() { :; }; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
+  # The updates have the groups "order" and "hand"; to all others they would only write lines about apps that are made up, and ask the made-up programs.
+  ( . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || { update_apps() { :; }; dry_updates() { :; }; able() { :; }; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
 }
 of() { grep -oE "\"$1\":(\"[a-z]*\"|[0-9]+|null)" "$S/status.json" | head -1 | cut -d: -f2 | tr -d '"'; }
 called() { [ ! -e "$T/steps" ] || tr '\n' ' ' <"$T/steps"; }
@@ -1553,7 +1553,7 @@ for i in awk cat cmp curl cut date df du find grep head jq realpath rsync sed sh
     is "$i with \"$how\" does not work" "$(mkdir "$T/ill"; printf '#!/bin/sh\n%s\n' "$how" >"$T/ill/$i"; /bin/chmod +x "$T/ill/$i"; PATH="$T/ill:$PATH"; hash -r; night does "$i"; /bin/rm -r "$T/ill")" 1; done; done
 is "one that is not there does not either" "$(night does no-such-program)" 1
 ill() { mkdir -p "$T/ill"; printf '#!/bin/sh\n%s\n' "$2" >"$T/ill/$1"; chmod +x "$T/ill/$1"; }   # PROGRAM WHAT: from now on it does only that
-did_ill() { ( PATH="$T/ill:$PATH"; hour "$@" >/dev/null ); called; }
+did_ill() { ( PATH="$T/ill:$PATH"; hour >/dev/null ); called; }
 anew; ill sort 'exit 0'; is "sort says nothing: no app is updated, the clean-up goes on" "$(did_ill) $(of state)" "rest clean unused []  unknown"
 is "and the reason names it" "$(cat "$S/why") $(says '^No app is updated: the program sort is missing')" "the program sort is missing or does not work as it must, so no app was updated 1"
 rm -r "$T/ill"; at $((2 * DAY)); is "it works again: the next night updates" "$(did) $(of state)" "rest all a b c clean unused []  ok"
@@ -1578,7 +1578,7 @@ at $((2 * DAY)); is "and it is the first of the next night" "$(did)" "rest all c
 slow() { echo '{"name": "x", "services": {"x": {"image": "x"}}}' | app "$1" spec.json; jq -c --arg at "$R/var/lib/casaos/apps/$1" --argjson every "$2" '. + [{Id: "slow", State: {Status: "running"}, Config: {Image: "x", Labels: {"com.docker.compose.project.working_dir": $at, "com.docker.compose.service": "x"}, Healthcheck: {Test: ["CMD", "x"], Interval: ($every * 1000000000), Timeout: 5000000000}}}]' "$D/container.json" >"$D/new" && mv "$D/new" "$D/container.json"; }
 for i in "1490 14950 waits" "1490 14800 goes" "590 18000 goes" "3600 18000 goes"; do read -r every up how <<<"$i"
   anew; echo "echo \"$up.0 1\" >\"\$T/proc/uptime\"; WHY=\"it had the time\"" >"$T/does.a"; slow b "$every"
-  is "its check comes every $every s, and the night has lasted $((up - 5000)) s: it $how" "$(did)" "rest all a$([ $how = waits ] || echo " b") c clean unused [] "; done
+  is "its check comes every $every s, and the night has lasted $((up - 5000)) s: it $how" "$(did)" "rest all a$([ "$how" = waits ] || echo " b") c clean unused [] "; done
 echo "5000.1 1" >"$T/proc/uptime"
 
 # --- a profile of the home screen that is there and cannot be read: its user may have left out any app

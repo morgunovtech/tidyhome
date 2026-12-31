@@ -702,10 +702,10 @@ untried() { # APP: within the last week its present version could not be proved 
 }
 can_try() { since_when untried "$1" ""; }   # APP: that week is over, for it was tried
 waits_too_long() { # APP: its health check is waited for up to three times, twice on the copy and once in place, and that could go beyond the end of the night
-  local wait rest=$((LONGEST - $(ticks) + BEGAN))
-  [ $rest -gt 0 ] && [ $rest -lt $((3 * CHECK_WAIT)) ] || return 1
+  local wait remain=$((LONGEST - $(ticks) + BEGAN))
+  [ $remain -gt 0 ] && [ $remain -lt $((3 * CHECK_WAIT)) ] || return 1
   wait="$(read_spec "$1" && first_check "$(own_boxes "$1")")"
-  [ "${wait:-0}" -gt "$PATIENCE" ] && [ "$wait" -le "$CHECK_WAIT" ] && [ $((3 * wait)) -gt $rest ]   # later than that it is not waited for at all
+  [ "${wait:-0}" -gt "$PATIENCE" ] && [ "$wait" -le "$CHECK_WAIT" ] && [ $((3 * wait)) -gt $remain ]   # later than that it is not waited for at all
 }
 update_apps() { # on a night with a clock that is right. All of it has a WHY of its own: that of the clock decides about the clean-up
   local WHY="" UNREACHED=0 UNTRIED="" MOVED="" since app was rc list=()

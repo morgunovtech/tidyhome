@@ -63,6 +63,7 @@ sets_given() { # APP: 0: the .env in its folder sets one of these names too, or 
   local LC_ALL=C at="$APPS/$1/.env" text line name bom=$'\xef\xbb\xbf' part='[^A-Za-z0-9_]' before='(^|[^][A-Za-z0-9_.${-])'
   [ -e "$at" ] || [ -L "$at" ] || return 1
   WHY="$ENV_UNREAD"
+  # shellcheck disable=SC2020  # both become the end of a line
   [ -f "$at" ] && text="$(set -o pipefail; timeout 5 head -c 65537 "$at" 2>/dev/null | tr '\r\0' '\n\n')" && [ "${#text}" -le 65536 ] || return 0
   WHY="$BOTH_GIVE"
   while IFS= read -r line; do
