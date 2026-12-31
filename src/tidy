@@ -24,7 +24,8 @@ AGAIN="sudo /etc/tidyhome/tidyhome tidy"
 
 # What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it
 # deleted, with DRY=1 for everything it would delete, and then changes nothing. One that could not check something
-# deletes nothing more and returns 1: the night ends there.
+# deletes nothing more and returns 1: the night ends there. Only the build cache takes nothing with it: the steps after it
+# do not lean on it, each proves its own ground. Such a night is still no good one.
 STEPS=(clean_images clean_builds clean_logs clean_trash)
 DRY=0
 
@@ -113,9 +114,20 @@ size() { awk -v n="$1" 'BEGIN { split("B kB MB GB TB PB", u, " "); i = 1; while 
 
 TOTAL=0
 TAKEN=0   # bytes that a dry run would have taken by now where the state lies: it writes nothing, so "df" does not know of them
-steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something
+REASON="" # why the night was no good one, in words for the journal, "check" and the screen: no names of disks, folders or apps
+stopped() { # STEP WHAT: adds to REASON where the night ended
+  local at=""
+  case "$1" in
+    clean_images) at=" at the old images" ;;
+    clean_builds) at=" at the build cache" ;;
+    clean_logs) at=" at the container logs" ;;
+    clean_trash) at=" at the network trash" ;;
+  esac
+  REASON="${REASON:+$REASON, and }it stopped$at, $2"
+}
+steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something, REASON says which
   local s b kind name sum rc
-  TOTAL=0 TAKEN=0
+  TOTAL=0 TAKEN=0 REASON=""
   for s in ${STEPS[@]+"${STEPS[@]}"}; do
     sum=0
     while IFS=$'\t' read -r b kind name; do
@@ -128,9 +140,13 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
     wait $!; rc=$?
     TOTAL=$((TOTAL + sum))
     # After every step: a night that is cut off has still counted what it did.
-    [ "$DRY" = 1 ] || [ "$sum" = 0 ] || echo "$(($(number freed) + sum))" | keep freed || return 1
-    [ "$rc" = 0 ] || return 1
+    [ "$DRY" = 1 ] || [ "$sum" = 0 ] || echo "$(($(number freed) + sum))" | keep freed ||
+      { stopped "$s" "what was freed could not be written down"; return 1; }
+    [ "$rc" = 0 ] || {
+      [ "$s" != clean_builds ] || { REASON="the build cache could not be looked at"; continue; }
+      stopped "$s" "something could not be checked there"; return 1; }
   done
+  [ -z "$REASON" ] || { REASON="$REASON, the rest went on without it"; return 1; }
 }
 
 tidy_run() {
@@ -157,8 +173,8 @@ tidy_run() {
     echo "Done: $(size "$TOTAL") freed."
     now | keep last && write_status ok
   else
-    echo "Stopped: something could not be checked. $(size "$TOTAL") freed until then."
-    echo "something could not be checked" | keep why && write_status unknown
+    echo "Not finished: $REASON. $(size "$TOTAL") freed."
+    echo "$REASON" | keep why && write_status unknown
   fi
 }
 
@@ -167,7 +183,7 @@ tidy_dry() { # writes nothing, not even its own state
   [ -z "$WHY" ] || { echo "Nothing would be deleted: $WHY."; return 0; }
   DRY=1
   echo "Would be deleted:"
-  steps || echo "Then it would stop: something could not be checked."
+  steps || echo "Not finished: $REASON."
   echo "Together: $(size "$TOTAL"). Nothing was changed."
 }
 

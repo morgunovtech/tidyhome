@@ -15,6 +15,7 @@ export TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME
 cat >"$T/bin/docker" <<'X'
 #!/bin/bash
 echo "$*" >>"$T/docker.asked"; D="$T/docker.has"
+[ "$1" = builder ] || echo "${BUILDX_CONFIG:-}${DOCKER_CONFIG:-}" >>"$T/docker.env"
 cat /proc/self/oom_score_adj >"$T/docker.oom"
 [ ! -e "$T/docker.silent" ] && [ ! -e "$D/$1.fails" ] || exit 1
 [ -d "$D" ] || exit 0
@@ -40,7 +41,13 @@ case "$1 $2" in
         | map(select(.Id != $i or ($n != $i and (.RepoTags | length) > 0)))' "$D/image.json" >"$D/new" && mv "$D/new" "$D/image.json"
       have "$id" >/dev/null || echo "Deleted: $id"
     done ;;
-  "builder prune") printf 'ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t%s\n' "$(cat "$D/cache")" ;;
+  "builder prune")
+    # The real one is a plugin that needs a folder of its own, else it makes one in the home folder of root: on ZimaOS nobody can.
+    [ -d "${BUILDX_CONFIG:-}" ] && : >"$BUILDX_CONFIG/.lock" || { echo "ERROR: mkdir /root/.docker: read-only file system" >&2; exit 1; }
+    stat -c '%a %n' "$BUILDX_CONFIG" >"$T/buildx.asked"
+    [ ! -e "$D/builder.late" ] || exit 1
+    [ ! -e "$D/builder.hangs" ] || exec sleep 60
+    printf 'ID\tRECLAIMABLE\nabc\ttrue\nTotal:\t%s\n' "$(cat "$D/cache")" ;;
   "system df") cat "$D/df.json" ;;
 esac
 X
@@ -354,6 +361,32 @@ runs 3 23 24; is "build cache: the clock ran ahead by 21 days: only what is olde
 runs 27 30; is "build cache: seven days later: seven days again" "$(runs 31; grep '^builder' "$T/docker.asked")" "builder prune -af --filter until=168h"
 docks; at 0; night tidy_run >/dev/null; is "build cache: none: no line" "$(of state) $(says 'build')" "ok 0"
 : >"$D/builder.fails"; night tidy_run >/dev/null; is "build cache: Docker refuses: unknown" "$(of state)" unknown
+# The folder for the plugin of Docker: there for this one call, for root only, and never left behind.
+ours() { find "$T" -maxdepth 1 -name 'lock-*' | wc -l; }
+rm -f "$T/buildx.asked" "$T/docker.env"
+docks; echo 5MB >"$D/cache"; at 0; night tidy_run >/dev/null
+is "build cache: the plugin of Docker gets a folder of its own, beside the lock" "$(of state) $(of freed) $(sed -E 's/[^.]{6}$/X/' "$T/buildx.asked" 2>&1)" "ok 5000000 700 $T/lock-buildx.X"
+is "build cache: it is gone afterwards" "$(ours)" 0
+is "build cache: the other calls of Docker are as they were" "$(sort -u "$T/docker.env")" ""
+: >"$D/builder.late"; rm -f "$T/buildx.asked"; night tidy_run >/dev/null
+is "build cache: the plugin fails: unknown, and the folder is gone too" "$(of state) $(wc -l <"$T/buildx.asked") $(ours)" "unknown 1 0"
+rm "$D/builder.late"; : >"$D/builder.hangs"; rm -f "$T/buildx.asked"
+printf '#!/bin/bash\n[ "$1" != 600 ] || { shift; set -- 1 "$@"; }\nexec %s "$@"\n' "$(PATH=/usr/bin:/bin type -P timeout)" >"$T/bin/timeout"; chmod +x "$T/bin/timeout"
+night tidy_run >/dev/null; rm "$T/bin/timeout"
+is "build cache: the plugin hangs: unknown, and the folder is gone too" "$(of state) $(wc -l <"$T/buildx.asked") $(ours)" "unknown 1 0"
+# As systemd stops a service: every process of the night gets the signal, and what is left of it a second one, here in the middle of the "rm".
+rm "$T/buildx.asked"; printf '#!/bin/bash\n: >>"%s"; sleep 1\nexec %s "$@"\n' "$T/rm.asked" "$(PATH=/usr/bin:/bin type -P rm)" >"$T/bin/rm"; chmod +x "$T/bin/rm"
+setsid bash -c '. "$1/tidy"; STEPS=(clean_builds); tidy_settings; tidy_run' _ "$H" >/dev/null 2>&1 & pid=$!
+for _ in {1..100}; do [ ! -s "$T/buildx.asked" ] || break; sleep 0.1; done
+was="$(ours)"; pkill -TERM -s "$pid"; wait "$pid" 2>/dev/null
+for _ in {1..50}; do [ ! -e "$T/rm.asked" ] || break; sleep 0.1; done
+pkill -TERM -s "$pid"; /bin/rm "$T/bin/rm"
+for _ in {1..50}; do [ "$(ours)" != 0 ] || break; sleep 0.1; done
+is "build cache: the night is stopped while the plugin works: the folder is gone too" "$was $(ours)" "1 0"; rm -rf "$T"/lock-buildx.*
+rm "$D/builder.hangs"; printf '#!/bin/bash\nexit 1\n' >"$T/bin/mktemp"; chmod +x "$T/bin/mktemp"
+night tidy_run >/dev/null; rm "$T/bin/mktemp"
+is "build cache: the folder cannot be made: unknown, and Docker is not asked to delete" "$(of state) $(of freed) $(grep -c '^builder' "$T/docker.asked")" "unknown 5000000 0"
+night tidy_run >/dev/null; is "build cache: and the night after it works by itself" "$(of state) $(of freed)" "ok 10000000"
 ago() { date -u -d "@$((base - $1 * DAY))" '+%F %T.123456789 +0000 UTC'; }
 jq -n --arg o "$(ago 8)" --arg n "$(ago 6)" '[{Size: "2MB", InUse: "false", CreatedAt: $o, LastUsedAt: $o}, {Size: "4MB", InUse: "false", CreatedAt: $o, LastUsedAt: $n},
   {Size: "8MB", InUse: "true", CreatedAt: $o, LastUsedAt: $o}]' >"$D/df.json"
@@ -830,7 +863,8 @@ $inside"
 bash "$H/tidyhome" check >"$T/said" 2>&1; rc=$?
 is "check: every reason is a sentence, and none has a name" "$(says "^$apps\.\$") $(says "^$inside\.\$") $(grep -cE '/media|/DATA|Stick|named|stopped' "$T/said")" "1 1 0"
 : >"$D/builder.fails"; night tidy_run >/dev/null; rm "$D/builder.fails"
-is "Docker fails after it: unknown, and the reason is told too" "$(of state) $(line | tail -n +2)" "unknown $apps"
+is "Docker fails after it: unknown, and the reasons are told too" "$(of state) $(line | tail -n +2)" "unknown $apps.
+$inside"
 night tidy_run >/dev/null; : >"$T/docker.silent"; night tidy_run >/dev/null; rm "$T/docker.silent"
 is "a night that did not begin: no reasons of the one before" "$(of state) $(line | wc -l)" "unknown 1"
 night tidy_run >/dev/null; echo TIDY=0 >"$H/settings.conf"; night tidy_run >/dev/null; rm "$H/settings.conf"
@@ -972,4 +1006,43 @@ export FIND="$real"; place; file 31 /DATA/.trash/smb/s/a; nights 0 27; FIND=fals
 is "trash: it cannot be looked through: unknown" "$(of state) $(in_trash /DATA)" "unknown a"
 FIND="$real"; rm "$T/proc/mounts"; nights 31 31
 is "trash: no list of the disks: unknown" "$(of state) $(in_trash /DATA)" "unknown a"
+
+# --- what a failed step takes with it. The build cache: nothing, the others prove their own ground. Any other: all that comes after it.
+# And the journal, "check" and the screen say which one it was, in words that name no disk, no folder and no app.
+all="clean_images clean_builds clean_logs clean_trash"
+ended() { echo "on, the last night (less than an hour ago) did not come to its end: $1"; }
+due() { # a log over 100 MB, 5 MB of build cache and a file in the trash that is due: all go in this night
+  place; file 31 /DATA/.trash/smb/s/a; steps=clean_trash; nights 0 27; at $((30 * DAY)); steps="$all"
+  rm -rf "${T:?}/logs" "$T/c"; mkdir -p "$D" "$R/var/lib/casaos/apps"; log 2 101000000; listed; echo '[]' >"$D/image.json"; echo 5MB >"$D/cache"
+  jq -n --arg o "$(ago 8)" '[{Size: "5MB", InUse: "false", CreatedAt: $o, LastUsedAt: $o}]' >"$D/df.json"
+}
+packs() { stat -c %s "$S/log-c2.gz"; }
+due; night tidy_run >/dev/null
+is "all four steps: a good night" "$(of state) $(logged) $(in_trash /DATA) $(of freed)" "ok 0  $((106000100 - $(packs)))"
+missed="the build cache could not be looked at, the rest went on without it"
+due; : >"$D/builder.fails"
+is "no build cache: ends without an error" "$(night tidy_run)" 0
+is "no build cache: logs and trash are cleaned all the same" "$(logged) $(in_trash /DATA)" "0 "
+is "no build cache: what they freed is counted, and it is no good night" "$(of state) $(of freed)" "unknown $((101000100 - $(packs)))"
+is "no build cache: the journal says so" "$(tail -1 "$T/said")" "Not finished: $missed. $(size="$(of freed)"; awk -v n="$size" 'BEGIN { printf "%.1f", n / 1000000 }') MB freed."
+is "no build cache: and so does \"check\"" "$(cat "$S/why")|$(line)" "$missed|$(ended "$missed")"
+is "no build cache: such a night is not remembered as the last good one" "$(cat "$S/last")" "$((base + 27 * DAY))"
+due; : >"$D/system.fails"; was="$(sha256sum "$S"/*)"; night tidy_dry >/dev/null
+is "no build cache: a dry run goes on too, says so and changes nothing" "$(says '  log  ') $(says ' trash  ') $(says "^Not finished: $missed\.\$") $(logged) $(in_trash /DATA) $([ "$was" = "$(sha256sum "$S"/*)" ] && echo same)" "1 1 1 101000000 a same"
+stops() { # WHAT WORDS LOGS TRASH FREED: the night ended there, and it is said where
+  is "$1: the night ends without an error" "$(night tidy_run)" 0
+  is "$1: what comes after it waits" "$(of state) $(logged) $(in_trash /DATA) $(of freed)" "unknown $3 $4 $5"
+  is "$1: the journal, the file and \"check\" say where" "$(says "^Not finished: $2\. ")|$(cat "$S/why")|$(line)" "1|$2|$(ended "$2")"
+}
+where() { echo "it stopped at the $1, something could not be checked there"; }
+due; : >"$D/image.fails"; stops "the images fail" "$(where "old images")" 101000000 a 0
+night tidy_run >/dev/null; is "the images fail: Docker is not asked to delete" "$(grep -cE '^(rmi|builder)' "$T/docker.asked")" 0
+due; echo '[{"Id":' >"$D/container.json"; stops "Docker's list cannot be read" "$(where "old images")" 101000000 a 0
+due; rm "$T/proc/mounts"; night tidy_run >/dev/null
+is "the trash fails: the others are done, and it is said where" "$(of state) $(logged) $(in_trash /DATA) $(cat "$S/why")" "unknown 0 a $(where "network trash")"
+due; steps="clean_builds clean_logs clean_trash"; : >"$D/container.fails"; stops "the logs fail" "$(where "container logs")" 101000000 a 5000000
+: >"$D/builder.fails"; stops "the build cache and the logs fail" "the build cache could not be looked at, and $(where "container logs")" 101000000 a 5000000
+night tidy_dry >/dev/null; is "the logs fail: a dry run says where" "$(says "^Not finished: $(where "container logs")\.\$") $(says ' trash  ')" "1 0"
+steps="one two"; due; steps="one two"; mkdir "$S/freed.new"; night tidy_run >/dev/null
+is "what was freed cannot be written down: the night stops, and says so" "$(of state) $(called) $(cat "$S/why")" "unknown one 0  it stopped, what was freed could not be written down"
 exit $bad

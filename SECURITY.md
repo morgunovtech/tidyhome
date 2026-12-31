@@ -51,7 +51,7 @@ It deletes. What and when: [README](README.md#the-night-clean-up). It is on afte
 
 What guards the deletion:
 
-- **What could not be checked is not deleted.** If Docker does not answer or the clock is not to be trusted, the night deletes nothing. If a step cannot check something, the night ends there.
+- **What could not be checked is not deleted.** If Docker does not answer or the clock is not to be trusted, the night deletes nothing. If a step cannot check something, the night ends there. Only a failed look at the build cache does not end it: the logs and the trash after it do not depend on it and are checked by themselves.
 - **The age of a file in the trash is counted twice.** The clean-up must have seen it there for `TRASH_DAYS` days, and its ctime must be as old. The other ages are counted once: an image must have been needless for seven days in a row by the clean-up's own notes, build cache is unused for seven days by the dates of Docker, an empty folder is unchanged for an hour by its ctime. A jump of the clock does not count as age, except for that hour.
 - **Images** go without `-f`: Docker itself refuses what a container needs by then. Volumes and containers are never named in a command that deletes.
 - **Logs**: only a file with the very name Docker gives to a log, and not through a link. The packed copy is read back and written to the disk before the log is emptied.

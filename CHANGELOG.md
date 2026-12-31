@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1 — 2026-12-31
+
+**The night clean-up now gets to its end.** In 1.3.0 it stopped after the old images on real servers with ZimaOS: the build cache, the container logs and the network trash were not cleaned, and the widget said that the night did not come to its end. Nothing wrong was deleted.
+
+- The reason: Docker cleans its build cache with a plugin that wants to write to the home folder of root, and on ZimaOS that is read-only. The plugin now gets a folder of its own in `/run`, which is removed right after.
+- If the build cache cannot be cleaned all the same, the logs and the trash still are. The night then does not count as a good one, and says why.
+- When a night stops, the widget, `tidyhome check` and the journal name the step: the old images, the build cache, the container logs or the network trash.
+- The 30 days of a file in the network trash count from the first night that sees it there. The nights of 1.3.0 did not get that far, so they do not count.
+- Our test on a virtual ZimaOS did not notice, because Docker could clean its build cache there. It now makes the home folder of root read-only first.
+
 ## 1.3.0 — 2026-12-31
 
 **TidyHome now deletes.** Every night it clears old Docker images, build cache, very large container logs and what has lain long in the network trash. It is on after the update. To switch it off:

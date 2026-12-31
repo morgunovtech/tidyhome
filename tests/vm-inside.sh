@@ -94,6 +94,16 @@ plant() { # sets LOG, if there is a log to cut
 flooded() { tail -c 300 "$LOG" | grep -q 'the last line'; }
 goes_on() { grep -q 'after the cut' "$LOG"; }
 planted() { sha256sum -c $S/planted >$S/said 2>&1; local rc=$?; ok $rc "$1: $(wc -l <$S/planted) planted files are there to the byte"; [ $rc = 0 ] || says <$S/said; }
+# The home folder of root as on the server of a user: read-only and without .docker, where the plugin of Docker for the build
+# cache wants to write. The nights of 1.3.0 ended there on real servers, and here they passed: so it is made so, and proved.
+shut_home() {
+  local said
+  echo "HOME=${HOME:-}, /root: $(findmnt -no FSTYPE,OPTIONS -T /root 2>&1 | cut -c1-60), $(ls -d /root/.docker 2>&1)" | says
+  docker buildx version 2>&1 | head -1 | says
+  mount -t tmpfs -o ro tmpfs /root && ! mkdir /root/.docker 2>/dev/null; ok $? "nothing can be written to the home folder of root"
+  [ -n "$LOG" ] || return 0
+  ! said="$(HOME=/root docker builder prune -af --filter until=168h 2>&1)"; ok $? "so Docker by itself cannot clean its build cache"; says <<<"$said"
+}
 night() {
   local out rc t0=$EPOCHSECONDS at="" state="" size="" end="" room need=58594   # KB: LOG_KEPT and STATE_ROOM of tidy-clean.sh
   [ -z "$LOG" ] || { size="$(stat -c %s "$LOG")"; end="$(tail -c 10000000 "$LOG" | sha256sum)"; }
@@ -101,10 +111,13 @@ night() {
   # is ever emptied on it, and that must be known: a failure.
   room="$(df -P -k /etc/tidyhome | sed -nE '2s/.* ([0-9]+) +[0-9]+% .*/\1/p')"
   [ "${room:-0}" -ge $need ]; ok $? "room for the end of a log in /etc/tidyhome: ${room:-not known} KB are free, $need are needed"
-  out="$($G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
+  shut_home
+  out="$(HOME=/root $G tidy --dry-run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy --dry-run"
   [ ! -e $STATE/status.json ] && { [ -z "$LOG" ] || [ "$(stat -c %s "$LOG")" = "$size" ]; }; ok $? "it changes nothing"
   [ -z "$LOG" ] || { grep -q " log  $T\$" <<<"$out"; ok $? "it names the log that would go"; }
-  out="$($G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
+  out="$(HOME=/root $G tidy run 2>&1)"; rc=$?; says <<<"$out"; ok $rc "tidy run"
+  umount /root; ok $? "the home folder of root is as before"
+  ! ls -d /run/$N-* 2>/dev/null; ok $? "nothing of the plugin is left in /run"
   says <$STATE/status.json
   # "tidy run" ends with 0 also when it did nothing: only the state tells whether it came to its end.
   at="$(sed -n 's/^{"at":\([0-9]*\),.*/\1/p' $STATE/status.json)" state="$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' $STATE/status.json)"
