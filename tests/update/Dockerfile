@@ -37,6 +37,9 @@ RUN for i in find sed awk cmp ionice; do ln -s /bin/busybox "/usr/local/bin/$i";
 # The programs that Debian has and ZimaOS 1.8.1 has not go to a folder of their own, where only the tests find them: see inside.sh.
 COPY not-on-zimaos /bench/
 RUN mkdir /bench/extra; for i in $(grep -v '^#' /bench/not-on-zimaos); do for d in /usr/bin /usr/sbin; do [ ! -e "$d/$i" ] || mv "$d/$i" /bench/extra/; done; done
+# What ZimaOS gives the apps, for whoever starts one here by hand. The night service gets none of its own surroundings into an app.
+RUN ln -sf ../usr/share/zoneinfo/Europe/London /etc/localtime && test -e /etc/localtime
+ENV PUID=1000 PGID=1000 TZ=Europe/London AppID=probe
 COPY daemon.json /etc/docker/daemon.json
 COPY systemctl /usr/local/bin/systemctl
 COPY boot.sh inside.sh moves.sh docker-compose.yml /bench/

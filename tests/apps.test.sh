@@ -41,7 +41,9 @@ case "$1" in
   compose)
     env >"$D/env"; at="${3%/*}"
     [ ! -e "$at/said" ] || cat "$at/said" >&2
-    [ -f "$at/spec.json" ] && jq -S . "$at/spec.json" ;;
+    # As Compose does it: a name without a value is empty, and it says so
+    [ -n "${TZ:-}" ] || ! grep -q @TZ@ "$at/spec.json" 2>/dev/null || echo 'level=warning msg="The \"TZ\" variable is not set. Defaulting to a blank string."' >&2
+    [ -f "$at/spec.json" ] && jq -S . "$at/spec.json" | sed "s|@TZ@|${TZ:-}|g; s|@PUID@|${PUID:-}|g" ;;
 esac
 X
 chmod +x "$T/bin/docker"
@@ -89,7 +91,7 @@ boxes() { # NAME: its containers anew, as Docker makes them from the spec, each 
   done < <(jq -r --arg n "$1" '.[] | select(.Id | startswith("id-" + $n + "-")) | .State.Pid as $p | [$p], (.Mounts | sort_by(.Destination | length)[] | select(.Type == "bind") | [$p, .Source, .Destination]) | @tsv' "$D/container.json")
 }
 of() { jq -r --arg i "id-$1" '.[] | select(.Id == $i).State.Pid' "$D/container.json"; }   # APP-SERVICE -> its process
-change() { jq "$1" "$D/container.json" >"$D/new" && mv "$D/new" "$D/container.json"; }   # FILTER: something about the containers is different
+change() { jq "$1" "$D/container.json" "${@:2}" >"$D/new" && mv "$D/new" "$D/container.json"; }   # FILTER: something about the containers is different
 alone() { echo '[]' >"$D/container.json"; rm -rf "${APPS:?}"/*; }
 folder() { local d; for d; do mkdir -p "$R$d"; echo text >"$R$d/a file"; done; }
 big() { mkdir -p "$R$1"; head -c 6000000 /dev/zero >"$R$1/film.mkv"; }
@@ -109,7 +111,7 @@ is "a name with a way out is no app" "$(says read_spec ../apps/good)" "its docke
 is "spec: the compose as JSON" "$(spec good | jq -r .name)" good
 is "spec: a no has its reason" "$(spec broken)" "why"$'\t'"its docker-compose.yml cannot be read"
 is "spec: nobody else can read it" "$(stat -c %a "$LOCK-apps" "$LOCK-apps/docker" "$LOCK-apps"/*.* | sort -u | xargs)" "600 700"
-is "Compose sees nothing of our environment" "$(grep -vE '^(PWD|SHLVL|_)=' "$D/env" | cut -d= -f1 | sort | xargs)" "AppID DOCKER_CONFIG"
+is "Compose sees nothing of our environment" "$(grep -vE '^(PWD|SHLVL|_)=' "$D/env" | cut -d= -f1 | sort | xargs)" "AppID DOCKER_CONFIG DefaultPassword DefaultUserName PGID PUID"
 : >"$D/asked"; spec good >/dev/null; spec good >/dev/null
 is "spec: Compose is asked once" "$(grep -c config "$D/asked")" 0
 jq '.name = "other"' "$APPS/good/spec.json" >"$D/new"; mv "$D/new" "$APPS/good/spec.json"; echo "# more" >>"$APPS/good/docker-compose.yml"
@@ -201,8 +203,50 @@ differs "a part that is gone" '.[1:]'
 change '.[0].Config.Image = "docker.io/maker/thing:1.2.3" | .[1].Config.Image = "docker.io/library/postgres:16"'
 is "faithful: the same image written another way" "$(says faithful a)" yes; boxes a
 echo 'time="…" level=warning msg="The \"TAG\" variable is not set. Defaulting to a blank string."' >"$APPS/a/said"; echo "#" >>"$APPS/a/docker-compose.yml"
-is "faithful: a variable without a value" "$(says faithful a)" "$APART"
+is "faithful: a variable without a value" "$(says faithful a)" "$NAMELESS"
 rm "$APPS/a/said"
+
+# What ZimaOS fills in when it starts an app: $PUID, $PGID, $TZ. In the file they stay names.
+zoned='{"web":{"image":"maker/thing:1.2.3","environment":{"PUID":"@PUID@","TZ":"@TZ@"}}}'
+as_made() { change '.[0].Config.Env |= map(if startswith("PUID=") then "PUID='"$1"'" elif startswith("TZ=") then "TZ='"$2"'" else . end)'; }   # PUID TZ: how it runs
+at_zone() { ln -sfn "$1" "$R/etc/localtime"; clear_desk; }   # LINK
+given() { spec a | jq -r '.services.web.environment | "\(.PUID) \(.TZ)"'; }
+app a "$zoned"; as_made 1000 Europe/London; at_zone ../usr/share/zoneinfo/Europe/London
+is "values: as ZimaOS gives them" "$(says faithful a) $(given)" "yes 1000 Europe/London"
+as_made 1001 Europe/London; is "values: it runs with another user" "$(says faithful a)" "$APART"
+as_made "" Europe/London; is "values: it runs with none" "$(says faithful a)" "$APART"
+as_made 1000 Europe/London; at_zone /usr/share/zoneinfo/Asia/Tokyo; faithful a
+is "values: the zone of the server is another one since: that of the app stays" "$WHY$(given)" "1000 Europe/London"
+faithful a; is "values: and stays when it is asked again" "$WHY$(given)" "1000 Europe/London"
+rm "$R/etc/localtime"; : >"$R/etc/localtime"; clear_desk
+is "values: the zone of the server is not known, that of the app is" "$(says faithful a)" yes
+as_made 1000 ""; clear_desk; is "values: no zone is known" "$(says faithful a)" "$NAMELESS"
+as_made 1000 'x$(id) y'; is "values: that is no zone" "$(says faithful a)" "$NAMELESS"
+at_zone "/usr/share/zoneinfo/a b"; is "values: nor is that" "$(says faithful a)" "$NAMELESS"
+as_made 1000 Europe/London; change '.[0].Config.Env += ["ZONE=x"]'; is "values: the right zone does not help what is wrong otherwise" "$(says faithful a)" "$APART"
+is "values: nobody else can read them" "$(stat -c %a "$DESK/a.values")" 600
+rm "$R/etc/localtime"
+
+# An image with a tag and a digest: ZimaOS leaves the digest out when it makes the container.
+sum=sha256:$(printf '%064d' 1)
+app a '{"web":{"image":"maker/thing:1.2.3"},"db":{"image":"docker.io/x/db:9@'"$sum"'"}}'
+db() { change '(.[] | select(.Id == "id-a-db")).Config.Image = "'"$1"'"'; is "digest: $2" "$(says faithful a)" "$3"; boxes a; }
+db "docker.io/x/db:9@$sum" "the same" yes
+db x/db:9 "left out by ZimaOS" yes
+db x/db:8 "another tag" "$APART"
+db "x/db:9@${sum%1}2" "another digest" "$APART"
+db x/other:9 "another image" "$APART"
+app a '{"web":{"image":"maker/thing:1.2.3"},"db":{"image":"x/db:9"}}'; db "x/db:9@$sum" "one that the file does not know" "$APART"
+
+# Devices: ZimaOS leaves out those that are not there. Compose does not, and the app would not start any more.
+app a '{"web":{"image":"maker/thing:1.2.3","devices":[{"source":"/dev/dri","target":"/dev/dri","permissions":"rwm"},{"source":"/dev/none","target":"/dev/none","permissions":"rwm"}]}}'
+has_device() { change '.[0].HostConfig.Devices = [$ARGS.positional[] | {PathOnHost: ., PathInContainer: ., CgroupPermissions: "rwm"}]' --args "$@"; }
+mkdir -p "$R/dev/dri"; has_device /dev/dri
+is "devices: one is not there" "$(says faithful a)" "$NO_DEVICE"
+: >"$R/dev/none"; is "devices: it is there now, but the app has not got it" "$(says faithful a)" "$OTHER_DEVICES"
+has_device /dev/none /dev/dri; is "devices: all of them" "$(says faithful a)" yes
+has_device /dev/none /dev/dri /dev/more; is "devices: one more than the file says" "$(says faithful a)" "$OTHER_DEVICES"
+rm -r "$R/dev/dri" "$R/dev/none"
 app a '{"web":{"image":"maker/thing:1.2.3","command":["run","a$$b",""],"entrypoint":["/init","$$x"],"user":"1000:1000","privileged":true,"ports":[
   {"mode":"ingress","target":80,"published":"8080","protocol":"tcp"},{"mode":"ingress","host_ip":"0.0.0.0","target":53,"published":"53","protocol":"udp"},
   {"mode":"ingress","target":90,"protocol":"tcp"},{"mode":"ingress","target":91,"published":"7000-7010","protocol":"tcp"}]}}'
@@ -1095,7 +1139,7 @@ Y
   docker network disconnect "$me-extra" "$me-one-zeta"; is "real: and took away" "$(says faithful "$one")" yes
   sed -i 's/ID: .*/ID: other/' "$APPS/$one/docker-compose.yml"; is "real: the file was changed since" "$(says faithful "$one")" "$APART"
   sed -i 's/ID: .*/ID: $AppID/' "$APPS/$one/docker-compose.yml"; is "real: and changed back" "$(says faithful "$one")" yes
-  sed -i 's/"600"\]$/"600", "$NOBODY"]/' "$APPS/$one/docker-compose.yml"; is "real: a variable without a value" "$(says faithful "$one")" "$APART"
+  sed -i 's/"600"\]$/"600", "$NOBODY"]/' "$APPS/$one/docker-compose.yml"; is "real: a variable without a value" "$(says faithful "$one")" "$NAMELESS"
   docker stop -t 0 "$me-one-zeta" >/dev/null; is "real: a part is stopped" "$(says runs "$one")" "it is switched off"
 fi
 exit $bad

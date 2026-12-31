@@ -32,7 +32,8 @@ LOOK="${TIDYHOME_LOOK:-120}"                        # seconds to look through on
 DESK="" SPEC="" REAL=""
 
 cannot() { printf 'why\t%s\n' "$1"; return 1; }   # SENTENCE: the no of a function that prints
-APART="its settings on the disk are not those it runs with"
+APART="its settings on the disk are not those it runs with" NAMELESS="its docker-compose.yml names a value that is not known"
+NO_DEVICE="a device its docker-compose.yml names is not there" OTHER_DEVICES="it has other devices than its docker-compose.yml names"
 
 # --- the app as Compose reads it
 desk() { # DESK: where the specs of this night lie. One fixed name: whoever works here holds the lock, so nobody else does
@@ -41,20 +42,36 @@ desk() { # DESK: where the specs of this night lie. One fixed name: whoever work
   [ ! -L "$DESK" ] && [ -O "$DESK" ] && { [ -d "$DESK/docker" ] || mkdir -m 700 "$DESK/docker" 2>/dev/null; }
 }
 clear_desk() { rm -rf "${LOCK:?}-apps"; }
-compose() { # SECONDS APP ARGUMENTS…: the one way Compose is called for an app, to read it and to start it. What it says on stderr is the caller's
-  # Nothing of our own environment gets in, or a $HOME in the file would become ours. "-f": no compose.yaml or
-  # docker-compose.override.yml beside it is read. DOCKER_CONFIG: the home folder of root is read-only on ZimaOS.
-  local docker
-  docker="$(type -P docker)" && desk || return 1
-  ( cd "$APPS/$2" 2>/dev/null && exec timeout "$1" env -i AppID="$2" DOCKER_CONFIG="$DESK/docker" \
-      "$docker" compose -f "$APPS/$2/docker-compose.yml" "${@:3}" </dev/null )
+# In the file of an app from its store ZimaOS leaves names, $PUID, $PGID, $TZ, and fills them in when it makes the containers. Read without
+# them the file says something else than what runs, and an app made anew with an empty PUID loses the rights to its own data. So
+# Compose gets the same values each time it is called for an app, to judge, to try, to change and to go back. They lie in $DESK/APP.values,
+# and in the copy an app goes back to. ZimaOS 1.8.1 gives everyone these; whether they are right for an app says "faithful".
+GIVEN=(PUID=1000 PGID=1000 DefaultUserName=admin DefaultPassword=casaos)
+is_zone() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_+/-]{0,63}$ ]]; }   # WORD: it can be the name of a time zone
+server_zone() { # -> the time zone of the server. ZimaOS reads it from this link too; /etc/timezone says another one there
+  local at
+  at="$(readlink -- "$ROOT/etc/localtime" 2>/dev/null)" && [[ "$at" = */zoneinfo/* ]] && is_zone "${at##*/zoneinfo/}" && echo "${at##*/zoneinfo/}"
 }
+give() { # APP [ZONE]: from now on these are its values. Without a time zone Compose says of a file that names it that it is not set, and that is a no
+  ( umask 077; printf '%s\n' "${GIVEN[@]}" ${2:+"TZ=$2"} >"$DESK/$1.values" ) 2>/dev/null
+}
+by_compose() { # SECONDS APP ARGUMENTS…: the one way Compose is called for an app, to read it and to start it. What it says on stderr is the caller's
+  # Nothing of our own environment gets in, or a $HOME in the file would become ours. DOCKER_CONFIG: the home folder of root is read-only on ZimaOS.
+  local docker values
+  docker="$(type -P docker)" && desk || return 1
+  [ -s "$DESK/$2.values" ] || give "$2" "$(server_zone)" || return 1
+  mapfile -t values <"$DESK/$2.values" && [ "${#values[@]}" != 0 ] || return 1
+  ( cd "$APPS/$2" 2>/dev/null && exec timeout "$1" env -i "${values[@]}" AppID="$2" DOCKER_CONFIG="$DESK/docker" "$docker" compose "${@:3}" </dev/null )
+}
+compose() { by_compose "$1" "$2" -f "$APPS/$2/docker-compose.yml" "${@:3}"; }   # the same for its own file. "-f": no compose.yaml or docker-compose.override.yml beside it is read
 named() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
-read_spec() { # APP -> SPEC, the file with its compose as JSON. Read once, and again only when a file of the app has changed
+read_spec() { # APP -> SPEC, the file with its compose as JSON. Read once, and again only when a file of the app or its values have changed
   local dir="$APPS/$1" is
   SPEC="" WHY="its docker-compose.yml cannot be read"
   named "$1" && [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$dir/docker-compose.yml" ] && [ ! -L "$dir/docker-compose.yml" ] && desk || return 1
   is="$(stat -c '%i %s %y %z' "$dir/docker-compose.yml")" && is+=" and $(stat -c '%i %s %y %z' "$dir/.env" 2>/dev/null)"
+  [ -s "$DESK/$1.values" ] || give "$1" "$(server_zone)" || return 1
+  is+=" with $(cat "$DESK/$1.values")"
   # What the files were is written last, so half an answer never counts as one.
   [ "$(cat "$DESK/$1.is" 2>/dev/null)" = "$is" ] || (
     umask 077
@@ -155,6 +172,7 @@ made_of() { # CONTAINERS -> the same, each with the settings of the image it was
 # Is one container as the file says? $v is its service there. Compose writes a command and an entrypoint as a list, whatever the
 # file has; an empty command means the one of the image. A variable without a value is one the container must not have.
 # Ports: a random one or a range does not say which port is the right one, so it is passed over.
+# Image: of "name:tag@digest" ZimaOS leaves the digest out. Such a service never moves ("movers"), so it is not made anew from that line.
 SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) end;
   def anywhere: if . == null or . == "0.0.0.0" then "" else . end;
   def known: (.published // "" | tostring) as $p | $p != "" and $p != "0" and ($p | contains("-") | not);
@@ -170,6 +188,9 @@ SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) en
     and (($v.user // "") == "" or .Config.User == ($v.user | said)) and (.HostConfig.Privileged == true) == ($v.privileged == true);
   def same_folders($v): ([.Mounts[]? | select(.Type == "bind") | [(.Source | clean), (.Destination | clean), .RW]] | unique)
     == ([$v.volumes[]? | select(.type == "bind") | [(.source | said | clean), (.target | said | clean), (.read_only != true)]] | unique);
+  def same_image($v): (.Config.Image | image) as $has | ($v.image | said | image) as $want | $has == $want or ($has.digest == "" and $has == ($want | .digest = ""));
+  def same_devices($v): ([.HostConfig.Devices[]? | [.PathOnHost, .PathInContainer, .CgroupPermissions]] | unique)
+    == ([$v.devices[]? | select(.source | startswith("/")) | [(.source | said), (.target | said), .permissions]] | unique);
   def bridged: if . == "default" then "bridge" else . end;
   def same_networks($v; $s): .HostConfig.NetworkMode as $has | (.NetworkSettings.Networks // {} | keys) as $in | ($v.network_mode // "") as $m
     | if $m == "" then ([$v.networks // {"default": null} | keys[] | ($s.networks[.].name // ($s.name + "_" + .)) | said] | unique) as $nets
@@ -177,20 +198,34 @@ SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) en
       elif $m | startswith("service:") or startswith("container:") then $has | startswith("container:")
       else ($has | bridged) == ($m | bridged) and $in == [$m | bridged] end;'
 faithful() { # APP: what runs is what the files say. Else to make it anew would change more than the version
-  local mine
+  local mine zone
   read_spec "$1" || return 1
-  # A variable without a value is empty for us; whoever started the app may have had one.
-  WHY="$APART"; said="$(cat "$DESK/$1.said" 2>/dev/null)" && [[ "$said" != *"variable is not set"* ]] || return 1
   mine="$(own_boxes "$1")" || { WHY="Docker does not answer"; return 1; }
   mine="$(made_of "$mine")" || { WHY="$APART"; return 1; }
+  ! as_said "$1" "$mine" || { WHY=""; return 0; }
+  # ZimaOS reads the time zone when it starts, and an app keeps the one it was made with. So the server may have another one by now.
+  while IFS= read -r -u 3 zone; do
+    is_zone "$zone" && ! grep -qxF "TZ=$zone" "$DESK/$1.values" || continue
+    give "$1" "$zone" && read_spec "$1" || return 1
+    ! as_said "$1" "$mine" || { WHY=""; return 0; }
+  done 3< <(server_zone; jq -r '[.[].Config.Env[]? | select(startswith("TZ=")) | .[3:]] | unique[]' <<<"$mine" 2>/dev/null)
+  return 1
+}
+as_said() { # APP CONTAINERS, after read_spec: "faithful" with the values it has now
+  local said at list
+  # A variable without a value is empty for us; whoever started the app may have had one.
+  WHY="$NAMELESS"; said="$(cat "$DESK/$1.said" 2>/dev/null)" && [[ "$said" != *"variable is not set"* ]] || return 1
   # A variable that is neither in the file nor in the image came from whoever started the app, and would be lost. The one
   # exception is a placeholder the panel of ZimaOS gives to every app. Not compared: the hash Compose writes on a container,
   # for the panel computes another one.
   holds "$APART" "$SAME"' ($mine | length) == ($s.services | length) and all($s.services | to_entries[]; .value as $v | .key as $n
     | [$mine[] | select(labelled("service") == $n)] | length == 1 and (.[0]
       | labelled("project") == $s.name and labelled("project.working_dir") == $dir and labelled("project.config_files") == $dir + "/docker-compose.yml"
-      and (.Config.Image | image) == ($v.image | said | image)
-      and same_env($v) and same_ports($v) and same_start($v) and same_folders($v) and same_networks($v; $s)))' "$mine" "$1"
+      and same_image($v) and same_env($v) and same_ports($v) and same_start($v) and same_folders($v) and same_networks($v; $s)))' "$2" "$1" || return 1
+  # ZimaOS leaves out the devices that the server has not. Compose does not: the app would be taken away and could not be started, nor the one before.
+  WHY="$APART"; list="$(jq -r "$WORDS"'.services[].devices[]? | .source | said | select(startswith("/"))' "$SPEC" 2>/dev/null)" || return 1
+  while IFS= read -r at; do [ -z "$at" ] || [ -e "$ROOT$at" ] || { WHY="$NO_DEVICE"; return 1; }; done <<<"$list"
+  holds "$OTHER_DEVICES" "$SAME"' all($mine[]; labelled("service") as $n | same_devices($s.services[$n]))' "$2" "$1"
 }
 
 # --- the seven apps with a check of their own, known by their image: the folder of one installed by hand has any name

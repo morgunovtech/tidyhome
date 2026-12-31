@@ -9,7 +9,10 @@ services:
         limits:
           memory: "134217728"
     environment:
-      TZ: Etc/UTC
+      APP: $AppID
+      PGID: $PGID
+      PUID: $PUID
+      TZ: $TZ
     hostname: probe
     image: 127.0.0.1:5000/probe:@VERSION@
     labels:

@@ -32,6 +32,7 @@
 #   amount               how many files and bytes "data" holds
 #   binds                the folders in the file, to notice when a person has changed them
 #   answer               what the app answered just before, to compare with
+#   values               what Compose was given for the names in the file, $PUID or $TZ: the version before is made anew with these and no others
 # and the marks, each of them on the disk before the next thing is done:
 #   started      from now on the file, a tag or a container may be of the new version. Holds a number that no other copy has
 #   begun        Compose was called: the new version may have run
@@ -156,7 +157,7 @@ read_kept() { # APP -> KEPT and MOVING, the services that move. 1: that is no co
   [ "$(cat "$KEPT/format" 2>/dev/null)" = "$FORM" ] || return 1
   WHY="$TORN"
   [ -s "$KEPT/whole" ] && [ -f "$KEPT/docker-compose.yml" ] && [ -f "$KEPT/new.yml" ] && [ -f "$KEPT/folders" ] && [ -s "$KEPT/images" ] &&
-    [ -s "$KEPT/boxes" ] && [ -s "$KEPT/binds" ] && [ -s "$KEPT/answer" ] && [ -f "$KEPT/places" ] && [ -s "$KEPT/amount" ] || return 1
+    [ -s "$KEPT/boxes" ] && [ -s "$KEPT/binds" ] && [ -s "$KEPT/answer" ] && [ -s "$KEPT/values" ] && [ -f "$KEPT/places" ] && [ -s "$KEPT/amount" ] || return 1
   while IFS=$'\t' read -r service old was new now; do
     named "$service" && [ -n "$old" ] && [ -n "$new" ] && [[ "$was $now" =~ ^sha256:[0-9a-f]{64}\ sha256:[0-9a-f]{64}$ ]] || return 1
     MOVING+=("$service")
@@ -170,6 +171,8 @@ read_kept() { # APP -> KEPT and MOVING, the services that move. 1: that is no co
     [[ "$n" =~ ^[1-9][0-9]*$ && "$from" = /*/* ]] || return 1
     [ "$kind" = out ] || { [ "$kind" = copy ] && [ ! -L "$KEPT/data/$n" ] && { [ -d "$KEPT/data/$n" ] || [ -f "$KEPT/data/$n" ]; }; } || return 1
   done <"$KEPT/folders"
+  while IFS= read -r from; do [[ "$from" =~ ^[A-Za-z]+=[A-Za-z0-9_+/-]{1,64}$ ]] || return 1; done <"$KEPT/values"
+  WHY="$UNCLEAR"; desk && ( umask 077; cat "$KEPT/values" >"$DESK/$1.values" ) || return 1
   WHY=""
 }
 amount() { # FOLDER with a copy -> how many files and bytes are in it
@@ -244,9 +247,8 @@ put() { # PATH TEXTFILE [WAS]: this text takes the place of what the file holds.
 }
 BINDS='.services | map_values([.volumes[]? | [.type, .source, .target, (.read_only == true)]])'
 only_images() { # APP FILE IMAGES, after read_spec: Compose reads the same in FILE as in the app's own, but for these: service, any image, image. 2: jq has failed
-  local there docker
-  docker="$(type -P docker)" && there="$(cd "$APPS/$1" && timeout "$(left 60)" env -i AppID="$1" DOCKER_CONFIG="$DESK/docker" \
-    "$docker" compose -f "$2" --project-directory "$APPS/$1" config --format json 2>/dev/null </dev/null)" || return 1
+  local there
+  there="$(by_compose "$(left 60)" "$1" -f "$2" --project-directory "$APPS/$1" config --format json 2>/dev/null)" || return 1
   is_true --arg images "$3" --slurpfile s "$SPEC" "$WORDS"' . as $new | [$images | split("\n")[] | split("\t")] as $all
     | all($all[]; . as $i | ($new.services[$i[0]].image | said) == $i[2])
       and (reduce $all[] as $i ($new; .services[$i[0]].image = $s[0].services[$i[0]].image)) == $s[0]' <<<"$there"
@@ -542,7 +544,7 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
     printf '%s\t%s\t%s\n' "$n" "$it" "$(disk_of "$from")" || return 1
   done <"$3/folders" >"$3/places"
   amount "$3" >"$3/amount" || return 1
-  cp -p -- "$APPS/$1/docker-compose.yml" "$3/docker-compose.yml" 2>/dev/null && jq -Sc "$BINDS" "$SPEC" >"$3/binds" && echo "$FORM" >"$3/format" && alone "$1"
+  cp -p -- "$APPS/$1/docker-compose.yml" "$3/docker-compose.yml" 2>/dev/null && jq -Sc "$BINDS" "$SPEC" >"$3/binds" && cat "$DESK/$1.values" >"$3/values" && echo "$FORM" >"$3/format" && alone "$1"
 }
 tags_to() { # 3|5: the tags that are fetched anew stand for the images in this column. 1: Docker does not do it
   local service old was new now to rc

@@ -25,6 +25,7 @@ installed() { # NAME [VERSION]: a machine with the app, which Docker starts agai
   answers "$1"
 }
 answers() { local _; for _ in {1..80}; do [ "$(in_it "$1" page_code)" != 200 ] || return 0; sleep 0.2; done; echo "FAIL  $1: the app does not answer"; bad=1; }   # NAME
+given_to() { in_it "$1" docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' probe | grep -E "^(PUID|PGID|TZ)=" | sort | paste -sd " " -; }   # NAME
 has() { in_it "$1" docker pull -q "127.0.0.1:5000/probe:$2" >/dev/null; }   # NAME VERSION: it is on the server
 how_it_is() { in_it "$1" sh -c 'docker inspect -f "{{.Id}} {{.State.StartedAt}} {{.HostConfig.RestartPolicy.Name}}" $(docker ps -aq --no-trunc | sort); cksum /var/lib/casaos/apps/*/docker-compose.yml; ls -R /DATA/.tidyhome | cksum'; }   # NAME
 policy() { in_it "$1" docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "${2:-probe}"; }
@@ -87,7 +88,7 @@ group_back() {
 }
 
 group_move() {
-  side_by_side move_case good bad impossible unmoved unknown
+  side_by_side move_case good bad impossible unmoved unknown zone
 }
 move_case() {
   local n="$1" old was
@@ -130,6 +131,18 @@ move_case() {
       like "the status says so" "$(in_it "$n" cat /etc/tidyhome/state/apps)" "its last update is not finished: its page did not come in time"
       is "no other update before that" "$(has "$n" 2.0.0; night "$n" move_to 2.0.0)" "4: its last update is not finished"
       is "then it is known" "$(night "$n" night) $(night "$n" marks_left)" "yes probe:good,started" ;;
+    zone) # the time zone of the server is another one since ZimaOS has started the app, and then once more
+      has "$n" 1.1.0; was="PGID=1000 PUID=1000 TZ=Europe/London"
+      is "zone: what ZimaOS has given it" "$(given_to "$n")" "$was"
+      in_it "$n" ln -sfn ../usr/share/zoneinfo/Asia/Tokyo /etc/localtime
+      is "zone: it is updated" "$(night "$n" update_to 1.1.0) $(in_it "$n" version_now)" "yes 1.1.0"
+      is "zone: with what it had" "$(given_to "$n")" "$was"
+      is "zone: its file still has the names" "$(in_it "$n" grep -cE '(PUID: \$PUID|PGID: \$PGID|TZ: \$TZ|APP: \$AppID)$' /var/lib/casaos/apps/probe/docker-compose.yml)" 4
+      in_it "$n" ln -sfn ../usr/share/zoneinfo/America/New_York /etc/localtime
+      like "zone: it goes back" "$(night "$n" 'back_app probe --yes; echo $?' | xargs)" "probe works again with 1.0.0. "
+      is "zone: with what it had, and its data" "$(given_to "$n") $(in_it "$n" data_sum)" "$was $old"
+      in_it "$n" sh -c 'sed -i "s/APP: .*/APP: \$NOBODY_KNOWS/" /var/lib/casaos/apps/probe/docker-compose.yml'
+      is "zone: a name nobody knows" "$(night "$n" move_to 1.1.0) $(given_to "$n")" "4: its docker-compose.yml names a value that is not known $was" ;;
     impossible) # the image of the version before goes while the new one is looked at
       has "$n" 1.6.0
       like "there is no way back" "$(night "$n" 'before works; works() { docker inspect -f "{{.Id}}" probe >/dev/null; real_works "$@"; local rc=$?; docker rmi -f 127.0.0.1:5000/probe:1.0.0 >/dev/null; return $rc; }; move_to 1.6.0')" "3: the image of the version before is not on this server any more"
@@ -527,7 +540,7 @@ meanwhile_case() {
         docker network create --label com.docker.compose.project=probe --label com.docker.compose.network=default --label com.docker.compose.version= probe_default && docker compose up -d --no-recreate &&
         for i in side probe; do
           mapfile -t labels < <(docker inspect $i | jq -r ".[0].Config.Labels | to_entries[] | select(.key != \"com.docker.compose.config-hash\") | \"--label=\(.key)=\(.value)\"")
-          docker rm -f $i; more=(-e TZ=Etc/UTC -p 8080:8080 -v /DATA/AppData/probe/data:/data "127.0.0.1:5000/probe:1.0.0"); [ $i = probe ] || more=(--stop-signal SIGKILL --entrypoint sleep "127.0.0.1:5000/probe:1.1.0" 100000)
+          docker rm -f $i; more=(-e APP=probe -e PUID=1000 -e PGID=1000 -e TZ=Europe/London -p 8080:8080 -v /DATA/AppData/probe/data:/data "127.0.0.1:5000/probe:1.0.0"); [ $i = probe ] || more=(--stop-signal SIGKILL --entrypoint sleep "127.0.0.1:5000/probe:1.1.0" 100000)
           docker run -d --name $i --restart unless-stopped --network probe_default --network-alias $i "${labels[@]}" --label com.docker.compose.config-hash=0123 "${more[@]}"
         done' >"$T/$GROUP.$n.made" 2>&1 || tail -n 5 "$T/$GROUP.$n.made"
       answers "$n"
@@ -616,7 +629,7 @@ group_words() { # what is written into the journal and the state
   is "a line with a value from its settings is not written" "$(night w 'echo "Error: S3CRET-EP is wrong" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose could not start it. See: docker logs probe"
   # Values in every place where a password may stand, and what Docker may say of each: as it is, or a part of it
   in_it w python3 -c 'p = "/var/lib/casaos/apps/probe/docker-compose.yml"; t = open(p).read()
-t = t.replace("      TZ: Etc/UTC\n", """      TZ: Etc/UTC
+t = t.replace("      TZ: $TZ\n", """      TZ: $TZ
       A: "Gäste-Secret-42"
       B: "tab\\tSecretAfterTab"
       C: "postgres://bob:UrlSecret77@db"

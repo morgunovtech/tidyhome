@@ -147,6 +147,7 @@ Neither works while a night is at work. A night that a power cut or `tidy off` h
 `sudo /etc/tidyhome/tidyhome tidy` names each of them and why. The home screen does too.
 
 - One that is switched off, or that runs with other settings than its `docker-compose.yml` says.
+- One whose `docker-compose.yml` names a device that the server does not have. ZimaOS starts such an app without it, but it could not be made anew. The Jellyfin of the ZimaOS store is one on many servers.
 - One whose container was renamed by hand.
 - One to which a whole disk is open, such as all of `/DATA`, if it may write there.
 - One that shares processes, memory or network with another container.
