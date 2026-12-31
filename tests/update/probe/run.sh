@@ -26,6 +26,7 @@ case "$v" in
 esac
 httpd -f -p 8080 -h /www &
 child=$!
+[ ! -e /data/chance ] || httpd -p "$(shuf -i 32768-60999 -n 1)" -h /var   # a page more, on another port at each start
 trap 'kill $child; exit 0' TERM INT
 if [ "$v" = 1.3.0 ]; then
   sleep 40 & wait $!

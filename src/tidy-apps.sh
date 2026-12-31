@@ -545,7 +545,7 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
 #           unhealthy after a pause, until the next check has ended. One more field then: within how many seconds that will be
 #   page    service, port, http|https, code, =redirect, =title    "~" instead of the last two: another one at each look
 #   left    service, port, code                                   a page that is not compared, for it proves nothing. "~": another code at each
-#                                                                 look, or a port chosen by chance, which the rehearsal did not have
+#                                                                 look, or a port chosen by chance: another one at each start
 #   own     which of the seven, "no" or a number                  the number is that of the books of Calibre, else 0
 # Of a redirect and a title only what a new version leaves alone is kept: "Thing v1.2.3" is "thing v#". A redirect within the page
 # is followed; then the code and the title are those of the last answer, and the redirect says where that was.
@@ -904,9 +904,18 @@ lasting() { # ANSWER NOW -> ANSWER with "left" instead of each page that proves 
     $1 == "page" { seen[$2, $3] = 1 }
     bad || now { print "left", $2, $3, (bad ? $5 : "~"); next } 1' | LC_ALL=C sort
 }
-by_chance() { # ANSWER KNOWN left|rest: Linux gives a program that names no port one from 32768 on, another one at each start. An app may open
-  # such a page only where it has the internet or its devices, so the rehearsal did not have it: that is no duty. These pages as
-  # "left", or the rest of ANSWER without them
+named_pages() { # APP, in its rehearsal -> "page<TAB>service<TAB>port" for each port that its file or its images name: such a one is there at each start.
+  # The containers of a rehearsal have only the ports of their images, those of the file are left out there
+  local all
+  read_spec "$1" || return 2
+  all="$(described container)" || return 2
+  jq -r --arg trial "$TRIAL" --slurpfile s "$SPEC" "$WORDS"' (.[] | select(labelled("project") == $trial) | labelled("service") as $n | .Config.ExposedPorts // {} | keys[] | [$n, .]),
+    ($s[0].services | to_entries[] | .key as $n | .value | (.ports[]? | [$n, (.target | tostring)]), (.expose[]? | [$n, tostring]))
+    | .[1] |= split("/")[0] | "page\t\(.[0])\t\(.[1])"' <<<"$all" 2>/dev/null || return 2
+}
+by_chance() { # ANSWER KNOWN left|rest: Linux gives a program that names no port one from 32768 on, another one at each start. That is no duty.
+  # In a rehearsal KNOWN are the ports that the app names; in place those the rehearsal had, "left" or not: with the same number in
+  # both it was no chance. These pages as "left", or the rest of ANSWER without them
   printf '%s\nnow\n%s\n' "$2" "$1" | awk -F '\t' -v OFS='\t' -v want="$3" '!now && $0 == "now" { now = 1; next }
     !now { if ($1 == "page" || $1 == "left") known[$2, $3] = 1; next }
     $1 == "page" && $3 >= 32768 && !(($2, $3) in known) { if (want == "left") print "left", $2, $3, "~"; next } want == "rest"'
@@ -942,18 +951,20 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
   # new, and a page that only says "starting" may stay for a minute. If an app says something else each time, three looks must
   # differ in the same places, and those are left out. A page with an error of the server (5xx) is waited for till the end, and is
   # then no proof of anything. So is a main service with nothing to show: it may open its page later than the others.
-  local end=$(($(ticks) + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who why="$SILENT" rc chance="" due="" DUE SOUND
+  local end=$(($(ticks) + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who fixed="${3:-}" why="$SILENT" rc chance="" due="" DUE SOUND
   [ "$2" != try ] || need=2
   while :; do
     rc=0; now="$(answer "$@")" || rc=$?
     if [ $rc != 0 ]; then
       why="${now#*$'\t'}"
+    elif [ "$2" = try ] && [ -z "$fixed" ] && ! fixed="$(named_pages "$1")"; then
+      rc=2 why="$UNCLEAR" fixed=""
     else
       # In a rehearsal the containers are new, so all their starts count; in place only those since the first look.
       if [ -z "$first" ]; then first=$(ticks); [ "$2" = try ] || before="$(boxes_in "$now")"; fi
       [ -n "$minute" ] || [ $(($(ticks) - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
       unbroken "$good" "$before" "$now" "$minute" || { rc=$?; cannot "$WHY"; return $rc; }
-      if [ "$2" = here ]; then chance="$(by_chance "$now" "$known" left)" now="$(by_chance "$now" "$known" rest)"; fi
+      chance="$(by_chance "$now" "$fixed" left)" now="$(by_chance "$now" "$fixed" rest)"
       new=""
       if ! in_order "$now"; then
         last="" both="" held="" agreed=0 why="$WHY"

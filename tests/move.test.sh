@@ -88,7 +88,7 @@ group_back() {
 }
 
 group_move() {
-  side_by_side move_case good bad impossible unmoved unknown zone
+  side_by_side move_case good bad impossible unmoved unknown zone chance
 }
 move_case() {
   local n="$1" old was
@@ -143,6 +143,13 @@ move_case() {
       is "zone: with what it had, and its data" "$(given_to "$n") $(in_it "$n" data_sum)" "$was $old"
       in_it "$n" sh -c 'sed -i "s/APP: .*/APP: \$NOBODY_KNOWS/" /var/lib/casaos/apps/probe/docker-compose.yml'
       is "zone: a name nobody knows" "$(night "$n" move_to 1.1.0) $(given_to "$n")" "4: its docker-compose.yml names a value that is not known $was" ;;
+    chance) # like Immich it has a second page, on a port that Linux chooses: another one at each start
+      has "$n" 1.1.0; in_it "$n" sh -c 'touch /DATA/AppData/probe/data/chance; docker restart -t 1 probe >/dev/null'; sleep 1
+      old="$(in_it "$n" data_sum)"
+      is "chance: there is such a port" "$(night "$n" 'answer probe here' | awk -F '\t' '$1 == "page" && $3 >= 32768 { print $5 }')" 404
+      is "chance: it is updated all the same" "$(night "$n" update_to 1.1.0) $(in_it "$n" version_now)" "yes 1.1.0"
+      like "chance: and goes back" "$(night "$n" 'back_app probe --yes; echo $?' | xargs)" "probe works again with 1.0.0. "
+      is "chance: with its data" "$(in_it "$n" version_now) $(in_it "$n" data_sum)" "1.0.0 $old" ;;
     impossible) # the image of the version before goes while the new one is looked at
       has "$n" 1.6.0
       like "there is no way back" "$(night "$n" 'before works; works() { docker inspect -f "{{.Id}}" probe >/dev/null; real_works "$@"; local rc=$?; docker rmi -f 127.0.0.1:5000/probe:1.0.0 >/dev/null; return $rc; }; move_to 1.6.0')" "3: the image of the version before is not on this server any more"

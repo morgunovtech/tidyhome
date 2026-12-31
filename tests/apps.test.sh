@@ -852,7 +852,17 @@ app a "$web"; listens a-web 8080 8081 40001; for i in 8080 8081 40001 40002; do 
 settled_answer a here "$known" >"$T/said"; is "by chance: such a page is no duty, another one is" "$(grep -v '^box' "$T/said" | tr '\t\n' ' ;')" "health web none;left web 40001 ~;page web 8080 http 200 = =thing;page web 8081 http 200 = =thing;"
 app a "$web"; listens a-web 8080 8081 40002; rm "$W/40001"; is "by chance: after the update it is another port" "$(works a here "$(cat "$T/said")" || echo "$WHY")" ""
 change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
-is "by chance: in a rehearsal it counts" "$(settled_answer a try | grep -c $'^page\tweb\t40002')" 1; change 'map(del(.Config.Labels["com.docker.compose.project"]))'
+# So it is in a rehearsal: the present version and the new one get another port each. One that the app names is no chance.
+settled_answer a try >"$T/said"; is "by chance: in a rehearsal neither" "$(grep -v '^box' "$T/said" | tr '\t\n' ' ;')" "health web none;left web 40002 ~;page web 8080 http 200 = =thing;page web 8081 http 200 = =thing;"
+listens a-web 8080 8081 40001; says_page 40001 "200 OK" "Thing"; rm "$W/40002"; is "by chance: the new version may have another port" "$(works a try "$(cat "$T/said")" || echo "$WHY")" ""
+high() { settled_answer a try | grep '40001' | cut -f1; }
+change 'map(.Config.ExposedPorts = {"8080/tcp": {}, "40001/tcp": {}})'; is "by chance: not if the image names it" "$(high)" page; change 'map(del(.Config.ExposedPorts))'
+is "by chance: it is so without" "$(high)" left
+for i in '"ports":[{"target":40001,"published":"80"}]' '"expose":["40001/tcp"]' '"expose":["40001"]'; do
+  app a '{"web":{"image":"maker/thing:1.2.3",'"$i"'}}'; listens a-web 8080 40001; change 'map(del(.Config.ExposedPorts) | .Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
+  is "by chance: not if the file names it, $i" "$(high)" page
+done
+app a "$web"; listens a-web 8080 8081 40002; says_page 40002 "200 OK" "Thing"; rm "$W/40001"; change 'map(del(.Config.Labels["com.docker.compose.project"]))'
 is "by chance: the rehearsal had it" "$(settled_answer a here "${known/8080/40002}" | grep -c $'^page\tweb\t40002')" 1; is "by chance: or had it with an error" "$(settled_answer a here "$known"$'\nleft\tweb\t40002\t500' | grep -c $'^page\tweb\t40002')" 1
 wipe_pages; says_page 40002 "200 OK" "Thing"; is "by chance: it proves nothing" "$(settled_answer a here "$known")" "why"$'\t'"$NO_PROOF"; wipe_pages
 
