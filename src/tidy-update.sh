@@ -436,7 +436,9 @@ STAGE='def twice: split("$") | join("$$");
       # By these names a proxy finds the apps it sends the requests of people to.
       | (if (.environment | type) == "object" then .environment |= with_entries(select(.key | (startswith("VIRTUAL_") or startswith("LETSENCRYPT_")) | not)) else . end)
       | . + (if $v.deploy.resources.limits then {deploy: {resources: {limits: $v.deploy.resources.limits}}} else {} end)
-      + {image: ($image[$n] | twice), pull_policy: "never", restart: "no", oom_score_adj: 1000, labels: {($ours): "1"},
+      # No domain of the server is tried behind a name: cut off, Docker answers "pair-db.lan" with an error and not with a no, and where the
+      # server asks for it first (ndots) an app on Alpine then gives up, and does not find its own database.
+      + {image: ($image[$n] | twice), pull_policy: "never", restart: "no", oom_score_adj: 1000, labels: {($ours): "1"}, dns_search: ["."],
         networks: {default: {aliases: ([$v.container_name, ($v.networks // {} | .[] | .aliases? // [] | .[])] | map(select(. != null)) | unique)}},
         volumes: ([$binds[] | select(.value.of == $n) | .value.target as $to | $folder["\(.key + 1)"] | select(. != null)
             | {type: "bind", source: (.source | twice), target: $to, read_only: .ro, bind: {create_host_path: false}}]

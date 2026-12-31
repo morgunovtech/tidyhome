@@ -47,7 +47,8 @@ group_good() {
   is "no machine, no checksum" "$(in_it nobody data_sum 2>/dev/null || echo "none, $?")" "none, 1"
   is "two empty answers are not equal" "$(is x "" "" | cut -c1-4) $(differs x 1 "" | cut -c1-4) $(differs x "" 1 | cut -c1-4)" "FAIL FAIL FAIL"
   is "a limit of the step itself is no hang" "$(in_it a timeout 1 sleep 9 2>&1; echo "$?") $(ls "$T/hung" 2>/dev/null)" "124 "
-  is "a step that hangs fails the run" "$(T="$T/files"; export STEP=1; in_it a sleep 3 2>&1; ls "$T/hung")" "FAIL  no end in 1 seconds: a sleep 3"$'\n'"$T/files/hung"
+  # Docker up to 28.0 adds words of its own when it is ended: "context canceled".
+  is "a step that hangs fails the run" "$(T="$T/files"; export STEP=1; in_it a sleep 3 2>&1 | grep -vx "context canceled"; ls "$T/hung")" "FAIL  no end in 1 seconds: a sleep 3"$'\n'"$T/files/hung"
   in_it a docker restart probe >/dev/null; in_it a app_at 1.0.0
   is "after a restart it works" "$(in_it a version_now)" 1.0.0
   is "a restart changes no data" "$(in_it a data_sum)" "$sum"
@@ -403,6 +404,8 @@ The app itself stays as it is.
 group_parts() { # an app of two services with much that a rehearsal must not have
   local one=tidyhome-try-app-1
   machine m || return 1
+  # As on a server whose router gives it a domain: each container gets these lines too.
+  in_it m sh -c 'sed "/^search/d; /^options/d" /etc/resolv.conf >/run/r; printf "search lan\noptions ndots:1\n" >>/run/r; cat /run/r >/etc/resolv.conf'
   in_it m bash -c 'mkdir -p /var/lib/casaos/apps/pair /DATA/AppData/pair/{app,db} /DATA/Films; echo film >/DATA/Films/one; echo UTC >/etc/zone; cat >/var/lib/casaos/apps/pair/docker-compose.yml <<"X"
 name: pair
 services:
@@ -430,7 +433,7 @@ X
   is "its folders" "$(in_it m sh -c "docker inspect -f '{{range .Mounts}}{{.Source}} {{.Destination}} {{.RW}}{{println}}{{end}}' $one | grep . | sort")" \
     $'/DATA/.tidyhome/try/data/1 /data true\n/DATA/.tidyhome/try/empty/2 /films true\n/etc/zone /etc/zone false'
   is "the films are not seen" "$(in_it m docker exec "$one" ls -A /films | wc -l)" 0
-  is "a word with a dollar, and the old name of the other service" "$(in_it m docker exec "$one" sh -c 'echo "$WORD$VIRTUAL_HOST"; nslookup pair-db >/dev/null 2>&1 && echo found')" $'a$b c\nfound'
+  is "a word with a dollar, and the old name of the other service" "$(in_it m docker exec "$one" sh -c 'echo "$WORD$VIRTUAL_HOST"; getent hosts pair-db >/dev/null && echo found; nslookup pair-db >/dev/null 2>&1 && echo "found again"')" $'a$b c\nfound\nfound again'
   wait   # for the last word of the night there: only then is all of it taken away
   is "it works" "$(cat "$T/m")" $'yes\ncopy\t/DATA/AppData/pair/app\nout\t/DATA/Films\ncopy\t/DATA/AppData/pair/db\nyes'
   is "nothing is left" "$(nothing_left m)" nothing
