@@ -430,7 +430,9 @@ sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths
 swept() { # CODE WHAT: tells what "sweep" could not do in the trash that clean_trash is at
   [ $(($1 & 1)) = 0 ] || { rc=1; note "Not all $2 in the trash on ${at//[[:cntrl:]]/?} could be looked at."; }
   [ $(($1 & 2)) = 0 ] || { stuck=1; note "Not all $2 in the trash on ${at//[[:cntrl:]]/?} could be deleted."; }
-  # Often it is the rm itself that meets the error for which Linux makes the disk read-only. This looks only for the words, and once.
+  look_anew
+}
+look_anew() { # Often it is the clean-up itself that meets the error for which Linux makes the disk read-only. This looks only for the words, and once.
   [ "${READONLY[$at]:-1}" != 0 ] || { mounts && [ "${DEVICE[$at]:-}" = "${devs[i]}" ] && only_read "$at"; }
 }
 
@@ -486,7 +488,7 @@ clean_trash() {
       file="${file#* }"
       [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#"$trash"}")
     done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
-    wait $! || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; continue; }
+    wait $! || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; look_anew; continue; }
     # Without these marks nobody would know tomorrow what is new: this trash waits for a night with room, the others do not.
     remember_packed "files-${ids[i]}" || { leave trash "The network trash of a disk is left alone: $LOST" || { rc=1; break; }; continue; }
     [ "${due[i]}" = 1 ] || continue

@@ -809,6 +809,11 @@ X
     "$(says '^The disk at /media/Stick can only be read now\.$') $(grep -c "$ro" "$S/left-alone") $(of state) $(cat "$S/why")" "1 1 unknown it stopped at the network trash, something could not be deleted there"
   is "trash ($n): a disk turns read-only during the rm: nothing more is tried on it, the next disk is done" \
     "$(ls "$R/media/Stick/.trash/smb" | xargs) $(in_trash /media/Stick) $(ls "$R/media/Next/.trash/smb" | xargs) $(in_trash /media/Next)" "one s a s "
+  # The same while the trash is looked through: that find fails.
+  place; disk b /media/Stick ext4; file 400 /media/Stick/.trash/smb/s/a; nights 0 27
+  echo "sed -i '/tidyb1/s/rw,relatime/ro,relatime/' '$T/proc/mounts'; rm '$T/then'; exit 1" >"$T/then"; nights 30 30
+  is "trash ($n): a disk turns read-only while its trash is looked through: it is said, once" \
+    "$(says '^The disk at /media/Stick can only be read now\.$') $(grep -c "$ro" "$S/left-alone") $(of state) $(in_trash /media/Stick) $(cat "$S/why")" "1 1 unknown a it stopped at the network trash, something could not be checked there"
   place; file 400 /DATA/.trash/smb/s/a; nights 0 27; firm DATA :; nights 30 30; soft
   is "trash ($n): the rm fails on a disk that can be written: not a word of read-only" "$(says 'can only be read') $(in_trash /DATA) $(cat "$S/why")" "0 a it stopped at the network trash, something could not be deleted there"
   both="it stopped at the network trash, something could not be checked and something could not be deleted there"
