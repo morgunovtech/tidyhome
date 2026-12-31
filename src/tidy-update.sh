@@ -5,7 +5,8 @@
 #
 # Whoever calls them holds the lock, and calls finish_rest before anything else. All of them set WHY as those of
 # src/tidy-apps.sh do, so none may run in a subshell.
-#   finish_rest                      puts right what a night that was killed has left: paused containers, a rehearsal, its copy
+#   finish_rest [SECONDS]            puts right what a night that was killed has left: paused containers, a rehearsal, its copy. It
+#                                    needs no network. SECONDS: it gives up then, for Docker may hang
 #   take APP FOLDER [FOLDERS]        FOLDER, a place in $COPIES, becomes a copy of the data of APP as they are at one moment
 #   rehearse APP IMAGES FOLDER [OLD] runs APP on that copy, cut off from everything, and takes the rehearsal away again
 #   passes APP [IMAGES]              both of them, for the present version and then for the new one
@@ -21,12 +22,16 @@
 # shellcheck disable=SC2016  # $ in single quotes: variables of jq and of another shell
 COPIES="${TIDYHOME_COPIES:-$ROOT/DATA/.tidyhome}"   # beside the data, for /etc has no room. Both: other values only for a test
 SPARE="${TIDYHOME_SPARE:-$((3000000000 / 1024))}"   # KB that stay free on that disk for everybody else
-COPYING=7200 STILL=120                              # seconds: for copying while the app runs, and while it is paused
+SPARE_FILES="${TIDYHOME_SPARE_FILES:-50000}"        # the same for the number of files, where a disk has a limit for it
+COPYING=3600 STILL=120                              # seconds: for all of a copy, and for the part of it while the app is paused
 MEMORY=$((512 * 1024))                              # KB that stay free beside a second copy of the app
 OURS=tidyhome.rehearsal                             # the label by which a rehearsal is found again
 BRIDGE=tidyhome-try0                                # the name of its network card on the server, which the wall is built around
-BUSY="" HALF="" WATCHER="" TRYING="" GUARDED="" FOLDERS="" ANSWER="" ALOUD=0
+NO_ROOM="there is not enough free room for a copy of its data" NO_MEMORY="there is not enough free memory to try it"
+BUSY="" HALF="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0
+declare -A AGAIN=()                                 # how often a container of the rehearsal was started again
 
+# Our own files in $DESK begin with a dot, for there each app has files with its name.
 aloud() { [ "$ALOUD" = 0 ] || echo "$1"; }   # SENTENCE: for the person who waits
 
 # --- the place for the copies
@@ -38,22 +43,28 @@ copies_ready() { # [PATH in it]: it is a folder of root alone, on the disk it sh
   [ -e "$COPIES" ] || [ -L "$COPIES" ] || mkdir -m 700 -- "$COPIES" 2>/dev/null || return 1
   [ "$(realpath -m -- "$at" 2>/dev/null)" = "$real${at#"$top"}" ] || return 1
   # The first of four figures is only the group that a folder may hand down to those made in it.
-  [[ "$(stat -c '%u %a %F' -- "$COPIES" 2>/dev/null)" =~ ^0\ [0-7]?700\ directory$ ]] && [ "$(stat -c %d -- "$COPIES")" = "$(stat -c %d -- "$real")" ] && mounts || return 1
+  [[ "$(LC_ALL=C stat -c '%u %a %F' -- "$COPIES" 2>/dev/null)" =~ ^0\ [0-7]?700\ directory$ ]] && [ "$(stat -c %d -- "$COPIES")" = "$(stat -c %d -- "$real")" ] && mounts || return 1
   for place in ${PLACES[@]+"${PLACES[@]}"}; do ! inside "$ROOT$place" "$real/${COPIES##*/}" || return 1; done
   WHY=""
 }
 wipe() { # PATH in $COPIES goes, with all that is in it. WHY stays as it is
   local WHY
-  [ "$1" != "$COPIES" ] && copies_ready "$1" && rm -rf --one-file-system -- "$1" 2>/dev/null && [ ! -e "$1" ] && [ ! -L "$1" ]
+  [ "$1" != "$COPIES" ] && copies_ready "$1" && timeout "$(left 3600)" rm -rf --one-file-system -- "$1" 2>/dev/null && [ ! -e "$1" ] && [ ! -L "$1" ]
 }
 free_at() { # PATH -> how many KB are free on its disk
   local said
   said="$(timeout 10 df -P -k -- "$1" 2>/dev/null)" && [[ "$said" =~ \ ([0-9]{1,15})\ +[0-9]+%\ +/[^$'\n']*$ ]] && echo $((10#${BASH_REMATCH[1]}))
 }
-taken() { # PATH -> how many KB it takes. The app works meanwhile, and a file that goes away just then is an error for du: so three times
-  local size _
+files_at() { # PATH -> how many files its disk has room for; nothing where there is no such limit
+  timeout 10 stat -f -c '%c %d' -- "$1" 2>/dev/null | awk '$1 > 0 { print $2 }'
+}
+measured() { # PATH END -> "KB<TAB>files<TAB>KB of the largest file". The app works meanwhile, and a file that goes away just then is an error for du: so three times
+  local size files big left _
   for _ in 1 2 3; do
-    size="$(set -o pipefail; timeout 600 du -sk -- "$1" 2>/dev/null | cut -f1)" && [[ "$size" =~ ^[0-9]{1,15}$ ]] && { echo "$size"; return; }
+    left=$(($2 - SECONDS)); [ "$left" -gt 0 ] || return 1
+    size="$(set -o pipefail; timeout "$left" du -sk -- "$1" 2>/dev/null | cut -f1)" && files="$(set -o pipefail; timeout "$left" du -s --inodes -- "$1" 2>/dev/null | cut -f1)" &&
+      big="$(timeout "$left" find "$1" -type f -exec stat -c %b {} + 2>/dev/null | awk '$1 + 0 > max { max = $1 + 0 } END { printf "%.0f\n", max / 2 + 1 }')" &&
+      [[ "$size $files $big" =~ ^[0-9]{1,15}\ [0-9]{1,15}\ [0-9]{1,15}$ ]] && { printf '%s\t%s\t%s\n' "$size" "$files" "$big"; return; }
     sleep 1
   done
   return 1
@@ -67,65 +78,148 @@ on_guard() { # from here on nothing stays behind when this program ends or is to
   GUARDED=$BASHPID
 }
 let_go() {
-  local WHY
+  local WHY _
   trap : HUP INT TERM   # systemd may ask twice. Not '': the programs started here would then not hear it either
   [ -z "$BUSY" ] || kill "$BUSY" 2>/dev/null
-  thaw
-  [ -z "$TRYING" ] || try_down
+  for _ in 1 2 3; do thaw && break; done
+  # A second signal may end the very "docker rm" that takes the rehearsal away.
+  for _ in 1 2 3; do [ -n "$TRYING" ] || break; try_down; done
   [ -z "$BUSY" ] || wait   # until nothing writes to the copy any more
   [ -z "$HALF" ] || wipe "$HALF"
   BUSY="" HALF=""
+  # Who still has something to do goes on doing it without us, see "watch".
+  [ -n "$TRYING" ] || [ -e "$(state frozen)" ] || unwatch
 }
+left() { # SECONDS -> as many, or fewer if finish_rest was given less time. Never 0, for that is "no limit" to timeout
+  local most="$1"
+  [ -z "$GIVE_UP" ] || [ $((GIVE_UP - SECONDS)) -ge "$most" ] || most=$((GIVE_UP - SECONDS))
+  [ "$most" -gt 0 ] || most=1
+  echo "$most"
+}
+late() { [ -n "$GIVE_UP" ] && [ "$SECONDS" -ge "$GIVE_UP" ]; }
 thaw() { # what we have paused goes on. The file "frozen" in the state names it, so this works in the next night too. 1: something is still paused
-  local id all left="" i
+  local id ids=() all i rest
   [ -e "$(state frozen)" ] || return 0
-  while read -r id; do
-    [[ "$id" =~ ^[0-9a-f]{64}$ ]] || continue
-    for i in 1 2 3 4 5; do
-      dock 30 unpause "$id" >/dev/null
-      [ "$(dock 20 inspect -f '{{.State.Paused}}' "$id")" != false ] || continue 2
+  while read -r id; do [[ ! "$id" =~ ^[0-9a-f]{64}$ ]] || ids+=("$id"); done < <(cat "$(state frozen)" 2>/dev/null)
+  for i in 1 2 3 4 5; do
+    [ "${#ids[@]}" != 0 ] && ! late || break
+    dock "$(left 30)" unpause "${ids[@]}" >/dev/null   # all at once: one that hangs must not keep the others waiting
+    rest=()
+    for id in "${ids[@]}"; do
+      [ "$(dock "$(left 20)" inspect -f '{{.State.Paused}}' "$id")" != false ] || continue
       # One that somebody has removed meanwhile is not paused. No answer from Docker is not the same as none there.
-      all="$(dock 20 ps -aq --no-trunc)" && [[ $'\n'"$all"$'\n' != *$'\n'"$id"$'\n'* ]] && continue 2
-      sleep "$i"
+      all="$(dock "$(left 20)" ps -aq --no-trunc)" && [[ $'\n'"$all"$'\n' != *$'\n'"$id"$'\n'* ]] || rest+=("$id")
     done
-    left+="$id"$'\n'
-  done < <(cat "$(state frozen)" 2>/dev/null)
-  [ -n "$left" ] || { rm -f "$(state frozen)"; return; }
-  keep frozen "${left%$'\n'}"
+    ids=(${rest[@]+"${rest[@]}"})
+    [ "${#ids[@]}" = 0 ] || sleep "$(left "$i")"
+  done
+  [ "${#ids[@]}" != 0 ] || { rm -f "$(state frozen)"; return; }
+  keep frozen "$(printf '%s\n' "${ids[@]}")"
   WHY="it is paused, and Docker does not let it go on"; return 1
 }
-finish_rest() {
+# shellcheck disable=SC2120 # the unit of the night gives it a limit, after a night that was killed
+finish_rest() { # [SECONDS]
+  local GIVE_UP="${1:+$((SECONDS + ${1:-0}))}"
   thaw || return 1
   try_down || return 1
   [ ! -e "$COPIES/try" ] && [ ! -L "$COPIES/try" ] || wipe "$COPIES/try" || { WHY="the folder for the copies is not as it was made"; return 1; }
 }
+watch() { # as long as we copy or rehearse somebody else looks after two things.
+  # The room: a new version may write its database a second time. Before the disk of all apps is full the copying ends, and whatever
+  # there is of the rehearsal goes, as often as something of it comes back.
+  # Ourselves: when this program was killed the app may be paused, and the rehearsal goes on with nobody to end it. The descriptor of the
+  # lock stays open for that, so no other night begins before it is done; but not in "sleep", which outlives us by a second.
+  unwatch
+  rm -f "$DESK/.full"
+  local of="$BASHPID"
+  ( trap - EXIT HUP INT TERM
+    while :; do
+      read -r _ _ _ parent _ </proc/self/stat
+      [ "$parent" = "$of" ] || break
+      if short_of_room; then
+        : >"$DESK/.full"; end_copying; [ -z "$TRYING" ] || trial_away
+      fi
+      sleep 1 9>&-
+    done
+    end_copying
+    WATCHER="" BUSY=""
+    # shellcheck disable=SC2119
+    finish_rest
+    [ -z "$HALF" ] || wipe "$HALF" ) </dev/null >/dev/null 2>&1 &
+  WATCHER=$!; disown "$WATCHER"
+}
+unwatch() { [ -z "$WATCHER" ] || kill "$WATCHER" 2>/dev/null; WATCHER=""; }
+short_of_room() { # not known is not short: then the disk has other troubles
+  local free
+  free="$(free_at "$COPIES")" && [ "$free" -lt $((SPARE / 3)) ] && return
+  free="$(files_at "$COPIES")" && [ -n "$free" ] && [ "$free" -lt $((SPARE_FILES / 3)) ]
+}
+end_copying() { # the program that "heard" has started, by its number in the file, and only if it is still that one
+  local pid _
+  pid="$(cat "$DESK/.busy" 2>/dev/null)" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+  for _ in {1..50}; do
+    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qF "$DESK/.rc" || return 0
+    kill "$pid" 2>/dev/null; sleep 0.2 9>&-
+  done
+}
 
 # --- the copy
 heard() { # SECONDS PROGRAM…: runs it so that a signal is heard at once, and not only when it has ended: the app may be paused just now.
-  # How it ended lies in a file: to ask with "wait" is unsure, see "steps" in src/tidy. No file: it ran out of time.
-  rm -f "$DESK/rc"
-  timeout -k 5 "$1" bash -c '"$@"; echo $? >"$0"' "$DESK/rc" "${@:2}" </dev/null >/dev/null 2>"$DESK/copy.said" &
+  # How it ended lies in a file: to ask with "wait" is unsure, see "steps" in src/tidy. No file: it ran out of time, or was ended.
+  rm -f "$DESK/.rc"
+  [ "$1" -gt 0 ] || return 124
+  LC_ALL=C timeout -k 5 "$1" bash -c 'echo $PPID >"$1"; "${@:2}"; echo $? >"$0"' "$DESK/.rc" "$DESK/.busy" "${@:2}" </dev/null >/dev/null 2>"$DESK/.copy.said" &
   BUSY=$!
   wait
-  BUSY=""
-  return "$(cat "$DESK/rc" 2>/dev/null || echo 124)"
+  BUSY=""; rm -f "$DESK/.busy"
+  return "$(cat "$DESK/.rc" 2>/dev/null || echo 124)"
 }
-copied() { # LIST FOLDER SECONDS [OPTION…]: one pass over all of it. 23 or 24: some files could not be copied, or went away meanwhile
-  local n kind from to rc=0 one end=$((SECONDS + $3))
+flushed() { # LIST END: what is in memory is written to the disks of the data
+  local n kind from
+  while IFS=$'\t' read -r -u 3 n kind from; do [ "$kind" != copy ] || heard $(($2 - SECONDS)) sync -f -- "$from" || return 1; done 3<<<"$1"
+}
+# The files whose content may have changed though size and time say no, as a list for rsync: FOLDER SECOND MAPPED LIST. The kernel gives a
+# file that a program writes to through its memory a new time only at the first write to a clean page. So the time of the last
+# writing says nothing for those that somebody has mapped just now, nor for those written to since shortly before the disks were
+# flushed. The time of the last change of any kind tells more: no program can set that one back.
+# So each pass compares by content what has a time since the flush before the pass before it, and the first one of a later night what
+# has one since the flush that belongs to the copy that is there: its second stands in the file "whole".
+# A name may have a line in it, so the lines and the ends of the names change places for awk. A name with \001 is then not found: no copy.
+RECENT='set -o pipefail; cd "$1" && find . -type f -exec stat --printf "%Y %Z %i %n\0" {} + | tr "\n\0" "\001\n" |
+  awk -v since="$2" "FNR == NR { mapped[\$1]; next } \$1 >= since || \$2 >= since || \$3 in mapped { sub(/^[^ ]+ [^ ]+ [^ ]+ /, \"\"); print }" "$3" - |
+  tr "\001\n" "\n\0" >"$4"'
+copied() { # LIST FOLDER END SINCE [still|OPTION]: one pass over all of it, up to the second END. 23 or 24: some files could not be copied, or
+  # went away meanwhile. SINCE: the files of RECENT are compared by content; empty for a new copy. "still": the app is paused
+  local n kind from to rc=0 one how=() first=() still=""
+  [ "${5:-}" != still ] || still=1
+  # The app stands still for it, so this pass does not wait behind everybody else at the disk, as the night does.
+  [ -z "$still" ] || ! type -P ionice >/dev/null || first=(ionice -c 2 -n 0)
   while IFS=$'\t' read -r -u 3 n kind from; do
     [ "$kind" = copy ] || continue
-    to="$2/data/$n" one=0
+    to="$2/data/$n" one=0 how=()
     [ ! -d "$from" ] || { from+=/ to+=/; }
-    [ "$SECONDS" -lt "$end" ] || return 124
+    [ -n "$still" ] || [ -z "${5:-}" ] || how=("$5")
+    # The times of other file systems may be coarse, or come from somebody else's clock.
+    [ -z "$still" ] || case "$(stat -f -c %T -- "$from" 2>/dev/null)" in ext2/ext3|ext4|btrfs|xfs) ;; *) how=(--checksum) ;; esac
+    if [ -n "$4" ] && [ "${#how[@]}" = 0 ]; then
+      if [ ! -d "$from" ] || [ "$(date +%s)" -lt "$4" ]; then how=(--checksum); else
+        heard $(($3 - SECONDS)) ${first[@]+"${first[@]}"} bash -c "$RECENT" _ "$from" "$4" "$DESK/.mapped" "$DESK/.recent" || one=$?
+        [ $one != 0 ] || [ ! -s "$DESK/.recent" ] ||
+          heard $(($3 - SECONDS)) ${first[@]+"${first[@]}"} rsync -aHAXS --numeric-ids --checksum --from0 --files-from="$DESK/.recent" -- "$from" "$to" || one=$?
+        [ $one = 0 ] || { [ -z "$still" ] && [ $one != 124 ]; } || return $one
+        [ $one = 0 ] || rc=23 one=0   # while the app runs a file may go away between the list and the copying
+      fi
+    fi
     # -A -X -H -S: rights, attributes, files under two names and files with holes stay what they are. Times are compared to the
-    # nanosecond: a database writes twice in a second to a file whose size does not change.
-    heard $((end - SECONDS)) rsync -aHAXS --numeric-ids --delete --modify-window=-1 "${@:4}" -- "$from" "$to" || one=$?
+    # nanosecond: a database writes twice in a second to a file whose size does not change. What is gone goes first, for the room.
+    heard $(($3 - SECONDS)) ${first[@]+"${first[@]}"} rsync -aHAXS --numeric-ids --delete-before --modify-window=-1 ${how[@]+"${how[@]}"} -- "$from" "$to" || one=$?
     case $one in 0) ;; 23) rc=23 ;; 24) [ $rc = 23 ] || rc=24 ;; *) return $one ;; esac
   done 3<<<"$1"
   return $rc
 }
+how_they_are() { dock 30 inspect -f '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$@"; }   # CONTAINERS
 take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were asked for just now. 1: there is no copy, and the app runs as before
-  local list ids n kind from size need=0 have=0 free began rc id again=() copy=0
+  local list ids=() were n kind from size files big need=0 count=0 large=0 have=0 room began now since="" rc again=() copy=0 end=$((SECONDS + COPYING))
   runs "$1" && copies_ready "$2" || return 1
   WHY="its data cannot be copied whole here"
   [ "$2" != "$COPIES" ] && list="$(rsync --version 2>/dev/null)" && [[ "$list" = *ACLs* && "$list" != *"no ACLs"* && "$list" = *xattrs* && "$list" != *"no xattrs"* ]] || return 1
@@ -133,21 +227,26 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
   WHY="one of its folders cannot be measured"
   while IFS=$'\t' read -r n kind from; do
     [ "$kind" = copy ] || continue
-    copy=1; size="$(taken "$from")" || return 1
-    need=$((need + size))
+    copy=1; size="$(measured "$from" "$end")" || return 1
+    IFS=$'\t' read -r size files big <<<"$size"
+    need=$((need + size)) count=$((count + files))
+    [ "$big" -le "$large" ] || large=$big
   done <<<"$list"
-  # What lies there already is written over.
-  [ ! -e "$2" ] || have="$(taken "$2")" || return 1
-  WHY="there is not enough free room for a copy of its data"
-  free="$(free_at "$COPIES")" && [ $((free + have)) -gt $((need + SPARE)) ] || return 1
+  [ ! -e "$2" ] || size="$(measured "$2" "$end")" || return 1
+  [ ! -e "$2" ] || IFS=$'\t' read -r have files big <<<"$size"
+  # What lies there already is written over. But rsync writes a changed file whole beside the old one, so the largest counts twice.
+  WHY="$NO_ROOM"
+  room="$(free_at "$COPIES")" && [ $((room + have)) -gt $((need + large + SPARE)) ] || return 1
+  room="$(files_at "$COPIES")"; [ -z "$room" ] || [ "$room" -gt $((count + SPARE_FILES)) ] || return 1
 
   on_guard
   copies_ready "$2" && desk || return 1
+  local TMPDIR="$DESK"   # Bash keeps a long <<< in a file: not on a disk, for it may hold passwords
   WHY="its data could not be copied"
   # A copy somebody has written to is compared byte by byte: a file may have been changed there and still have its old size and time.
-  [ ! -e "$2" ] || [ -e "$2/whole" ] || again=(--checksum)
-  HALF="$2"
-  ( umask 077; mkdir -p -- "$2/data" && rm -f -- "$2/whole" && printf '%s\n' "$list" >"$2/folders" ) 2>/dev/null || { torn "$2"; return 1; }
+  [ ! -e "$2" ] || { since="$(cat "$2/whole" 2>/dev/null)" && [[ "$since" =~ ^[0-9]{1,12}$ ]]; } || { again=(--checksum) since=""; }
+  HALF="$2"; watch
+  ( umask 077; mkdir -p -- "$2/data" && rm -f -- "$2/whole" "$DESK/.copy.said" && printf '%s\n' "$list" >"$2/folders" ) 2>/dev/null || { torn "$2"; return 1; }
   for from in "$2/data"/*; do   # what an older copy had and this one has not, or had as a file where there is a folder now
     [ -e "$from" ] || [ -L "$from" ] || continue
     n="$(awk -F '\t' -v n="${from##*/}" '$1 == n && $2 == "copy" { print $3; exit }' <<<"$list")"
@@ -156,87 +255,95 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
   # While the app runs: until little is left to do, three times at most. Files may come and go meanwhile.
   for _ in 1 2 3; do
     [ $copy = 1 ] || break
-    began=$SECONDS rc=0; copied "$list" "$2" $COPYING ${again[@]+"${again[@]}"} || rc=$?
-    case $rc in 0|24) again=() ;; 23) ;; *) torn "$2"; return 1 ;; esac
+    # In this order: the time, the flush, the pass. A page that is clean after the flush gives its file a new time when it is written to.
+    began=$SECONDS now=$(($(date +%s) - 2)) rc=0
+    echo 0 >"$DESK/.mapped"
+    flushed "$list" "$end" || { torn "$2"; return 1; }
+    copied "$list" "$2" "$end" "$since" ${again[@]+"${again[@]}"} || rc=$?
+    # After 23 it is not known what was compared, so the next pass begins where this one did.
+    case $rc in 0|24) again=() since=$now ;; 23) since="${since:-$now}" ;; *) torn "$2"; return 1 ;; esac
     [ $rc = 23 ] || [ $((SECONDS - began)) -gt 5 ] || break
   done
   [ ${#again[@]} = 0 ] || [ $copy = 0 ] || { torn "$2"; return 1; }   # not every byte was compared
   if [ $copy = 1 ]; then
     # Paused and not stopped: a stopped container stays off after a power cut. The copy is then one of a single moment, as after such a cut.
-    runs "$1" && ids="$(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null)" && [ -n "$ids" ] || { torn "$2"; return 1; }
+    runs "$1" && mapfile -t ids < <(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null) && [ "${#ids[@]}" != 0 ] && were="$(how_they_are "${ids[@]}")" || { torn "$2"; return 1; }
     WHY="it could not be written down which containers are paused"
-    keep frozen "$ids" || { torn "$2"; return 1; }   # before the first of them is
+    keep frozen "$(printf '%s\n' "${ids[@]}")" || { torn "$2"; return 1; }   # before the first of them is
     WHY="it could not be paused for the copy" rc=0
-    for id in $ids; do dock 30 pause "$id" >/dev/null || { rc=1; break; }; done
+    for n in "${ids[@]}"; do dock 30 pause "$n" >/dev/null || { rc=1; break; }; done
     if [ $rc = 0 ]; then
-      copied "$list" "$2" $STILL || rc=$?   # nothing may go away now, so 23 and 24 are errors
+      # The numbers of all files that somebody on the server has mapped to write to them: more than those of the app, and that does no harm.
+      # The names there are those inside the containers. 0 is no file.
+      { echo 0; LC_ALL=C grep -hsE '^[^ ]+ .w.s ' "$PROC"/[0-9]*/maps | awk '{ print $5 }'; } >"$DESK/.mapped"
+      copied "$list" "$2" $((SECONDS + STILL)) "$since" still || rc=$?   # nothing may go away now, so 23 and 24 are errors
       WHY="its data could not be copied"; [ $rc != 124 ] || WHY="its data change too much to be copied while it is paused"
+      # A person, or a program that watches over apps, may have started it again meanwhile.
+      [ $rc != 0 ] || [ "$(how_they_are "${ids[@]}")" = "${were// running / paused }" ] || { rc=1; WHY="it was started again while its data were copied"; }
     fi
-    thaw || { from="$WHY"; torn "$2"; WHY="$from"; return 1; }
+    thaw || { torn "$2"; WHY="it is paused, and Docker does not let it go on"; return 1; }
     [ $rc = 0 ] || { torn "$2"; return 1; }
     WHY="its data could not be copied"
   fi
-  : 2>/dev/null >"$2/whole" || { torn "$2"; return 1; }
+  # On the disk before it is called whole: a power cut, or an error of the disk that is told late.
+  heard $((end > SECONDS ? end - SECONDS + STILL : STILL)) sync -f -- "$2" && [ ! -e "$DESK/.full" ] && echo "${since:-0}" 2>/dev/null >"$2/whole" && sync "$2/whole" "$2" 2>/dev/null || { torn "$2"; return 1; }
+  unwatch
   HALF="" FOLDERS="$list" WHY=""
 }
 torn() { # FOLDER: half a copy is none
-  ! grep -qs 'No space left' "$DESK/copy.said" || WHY="there is not enough free room for a copy of its data"
+  [ ! -e "$DESK/.full" ] && ! grep -qs 'No space left' "$DESK/.copy.said" || WHY="$NO_ROOM"
   wipe "$1"; HALF=""
+  [ -e "$(state frozen)" ] || unwatch
 }
 
 # --- the rehearsal
-wall() { # up|down. The network of the rehearsal has no way out, but the server itself is on it, with all that listens there. The server may
+wall() { # up|there|down. The network of the rehearsal has no way out, but the server itself is on it, with all that listens there. The server may
   # ask the rehearsal; the rehearsal may ask nobody. Always put first anew: a rule after one that lets everything in is none.
   local with rule line _
   for with in iptables ip6tables; do
     [ $with = iptables ] || [ -e "$PROC/net/if_inet6" ] || continue   # a server without IPv6
     for rule in "INPUT -i $BRIDGE -m conntrack ! --ctstate ESTABLISHED,RELATED" "FORWARD -i $BRIDGE ! -o $BRIDGE" "FORWARD -o $BRIDGE ! -i $BRIDGE"; do
       read -ra line <<<"$rule -j DROP"
-      for _ in {1..9}; do timeout 20 $with -w 10 -D "${line[@]}" 2>/dev/null || break; done
-      [ "$1" = down ] || timeout 20 $with -w 10 -I "${line[@]}" 2>/dev/null || { WHY="its rehearsal cannot be cut off from the network"; return 1; }
+      WHY="its rehearsal cannot be cut off from the network"
+      if [ "$1" = there ]; then timeout 20 $with -w 10 -C "${line[@]}" 2>/dev/null || return 1; continue; fi
+      for _ in {1..9}; do timeout "$(left 20)" $with -w 10 -D "${line[@]}" 2>/dev/null || break; done
+      [ "$1" = down ] || timeout 20 $with -w 10 -I "${line[@]}" 2>/dev/null || return 1
     done
   done
+  WHY=""
 }
-trial_gone() { # nothing is there of a rehearsal, ours or one of a person who calls a project by the same name
-  local a b c
-  WHY="what is left of a rehearsal could not be taken away"
-  a="$(dock 60 ps -aq --filter "label=$OURS")" && b="$(dock 60 ps -aq --filter "label=com.docker.compose.project=$TRIAL")" &&
-    c="$(dock 60 network ls -q --filter "name=^$TRIAL")" && [ -z "$a$b$c" ] && WHY=""
+nobody_else() { # a person may call a project by the name of the rehearsal. Nothing of theirs is touched, and there is no rehearsal
+  local a b
+  WHY="$SILENT"
+  a="$(dock 60 ps -aq --filter "label=com.docker.compose.project=$TRIAL")" && b="$(dock 60 network ls -q --filter "name=^${TRIAL}_default\$")" || return 1
+  WHY="something else on this server has the name of the rehearsal"
+  [ -z "$a$b" ] && WHY=""
 }
 trial_away() { # its containers with the volumes that Docker made for them alone. By our own label: nothing else has it
   local ids list
-  ids="$(dock 60 ps -aq --no-trunc --filter "label=$OURS")" || return 1
-  [ -z "$ids" ] || { mapfile -t list <<<"$ids"; dock 120 rm -f -v "${list[@]}" >/dev/null; }
+  ids="$(dock "$(left 60)" ps -aq --no-trunc --filter "label=$OURS")" || return 1
+  [ -z "$ids" ] || { mapfile -t list <<<"$ids"; dock "$(left 120)" rm -f -v "${list[@]}" >/dev/null; }
 }
 try_down() { # 1: something of it is still there; then no other one begins, and the wall stays
-  local ids list
-  [ -z "$WATCHER" ] || kill "$WATCHER" 2>/dev/null
-  WATCHER="" TRYING=""
-  rm -f "${LOCK:?}-apps/try.json"   # the passwords of the app are in it
+  local ids nets list
+  rm -f "${LOCK:?}-apps/.try.json"   # the passwords of the app are in it
   trial_away
-  ids="$(dock 60 network ls -q --no-trunc --filter "label=$OURS")" && [ -n "$ids" ] && { mapfile -t list <<<"$ids"; dock 60 network rm "${list[@]}" >/dev/null; }
-  trial_gone || return 1
-  wall down; WHY=""
+  ids="$(dock "$(left 60)" network ls -q --no-trunc --filter "label=$OURS")" && [ -n "$ids" ] && { mapfile -t list <<<"$ids"; dock "$(left 60)" network rm "${list[@]}" >/dev/null; }
+  WHY="what is left of a rehearsal could not be taken away"
+  ids="$(dock "$(left 60)" ps -aq --filter "label=$OURS")" && nets="$(dock "$(left 60)" network ls -q --filter "label=$OURS")" && [ -z "$ids$nets" ] || return 1
+  wall down
+  TRYING="" WHY=""; unwatch
 }
 enough_memory() { # APP: a second one of it fits in, and leaves something free
   local ids list used free
-  WHY="there is not enough free memory to try it"
-  read_spec "$1" && ids="$(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null)" && [ -n "$ids" ] && mapfile -t list <<<"$ids" || return 1
-  WHY="there is not enough free memory to try it"
+  read_spec "$1" && ids="$(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null)" && [ -n "$ids" ] && mapfile -t list <<<"$ids" || { WHY="${WHY:-$SILENT}"; return 1; }
+  WHY="$NO_MEMORY"
   used="$(dock 60 stats --no-stream --format '{{.MemUsage}}' "${list[@]}" | LC_ALL=C awk -v n="${#list[@]}" '
     { size = $1 + 0; unit = $1; sub(/^[0-9.]+/, "", unit); p = index("BKMGT", substr(unit, 1, 1))
       if (!p || size <= 0) exit; for (size /= 1024; p > 1; p--) size *= 1024; kb += size; seen++ }   # no "^": BusyBox may lack it
     END { if (seen == n && n > 0) printf "%.0f\n", kb }')"
   free="$(awk '$1 == "MemAvailable:" { print $2 }' "$PROC/meminfo" 2>/dev/null)"
   [[ "$used" =~ ^[0-9]{1,12}$ && "$free" =~ ^[0-9]{1,12}$ ]] && [ "$free" -gt $((used + MEMORY)) ] && WHY=""
-}
-watch_room() { # a new version may write its database a second time. Before the disk of all apps is full, the rehearsal ends
-  ( exec 9>&-
-    while kill -0 $$; do
-      ! free="$(free_at "$COPIES")" || [ "$free" -ge $((SPARE / 3)) ] || { : >"$DESK/full"; trial_away; exit; }
-      nap_short
-    done ) >/dev/null 2>&1 &
-  WATCHER=$!; disown "$WATCHER"
 }
 next_images() { # APP IMAGE -> IMAGES: IMAGE for the main service and those with the same one, for the others that move along their own with its tag
   local moving list
@@ -251,9 +358,9 @@ next_images() { # APP IMAGE -> IMAGES: IMAGE for the main service and those with
   printf '%s\n' "$list"
 }
 image_id() { dock 60 image inspect -f '{{.Id}}' -- "$1"; }   # NAME -> the image it stands for here
-cast_images() { # APP IMAGES -> $DESK/try.images, "service<TAB>image<TAB>id" for each service: that of IMAGES, else the very one that runs now
+cast_images() { # APP IMAGES -> $DESK/.try.images, "service<TAB>image<TAB>id" for each service: that of IMAGES, else the very one that runs now
   local list service image id new
-  list="$(own_boxes "$1" | jq -r "$WORDS"'.[] | [labelled("service"), .Config.Image, .Image] | @tsv' 2>/dev/null)" && [ -n "$list" ] || { WHY="Docker does not answer"; return 1; }
+  list="$(own_boxes "$1" | jq -r "$WORDS"'.[] | [labelled("service"), .Config.Image, .Image] | @tsv' 2>/dev/null)" && [ -n "$list" ] || { WHY="$SILENT"; return 1; }
   while IFS=$'\t' read -r -u 3 service image id; do
     new="$(awk -F '\t' -v s="$service" '$1 == s { print $2; exit }' <<<"$2")"
     if [ -n "$new" ]; then
@@ -263,14 +370,14 @@ cast_images() { # APP IMAGES -> $DESK/try.images, "service<TAB>image<TAB>id" for
       image="$(dock 60 image inspect -f '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$id")"; [ -n "$image" ] || image="$id"
     fi
     printf '%s\t%s\t%s\n' "$service" "$image" "$id"
-  done 3<<<"$list" >"$DESK/try.images"
+  done 3<<<"$list" >"$DESK/.try.images"
 }
-cast_folders() { # FOLDER, after read_spec -> $DESK/try.folders, "number<TAB>source<TAB>ro|rw" for each folder of the app that the rehearsal gets
+cast_folders() { # FOLDER, after read_spec -> $DESK/.try.folders, "number<TAB>source<TAB>ro|rw" for each folder of the app that the rehearsal gets
   local list n mode from real at number kind path seen=" "
   WHY="its folders cannot be told"
   list="$(jq -r "$WORDS"'[.services[].volumes[]? | select(.type == "bind")] | to_entries[]
     | "\(.key + 1)\t\(if .value.read_only == true then "ro" else "rw" end)\t\(.value.source | said | clean)"' "$SPEC" 2>/dev/null)" && wipe "$1/empty" || return 1
-  : >"$DESK/try.folders" || return 1
+  : >"$DESK/.try.folders" || return 1
   while IFS=$'\t' read -r -u 3 n mode from; do
     [ -n "$n" ] || continue
     real="$(realpath -e -- "$from" 2>/dev/null)" || { WHY="one of its folders is missing"; return 1; }
@@ -291,7 +398,7 @@ cast_folders() { # FOLDER, after read_spec -> $DESK/try.folders, "number<TAB>sou
       case "$mode ${from#"$ROOT"}" in ro\ *|*\ /etc/localtime|*\ /etc/timezone|*\ /etc/TZ) ;; *) continue ;; esac
       at="$from" mode=ro
     fi
-    printf '%s\t%s\t%s\n' "$n" "$at" "$mode" >>"$DESK/try.folders" || return 1
+    printf '%s\t%s\t%s\n' "$n" "$at" "$mode" >>"$DESK/.try.folders" || return 1
   done 3<<<"$list"
   # On empty folders every version works: each folder of the copy must be in use.
   WHY="its folders cannot be told"
@@ -308,7 +415,9 @@ STAGE='def twice: split("$") | join("$$");
       | with_entries(select(.value != null and (.key | IN("command", "entrypoint", "environment", "user", "group_add", "working_dir", "hostname", "depends_on", "links",
           "healthcheck", "init", "tty", "stdin_open", "stop_signal", "shm_size", "tmpfs", "ulimits", "sysctls", "read_only", "cap_drop",
           "mem_limit", "memswap_limit", "mem_reservation", "cpus", "cpuset", "cpu_shares", "cpu_quota", "cpu_period", "pids_limit"))))
-      + (if $v.deploy.resources.limits then {deploy: {resources: {limits: $v.deploy.resources.limits}}} else {} end)
+      # By these names a proxy finds the apps it sends the requests of people to.
+      | (if (.environment | type) == "object" then .environment |= with_entries(select(.key | (startswith("VIRTUAL_") or startswith("LETSENCRYPT_")) | not)) else . end)
+      | . + (if $v.deploy.resources.limits then {deploy: {resources: {limits: $v.deploy.resources.limits}}} else {} end)
       + {image: ($image[$n] | twice), pull_policy: "never", restart: "no", oom_score_adj: 1000, labels: {($ours): "1"},
         networks: {default: {aliases: ([$v.container_name, ($v.networks // {} | .[] | .aliases? // [] | .[])] | map(select(. != null)) | unique)}},
         volumes: ([$binds[] | select(.value.of == $n) | .value.target as $to | $folder["\(.key + 1)"] | select(. != null)
@@ -326,61 +435,117 @@ HARMLESS='[$images | split("\n")[] | split("\t") | select(length == 3)] as $want
       and ($h.IpcMode // "" | . != "host" and (startswith("container:") | not)) and ($h.RestartPolicy.Name // "no" | . == "no" or . == "")
       and all(.Mounts[]?; if .Type == "bind" then (.Source | startswith($copy + "/")) or (.RW == false and (.Source as $f | any($given[]; . == $f)))
         elif .Type == "volume" then (.Name | length) == 64 else .Type == "tmpfs" end))'
-trial() { # SECONDS ARGUMENTS…: Compose for the rehearsal, as "compose" of src/tidy-apps.sh does it for an app
-  local docker
+trial() { # SECONDS ARGUMENTS…: Compose for the rehearsal, as "compose" of src/tidy-apps.sh does it for an app. 2: it ran out of time
+  local docker rc=0
   docker="$(type -P docker)" || return 1
-  ( cd "$DESK" && exec timeout "$1" env -i DOCKER_CONFIG="$DESK/docker" "$docker" compose -p "$TRIAL" -f "$DESK/try.json" "${@:2}" </dev/null >/dev/null 2>"$DESK/try.said" ) && return
-  journal "a rehearsal: $(grep . "$DESK/try.said" | tail -1 | LC_ALL=C tr -c '\n -~' '?')"
+  ( cd "$DESK" && exec timeout "$1" env -i DOCKER_CONFIG="$DESK/docker" "$docker" compose -p "$TRIAL" -f "$DESK/.try.json" "${@:2}" </dev/null >/dev/null 2>"$DESK/.try.said" ) || rc=$?
+  [ $rc != 0 ] || return 0
+  journal "a rehearsal: $(grep . "$DESK/.try.said" | tail -1 | LC_ALL=C tr -c '\n -~' '?')"
+  [ $rc != 124 ] || { WHY="Docker took too long to start it"; return 2; }
   return 1
 }
+full() { [ -e "$DESK/.full" ] && WHY="there is not enough free room to try it"; }
+revive() { # what has ended is started again, each one five times at most: many an app ends until its database is up. We do that and not
+  # Docker, which would do it also after a power cut, when the wall is gone. 1: one has ended too often; 2: it could not be tried
+  local ids id
+  ids="$(dock 60 ps -aq --no-trunc --filter "label=$OURS" --filter status=exited --filter status=dead)" || { WHY="$SILENT"; return 2; }
+  for id in $ids; do
+    ! full || return 2
+    [ "$(dock 60 inspect -f '{{.State.OOMKilled}}' "$id")" != true ] || { WHY="$NO_MEMORY"; return 2; }
+    AGAIN[$id]=$((${AGAIN[$id]:-0} + 1))
+    [ "${AGAIN[$id]}" -le 5 ] || { WHY="$FELL"; return 1; }
+    dock 60 start "$id" >/dev/null
+  done
+}
+try_start() { # [SERVICE…]: 0, or the return codes of rehearse. It may fail because one of them ended while another waited for it
+  local rc _
+  for _ in 1 2 3 4 5 6; do
+    ! full || return 2
+    WHY="it does not start" rc=0
+    trial 300 up -d --no-recreate --pull never --no-build "$@" || rc=$?
+    [ $rc = 1 ] || return $rc
+    revive || return $?
+    nap_short
+  done
+  WHY="it does not start"; return 1
+}
 try_up() { # APP IMAGES FOLDER: the return codes of rehearse
-  local all net tail="" moving list others=() end
+  local all net tail="" moving list others=() end rc=0
+  AGAIN=()
   read_spec "$1" && cast_images "$1" "$2" && cast_folders "$3" || return 2
   moving="$(movers "$1")" || { WHY="${moving#*$'\t'}"; return 2; }
   [ "$(own_kind "$1")" != tailscale ] || tail="${moving%%$'\n'*}"
   wall up || return 2
   WHY="its rehearsal could not be made"
-  ( umask 077; jq --rawfile images "$DESK/try.images" --rawfile folders "$DESK/try.folders" --arg trial "$TRIAL" --arg ours "$OURS" --arg bridge "$BRIDGE" --arg tail "$tail" \
-      "$STAGE" "$SPEC" >"$DESK/try.json" 2>/dev/null ) || return 2
-  watch_room
+  ( umask 077; jq --rawfile images "$DESK/.try.images" --rawfile folders "$DESK/.try.folders" --arg trial "$TRIAL" --arg ours "$OURS" --arg bridge "$BRIDGE" --arg tail "$tail" \
+      "$STAGE" "$SPEC" >"$DESK/.try.json" 2>/dev/null ) || return 2
   trial 120 create --pull never --no-build || return 2
-  all="$(described container)" && net="$(dock 60 network inspect "${TRIAL}_default")" || { WHY="Docker does not answer"; return 2; }
-  is_true --rawfile images "$DESK/try.images" --rawfile folders "$DESK/try.folders" --arg trial "$TRIAL" --arg ours "$OURS" --arg copy "$3" "$WORDS$HARMLESS" <<<"$all" &&
+  all="$(described container)" && net="$(dock 60 network inspect "${TRIAL}_default")" || { WHY="$SILENT"; return 2; }
+  is_true --rawfile images "$DESK/.try.images" --rawfile folders "$DESK/.try.folders" --arg trial "$TRIAL" --arg ours "$OURS" --arg copy "$3" "$WORDS$HARMLESS" <<<"$all" &&
     is_true --arg b "$BRIDGE" 'length == 1 and .[0].Internal and .[0].Options["com.docker.network.bridge.name"] == $b' <<<"$net" || return 2
-  WHY="it does not start"
-  # First what stays as it is, a database for instance, until it is ready: many files do not say that the app needs it, and nothing
-  # is started a second time here.
-  mapfile -t list < <(cut -f1 "$DESK/try.images")
+  wall there || return 2
+  # First what stays as it is, a database for instance, until it is ready: many files do not say that the app needs it.
+  mapfile -t list < <(cut -f1 "$DESK/.try.images")
   for net in "${list[@]}"; do [[ $'\n'"$moving"$'\n' = *$'\n'"$net"$'\n'* ]] || others+=("$net"); done
   if [ "${#others[@]}" != 0 ]; then
-    trial 300 up -d --no-recreate --pull never --no-build "${others[@]}" || return 1
+    try_start "${others[@]}" || return $?
     end=$((SECONDS + 120))
-    while [ "$SECONDS" -lt "$end" ] && all="$(described container)" &&
-        is_true --arg trial "$TRIAL" "$WORDS"'any(.[]; labelled("project") == $trial and .State.Health.Status == "starting" and .State.Running)' <<<"$all"; do nap_short; done
+    while [ "$SECONDS" -lt "$end" ]; do
+      ! full || return 2
+      revive || return $?
+      all="$(described container)" && is_true --arg trial "$TRIAL" "$WORDS"'any(.[]; labelled("project") == $trial and .State.Health.Status == "starting")' <<<"$all" || break
+      nap_short
+    done
   fi
-  trial 300 up -d --no-recreate --pull never --no-build || return 1
+  try_start || return $?
   WHY=""
 }
-last_words() { # -> $DESK/try.log: what its containers said last, for the person who asked. Nobody else gets it: an app may write anything there
+first_word() { # APP [OLD]: waits for the first good answer. Only until then may something end and be started again: after it "works" and
+  # "settled_answer" are strict. The return codes of rehearse
+  local now rc end=$((SECONDS + PATIENCE))
+  while :; do
+    ! full || return 2
+    revive || return $?
+    rc=0; now="$(answer "$1" try ${2+"$2" only})" || rc=$?
+    if [ $rc != 0 ]; then WHY="${now#*$'\t'}"
+    elif [ $# = 1 ]; then ! in_order "$now" || return 0
+    else
+      ! same_answer "$2" "$now" || return 0
+      WHY="$FELL"; boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
+    fi
+    [ "$SECONDS" -lt "$end" ] || { [ $rc != 2 ] || return 2; return 1; }
+    nap_short
+  done
+}
+last_words() { # -> $DESK/.try.log: what its containers said last, for the person who asked. Nobody else gets it: an app may write anything there
   local ids id
   ids="$(dock 60 ps -aq --filter "label=$OURS")" || return
-  ( umask 077; for id in $ids; do timeout 30 docker logs --tail 10 "$id" </dev/null 2>&1; done | LC_ALL=C tr -c '\n -~' '?' | cut -c1-200 >"$DESK/try.log" )
+  ( umask 077; for id in $ids; do timeout 30 docker logs --tail 10 "$id" </dev/null 2>&1; done | LC_ALL=C tr -c '\n -~' '?' | cut -c1-200 >"$DESK/.try.log" )
 }
 rehearse() { # APP IMAGES FOLDER [OLD]: without OLD its lasting answer goes to ANSWER; with OLD it must answer as well as that
-  local rc=0 said
+  local rc=0 said ids began="$SECONDS" patience="$PATIENCE"
   ANSWER=""
-  desk && copies_ready "$3" && trial_gone || return 2
-  WHY="its data could not be copied"; [ -e "$3/whole" ] && rm -f -- "$3/whole" "$DESK/full" "$DESK/try.log" || return 2
+  desk && copies_ready "$3" && nobody_else || return 2
+  local TMPDIR="$DESK"   # as in "take"
+  WHY="its data could not be copied"; [ -e "$3/whole" ] && rm -f -- "$3/whole" "$DESK/.try.log" || return 2
   on_guard
-  TRYING=1
-  try_up "$1" "$2" "$3" || rc=$?
-  if [ $rc != 0 ]; then :
-  elif [ $# -gt 3 ]; then works "$1" try "$4" || rc=1
-  else ANSWER="$(settled_answer "$1" try)" || { WHY="${ANSWER#*$'\t'}" ANSWER="" rc=1; }
+  TRYING=1; watch
+  try_up "$1" "$2" "$3" && first_word "$1" ${4+"$4"} || rc=$?
+  if [ $rc = 0 ]; then
+    # Both have one time limit together, but for the second look.
+    patience=$((patience - (SECONDS - began))); [ $patience -ge $((3 * SECOND_LOOK)) ] || patience=$((3 * SECOND_LOOK))
+    local PATIENCE="$patience"
+    if [ $# -gt 3 ]; then works "$1" try "$4" || rc=$?
+    else ANSWER="$(settled_answer "$1" try)" || { rc=$?; WHY="${ANSWER#*$'\t'}" ANSWER=""; }; fi
   fi
-  [ "$WHY" != "Docker does not answer" ] || rc=2
-  [ $rc != 1 ] || last_words
-  [ ! -e "$DESK/full" ] || { WHY="there is not enough free room to try it" ANSWER="" rc=2; }
+  if [ $rc = 1 ]; then
+    # The kernel ends a rehearsal before anything else: that says nothing about the version.
+    ids="$(dock 60 ps -aq --filter "label=$OURS")"
+    # shellcheck disable=SC2086 # one number per word
+    [[ "$(dock 60 inspect -f '{{.State.OOMKilled}}' $ids)" != *true* ]] || { WHY="$NO_MEMORY" rc=2; }
+    last_words
+  fi
+  ! full || { ANSWER="" rc=2; }
   said="$WHY"
   try_down || { ANSWER=""; return 2; }
   WHY="$said"
@@ -390,7 +555,9 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   # and ANSWER is what the present version said in its rehearsal
   local at="$COPIES/try" rc=0 old
   ANSWER=""
-  finish_rest && enough_memory "$1" || return 2
+  # shellcheck disable=SC2119
+  finish_rest && nobody_else && enough_memory "$1" && desk || return 2
+  local TMPDIR="$DESK"   # as in "take"
   aloud "Copying its data. It is paused for a moment at the end of that."
   take "$1" "$at" || return 2
   aloud "Trying its present version on the copy, to know what to compare with. This takes a minute at least, and ten at most."
@@ -410,25 +577,36 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   return $rc
 }
 try_app() { # APP [IMAGE]: the rehearsal alone. 0: it works; 1: it does not; 2: it could not be tried
-  local images="" what="Its present version" name free rc=0 ALOUD=1
+  local images="" new="" what="Its present version" service name digest free rc=0 ALOUD=1
   clear_desk
   FOLDERS=""
+  # shellcheck disable=SC2119
   finish_rest && runs "$1" && faithful "$1" || rc=2
   if [ $rc = 0 ] && [ -n "${2:-}" ]; then
     what="This version"
     images="$(next_images "$1" "$2")" || { WHY="${images#*$'\t'}"; rc=2; }
-    [ $rc != 0 ] || while IFS=$'\t' read -r _ name; do
+    [ $rc != 0 ] || while IFS=$'\t' read -r service name; do
+      # A tag that moves may stand for an older image here. By its digest the right one comes, and no tag moves on this server.
+      digest=latest; [[ "${name##*/}" != *:* ]] || digest="${name##*:}"
+      if [[ "$name" != *@* ]] && floating "$digest"; then
+        desk && digest_of "$name" >"$DESK/.digest" || { rc=2; break; }
+        digest="$(cat "$DESK/.digest")"
+        [[ "${name##*/}" != *:* ]] || name="${name%:*}"
+        name+="@$digest"
+      fi
+      new+="${new:+$'\n'}$service"$'\t'"$name"
       [ -z "$(image_id "$name")" ] || continue
       free="$(free_at "$ROOT/DATA")" && [ "$free" -gt "$SPARE" ] || { WHY="there is not enough free room to fetch its image"; rc=2; break; }
       aloud "Fetching $name."
       dock 1200 pull -q "$name" >/dev/null || { WHY="its image could not be fetched"; rc=2; break; }
     done <<<"$images"
+    images="$new"
   fi
   [ $rc != 0 ] || passes "$1" "$images" || rc=$?
   case $rc in
     0) echo "$what works on a copy of its data." ;;
     1) echo "$what does not pass: $WHY."
-      [ ! -s "$DESK/try.log" ] || { echo "The last it said:"; sed 's/^/  /' "$DESK/try.log"; } ;;
+      [ ! -s "$DESK/.try.log" ] || { echo "The last it said:"; sed 's/^/  /' "$DESK/.try.log"; } ;;
     *) echo "It could not be tried: $WHY." ;;
   esac
   [ $rc = 2 ] || ! grep -q $'\tout\t' <<<"$FOLDERS" || echo "One of its folders was left out, for it is large or another app uses it too: the rehearsal found it empty."

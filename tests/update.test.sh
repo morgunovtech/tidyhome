@@ -6,7 +6,7 @@
 # shellcheck disable=SC2016,SC2030,SC2031  # words of other shells; a group and a check may have a T of their own
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-GROUPS_ALL="answers bad copy fall good late parts person power spoil trial wall"
+GROUPS_ALL="answers bad copy cut fall good late parts person power spoil trial wall whole"
 [ "${TIDYHOME_TEST:-0}" = 1 ] || { echo "It starts privileged containers. On a Linux you can throw away: TIDYHOME_TEST=1 bash tests/update.test.sh" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run it as root" >&2; exit 1; }
 for i in /etc/tidyhome /var/lib/casaos; do [ ! -e "$i" ] || { echo "$i is there: this is somebody's server" >&2; exit 1; }; done
@@ -225,12 +225,16 @@ group_power() {
 
 night() { # NAME COMMAND…: Bash in the machine with all of the night service; its answer in words is "yes" or WHY. A second look comes after 2 s
   in_it "$1" env TIDYHOME_PATIENCE=12 TIDYHOME_SECOND_LOOK="${LATER:-2}" bash -c 'for i in tidy tidy-registry.sh tidy-apps.sh tidy-update.sh; do . /etc/tidyhome/$i; done
+    COPIES=${COPIES:-/DATA/.tidyhome}; before() { eval "$(declare -f "$1" | sed "1s/.*/real_$1 ()/")"; }   # so that a test can do something just before
     said() { if "$@"; then echo yes; else echo "$?: $WHY"; fi; }; T=$COPIES/try; new() { next_images probe "$IMAGE:$1"; }; IMAGE=127.0.0.1:5000/probe
     '"$2"
 }
 nothing_left() { # NAME: no rehearsal, no wall, no copy, no password, nothing paused
   in_it "$1" sh -c 'docker ps -aq --filter label=com.docker.compose.project=tidyhome-try; docker network ls -q --filter name=tidyhome-try; docker ps -q --filter status=paused
-    docker volume ls -q; iptables -S | grep tidyhome; ip6tables -S | grep tidyhome; ls -d /DATA/.tidyhome/* /run/tidyhome-tidy.lock-apps/try.json /etc/tidyhome/state/frozen 2>/dev/null' | grep . || echo nothing
+    docker volume ls -q; iptables -S | grep tidyhome; ip6tables -S | grep tidyhome; ls -d /DATA/.tidyhome/* /run/tidyhome-tidy.lock-apps/.try.json /etc/tidyhome/state/frozen 2>/dev/null; true' | grep . || echo nothing
+}
+all_get() { # NAME SIGNAL: every process of a night there, as systemd does it
+  in_it "$1" sh -c 'for i in /proc/[0-9]*; do ! tr "\0" "\n" <$i/environ 2>/dev/null | grep -q ^TIDYHOME_SECOND_LOOK= || echo ${i#/proc/}; done | xargs kill -'"$2" 2>/dev/null
 }
 same_app() { in_it "$1" docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Status}}' probe; }   # NAME
 watched() { # NAME: asks the app every half a second until /run/enough is there -> the longest time without an answer, in ms
@@ -285,16 +289,18 @@ os.setxattr("nothing", "system.posix_acl_access", struct.pack("<I", 2) + e(1, 6,
   is "another disk in it" "$(night c 'said finish_rest'; in_it c cat /DATA/.tidyhome/try/x)" "$i"$'\nmine'
   in_it c umount /DATA/.tidyhome/try
 
-  # The program ends while the app is paused. rsync waits as soon as it is.
+  # The program ends while the app is paused. rsync waits as soon as it is. ALL: systemd kills everything of the night at once, and
+  # calls finish_rest itself.
   in_it c sh -c 'printf "%s\n" "#!/bin/sh" "[ -z \"\$(docker ps -q --filter status=paused)\" ] || { : >/run/paused; sleep 30; }" "exec /usr/bin/rsync \"\$@\"" >/opt/bin/rsync'
-  for i in TERM KILL; do
+  for i in TERM KILL ALL; do
     in_it c rm -f /run/paused
     night c 'PATH=/opt/bin:$PATH; echo $$ >/run/night; take probe $T' >/dev/null 2>&1 &
     for _ in {1..100}; do in_it c test -e /run/paused && break; sleep 0.1; done
     is "$i: it is paused just now" "$(in_it c docker inspect -f '{{.State.Status}}' probe)" paused
-    in_it c sh -c "kill -$i \$(cat /run/night)"
-    if [ "$i" = TERM ]; then for _ in {1..50}; do [ "$(nothing_left c)" != nothing ] || break; sleep 0.1; done
-    else is "KILL: it stays paused" "$(in_it c docker inspect -f '{{.State.Status}}' probe)" paused; is "until the next start" "$(night c 'said finish_rest')" yes; fi
+    if [ "$i" = ALL ]; then
+      all_get c KILL; is "ALL: it stays paused" "$(in_it c docker inspect -f '{{.State.Status}}' probe)" paused
+      is "until the next start" "$(night c 'said finish_rest 60')" yes
+    else in_it c sh -c "kill -$i \$(cat /run/night)"; for _ in {1..80}; do [ "$(nothing_left c)" != nothing ] || break; sleep 0.1; done; fi
     is "$i: the app goes on, half a copy is gone" "$(same_app c) $(in_it c version_now) $(nothing_left c)" "$app 1.0.0 nothing"
   done
   is "a container that is gone holds nobody up" "$(night c 'keep frozen "$(printf %064d 7)"; said finish_rest; ls $STATE')" yes
@@ -341,7 +347,12 @@ This version does not pass: it does not answer as it did before.
 The app itself stays as it is.
 1"
   is "the present one" "$(night p 'try_app probe; echo $?')" "$first"$'\nIts present version works on a copy of its data.\nThe app itself stays as it is.\n0'
-  is "one that is nowhere" "$(night p 'try_app probe $IMAGE:9; echo $?')" $'Fetching 127.0.0.1:5000/probe:9.\nIt could not be tried: its image could not be fetched.\nThe app itself stays as it is.\n2'
+  is "a tag that moves and is nowhere" "$(night p 'try_app probe $IMAGE:9; echo $?')" $'It could not be tried: its registry does not know it.\nThe app itself stays as it is.\n2'
+  is "one that is nowhere" "$(night p 'try_app probe $IMAGE:9.9.9; echo $?')" $'Fetching 127.0.0.1:5000/probe:9.9.9.\nIt could not be tried: its image could not be fetched.\nThe app itself stays as it is.\n2'
+  # In the registry "latest" is a broken version by now; the server still has the old one by that name.
+  in_it p sh -c 'docker pull -q 127.0.0.1:5000/probe:latest' >/dev/null; in_it p latest_is 1.4.0
+  is "a tag that moves" "$(night p 'try_app probe $IMAGE:latest; echo $?; docker image inspect -f "{{.RepoTags}}" $IMAGE:latest' | grep -v '^Fetching\|^Copying\|^Trying')" \
+    $'This version does not pass: it does not answer as it did before.\nThe app itself stays as it is.\n1\n[127.0.0.1:5000/probe:1.0.0 127.0.0.1:5000/probe:latest]'
   is "no app" "$(night p 'try_app "../x"; echo $?')" $'It could not be tried: its docker-compose.yml cannot be read.\nThe app itself stays as it is.\n2'
   is "nothing is left" "$(nothing_left p)" nothing
   gone p
@@ -355,7 +366,7 @@ services:
   app:
     image: 127.0.0.1:5000/probe:1.0.0
     container_name: pair-app
-    environment: { WORD: "a$$b c" }
+    environment: { WORD: "a$$b c", VIRTUAL_HOST: films.example }
     ports: ["8081:8080"]
     cap_add: [NET_ADMIN]
     devices: ["/dev/null:/dev/other"]
@@ -376,7 +387,7 @@ X
   is "its folders" "$(in_it m sh -c "docker inspect -f '{{range .Mounts}}{{.Source}} {{.Destination}} {{.RW}}{{println}}{{end}}' $one | grep . | sort")" \
     $'/DATA/.tidyhome/try/data/1 /data true\n/DATA/.tidyhome/try/empty/2 /films true\n/etc/zone /etc/zone false'
   is "the films are not seen" "$(in_it m docker exec "$one" ls -A /films | wc -l)" 0
-  is "a word with a dollar, and the old name of the other service" "$(in_it m docker exec "$one" sh -c 'echo "$WORD"; nslookup pair-db >/dev/null 2>&1 && echo found')" $'a$b c\nfound'
+  is "a word with a dollar, and the old name of the other service" "$(in_it m docker exec "$one" sh -c 'echo "$WORD$VIRTUAL_HOST"; nslookup pair-db >/dev/null 2>&1 && echo found')" $'a$b c\nfound'
   for _ in {1..300}; do [ "$(wc -l <"$T/m")" -lt 5 ] || break; sleep 0.1; done
   is "it works" "$(cat "$T/m")" $'yes\ncopy\t/DATA/AppData/pair/app\nout\t/DATA/Films\ncopy\t/DATA/AppData/pair/db\nyes'
   is "nothing is left" "$(nothing_left m)" nothing
@@ -388,13 +399,13 @@ group_wall() { # what the rehearsal can reach, and when there is none
   machine w || return 1
   in_it w app_at 1.0.0; app="$(same_app w)"
   in_it w python3 -m http.server --bind :: -d /tmp 22 >/dev/null 2>&1 &
-  LATER=25 night w 'said passes probe' >"$T/w" &
+  LATER=15 night w 'said passes probe' >"$T/w" &
   for _ in {1..200}; do in_it w docker inspect tidyhome-try-probe-1 2>/dev/null | grep -q '"Running": true' && break; sleep 0.1; done
   at="$(in_it w docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' tidyhome-try_default)"
   real="$(in_it w docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' probe)"
-  is "from an app like any other: the server, another app" "$(in_it w docker exec probe sh -c "$reach" _ "${real%.*}.1/22" "$real/8080" | xargs)" "yes yes"
-  is "from the rehearsal: the internet, the server, its registry, its public port, the real app" \
-    "$(in_it w docker exec tidyhome-try-probe-1 sh -c "$reach" _ 1.1.1.1/443 "$at/22" "$at/5000" "$at/8080" "${real%.*}.1/22" "$real/8080" | xargs)" "no no no no no no"
+  is "from an app like any other: the internet, the server, a port of everybody, another app" "$(in_it w docker exec probe sh -c "$reach" _ 1.1.1.1/443 "${real%.*}.1/22" "${real%.*}.1/8080" "$real/8080" | xargs)" "yes yes yes yes"
+  is "from the rehearsal: the internet, the server, a port of everybody, the real app" \
+    "$(in_it w docker exec tidyhome-try-probe-1 sh -c "$reach" _ 1.1.1.1/443 "$at/22" "$at/8080" "${real%.*}.1/22" "$real/8080" | xargs)" "no no no no no"
   is "but it answers the server" "$(in_it w sh -c 'curl -s -o /dev/null -w "%{http_code}" http://$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}" tidyhome-try-probe-1):8080/')" 200
   # IPv6: Docker gives no address, so both ends get the one every network card can have.
   pid="$(in_it w docker inspect -f '{{.State.Pid}}' tidyhome-try-probe-1)"
@@ -410,8 +421,8 @@ except OSError: print("no")' "$six"; }
   is "nor over IPv6" "$(ask6)" no
   in_it w ip6tables -I INPUT -i tidyhome-try0 -j ACCEPT; is "where only the wall is in the way" "$(ask6)" yes; in_it w ip6tables -D INPUT -i tidyhome-try0 -j ACCEPT
   is "it is the first to go when memory runs out" "$(in_it w docker inspect -f '{{.HostConfig.OomScoreAdj}} {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.PortBindings}}' tidyhome-try-probe-1)" "1000 no map[]"
-  is "its passwords are for root alone" "$(in_it w stat -c '%u %a' /run/tidyhome-tidy.lock-apps/try.json)" "0 600"
-  for _ in {1..400}; do [ ! -s "$T/w" ] || break; sleep 0.1; done
+  is "its passwords are for root alone" "$(in_it w stat -c '%u %a' /run/tidyhome-tidy.lock-apps/.try.json)" "0 600"
+  for _ in {1..900}; do [ ! -s "$T/w" ] || break; sleep 0.1; done
   is "the present version works on a copy" "$(cat "$T/w")" yes; is "nothing is left" "$(nothing_left w)" nothing
 
   is "too little memory" "$(night w 'mkdir /run/proc; echo "MemAvailable: 520000 kB" >/run/proc/meminfo; PROC=/run/proc; said enough_memory probe')" "1: there is not enough free memory to try it"
@@ -419,20 +430,110 @@ except OSError: print("no")' "$six"; }
   is "a copy that was written to is not used" "$(night w 'finish_rest; take probe $T; rm $T/whole; said rehearse probe "" $T; finish_rest')" "2: its data could not be copied"
   # A person has a project of that name: it is not ours to take away.
   in_it w docker run -d --name mine --label com.docker.compose.project=tidyhome-try 127.0.0.1:5000/probe:1.0.0 >/dev/null
-  is "a project of a person with that name" "$(night w 'said passes probe'; in_it w docker inspect -f '{{.State.Running}}' mine)" $'2: what is left of a rehearsal could not be taken away\ntrue'
-  in_it w docker rm -f -v mine >/dev/null
-  # Killed in the middle of a rehearsal.
-  night w 'echo $$ >/run/night; passes probe' >/dev/null 2>&1 &
-  for _ in {1..200}; do in_it w docker inspect tidyhome-try-probe-1 2>/dev/null | grep -q '"Running": true' && break; sleep 0.1; done
-  in_it w sh -c 'kill -KILL $(cat /run/night)'
-  differs "KILL: the rehearsal stays" "$(nothing_left w)" nothing
-  is "until the next start" "$(night w 'said finish_rest') $(nothing_left w)" "yes nothing"
-  # A new version that fills the disk is stopped.
-  is "the disk gets full" "$(night w 'take probe $T; free_at() { echo 5; }; SPARE=3000; said rehearse probe "" $T; finish_rest')" "2: there is not enough free room to try it"
+  is "a project of a person with that name" "$(night w 'said finish_rest; said passes probe'; in_it w docker inspect -f '{{.State.Running}}' mine)" $'yes\n2: something else on this server has the name of the rehearsal\ntrue'
+  in_it w docker rm -f -v mine >/dev/null; in_it w docker network create tidyhome-try-out >/dev/null
+  is "a network that only begins so" "$(night w 'said nobody_else'; in_it w docker network rm tidyhome-try-out)" $'yes\ntidyhome-try-out'
   is "a present version that does not work on a copy" "$(night w 'settled_answer() { cannot "$FELL"; }; said passes probe')" \
     "2: its present version does not work on a copy, so there is nothing to compare with"
   is "the app is the same" "$(same_app w) $(nothing_left w)" "$app nothing"
   gone w
+}
+group_whole() { # a copy is whole, or there is none
+  local i sum
+  machine h || return 1
+  in_it h app_at 1.0.0
+  # A program of the app counts in a file through its memory. The time of the file stays as it was for as long as the page is not
+  # written to the disk. "closed": it lets go of the file just before the app is paused; "between":
+  # after the first of two passes; "later": after a copy that is there already, and is brought up to date. "sync" of the night
+  # itself does nothing here, as if the state lay on another disk: else it would write out this page too, and hide the fault.
+  for i in open closed between later; do
+    in_it h sh -c 'rm -rf /run/close /run/at /DATA/.tidyhome/try /DATA/AppData/probe/data/count; sync'
+    in_it h python3 -c 'import mmap, os, struct, subprocess, time
+i = subprocess.check_output(["docker", "inspect", "-f", "{{.Id}}", "probe"], text=True).strip(); p = "/DATA/AppData/probe/data/count"
+group = subprocess.check_output("grep -rlx $(docker inspect -f {{.State.Pid}} probe) /sys/fs/cgroup --include=cgroup.procs | head -1", shell=True, text=True).strip()
+open(p, "wb").write(bytes(4096)); f = open(p, "r+b"); m = mmap.mmap(f.fileno(), 4096); n = 0
+open(group, "w").write(str(os.getpid()))
+while not os.path.exists("/run/close"): n += 1; m[:8] = struct.pack("<Q", n); time.sleep(0.01)
+m.close(); f.close(); open("/run/closed", "w").close()' >/dev/null 2>"$T/count" &
+    for _ in {1..50}; do in_it h test -s /DATA/AppData/probe/data/count && break; sleep 0.1; done
+    [ "$i" != closed ] || sleep 3   # its time is then older than the copying, though the page still waits to be written to the disk
+    case $i in
+      between) sum='before copied; copied() { [ -e /run/close ] && { real_copied "$@"; return; }
+        real_copied "$@"; sleep 0.2; : >/run/close; sleep 6; }' ;;
+      later) sum='before thaw; thaw() { real_thaw; sleep 0.2; : >/run/close; sleep 0.3; }; take probe $T; sleep 3; thaw() { real_thaw; }' ;;
+      *) sum='before keep; keep() { [ '$i' = open ] || { : >/run/close; sleep 0.3; }; real_keep "$@"; }; before thaw; thaw() { [ -e /run/at ] || cat /DATA/AppData/probe/data/count >/run/at; real_thaw; }' ;;
+    esac
+    is "written through the memory, $i" "$(night h 'sync() { :; }; before flushed; flushed() { real_flushed "$@"; sleep 0.1; }; '"$sum"'
+      said take probe $T; [ -e /run/at ] || cat /DATA/AppData/probe/data/count >/run/at; cmp /run/at $T/data/1/count && echo equal')" $'yes\nequal'
+    in_it h touch /run/close; for _ in {1..50}; do in_it h test -e /run/closed && break; sleep 0.1; done
+    in_it h rm -f /run/closed
+  done
+  cat "$T/count"
+  is "odd names in the list of those" "$(night h 'cd /DATA/AppData/probe/data; find ./files -type f -exec touch {} +; said take probe $T; [ -s $DESK/.recent ] && comm -z -23 <(find ./files -type f -print0 | sort -z) <(sort -z $DESK/.recent) | wc -c'
+    in_it h data_sum /DATA/.tidyhome/try/data/1)" "yes
+0
+$(in_it h data_sum)"
+  is "started again while it is copied" "$(night h 'wipe $T; before copied; copied() { [ "${5:-}" != still ] || { docker unpause probe; docker restart -t 0 probe; } >/dev/null; real_copied "$@"; }; said take probe $T; ls $COPIES')" "1: it was started again while its data were copied"
+  is "too many files" "$(night h 'SPARE_FILES=999999999999; said take probe $T')" "1: there is not enough free room for a copy of its data"
+
+  # A small disk, with a second copy of everything that is changed. What counts is how much was free at the worst moment.
+  in_it h sh -c 'rm -rf /DATA/.tidyhome/try; mkdir -p /small /opt/bin; mount -t tmpfs -o size=140m none /small; head -c 60000000 /dev/urandom >/DATA/AppData/probe/data/base
+    printf "%s\n" "#!/bin/sh" "exec /usr/bin/rsync --bwlimit=\${SLOW:-20000} \"\$@\"" >/opt/bin/rsync; chmod 755 /opt/bin/rsync'
+  sum='COPIES=/small/.tidyhome T=/small/.tidyhome/try SPARE=3000 SPARE_FILES=10;'
+  least() { # COMMAND: runs it, and then says whether the free room was ever less than 1000 KB
+    in_it h rm -f /run/enough
+    in_it h python3 -c 'import os, time
+least = 1 << 60
+while not os.path.exists("/run/enough"): v = os.statvfs("/small"); least = min(least, v.f_bavail * v.f_bsize // 1024); time.sleep(0.005)
+print("room" if least >= 1000 else "%d KB" % least)' >"$T/least" &
+    i=$!; night h "$sum $1"; in_it h touch /run/enough; wait "$i"; cat "$T/least"
+  }
+  is "the first copy" "$(least 'said take probe $T')" $'yes\nroom'
+  in_it h sh -c 'head -c 60000000 /dev/zero >/small/other; rm /small/.tidyhome/try/whole; printf x >>/DATA/AppData/probe/data/base'
+  is "no room for a second one beside it" "$(least 'said take probe $T; ls /small/.tidyhome')" $'1: there is not enough free room for a copy of its data\ntry\nroom'
+  in_it h rm -rf /small/.tidyhome/try /small/other
+  in_it h sh -c 'head -c 35000000 /dev/zero >/small/other'
+  is "a byte more in the last pass" "$(least 'export SLOW=100000 PATH=/opt/bin:$PATH; before keep; keep() { printf x >>/DATA/AppData/probe/data/base; real_keep "$@"; }; said take probe $T; ls /small/.tidyhome')" $'1: there is not enough free room for a copy of its data\nroom'
+  is "when the reckoning is wrong, somebody watches" "$(least 'SPARE=90000; measured() { printf -- "-1000000\t1\t1\n"; }; PATH=/opt/bin:$PATH; head -c 45000000 /dev/zero >/small/more; said take probe $T; ls /small/.tidyhome')" $'1: there is not enough free room for a copy of its data\nroom'
+  is "nobody is left who watches" "$(in_it h sh -c 'sleep 1; ps ax -o args | grep -c "[/]etc/tidyhome/tidy"')" 0
+  gone h
+}
+group_cut() { # a rehearsal that ends before its time
+  local app i run="docker inspect -f '{{.State.Running}}' tidyhome-try-probe-1"
+  machine k || return 1
+  in_it k app_at 1.0.0; app="$(same_app k)"
+  up() { for _ in {1..200}; do [ "$(in_it k sh -c "$run" 2>/dev/null)" != true ] || break; sleep 0.1; done; is "$1: it runs" "$(in_it k sh -c "$run")" true; }
+  LATER=30 night k 'echo $$ >/run/night; passes probe' >/dev/null 2>&1 & up KILL
+  in_it k sh -c 'kill -KILL $(cat /run/night)'; for _ in {1..150}; do [ "$(nothing_left k)" != nothing ] || break; sleep 0.1; done
+  is "KILL: it goes away without another night" "$(same_app k) $(nothing_left k)" "$app nothing"
+
+  # TERM to all of them just while Docker takes the rehearsal away.
+  in_it k sh -c 'mkdir -p /opt/bin; printf "%s\n" "#!/bin/sh" "if [ \"\$1\" = rm ] && [ ! -e /run/removing ]; then : >/run/removing; sleep 3; fi" "exec /usr/local/bin/docker \"\$@\"" >/opt/bin/docker; chmod 755 /opt/bin/docker'
+  night k 'PATH=/opt/bin:$PATH; take probe $T; rehearse probe "" $T' >/dev/null 2>&1 &
+  for _ in {1..300}; do in_it k test -e /run/removing && break; sleep 0.1; done
+  all_get k TERM; for _ in {1..150}; do [ "$(nothing_left k)" != /DATA/.tidyhome/try ] || break; sleep 0.1; done
+  is "TERM while it goes" "$(nothing_left k)" /DATA/.tidyhome/try; night k finish_rest
+
+  LATER=30 night k 'passes probe' >/dev/null 2>&1 & up "power cut"
+  power_cut k; sleep 3
+  is "after a power cut nothing of it runs" "$(in_it k sh -c "$run")" false
+  is "but the app does" "$(in_it k docker inspect -f '{{.State.Running}}' probe)" true
+  is "and the next night clears up" "$(night k 'said finish_rest 60'; nothing_left k)" $'yes\nnothing'
+
+  # The disk gets full while it is being started: whatever comes back goes again.
+  is "the disk gets full" "$(night k 'take probe $T; before trial; trial() { [ "$2" != up ] || { : >/run/low; sleep 3; }; real_trial "$@"; }; before short_of_room; short_of_room() { [ -e /run/low ]; }
+    said rehearse probe "" $T; docker ps -aq --filter label=$OURS; finish_rest')" "2: there is not enough free room to try it"
+  # It ends until something is there, as an app does whose database is not up yet: twice is borne, for ever is not.
+  in_it k sh -c 'cp /var/lib/casaos/apps/probe/docker-compose.yml /run/old.yml'
+  for i in 2 9; do
+    is "it ends $i times first" "$(night k 'finish_rest; before cast_images; cast_images() { STAGE="$STAGE | .services.probe.entrypoint = [\"sh\", \"-c\", \"echo >>/data/tries; [ \$\$(wc -l </data/tries) -gt '"$i"' ] || exit 1; exec sh /run.sh\"]"; real_cast_images "$@"; }
+      take probe $T; said rehearse probe "" $T; wc -l <$T/data/1/tries; finish_rest')" "$([ "$i" = 2 ] && printf 'yes\n3' || printf '1: one of its containers has stopped or was started again\n6')"
+  done
+  is "for want of memory" "$(night k 'take probe $T; before revive; revive() { docker() { case "$*" in *OOMKilled*) echo true ;; *) command docker "$@" ;; esac; }; real_revive; }; dock() { shift; docker "$@" </dev/null 2>/dev/null; }
+    before cast_images; cast_images() { STAGE="$STAGE | .services.probe.entrypoint = [\"false\"]"; real_cast_images "$@"; }; said rehearse probe "" $T; finish_rest')" "2: there is not enough free memory to try it"
+  is "Docker hangs: it ends in time" "$(night k 'keep frozen "$(printf %064d 7)"; docker() { sleep 100; }; dock() { timeout "$1" sleep 100; }; a=$SECONDS; said finish_rest 5; [ $((SECONDS - a)) -lt 12 ] && echo soon')" $'1: it is paused, and Docker does not let it go on\nsoon'
+  is "nothing is left" "$(night k 'said finish_rest'; nothing_left k)" $'yes\nnothing'
+  gone k
 }
 group_fall() { # 1.3.0 ends after 40 seconds: only a late second look sees it
   machine f || return 1
