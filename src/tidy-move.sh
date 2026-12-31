@@ -61,6 +61,12 @@ refuse() { # APP TAG [always]. 1: it could not be written down
   fi
   keep "refused-$1" "$text$now"$'\t'"$2"
 }
+refuse_new() { # APP [always], after read_kept: the version its copy was made for, by its tag and by the number of its image. That may be had under another digest too
+  local name id
+  IFS=$'\t' read -r _ _ _ name id <"$KEPT/images"
+  refuse "$1" "$(version_of "$name")" "${2:-}" && refuse "$1" "$id" "${2:-}" && return
+  journal "$1: that a version is refused could not be written down"; return 1
+}
 version_of() { # IMAGE -> its digest, or else its tag
   local name="${1##*/}"
   if [[ "$1" = *@* ]]; then echo "${1#*@}"; elif [[ "$name" = *:* ]]; then echo "${name#*:}"; else echo latest; fi
@@ -214,11 +220,11 @@ unborn() { # APP: containers of the new version that have never run, from a chan
   mapfile -t ids < <(these '$3 == "new" && $4 == "never"')
   [ "${#ids[@]}" = 0 ] || dock 60 rm "${ids[@]}" >/dev/null || { WHY="$SILENT"; return 1; }
 }
-policies() { # APP [-]: what "halt" has taken away comes back, for all of its containers or only for those that stay
+policies() { # APP: what "halt" has taken away comes back
   local service policy ids
   stands "$1" || return 1
   while IFS=$'\t' read -r service policy; do
-    mapfile -t ids < <(awk -F '\t' -v n="$service" -v only="${2:-}" '$2 == n && (only == "" || $3 == only) { print $1 }' <<<"$STAND")
+    mapfile -t ids < <(awk -F '\t' -v n="$service" '$2 == n { print $1 }' <<<"$STAND")
     [ "${#ids[@]}" = 0 ] || dock 60 update --restart="$policy" "${ids[@]}" >/dev/null || { WHY="$SILENT"; return 1; }
   done <"$KEPT/boxes"
 }
@@ -231,7 +237,7 @@ up() { # APP: the services that move are made anew where the file says something
 }
 wake() { # APP: it starts again as its file says, first those that stay
   local ids all _
-  policies "$1" - || return 1
+  stands "$1" || return 1
   mapfile -t ids < <(these '$3 == "-" && $5 != "running"')
   WHY="it could not be started"
   if [ "${#ids[@]}" != 0 ]; then
@@ -373,7 +379,7 @@ move() { # APP IMAGES
     WHY="the new version could not be started"
   fi
   why="$WHY" rc=0
-  refuse "$1" "$new" || journal "$1: that a version is refused could not be written down"
+  refuse_new "$1"
   if [ -z "$(these '$3 == "new" && $4 == "ran"')" ]; then come_back "$1" || rc=$?; else back "$1" || rc=$?; fi
   case $rc in
     0) WHY="$why"; return 1 ;;
@@ -515,6 +521,7 @@ finish() { # APP: 0: nothing is left to do
     journal "$1: $HAND, in the middle of an update, and is left as it is.$how Its data from before are in $ASIDE"; return 0
   fi
   new="$(version_of "$(cut -f4 "$KEPT/images" | head -n 1)")"
+  [ ! -e "$KEPT/back" ] || refuse_new "$1"
   if [ -e "$KEPT/data-back" ] && ! spoilt "$1"; then
     come_back "$1" still || rc=$?
   elif [ -e "$KEPT/back" ]; then back "$1" || rc=$?
@@ -526,12 +533,11 @@ finish() { # APP: 0: nothing is left to do
         at_step good
         journal "$1: its last update was cut off, and is finished now"; panel "$1"; app_done "$1"; WHY=""; return 0 ;;
       1) journal "$1: after its last update: $WHY"
-        rc=0; refuse "$1" "$new"; back "$1" || rc=$? ;;
+        rc=0; refuse_new "$1"; back "$1" || rc=$? ;;
     esac
   fi
   case $rc in
     0) how="its last update did not work, and the version before is back with its data"; [ -n "$new" ] || how="its last update was cut off before it began"
-      [ -z "$new" ] || refuse "$1" "$new"
       journal "$1: $how"; app_up "$1"; app_failed "$1" "$how"; WHY=""; return 0 ;;
     2) unsure "$1" "$WHY" ;;
     *) journal "$1: the version before did not come back: $WHY. Its data from before are in $COPIES/kept/$1"; app_down "$1" ;;
@@ -583,7 +589,7 @@ back_app() { # APP [--yes]
     read -r -p "Go back? [y/N] " said
     [[ "$said" = [yY] || "$said" = [yY][eE][sS] ]] || { echo "Nothing was changed."; return 2; }
   fi
-  refuse "$1" "$new" always || { echo "Cannot write to $STATE: nothing was changed."; return 2; }
+  refuse_new "$1" always || { echo "Cannot write to $STATE: nothing was changed."; return 2; }
   # First the new mark, then the old one goes: from then on finish_all brings this to its end.
   mark back "$(date +%s)" && unmark good || { echo "It is not possible to go back: $WHY. Nothing was changed."; return 2; }
   echo "This takes some minutes."

@@ -74,7 +74,7 @@ is() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: \"$2\", no
 # Two steps in the place of the cleaners. Each writes down that it was called, and whether only to look.
 one() { echo "one $DRY" >>"$T/steps"; printf '1000\timage\tan old picture\n24\tlog\tbell\a\n'; }
 two() { echo "two $DRY" >>"$T/steps"; printf '500\timage\tanother\n'; }
-torn() { echo "torn $DRY" >>"$T/steps"; printf '7\timage\thalf of it\n'; return 1; }
+torn_step() { echo "torn $DRY" >>"$T/steps"; printf '7\timage\thalf of it\n'; return 1; }
 steps="one two"
 night() { # the script anew, as at every start; prints the exit code
   rm -f "$T/steps" "$T/docker.asked" "$T/systemctl.asked"
@@ -249,7 +249,7 @@ at $((3 * DAY))
 night tidy_run >/dev/null; is "the clock is right again: the night goes on" "$(of state) $(called)" "ok one 0 two 0 "
 echo "not a number" >"$S/freed"
 night tidy_run >/dev/null; is "a spoilt sum begins anew" "$(of state) $(of freed)" "ok 1524"
-steps="one torn two"
+steps="one torn_step two"
 is "a step that could not check: no error" "$(night tidy_run)" 0
 is "a step that could not check: unknown, the ones after it wait" "$(of state) $(called)" "unknown one 0 torn 0 "
 is "what was freed until then is counted" "$(of freed)" 2555
@@ -637,7 +637,7 @@ echo 'exit 1' >"$T/sync"; unproved "the copy does not get to the disk"
 echo '[ $# = 1 ] || exit 1' >"$T/sync"; pair; night tidy_run >/dev/null; rm "$T/sync"
 is "logs, the name of the copy does not get to the disk: they stay to the byte" "$(same) $(of state) $(packed) $(cat "$S/left-alone")" "same ok log-c2.gz 10000000 log-c4.gz 10000000 logs	$lost"
 echo '$real "$@"; exit 1' >"$T/tail"; unproved "the log could not be read to its end"; unlisted "the log could not be read to its end"; rm "$T/tail"
-full() { ln -s /dev/full "$S/log-c2.gz.new"; ln -s /dev/full "$S/log-c4.gz.new"; }; unproved "the disk is full" full
+full_disk() { ln -s /dev/full "$S/log-c2.gz.new"; ln -s /dev/full "$S/log-c4.gz.new"; }; unproved "the disk is full" full_disk
 mkdir "$T/without"; cp -s /usr/bin/* "$T/without/"; was="$PATH"
 for i in gzip sync; do
   rm "$T/without/$i"; mv "$T/bin/$i" "$T/kept"; PATH="$T/bin:$T/without"

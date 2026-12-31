@@ -109,13 +109,14 @@ move_case() {
       is "with its data to the last byte" "$(in_it "$n" data_sum)" "$old"
       is "what the new one wrote is set aside" "$(in_it "$n" sh -c 'cd /DATA/.tidyhome/aside/probe/*/data/1 && cat files/new "files/of a person/with a space" && bash /bench/inside.sh data_says "$PWD"' | xargs)" "new changed whole, step 2"
       is "it is refused for seven days" "$(night "$n" 'for i in 0 6 8; do days $i refused probe 1.6.0 && echo $i; done' | xargs)" "0 6"
-      is "refused for good is for good" "$(night "$n" 'refuse probe 1.6.0 always; refuse probe 1.7.0; days 400 refusals probe')" 1.6.0 ;;
+      is "refused for good is for good" "$(night "$n" 'refuse probe 1.6.0 always; refuse probe 1.7.0; days 400 refusals probe')" 1.6.0
+      is "and so is its image, whatever it is called" "$(night "$n" 'refused probe "$(image_id "$IMAGE:1.6.0")" && echo yes')" yes ;;
     unmoved) # it does not come to a start of the new version
       has "$n" 1.1.0; was="$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)"
       is "the file cannot be written" "$(night "$n" 'before put; put() { [ "$2" != "$KEPT/new.yml" ] || return 1; real_put "$@"; }; move_to 1.1.0')" "4: its docker-compose.yml could not be changed"
       is "nobody was stopped for that" "$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe) $(night "$n" marks_left)" "$was none"
       is "it cannot be started" "$(night "$n" 'before up; up() { [ -e /run/once ] || { : >/run/once; return 1; }; real_up "$@"; }; move_to 1.1.0')" "1: the new version could not be started"
-      is "its data were not touched for that" "$(in_it "$n" version_now) $(in_it "$n" sh -c 'cat /DATA/AppData/probe/data/files/new; ls -A /DATA/.tidyhome') $(night "$n" 'refusals probe')" $'1.0.0 new\nkept 1.1.0' ;;
+      is "its data were not touched for that" "$(in_it "$n" version_now) $(in_it "$n" sh -c 'cat /DATA/AppData/probe/data/files/new; ls -A /DATA/.tidyhome') $(night "$n" 'refusals probe | grep -v sha256')" $'1.0.0 new\nkept 1.1.0' ;;
     unknown) # whether it works cannot be told
       has "$n" 1.1.0
       is "not known" "$(night "$n" 'works() { WHY="its page did not come in time"; return 2; }; move_to 1.1.0')" "2: its page did not come in time"
@@ -219,7 +220,7 @@ group_tag() { # the tag stays the same in the file, and another image comes to s
   is "the bad one" "$(night t 'ANSWER=""; finish_rest; said move probe "$(printf "probe\t%s" '"$digest"')"')" "1: it does not answer as it did before"
   is "the tag stands for the old one again" "$(in_it t docker image inspect -f '{{.Id}}' 127.0.0.1:5000/probe:latest)" "$was"
   is "which runs, with its data" "$(in_it t version_now) $(in_it t data_sum)" "1.0.0 $old"
-  is "refused by its digest" "$(night t 'refusals probe')" "${digest#*@}"
+  is "refused by its digest" "$(night t 'refusals probe | head -n 1')" "${digest#*@}"
   digest="$(behind 1.1.0)"
   was="$(in_it t cksum /var/lib/casaos/apps/probe/docker-compose.yml)"
   stop_at t changed 'ANSWER=""; finish_rest; said move probe "$(printf "probe\t%s" '"$digest"')"'
@@ -318,6 +319,8 @@ hand_case() { # what a person, or anything else, has changed while an update was
       is "$n: and stands still" "$(in_it "$n" docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' probe) $(night "$n" marks_left)" "false no probe:back,started"
       is "$n: once is made good" "$(night "$n" 'before data_back; data_back() { real_data_back "$@"; [ -e /run/once ] || { : >/run/once; docker start probe >/dev/null; sleep 1; }; }; night') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
     room)
+      is "$n: Docker says that it has stopped, and it has not" "$(night "$n" 'before dock; dock() { [ "$2" != stop ] || return 0; real_dock "$@"; }; night')" "1: it cannot be stopped"
+      is "$n: nothing is copied under it" "$(in_it "$n" data_sum)" "$was"
       is "$n: too little for the way back" "$(night "$n" 'free_at() { echo 40000; }; night')" "1: there is not enough free room to bring its data back"
       is "$n: nothing was stopped or changed" "$(in_it "$n" docker inspect -f '{{.State.Running}}' probe) $(in_it "$n" data_sum)" "true $was"
       is "$n: with room it goes" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
@@ -340,7 +343,7 @@ group_person() {
   is "no is no" "$(docker exec -i "$(box u)" script -qec "bash /bench/moves.sh 'back_app probe'" /dev/null <<<n | tr -d '\r' | tail -n 1 | sed 's/.*N\] //') $(in_it u version_now)" "Nothing was changed. 1.1.0"
   stop_at u copied-back 'back_app probe --yes'
   is "cut off in the middle: the night ends it" "$(night u night) $(in_it u version_now) $(in_it u data_sum)" "yes 1.0.0 $old"
-  is "never offered again, but the next one is" "$(night u 'days 400 refusals probe') $(night u 'refused probe 2.0.0 && echo yes || echo no')" "1.1.0 no"
+  is "never offered again, but the next one is" "$(night u 'days 400 refusals probe | grep -v sha256') $(night u 'refused probe 2.0.0 && echo yes || echo no')" "1.1.0 no"
   is "again" "$(night u move_to 1.1.0)" yes
   in_it u sh -c 'echo later >/DATA/AppData/probe/data/files/later'
   said="$(night u 'back_app probe --yes; echo $?')"
