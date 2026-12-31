@@ -269,9 +269,12 @@ printf x >"$R/media/Films/large/deep/THUMBS.DB"; printf x >"$R/media/Films/large
 mkdir "$R/media/Films/large/appendonlydir"; is "data: an empty folder of Redis" "$(data)" "$base"; rmdir "$R/media/Films/large/appendonlydir"
 is "data: and without them it goes again" "$(data)" "1 copy /DATA/AppData/a;2 out /media/Films/large;3 copy /media/Films/small;"
 ( PATH="$T/box:$PATH"; is "data: with the find of BusyBox too" "$(data)" "1 copy /DATA/AppData/a;2 out /media/Films/large;3 copy /media/Films/small;"; exit $bad ) || bad=1
-mkdir "$T/slow"; printf '#!/bin/bash\nsleep 30\n' >"$T/slow/head"; chmod +x "$T/slow/head"
+mkdir "$T/slow"; : >"$R/media/Films/large/deep/PG_VERSION"; printf '#!/bin/bash\nkill -9 $$\n' >"$T/slow/sh"; chmod +x "$T/slow/sh"
+for i in "$T/slow" "$T/slow:$T/box"; do ( PATH="$i:$PATH"; is "data: a name that was found is not lost with a helper that is killed" "$(data)" "$base"; exit $bad ) || bad=1; done
+mv "$T/slow/sh" "$T/slow/head"; is "data: nor with the one that hands it on" "$(PATH="$T/slow:$PATH"; data)" "$base"; rm "$T/slow/head" "$R/media/Films/large/deep/PG_VERSION"
+printf '#!/bin/bash\n[ "$2" != 16 ] || sleep 30\nexec %s "$@"\n' "$(type -P head)" >"$T/slow/head"; chmod +x "$T/slow/head"
 ( PATH="$T/slow:$PATH" LOOK=2; is "data: not looked through in time" "$(data)" "$base"; exit $bad ) || bad=1
-cp "$T/slow/head" "$T/slow/du"; rm "$T/slow/head"
+rm "$T/slow/head"; printf '#!/bin/bash\nsleep 30\n' >"$T/slow/du"; chmod +x "$T/slow/du"
 ( PATH="$T/slow:$PATH" LOOK=1; is "data: not measured in time" "$(data)" "$base"; exit $bad ) || bad=1
 printf '#!/bin/bash\nexit 1\n' >"$T/slow/head"; chmod +x "$T/slow/head"; rm "$T/slow/du"
 ( PATH="$T/slow:$PATH"; is "data: files that cannot be read" "$(data)" "$base"; exit $bad ) || bad=1
@@ -488,6 +491,21 @@ rm "$R/DATA/AppData/a/deep"
 no "Calibre with a large library that holds one" "$(books '/DATA/AppData/a|/config' '/media/Films/rich|/calibre-library')" "a database lies in a large folder outside /DATA/AppData"
 app a "$(romm '/media/Films/rich|/romm/assetsx')"; is "own data: a name that only begins the same" "$(data)" "$fine"
 no "a database beside RomM" "$(romm | jq -c --arg f "$rich" '.db = {image: "postgres:16", volumes: [[$f, "/var/lib/postgresql/data"]]}')" "a database lies in a large folder outside /DATA/AppData"
+# But a setting may have moved its data to another place, and then the known one says nothing.
+film() { one '/DATA/AppData/a|/config' "/media/Films/rich|$1" | jq -c --argjson more "$2" '.web += {image: "jellyfin/jellyfin:10.10.7"} + $more'; }   # TARGET MORE
+left="1 copy /DATA/AppData/a;2 out /media/Films/rich;" searched="a database lies in a large folder outside /DATA/AppData"
+app a "$(film /data '{}')"; is "own data: the films of Jellyfin are not searched" "$(data)" "$left"
+for i in '{"environment":{"JELLYFIN_DATA_DIR":"/data"}}' '{"environment":{"X":"/data/"}}' '{"environment":{"X":"/data/deep/er"}}' '{"environment":{"X":"sqlite:////data/x.db?a=b"}}' '{"environment":{"X":"/tmp:/data:/x"}}' \
+  '{"command":["--datadir","/data"]}' '{"command":["--datadir=\u0027/data\u0027"]}' '{"entrypoint":["sh","-c","exec x -d //data/./x"]}'; do no "Jellyfin that is told of it: $i" "$(film /data "$i")" "$searched"; done
+for i in /media '"/media/"' /media/films /media/films/more; do no "Jellyfin, a folder above it or in it: $i" "$(film /media/films "$(jq -nc --arg i "$i" '{command: ["-d", $i]}')")" "$searched"; done
+for i in / /media/filmsx /media/film /media/films.old /media/music /x/media/films media/films https://example.org/x; do
+  app a "$(film /media/films "$(jq -nc --arg i "$i" '{environment: {X: $i}}')")"; is "own data: another place than the films: $i" "$(data)" "$left"
+done
+app a "$(film '/my films' '{"command":["-d","/my films/x"]}')"; is "own data: a name with a blank" "$(data)" "why $searched;"
+app a "$(film /data '{}')"; change 'map(.Config.Env += ["JELLYFIN_DATA_DIR=/config", "JELLYFIN_CACHE_DIR=/cache", "JELLYFIN_WEB_DIR=/jellyfin/jellyfin-web"])'
+is "own data: what the image says of other places" "$(data)" "$left"
+change 'map(.Config.Env += ["STHOMEDIR=/data"])'; is "own data: the image names it" "$(data)" "why $searched;"
+app a "$(film /data '{}' | jq -c '.db = {image: "x/y:1", environment: {X: "/data"}}')"; is "own data: another service names it" "$(data)" "$left"
 rm -rf "${rich:?}"
 alone; clear_desk
 

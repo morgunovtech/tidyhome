@@ -225,6 +225,16 @@ own_place() { # TARGET KIND: may its own data lie there? It is one of these fold
   for t in $(own_data "$2"); do ! inside "$1" "$t" && ! inside "$t" "$1" || return 0; done
   return 1
 }
+# Is a folder of a container ($pid sees it at $to) named in its environment, its command or its entrypoint, or one in it, or one
+# above it? It prints true when none is, and false also when the container is not there. "/data" is not named by "/mnt/data" nor by "/database".
+NAMED=' def letter: . == 45 or . == 46 or . == 95 or (. >= 48 and . <= 57) or (. >= 65 and . <= 90) or (. >= 97 and . <= 122) or . >= 128;
+  def one_way: split("/") | (.[:1] + (.[1:] | map(select(. != "" and . != ".")))) | join("/");
+  def names($at; $above): split($at) as $x | any(range(1; $x | length); . as $i
+    | ($x[$i - 1] | if . == "" then $i == 1 else explode[-1] | letter | not end)
+      and ($x[$i] | if $above then ltrimstr("/") else . end | if . == "" then ($above | not) or $i == ($x | length) - 1 else explode[0] | letter | not end));
+  ($to | clean) as $t | ($t | split("/")[1:]) as $p
+  | [.[] | select(.State.Pid == ($pid | tonumber)) | [.Config | (.Env, .Cmd, .Entrypoint) // [] | .[] | one_way]]
+  | length == 1 and (.[0] | any(.[]; names($t; false) or (. as $said | any(range(1; $p | length); ("/" + ($p[:.] | join("/"))) as $a | $said | names($a; true)))) | not)'
 lies() { # PATH, after "mounts" -> REAL, where on a disk it really is. 1: that is no plain place on a disk, and WHY says what is wrong
   local top base disk at
   case "$1/" in
@@ -276,8 +286,9 @@ looked() { # PATH SECONDS [FOLDER…]: it was looked through, but for these plac
   # A device in the layer of a container marks a file that was deleted there.
   # Not -xdev: nothing is mounted in there, and a subvolume of btrfs would be passed over.
   but+=(-type c -o)
-  # The names first, and the first one ends it: they cost little, and the reading is slow.
-  out="$(LC_ALL=C timeout -k 5 "$long" find "$top" "${but[@]}" \( "${SIGNS[@]}" \) -exec sh -c 'echo found; kill "$PPID"' \; 2>/dev/null)" && [ -z "$out" ] || return 1
+  # The names first, and the first one ends it: they cost little, and the reading is slow. find itself says them, for one that is
+  # said by a program it starts is lost when that is killed.
+  out="$(set -o pipefail; LC_ALL=C timeout -k 5 "$long" find "$top" "${but[@]}" \( "${SIGNS[@]}" \) -print 2>/dev/null | head -c 1)" && [ -z "$out" ] || return 1
   long=$((long - SECONDS + begun))
   [ "$long" -gt 0 ] || return 1
   out="$(LC_ALL=C timeout -k 5 "$long" find "$top" "${but[@]}" -type f -size +15c "${MEDIA[@]}" -exec bash -c "$PEEK" _ {} + 2>/dev/null)" && [ -z "$out" ] || return 1
@@ -402,8 +413,11 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
       [ $shared = 1 ] || kilobytes "$REAL" || { cannot "one of its folders cannot be measured"; return; }
       if [ -z "$SIZE" ] || [ "$SIZE" -gt "$LARGE" ]; then
         # Of the seven it is known where their data lie: films, or pictures fetched from the internet, are not searched. That is
-        # known of the program itself, not of a database that somebody runs beside it.
-        if [ -n "$known" ] && [ "${of[i]}" = "$main" ] && ! own_place "${tos[i]}" "$known"; then out+=("${nums[i]}"$'\t'"out"$'\t'"$REAL"); continue; fi
+        # known of the program itself, not of a database that somebody runs beside it, and only as long as no setting names the folder:
+        # it may have moved the data there.
+        if [ -n "$known" ] && [ "${of[i]}" = "$main" ] && ! own_place "${tos[i]}" "$known" && is_true --arg pid "${pids[i]}" --arg to "${tos[i]}" "$WORDS$NAMED" <<<"$all"; then
+          out+=("${nums[i]}"$'\t'"out"$'\t'"$REAL"); continue
+        fi
         [ $shared = 0 ] && t="a large folder outside /DATA/AppData" || t="a folder that another app uses too"
         looked "$REAL" $((LOOK - SECONDS + begun)) || { cannot "a database lies in $t"; return; }
         # An app in PHP writes its new program over the old one there, and the old image does not start on that.
