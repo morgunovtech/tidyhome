@@ -336,6 +336,7 @@ together_case() { # what chooses the version, tries it and moves the app, one af
     is "$n: a good one, chosen, tried and put in place" "$(night "$n" 'for i in 1.6.0 1.5.0 1.4.0 1.3.0 1.2.0 2.0.0; do refuse probe $i; done; tonight 0')" "0: it has a new version | ok"
     is "$n: it works, with its data, and a copy is kept" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(night "$n" marks_left)" "1.1.0, whole, step 2, probe:good,started"
     is "$n: a week of rest" "$(night "$n" tonight 3) $(in_it "$n" version_now)" "0: it was updated less than a week ago | ok 1.1.0"
+    in_it "$n" sh -c 'cd /DATA/AppData/probe/data/files && rm new && echo mine >nothing'   # what the next version is going to write, and to delete
     old="$(in_it "$n" data_sum)"
     is "$n: 1.6.0 is good on a copy, and bad in its place" "$(night "$n" tonight 8)" "$bad"
     is "$n: the one before is back with its data" "$(in_it "$n" version_now) $(in_it "$n" data_sum) $(policy "$n")" "1.1.0 $old always"
