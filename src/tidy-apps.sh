@@ -515,7 +515,8 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
 # is followed; then the code and the title are those of the last answer, and the redirect says where that was.
 PATIENCE="${TIDYHOME_PATIENCE:-600}"         # seconds a new version has for its first good answer: it may convert its database first
 SECOND_LOOK="${TIDYHOME_SECOND_LOOK:-60}"    # seconds to the look after it: some fall only then
-STARTING="${TIDYHOME_STARTING:-60}"          # seconds in which it may end as often as it likes. All three: other values only for a test
+STARTING="${TIDYHOME_STARTING:-120}"         # seconds in which it may end as often as it likes: after the tenth end Docker waits until the 103rd second
+#                                              before it starts it again. All three: other values only for a test
 TRIAL=tidyhome-try                           # the project of a rehearsal
 FELL="one of its containers has stopped or was started again"
 NO_PROOF="there is no way to tell whether it works"
@@ -523,18 +524,19 @@ DIFFERS="it does not answer as it did before"
 SILENT="Docker does not answer"
 WORKED=""                                    # the lines "box" of an app that "works" has called good: what has started since then has fallen
 
+# Each limit is one of "ticks" (tidy-update.sh), not of $SECONDS, which moves with the clock.
 nap_short() { if [ "$PATIENCE" -lt 60 ]; then sleep 1; else sleep 5; fi; }
-within() { # SECONDS -> the same, or fewer if a look must be over before that: at the second UNTIL, set by whoever looks
-  local n="$1"
-  [ -z "${UNTIL:-}" ] || [ $((UNTIL - SECONDS)) -ge "$n" ] || n=$((UNTIL - SECONDS))
+within() { # SECONDS -> the same, or fewer if a look must be over before that: at the second UNTIL of "ticks", set by whoever looks
+  local n="$1" rest
+  [ -z "${UNTIL:-}" ] || { rest=$((UNTIL - $(ticks))); [ "$rest" -ge "$n" ] || n="$rest"; }
   [ "$n" -ge 1 ] || n=1
   echo "$n"
 }
 private() { [[ "$1" =~ ^(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; }   # ADDRESS of a container, never one of the internet
 ask_app() { # http|https ADDRESS PORT PATH [OPTION…]: the one place where an app is asked. A certificate made at home is good enough
-  # A path may come from the app. It goes in by stdin, where nobody who lists the programs can read it.
+  # To 127.0.0.1 or a container, never elsewhere. A path may come from the app. It goes in by stdin, where nobody who lists the programs can read it.
   { [ "$2" = 127.0.0.1 ] || private "$2"; } && printf 'url = "%s"\n' "$1://$2:$3$4" |
-    curl -q -s -k -g -m "$(within 10)" --noproxy '*' "${@:5}" -K - 2>/dev/null   # to 127.0.0.1 or a container, never elsewhere
+    curl -q -s -k -g -m "$(within 10)" --noproxy '*' "${@:5}" -K - 2>/dev/null
 }
 sockets() { # CONTAINER -> the numbers of all sockets its processes have open
   local list
@@ -606,7 +608,7 @@ PAGE_WORDS='def digit: . >= 48 and . <= 57;
   | "\($code)\t=\($to | redirect)\t=\($b[$i + 1:] | join("\n\n") | title)"
     + (if any("301", "302", "303", "307", "308"; . == $code) then $to | followed | if . == "" then . else "\t" + . end else "" end)'
 page_at() { # ADDRESS PORT -> "http|https<TAB>code<TAB>=redirect<TAB>=title" of its first page; nothing if nobody speaks HTTP there
-  local scheme said rc code to title go path led found="" page="" UNTIL=$((SECONDS + $(within 30)))
+  local scheme said rc code to title go path led found="" page="" UNTIL=$(($(ticks) + $(within 30)))
   local -a name
   for scheme in http https; do
     path=/ led="=" name=() found=""
@@ -760,8 +762,8 @@ not_asked() { # ANSWER -> "service port, service port", nothing of what the app 
 
 boxes_in() { grep '^box' <<<"$1"; }   # ANSWER -> its lines about the containers. They stay the same as long as nothing stops or is started again
 unbroken() { # GOOD BEFORE ANSWER LATE: its containers have not fallen. GOOD are those of the first good answer: from then on nothing may change.
-  # Without it an app may end when its database is not ready yet, and Docker starts it again, ten times in the first minute. LATE is
-  # what the first look after that minute saw, until then nothing. From there on five ends since BEFORE are a fall, if it waits for its
+  # Without it an app may end when its database is not ready yet, and Docker starts it again, ten times in the first two minutes. LATE is
+  # what the first look after them saw, until then nothing. From there on five ends since BEFORE are a fall, if it waits for its
   # next start at this moment or has ended once more since LATE. One that has run since then may only be busy with its data
   [ -z "$1" ] || { [ "$(boxes_in "$3")" = "$1" ]; return; }
   printf '%s\nnow\n%s\nnow\n%s\n' "$2" "$4" "$3" | awk -F '\t' '$1 == "now" { now++ } $1 != "box" { next } { split($5, id, "@") }
@@ -853,7 +855,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
   # new, and a page that only says "starting" may stay for a minute. If an app says something else each time, three looks must
   # differ in the same places, and those are left out. A page with an error of the server (5xx) is waited for till the end, and is
   # then no proof of anything. So is a main service with nothing to show: it may open its page later than the others.
-  local end=$((SECONDS + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who why="$SILENT" rc chance=""
+  local end=$(($(ticks) + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who why="$SILENT" rc chance=""
   [ "$2" != try ] || need=2
   while :; do
     rc=0; now="$(answer "$@")" || rc=$?
@@ -861,8 +863,8 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
       why="${now#*$'\t'}"
     else
       # In a rehearsal the containers are new, so all their starts count; in place only those since the first look.
-      if [ -z "$first" ]; then first=$SECONDS; [ "$2" = try ] || before="$(boxes_in "$now")"; fi
-      [ -n "$minute" ] || [ $((SECONDS - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
+      if [ -z "$first" ]; then first=$(ticks); [ "$2" = try ] || before="$(boxes_in "$now")"; fi
+      [ -n "$minute" ] || [ $(($(ticks) - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
       unbroken "$good" "$before" "$now" "$minute" || { cannot "$FELL"; return; }
       if [ "$2" = here ]; then chance="$(by_chance "$now" "$known" left)" now="$(by_chance "$now" "$known" rest)"; fi
       new=""
@@ -889,7 +891,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
         fi
       fi
     fi
-    if [ "$SECONDS" -ge "$end" ]; then
+    if [ "$(ticks)" -ge "$end" ]; then
       [ -z "$held" ] || [ -z "$(speaker "$held")" ] || { printf '%s\n' "$held"; return 0; }
       cannot "$why"; [ $rc != 2 ] || return 2; return 1
     fi
@@ -904,25 +906,25 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
   [ "${4:-}" != still ] || want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")"
   # The network of the house rests on these two.
   if [ "$2" = here ] && grep -qE $'^own\t(adguard|tailscale)\t' <<<"$want" && [ "$long" -gt 90 ]; then long=90; fi
-  end=$((SECONDS + long)) UNTIL=$((SECONDS + long))
+  end=$(($(ticks) + long)); UNTIL=$end
   while :; do
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
-      if [ -z "$first" ]; then first=$SECONDS; [ "${4:-}" != still ] || before="$(boxes_in "$now")"; fi
-      [ -n "$minute" ] || [ $((SECONDS - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
+      if [ -z "$first" ]; then first=$(ticks); [ "${4:-}" != still ] || before="$(boxes_in "$now")"; fi
+      [ -n "$minute" ] || [ $(($(ticks) - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
       WHY="$FELL"; unbroken "" "$before" "$now" "$minute" || return 1
       ! same_answer "$want" "$now" || break
       boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
     else
       WHY="${now#*$'\t'}"
     fi
-    if [ "$SECONDS" -ge "$end" ]; then [ $rc != 2 ] || return 2; return 1; fi
+    if [ "$(ticks)" -ge "$end" ]; then [ $rc != 2 ] || return 2; return 1; fi
     nap_short
   done
   good="$(boxes_in "$now")" WORKED=""
   sleep "$SECOND_LOOK"
   # An app that is busy may be silent for a moment, so it is asked again for as long as that. But nothing may have fallen meanwhile.
-  end=$((SECONDS + SECOND_LOOK)) UNTIL=$((SECONDS + SECOND_LOOK + 10))
+  end=$(($(ticks) + SECOND_LOOK)); UNTIL=$((end + 10))
   while :; do
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
@@ -934,7 +936,7 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
     else
       WHY="${now#*$'\t'}"
     fi
-    if [ "$SECONDS" -ge "$end" ]; then [ $rc != 2 ] || return 2; return 1; fi
+    if [ "$(ticks)" -ge "$end" ]; then [ $rc != 2 ] || return 2; return 1; fi
     nap_short
   done
 }

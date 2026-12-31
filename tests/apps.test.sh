@@ -21,6 +21,7 @@ export TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_LOCK="$T/lock" TIDYHO
 export TIDYHOME_LARGE=5000 TIDYHOME_LOOK=20
 # and seconds for minutes
 export TIDYHOME_PATIENCE=5 TIDYHOME_SECOND_LOOK=1 TIDYHOME_STARTING=2
+ln -s /proc/uptime "$T/proc/uptime"
 # Docker: the containers are in one file, and what Compose says of an app lies beside its docker-compose.yml. It is called
 # without any environment, so it looks for its files beside itself.
 cat >"$T/bin/docker" <<'X'
@@ -693,7 +694,7 @@ wipe_pages; says_page 8080 "400 Bad Request" "No"; says_page 8080@localhost "200
 is "a refused name: asked once more as localhost" "$(look)" "health web none;page web 8080 http 200 = =thing;"; is "a refused name: in two steps" "$(asked_for)" "/ /@localhost"
 sends 8080@localhost /login; says_page 8080_login "400 Bad Request" "No"; says_page 8080_login@localhost "200 OK" "Thing"; is "a refused name: and so behind a redirect" "$(look)" "health web none;page web 8080 http 200 =/login =thing;"
 wipe_pages; says_page 8080 "400 Bad Request" "No"; is "a refused name: it stays so" "$(look)" "health web none;page web 8080 http 400 = =no;"
-wipe_pages; printf silent >"$W/8080"; began=$SECONDS; ( UNTIL=$((SECONDS + 2)); look >/dev/null ); is "asking: no longer than there is time" "$([ $((SECONDS - began)) -le 5 ] && echo yes)" yes; wipe_pages
+wipe_pages; printf silent >"$W/8080"; began=$SECONDS; ( UNTIL=$(($(ticks) + 2)); look >/dev/null ); is "asking: no longer than there is time" "$([ $((SECONDS - began)) -le 5 ] && echo yes)" yes; wipe_pages
 
 # --- is one answer as good as the other
 box=$'box\tweb\truns\t0\tx@1\tmain' db=$'box\tdb\truns\t0\ty@1\tbeside' more=$'box\tworker\truns\t0\tz@1\tmoves' none=$'health\tweb\tnone' well=$'health\tweb\thealthy' first=$'page\tweb\t80\thttp\t200\t=\t=thing #' login=$'page\tweb\t81\thttp\t302\t=/login\t='
@@ -765,7 +766,7 @@ is "not asked: which pages" "$(not_asked $'left\tweb\t8080\t421\nleft\tdb\t81\t~
 # Only the app itself proves that it works. The database beside it is sound all the time.
 two='{"web":{"image":"maker/thing:1.2.3"},"db":{"image":"postgres:16"}}' pair='{"web":{"image":"maker/thing:1.2.3"},"worker":{"image":"maker/thing-worker:1.2.3"}}'
 part() { app a "$1"; listens a-web "${@:3}"; listens "a-$2"; health "a-$2" healthy; wipe_pages; }   # SERVICES THE-OTHER PORT…
-timed() { began=$SECONDS; "$@"; took=$((SECONDS - began)); }
+timed() { began=$(ticks); "$@"; took=$(($(ticks) - began)); }   # by the clock the limits go by: the whole seconds of another one fall elsewhere
 part "$two" db 8080; says_page 8080 "502 No" "Thing"; is "settled: an error of the app, a sound database" "$(settled)" "why $NO_PROOF;"
 part "$two" db; is "settled: the app has nothing to show, its database is sound" "$(settled)" "why $NO_PROOF;"
 part "$two" db 8080; later 2.5 "says_page 8080 \"200 OK\" \"Thing\""; is "settled: the app needs longer than its database" "$(settled)" "health db healthy;health web none;page web 8080 http 200 = =thing;"; wait "$late"
@@ -814,7 +815,7 @@ wipe_pages; says_page 40002 "200 OK" "Thing"; is "by chance: it proves nothing" 
 # --- the new version is there: does it work
 fresh() { wipe_pages; app a "$web"; listens a-web 8080; says_page 8080 "200 OK" "Thing 1.2.4"; }
 want="$(lines "$box" "$none" "$first")"; want="${want/$'\t80\t'/$'\t8080\t'}"
-tried() { local began=$SECONDS; WHY=""; if works a here "$want" "$@"; then took=$((SECONDS - began)); echo yes; else took=$((SECONDS - began)); echo "$WHY"; fi; echo $took >"$T/took"; }
+tried() { local began; began=$(ticks) WHY=""; if works a here "$want" "$@"; then took=$(($(ticks) - began)); echo yes; else took=$(($(ticks) - began)); echo "$WHY"; fi; echo $took >"$T/took"; }
 fresh; is "works: the same with another version" "$(tried)" yes
 rm "$W/8080"; later 2 "says_page 8080 \"200 OK\" \"Thing 1.2.4\""; is "works: it needs a while" "$(tried)" yes; wait "$late"
 says_page 8080 "500 No" "Thing 1.2.4"; is "works: another code" "$(tried)" "it does not answer as it did before"
@@ -840,6 +841,11 @@ fresh; touch "$D/silent"; later 2 "rm \"\$D/silent\""; is "works: Docker is slow
 fresh; read_spec a; touch "$D/silent"; is "works: it says nothing at all, and that is no word about the app" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; rm "$D/silent"
 fresh; later 0.8 "touch '$D/silent'"; is "works: or nothing any more" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; wait "$late"; rm "$D/silent"
 is "works: a fault is one" "$(says_page 8080 "500 No" ""; works a here "$want"; echo $?)" 1
+# Somebody sets the clock back while an app is looked at that will never answer. $SECONDS of Bash goes back with it.
+for i in "works a here '$want'" "settled_answer a try"; do
+  fresh; rm "$W/8080"; ( sleep() { SECONDS=$((SECONDS - 1000)); command sleep "$@"; }; eval "$i" >/dev/null; : >"$T/ended" ) & n=$!
+  sleep 12; is "the clock is set back: ${i%% *} ends all the same" "$(ls "$T/ended" 2>/dev/null)" "$T/ended"; kill $n 2>/dev/null; wait $n 2>/dev/null; rm -f "$T/ended"
+done
 want="$(lines "$box" "$none")"; is "works: with nothing to go by" "$(tried)" "$NO_PROOF"
 
 # --- the seven

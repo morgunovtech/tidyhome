@@ -144,8 +144,8 @@ group_late() {
 
 # What src/tidy-apps.sh says of the app of the bench, in place and in a rehearsal, against the real Docker of ZimaOS.
 asks() { # NAME SECOND-LOOK COMMAND…: a function of the night service, in the machine. "verdict" is "works" with its reason in words.
-  # WAIT: so many seconds may pass until the first good answer. START: so many in which it may end as often as it likes
-  in_it "$1" env TIDYHOME_LOCK=/run/asks TIDYHOME_PATIENCE="${WAIT:-8}" TIDYHOME_STARTING="${START:-60}" TIDYHOME_SECOND_LOOK="$2" bash -c '. /etc/tidyhome/tidy; . /etc/tidyhome/tidy-registry.sh; . /etc/tidyhome/tidy-apps.sh
+  # WAIT: so many seconds may pass until the first good answer. START: so many in which it may end as often as it likes, else as many as in a real night
+  in_it "$1" env TIDYHOME_LOCK=/run/asks TIDYHOME_PATIENCE="${WAIT:-8}" TIDYHOME_STARTING="${START:-}" TIDYHOME_SECOND_LOOK="$2" bash -c '. /etc/tidyhome/tidy; . /etc/tidyhome/tidy-registry.sh; . /etc/tidyhome/tidy-apps.sh
     verdict() { if works probe "$1" "$(cat "/run/old.$1")" ${2+"$2"}; then echo works; else echo "$WHY"; fi; }
     "$@"' _ "${@:3}"
 }
@@ -173,14 +173,18 @@ group_answers() {
     is "$i: 1.0.0 in place" "$(in_it "$i" grep -v ^box /run/old.here)" "${page%$'\n'}"
   done
   is "each is asked in its own container" "$(in_it a sh -c 'cat /run/old.try /run/old.here | grep -c "^box.probe.runs.0"; cut -f5 /run/old.try /run/old.here | grep @ | sort -u | wc -l' | xargs)" "2 2"
-  # On a machine of its own, for it takes a minute: the database of this one never comes.
+  # On a machine of its own, for it takes two minutes: the database of this one never comes.
   machine c || return 1
   good_data c; in_it c sh -c 'printf "%s\n" "$1" >/run/old.here' _ "$(in_it a cat /run/old.here)"; needs_database c 1000
   { began=$SECONDS; WAIT=200 asks c 2 verdict here; echo $((SECONDS - began)); } >"$T/never" &
-  # Another one ends more than five times, and then works on its data in silence until long after that minute.
+  # Another one ends more than five times, and then works on its data in silence until long after these two minutes.
   machine d || return 1
-  good_data d; in_it d sh -c 'printf "%s\n" "$1" >/run/old.here' _ "$(in_it a cat /run/old.here)"; needs_database d 12 75
+  good_data d; in_it d sh -c 'printf "%s\n" "$1" >/run/old.here' _ "$(in_it a cat /run/old.here)"; needs_database d 12 135
   { WAIT=200 asks d 2 verdict here; restarts d; } >"$T/silent" &
+  # The database of the last one is ready when Docker has just begun its longest wait: only after 103 seconds it starts the app again.
+  machine e || return 1
+  good_data e; in_it e sh -c 'printf "%s\n" "$1" >/run/old.here' _ "$(in_it a cat /run/old.here)"; needs_database e 60
+  { WAIT=200 asks e 2 verdict here; restarts e; } >"$T/longest" &
   # 1.3.0 ends after 40 seconds. Whoever looks once believes it; the second look must come later than that.
   rehearsed b 1.3.0; in_place b 1.3.0
   asks b 45 verdict try >"$T/late.try" & asks b 45 verdict here >"$T/late.here" &
@@ -225,9 +229,10 @@ group_answers() {
   is "and with it the ports of the app alone" "$(asks a 2 eval 'settled_answer probe here "$(cat /run/old.try)"' | grep -v ^box)" "${page%$'\n'}"
   wait
   { read -r v; read -r i; } <"$T/never"; is "a database that never comes" "$v" "$fell"
-  is "that is known soon after a minute ($i s)" "$([ "$i" -ge 60 ] && [ "$i" -le 80 ] && echo yes)" yes
-  { read -r v; read -r i; } <"$T/silent"; is "one that is silent for 75 seconds after its starts" "$v" works
+  is "that is known soon after two minutes ($i s)" "$([ "$i" -ge 118 ] && [ "$i" -le 160 ] && echo yes)" yes
+  { read -r v; read -r i; } <"$T/silent"; is "one that is silent for 135 seconds after its starts" "$v" works
   is "it had ended five times at least ($i)" "$([[ "$i" =~ ^running\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -ge 5 ] && echo yes)" yes
+  { read -r v; read -r i; } <"$T/longest"; is "one that Docker lets wait longest ($i)" "$v" works
   is "1.3.0 on a copy" "$(cat "$T/late.try")" "$fell"; is "1.3.0 in place" "$(cat "$T/late.here")" "$fell"
 }
 
