@@ -15,6 +15,7 @@ jobs:
       - run: node --check src/home.js && node --check demo/serve.mjs && node --check tests/ui.mjs
       - run: bash tests/figures.test.sh
       - run: shellcheck src/tidy-registry.sh && bash tests/registry.test.sh
+      - run: shellcheck src/tidy-apps.sh && sudo bash tests/apps.test.sh
       - run: sudo bash tests/tidy.test.sh
       - name: No minified code, no addresses but the known ones
         run: bash tests/rules.sh
