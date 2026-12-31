@@ -2,7 +2,7 @@
 name: vm
 on:
   pull_request:
-    paths: [src/tidyhome, src/tidyhome.service, src/tidy, "src/tidy-*.sh", src/tidyhome-tidy.service, src/tidyhome-tidy.timer, install.sh, "module/**", scripts/pack.sh, "tests/vm*", .github/workflows/vm.yml]
+    paths: [src/tidyhome, src/tidyhome.service, src/tidy, "src/tidy-*.sh", src/tidyhome-tidy.service, src/tidyhome-tidy.timer, src/tidyhome-finish.service, install.sh, "module/**", scripts/pack.sh, "tests/vm*", .github/workflows/vm.yml]
   workflow_dispatch:
     inputs: { zimaos: { description: "The version of ZimaOS, as its release is called", default: "1.8.1" } }
 permissions: { contents: read }
@@ -16,3 +16,14 @@ jobs:
       - run: gh release download "$ZIMAOS" -R IceWhaleTech/ZimaOS -p 'zimaos-x86_64-*_installer.iso' -O /tmp/zimaos.iso
         env: { GH_TOKEN: "${{ github.token }}", ZIMAOS: "${{ inputs.zimaos || '1.8.1' }}" }
       - run: sudo bash tests/vm.sh /tmp/zimaos.iso
+  # Real apps of its store there: a night with updates and the way back, for three small ones and for a large one; a try of the large one; a power cut in the middle.
+  apps:
+    strategy: { fail-fast: false, matrix: { part: [small, try, large, cut] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 ovmf p7zip-full squashfs-tools >/dev/null
+      - run: gh release download "$ZIMAOS" -R IceWhaleTech/ZimaOS -p 'zimaos-x86_64-*_installer.iso' -O /tmp/zimaos.iso
+        env: { GH_TOKEN: "${{ github.token }}", ZIMAOS: "${{ inputs.zimaos || '1.8.1' }}" }
+      - run: sudo bash tests/vm-apps.sh /tmp/zimaos.iso ${{ matrix.part }}
