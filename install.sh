@@ -31,6 +31,12 @@ if [ -e "$DIR" ] || [ -L "$DIR" ]; then
   { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ "$(stat -c %u "$DIR")" = 0 ] && [ -f "$DIR/tidyhome" ]; } ||
     stop "$DIR exists and is not an earlier TidyHome. Move it away first."
 fi
+# What it leaves out must stay left out: without the file the night would take every app and every disk.
+settings_sound() {
+  { [ ! -e "$DIR/settings.conf" ] && [ ! -L "$DIR/settings.conf" ]; } || { [ -f "$DIR/settings.conf" ] && cat "$DIR/settings.conf" >/dev/null 2>&1; } ||
+    stop "$DIR/settings.conf cannot be read: it is a folder, or a link to a file that is not there now, or damaged. Put it right or move it away. Nothing was changed."
+}
+settings_sound
 
 # Whatever ends it before the new folder is in its place: that folder goes, and the installed version is there and runs as before.
 TMP="$(mktemp -d)" NEW="" stopped=0
@@ -74,13 +80,14 @@ elif [ -d "$MODULE" ]; then
 else updates="they come with a new install.sh; TidyHome does not update itself."; fi
 # What a night updates and deletes, and whether it does: asked of the night service itself, with the settings that stay. So nobody reads
 # here a number that is not the one in the code.
-read -r TIDY UPDATE TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT < <(
+read -r TIDY UPDATE TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT DOUBT < <(
   set +e
   # shellcheck disable=SC1091  # its own file
   . "$SRC/tidy"
   # shellcheck disable=SC2034  # its functions read it
   HERE="$DIR"; tidy_settings
-  echo "$TIDY $UPDATE $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000))"
+  sleep() { :; }; tidy_settings again   # the question of a night, whether it believes them. Without its minute of patience
+  echo "$TIDY $UPDATE $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000)) $DOUBT"
 ) || stop "the night service does not say what it does. Nothing was changed."
 # Whoever switched the night service off keeps it off: its timer is there, and not enabled.
 night_off() { [ -f "$UNITS/tidyhome-tidy.timer" ] && ! systemctl is-enabled --quiet tidyhome-tidy.timer; }
@@ -104,6 +111,9 @@ say "   Updates: $updates"
 say ""
 say "3. What the night service will update"
 if [ "$TIDY" != 1 ] || night_off; then say "   Nothing: it is off, see 4."
+elif [ -n "$DOUBT" ]; then
+  say "   Nothing for now: $DOUBT."
+  say "   Until that is put right no app is updated."
 elif [ "$UPDATE" != 1 ]; then say "   Updates of apps are off (UPDATE in settings.conf) and stay off."
 else
   say "   Your apps, from the second night on. A new version is tried on a copy of the data first where that can be done."
@@ -114,6 +124,7 @@ say ""
 say "4. What the night service will delete"
 if [ "$TIDY" != 1 ]; then say "   The night service is off (TIDY in settings.conf) and stays off: it deletes nothing and updates no app."
 elif night_off; then say "   The night service is off and stays off: it deletes nothing and updates no app."
+elif [ -n "$DOUBT" ]; then say "   Nothing for now, for the same reason, see 3."
 else
   say "   Every night, from $TIDY_AT on:"
   say "   - Docker images that nothing here has needed for $WEEK days, and build cache as old"
@@ -154,6 +165,7 @@ NEW="$DIR.new"
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
 { chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten
 # After the line above, which opens every file: who closed the settings, for a secret address may stand in them, finds them closed, at every moment.
+settings_sound   # once more, for a disk may have gone since
 [ ! -f "$DIR/settings.conf" ] || { cp -p "$DIR/settings.conf" "$NEW/" && chown root:root "$NEW/settings.conf" && chmod u+rw,go-w "$NEW/settings.conf"; } 2>/dev/null || unwritten
 # What the night service remembers comes along, and stays closed to everybody but root. Copied, not moved: an installation
 # that breaks off here loses nothing. A night that is at work ends first, and none begins until the folders are swapped.

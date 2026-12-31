@@ -142,6 +142,18 @@ done
 echo UPDATE=0 >$DIR/settings.conf
 t "the plan: UPDATE=0" says "Updates of apps are off (UPDATE in settings.conf) and stay off."
 t "the plan: UPDATE=0, the clean-up is as it was" says "Docker images that nothing here has needed for 7 days"
+: >$DIR/settings.conf
+t "the plan: settings.conf is empty: no word of updates that do not come, and the way out" says "Nothing for now: settings.conf is empty (delete it if nothing is to be set). Until that is put right no app is updated."
+t "the plan: settings.conf is empty: nothing is deleted either" not says "for 7 days"
+# What was left out in it must not be forgotten without a word.
+for i in folder link; do
+  rm $DIR/settings.conf; if [ $i = folder ]; then mkdir $DIR/settings.conf; else ln -s /media/away/settings.conf $DIR/settings.conf; fi
+  was="$(find $DIR -printf '%p %i %C@\n' | sort)"
+  t "settings.conf is a $i that cannot be read: no installation" not bash install.sh --yes
+  t "a $i: and why" says "settings.conf cannot be read"
+  t "a $i: nothing was changed" test "$(find $DIR -printf '%p %i %C@\n' | sort)" = "$was"
+  rm -r $DIR/settings.conf; : >$DIR/settings.conf
+done
 echo TIDY=0 >$DIR/settings.conf
 t "TIDY=0: an update" bash install.sh --yes
 t "TIDY=0: an update keeps it" grep -qx TIDY=0 $DIR/settings.conf
