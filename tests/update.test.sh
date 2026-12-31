@@ -358,6 +358,11 @@ os.setxattr("nothing", "system.posix_acl_access", struct.pack("<I", 2) + e(1, 6,
     in_it c docker unpause probe >/dev/null 2>&1
     is "and once nothing is paused it goes, and the journal says so" "$(night c 'said finish_rest; ls $STATE; echo x >"$(state frozen)"; journal() { echo "$1"; }; finish_rest')" "yes"$'\n'"What was paused for a copy could not be read any more, but nothing on this server is paused now"
   done
+  # A shared folder can have a hundred thousand folders: this copy ends too when somebody says so, and when it does not listen.
+  in_it c sh -c 'printf "%s\n" "#!/bin/sh" "trap \"\" TERM" "sleep 30" >/opt/bin/rsync; chmod +x /opt/bin/rsync; mkdir -p /run/films /run/lines'
+  is "the outline can be broken off" "$(night c 'PATH=/opt/bin:$PATH LOOK=20; desk; a=$SECONDS; ( sleep 1; kill -KILL "$(cat "$DESK/.busy")" ) & outline /run/films /run/lines; [ $((SECONDS - a)) -lt 5 ] && echo yes')" yes
+  is "and ends in time" "$(night c 'PATH=/opt/bin:$PATH LOOK=1; desk; a=$SECONDS; outline /run/films /run/lines; [ $((SECONDS - a)) -lt 12 ] && echo yes')" yes
+  in_it c rm /opt/bin/rsync
   is "a container that is gone holds nobody up" "$(night c 'keep frozen "$(printf %064d 7)"; said finish_rest; ls $STATE')" yes
   is "a stopped app is not copied" "$(in_it c docker stop -t 0 probe >/dev/null; night c 'said take probe $T')" "1: it is switched off"
   is "its data are as they were" "$(in_it c data_sum)" "$sum"

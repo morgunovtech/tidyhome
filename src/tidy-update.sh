@@ -423,7 +423,7 @@ cast_images() { # APP IMAGES -> $DESK/.try.images, "service<TAB>image<TAB>id" fo
 outline() { # FOLDER NEW: the folders in it down to the second level, and of files only the small hidden ones in it and in those of the first.
   # By such files some apps know that a folder is their own: Immich ends at once where it does not find its ".immich". What cannot be
   # read in time is missing there: at worst the present version does not work on the copy, and the app stays as it is
-  timeout "$LOOK" rsync -rptgoAXx --numeric-ids --max-size=1k --include='/*/' --include='/*/*/' --include='/.*' --include='/*/.*' --exclude='*' -- "$1/" "$2/" </dev/null >/dev/null 2>&1 || :
+  heard "$LOOK" rsync -rptgoAXx --numeric-ids --max-size=1k --include='/*/' --include='/*/*/' --include='/.*' --include='/*/.*' --exclude='*' -- "$1/" "$2/" || :
 }
 cast_folders() { # FOLDER, after read_spec -> $DESK/.try.folders, "number<TAB>source<TAB>ro|rw" for each folder of the app that the rehearsal gets
   local list n mode from real at number kind path seen=" "
