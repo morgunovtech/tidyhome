@@ -251,6 +251,21 @@ db "x/db:9@${sum%1}2" "another digest" "$APART"
 db x/other:9 "another image" "$APART"
 app a '{"web":{"image":"maker/thing:1.2.3"},"db":{"image":"x/db:9"}}'; db "x/db:9@$sum" "one that the file does not know" "$APART"
 
+# What may name one of the values of ZimaOS as well, and was compared nowhere: an app made anew would have had other rights.
+for i in 'groups|"group_add":["1005","video"]|.GroupAdd = ["1005","video"]|.GroupAdd = ["1000","video"]' \
+  'temporary folders|"tmpfs":["/run","/tmp/x:uid=1005,size=64m"]|.Tmpfs = {"/run": "", "/tmp/x": "uid=1005,size=64m"}|.Tmpfs["/tmp/x"] = "uid=1000,size=64m"' \
+  'settings of the kernel|"sysctls":{"net.core.somaxconn":"1024"}|.Sysctls = {"net.core.somaxconn": "1024"}|.Sysctls["net.core.somaxconn"] = "1000"'; do
+  IFS='|' read -r x own has other <<<"$i"
+  app a '{"web":{"image":"maker/thing:1.2.3",'"$own"'}}'; change ".[0].HostConfig |= ($has)"; is "faithful: $x" "$(says faithful a)" yes
+  change ".[0].HostConfig |= ($other)"; is "faithful: other $x" "$(says faithful a)" "$APART"
+  boxes a; is "faithful: $x that it has not got" "$(says faithful a)" "$APART"
+  app a '{"web":{"image":"maker/thing:1.2.3"}}'; change ".[0].HostConfig |= ($has)"; is "faithful: $x that the file does not know" "$(says faithful a)" "$APART"
+done
+app a '{"web":{"image":"maker/thing:1.2.3"}}'
+for i in null '[] {}' '{} {}'; do change '.[0].HostConfig += {GroupAdd: ($e[0] // null), Tmpfs: $e[1], Sysctls: $e[1]}' --argjson e "$(case "$i" in null) echo '[null,null]' ;; '[] {}') echo '[[],{}]' ;; *) echo '[null,{}]' ;; esac)"
+  is "faithful: none of the three, written $i" "$(says faithful a)" yes; done
+app a '{"web":{"image":"maker/thing:1.2.3","group_add":[],"tmpfs":null,"sysctls":{}}}'; is "faithful: none of the three in the file" "$(says faithful a)" yes
+
 # Devices: ZimaOS leaves out those that are not there. Compose does not, and the app would not start any more.
 app a '{"web":{"image":"maker/thing:1.2.3","devices":[{"source":"/dev/dri","target":"/dev/dri","permissions":"rwm"},{"source":"/dev/none","target":"/dev/none","permissions":"rwm"}]}}'
 has_device() { change '.[0].HostConfig.Devices = [$ARGS.positional[] | {PathOnHost: ., PathInContainer: ., CgroupPermissions: "rwm"}]' --args "$@"; }
@@ -1107,6 +1122,9 @@ services:
     command: $sleep 600
     user: "1000"
     privileged: false
+    group_add: ["1005", 44]
+    tmpfs: [/run/one, "/run/two/:size=64k,mode=1777"]
+    sysctls: {net.core.somaxconn: 1024}
     environment: {A: "2", C: "p\$\$q", EMPTY: ""}
     ports: ["$((port + 1)):80", "127.0.0.1:$((port + 2)):81/udp", "$((port + 10))-$((port + 11)):90-91", "82", "$((port + 20))-$((port + 29)):83", "0.0.0.0:$((port + 3)):84"]
   host:
@@ -1156,6 +1174,7 @@ Y
   not command 's/sleep 600$/sleep 601/'; not "command as a list" 's/"300"/"301"/'; not entrypoint '/entrypoint: \["/s/"]/", "1"]/'
   not user 's/user: "1000"/user: "1001"/'; not "answer to privileged" 's/privileged: true/privileged: false/'
   not port "s/$((port + 1)):80/$((port + 6)):80/"; not "address of a port" "s/127.0.0.1:$((port + 2))/$((port + 2))/"; not "port of the host network" "s/$((port + 5)):80/$((port + 6)):80/"
+  not group 's/"1005"/"1000"/'; not "temporary folder" 's/size=64k/size=128k/'; not "setting of the kernel" 's/somaxconn: 1024/somaxconn: 1000/'
   not "set of variables" 's/, C: [^,]*,/,/'
   is "real: and as it was" "$(says faithful "$three")" yes
   docker network create "$me-extra" >/dev/null; docker network connect "$me-extra" "$three-bridge-1"

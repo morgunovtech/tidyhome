@@ -214,6 +214,10 @@ SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) en
   def same_image($v): (.Config.Image | image) as $has | ($v.image | said | image) as $want | $has == $want or ($has.digest == "" and $has == ($want | .digest = ""));
   def same_devices($v): ([.HostConfig.Devices[]? | [.PathOnHost, .PathInContainer, .CgroupPermissions]] | unique)
     == ([$v.devices[]? | select(.source | startswith("/")) | [(.source | said), (.target | said), .permissions]] | unique);
+  def same_rights($v): ([.HostConfig.GroupAdd[]? | tostring] | unique) == ([$v.group_add[]? | tostring | said] | unique)
+    and ([.HostConfig.Tmpfs // {} | to_entries[] | [(.key | clean), .value // ""]] | unique)
+      == ([$v.tmpfs // [] | if type == "array" then .[] else . end | said | split(":") | [(.[0] | clean), (.[1:] | join(":"))]] | unique)
+    and (.HostConfig.Sysctls // {} | map_values(tostring)) == ($v.sysctls // {} | if type == "object" then map_values(tostring | said) else {} end);
   def bridged: if . == "default" then "bridge" else . end;
   def same_networks($v; $s): .HostConfig.NetworkMode as $has | (.NetworkSettings.Networks // {} | keys) as $in | ($v.network_mode // "") as $m
     | if $m == "" then ([$v.networks // {"default": null} | keys[] | ($s.networks[.].name // ($s.name + "_" + .)) | said] | unique) as $nets
@@ -244,7 +248,7 @@ as_said() { # APP CONTAINERS, after read_spec: "faithful" with the values it has
   holds "$APART" "$SAME"' ($mine | length) == ($s.services | length) and all($s.services | to_entries[]; .value as $v | .key as $n
     | [$mine[] | select(labelled("service") == $n)] | length == 1 and (.[0]
       | labelled("project") == $s.name and labelled("project.working_dir") == $dir and labelled("project.config_files") == $dir + "/docker-compose.yml"
-      and same_image($v) and same_env($v) and same_ports($v) and same_start($v) and same_folders($v) and same_networks($v; $s)))' "$2" "$1" || return 1
+      and same_image($v) and same_env($v) and same_ports($v) and same_start($v) and same_folders($v) and same_networks($v; $s) and same_rights($v)))' "$2" "$1" || return 1
   # ZimaOS leaves out the devices that the server has not. Compose does not: the app would be taken away and could not be started, nor the one before.
   WHY="$APART"; list="$(jq -r "$WORDS"'.services[].devices[]? | .source | said | select(startswith("/"))' "$SPEC" 2>/dev/null)" || return 1
   while IFS= read -r at; do [ -z "$at" ] || [ -e "$ROOT$at" ] || { WHY="$NO_DEVICE"; return 1; }; done <<<"$list"
