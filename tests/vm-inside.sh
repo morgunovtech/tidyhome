@@ -174,12 +174,15 @@ bell() { (. /etc/tidyhome/tidy; "$@"); }
 cards() { bell bus GET /ysk | jq -r '.data[].id' | grep -c '^tidyhome:'; }
 # shellcheck disable=SC2329  # "within" calls it
 rings() { [ "$(cards)" = 0 ]; }
+# shellcheck disable=SC2329  # "within" calls it
+kept() { bell card_up $T "An app"; bell card_there "$1" || { lost=$((lost + 1)); return 1; }; }   # ID
 notices() {
-  local id
+  local id lost=0
   within 60 "ZimaOS answers for its notices, and there is none of ours" rings
   echo "$(cat /run/casaos/message-bus.url 2>&1), $(bell bus GET /ysk | head -c 300)" | says
   id="$(bell card_id $T)"
-  bell card_up $T "An app"; bell card_there "$id"; ok $? "a notice about an app that is down: ZimaOS keeps it"
+  # Once in five runs ZimaOS had said yes and kept none for some seconds. How often it had to be asked is said here.
+  within 60 "a notice about an app that is down: ZimaOS keeps it" kept "$id"; echo "notices that ZimaOS said yes to and did not keep: $lost" | says
   bell bus GET /ysk | jq -c --arg i "$id" '.data[] | select(.id == $i)' | head -c 700 | says
   [ "$(bell bus GET /ysk | jq -r --arg i "$id" '.data[] | select(.id == $i) | .content.bodyIconWithText.description')" = "An app is down after an update" ]; ok $? "with its words"
   bell card_up $T "An app"; [ "$(cards)" = 1 ]; ok $? "twice the same is one notice"
