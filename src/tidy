@@ -4,7 +4,7 @@
 # The order of a night: the lock; what an update that was cut off has left, whatever the settings say; the settings; the updates; the
 # clean-up; a last look at the apps that were updated; the word about it.
 #   tidyhome tidy             how it is: on or off, the last night, the next one (the same: tidyhome tidy status)
-#   tidyhome tidy --dry-run   what would be deleted now, and how much; changes nothing
+#   tidyhome tidy --dry-run   which apps would be looked at for a new version, what would be deleted now, and how much; changes nothing
 #   tidyhome tidy run         a night right now
 #   tidyhome tidy on | off    the hour is TIDY_AT in settings.conf; "on" reads it anew
 #   tidyhome tidy try APP [IMAGE]    tries a new version on a copy of the app's data, without IMAGE the one a night would take; the app stays as it is
@@ -705,10 +705,41 @@ tidy_rest() { # after the end of every night, however it came, by ExecStopPost i
   clear_desk
 }
 
+why_not() { # APP: a night would not look for a new version of it, and WHY says why. As "update_apps" and "attempt" ask it, but for all that needs a registry
+  local list moving
+  if left_out "$1"; then return 0; fi
+  WHY="it is down after an update"; ! is_down "$1" || return 0
+  WHY="its last update was cut off, and the night finishes that first"; ! unfinished "$1" || return 0
+  WHY="$UNTRIED_YET"; ! untried "$1" || return 0
+  runs "$1" && faithful "$1" || return 0
+  list="$(data_of "$1")" && moving="$(movers "$1")" || { list="${moving:-$list}"; WHY="${list#*$'\t'}"; return 0; }
+  WHY="less than a week has passed since its last update was begun"; ! lately "$1" || return 0
+  WHY="it is taking in books just now"; ! importing "$1" || return 0
+  WHY=""; return 1
+}
+dry_updates() { # asks no registry: whether there is a new version only the night finds out
+  local WHY="" app since list=()
+  [ "$UPDATE" = 1 ] || { echo "No app would be updated: switched off in settings.conf (UPDATE)."; return 0; }
+  # A desk of its own: without the lock a night may be at work, and that one is not to be touched.
+  local LOCK="$LOCK-dry-$$"
+  trap clear_desk EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  read_skips quiet
+  echo "Updates of apps:"
+  since="$(number updates-since)"
+  [ -n "$since" ] && [ "$since" -le "$CLOCK" ] && [ $((CLOCK - since)) -ge "$BEFORE_FIRST" ] || echo "  They begin a day after the first night of this version. After that:"
+  mapfile -t list < <(in_turn)
+  [ ${#list[@]} != 0 ] || echo "  There is no app here."
+  for app in ${list[@]+"${list[@]}"}; do
+    if why_not "$app"; then echo "  $app is left alone: $WHY"; else echo "  $app: a new version would be looked for"; fi
+  done
+  clear_desk
+  trap - EXIT HUP INT TERM   # from here on LOCK is the real one again, and its desk may be that of a night
+}
 tidy_dry() { # writes nothing, not even its own state
   problem
-  [ -z "$WHY" ] || { echo "Nothing would be deleted: $WHY."; return 0; }
+  [ -z "$WHY" ] || { echo "Nothing would be deleted, and no app updated: $WHY."; return 0; }
   DRY=1
+  dry_updates
   echo "Would be deleted:"
   steps || echo "Not finished: $REASON."
   echo "Together: $(size "$TOTAL"). Nothing was changed."

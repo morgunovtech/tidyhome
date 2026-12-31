@@ -81,7 +81,7 @@ night() { # the script anew, as at every start; prints the exit code
   rm -f "$T/steps" "$T/docker.asked" "$T/systemctl.asked"
   # shellcheck disable=SC2206
   # The updates have the groups "order" and "hand"; to all others they would only write lines about apps that are made up.
-  ( . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || update_apps() { :; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
+  ( . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || { update_apps() { :; }; dry_updates() { :; }; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
 }
 of() { grep -oE "\"$1\":(\"[a-z]*\"|[0-9]+|null)" "$S/status.json" | head -1 | cut -d: -f2 | tr -d '"'; }
 called() { [ ! -e "$T/steps" ] || tr '\n' ' ' <"$T/steps"; }
@@ -1691,6 +1691,20 @@ is "leave: only for who has the lock" "$(hour tidy_leave 9>&-) $(called)" "1 "
 anew; mkdir -p "$COPIED"/{kept,gone,aside/a}; is "leave: empty folders go" "$(leave) $(ls -d "$COPIED" 2>/dev/null)" "0 "
 anew; mkdir -p "$COPIED"/{kept,gone,aside/a/2026-01-01-000000}; echo x >"$COPIED/aside/a/2026-01-01-000000/x"
 is "leave: data of apps stay" "$(leave) $(cd "$COPIED" && find . -type f)" "0 ./aside/a/2026-01-01-000000/x"
+
+# --- a dry run
+anew; for i in off nodata down week late; do app "$i" </dev/null; done; printf 'UPDATE_SKIP=b\n' >"$H/settings.conf"
+hour 'read_clock; DRY=0; record down down "$CLOCK" 0 x; since_when untried week "$CLOCK"; since_when updated late "$CLOCK"' >/dev/null
+cut_up; app fine </dev/null; at $((2 * DAY)); was="$(files_of "$S")"; mkdir "$T/lock-apps"; : >"$T/lock-apps/of a night"
+is "dry run: no registry, nothing is finished" "$(hour tidy_dry) $(called)" "0 "
+for i in "a|is left alone: its last update was cut off" "b|is left alone: UPDATE_SKIP" "off|is left alone: it is switched off" "nodata|is left alone: its data are not in folders" \
+  "down|is left alone: it is down" "week|is left alone: it could not be tried" "late|is left alone: less than a week"; do
+  is "dry run: ${i%%|*}" "$(says "^  ${i%%|*} ${i#*|}")" 1
+done
+is "dry run: and one that has its turn" "$(says '^  fine: a new version would be looked for$')" 1
+is "dry run: nothing is written, and the folder of a night at work stays" "$([ "$(files_of "$S")" = "$was" ] && echo same) $(ls "$T/lock-apps") $(ls -d "$T"/lock-dry-* 2>/dev/null)" "same of a night "
+rm -r "$T/lock-apps"; rm "$S/updates-since"; hour tidy_dry >/dev/null; is "dry run: the day before the first" "$(says 'begin a day after the first night') $(ls "$S/updates-since" 2>/dev/null)" "1 "
+echo UPDATE=0 >"$H/settings.conf"; hour tidy_dry >/dev/null; is "dry run: UPDATE=0" "$(says '^No app would be updated') $(says '^  fine')" "1 0"
 }
 
 # The longest first, so that they begin first.

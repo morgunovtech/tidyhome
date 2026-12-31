@@ -157,7 +157,7 @@ Either way, reload the page of your server, the first time with Ctrl+Shift+R. Th
 | `sudo /etc/tidyhome/tidyhome check` | is it on, if not why, and what to do next |
 | `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again; neither changes the night clean-up |
 | `… tidyhome tidy` | how the last night went, and when the next one is |
-| `… tidyhome tidy --dry-run` | what the night would delete now; deletes nothing |
+| `… tidyhome tidy --dry-run` | which apps the night would look at for a new version, which not and why, and what it would delete now; changes nothing |
 | `… tidyhome tidy try APP` | tries the new version of an app on a copy of its data; the app is paused for a moment and stays as it is. `try APP IMAGE` tries an image of your choice |
 | `… tidyhome tidy back APP` | an app back to the version before its last update, with its data of then; what was written since is set aside. It asks first |
 | `… tidyhome tidy off` / `… tidyhome tidy on` | the night clean-up off / on |
