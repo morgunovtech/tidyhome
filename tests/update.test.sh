@@ -1,11 +1,12 @@
 #!/bin/bash
 # The updates of apps with a real Docker, on machines in containers: TIDYHOME_TEST=1 bash tests/update.test.sh [GROUP]
 # Without a GROUP all of them run at the same time. Needs root, Docker and the internet (once, to make the image of the machine).
-# For now the bench proves itself: every version of its app is as bad as it is said to be, and a power cut is one.
+# The bench proves itself first: every version of its app is as bad as it is said to be, and a power cut is one.
+# Then the parts of the updates are tried on it: "answers" is whether an app works, before and after.
 # shellcheck disable=SC2016
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-GROUPS_ALL="bad good late power"
+GROUPS_ALL="answers bad good late power"
 [ "${TIDYHOME_TEST:-0}" = 1 ] || { echo "It starts privileged containers. On a Linux you can throw away: TIDYHOME_TEST=1 bash tests/update.test.sh" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run it as root" >&2; exit 1; }
 for i in /etc/tidyhome /var/lib/casaos; do [ ! -e "$i" ] || { echo "$i is there: this is somebody's server" >&2; exit 1; }; done
@@ -137,6 +138,65 @@ group_late() {
     is "after 40 seconds ($ran): ${i%% *}" "$([ "$ran" -ge 40 ] && [ "$ran" -le 44 ] && echo yes)" yes
   done
   is "its database is good" "$(in_it a data_says) | $(in_it a data_says /DATA/copy)" "whole, step 2 | whole, step 2"
+}
+
+# What src/tidy-apps.sh says of the app of the bench, in place and in a rehearsal, against the real Docker of ZimaOS.
+asks() { # NAME SECOND-LOOK COMMAND…: a function of the night service, in the machine. "verdict" is "works" with its reason in words
+  in_it "$1" env TIDYHOME_LOCK=/run/asks TIDYHOME_PATIENCE=8 TIDYHOME_SECOND_LOOK="$2" bash -c '. /etc/tidyhome/tidy; . /etc/tidyhome/tidy-registry.sh; . /etc/tidyhome/tidy-apps.sh
+    verdict() { if works probe "$1" "$(cat "/run/old.$1")" ${2+"$2"}; then echo works; else echo "$WHY"; fi; }
+    "$@"' _ "${@:3}"
+}
+rehearsed() { # NAME VERSION [MORE]: this version on a fresh copy of the good data, as a rehearsal has it. MORE: something else for its service
+  in_it "$1" sh -c 'export DOCKER_CONFIG=/run/asks-docker; cat >/run/try.json <<X
+{"name": "tidyhome-try", "networks": {"default": {"internal": true}}, "services": {"probe": {"image": "127.0.0.1:5000/probe:$1", "restart": "no",
+ "volumes": [{"type": "bind", "source": "/DATA/copy", "target": "/data"}] $2}}}
+X
+    docker compose -f /run/try.json down -v -t 0; rm -rf /DATA/copy; cp -a /DATA/good /DATA/copy; docker compose -f /run/try.json up -d --quiet-pull' _ "$2" "${3:-}" >/dev/null 2>&1
+}
+group_answers() {
+  local page=$'health\tprobe\tnone\npage\tprobe\t8080\thttp\t200\t=\t=probe\n' i v want began
+  local fell="one of its containers has stopped or was started again" differs="it does not answer as it did before"
+  machine a && machine b || return 1
+  for i in a b; do
+    good_data "$i"; in_place "$i" 1.0.0; rehearsed "$i" 1.0.0
+    asks "$i" 2 eval 'settled_answer probe try >/run/old.try; settled_answer probe here "$(cat /run/old.try)" >/run/old.here'
+    is "$i: 1.0.0 on a copy, its lasting answer" "$(in_it "$i" grep -v ^box /run/old.try)" "${page%$'\n'}"
+    is "$i: 1.0.0 in place" "$(in_it "$i" grep -v ^box /run/old.here)" "${page%$'\n'}"
+  done
+  is "each is asked in its own container" "$(in_it a sh -c 'cat /run/old.try /run/old.here | grep -c "^box.probe.runs.0"; cut -f5 /run/old.try /run/old.here | grep @ | sort -u | wc -l' | xargs)" "2 2"
+  # 1.3.0 ends after 40 seconds. Whoever looks once believes it; the second look must come later than that.
+  rehearsed b 1.3.0; in_place b 1.3.0
+  asks b 45 verdict try >"$T/late.try" & asks b 45 verdict here >"$T/late.here" &
+
+  for i in "1.1.0 works" "1.6.0 works" "1.2.0 $fell" "1.4.0 $differs" "1.5.0 $differs"; do
+    v="${i%% *}" want="${i#* }"; rehearsed a "$v"; began=$SECONDS
+    is "$v on a copy" "$(asks a 2 verdict try)" "$want"
+    [ "$v" != 1.2.0 ] || is "nobody waits for one that has ended" "$([ $((SECONDS - began)) -le 5 ] && echo yes)" yes
+  done
+  for i in "1.1.0 works" "1.6.0 $differs" "1.2.0 $fell"; do
+    v="${i%% *}" want="${i#* }"; in_place a "$v"; is "$v in place" "$(asks a 2 verdict here)" "$want"
+  done
+  in_place a 1.1.0
+  in_it a docker kill -s KILL "$(in_it a docker inspect -f '{{.Id}}' probe)" >/dev/null; in_it a docker start probe >/dev/null; sleep 1
+  is "started by hand after a kill" "$(asks a 2 verdict here)" works
+  in_it a sh -c 'kill -9 "$(docker inspect -f "{{.State.Pid}}" probe)"'; for _ in {1..50}; do [ "$(restarts a)" = "running 1" ] && break; sleep 0.1; done
+  is "Docker had to start it again" "$(asks a 2 verdict here) | $(asks a 2 verdict here still)" "$fell | works"
+  in_it a docker pause probe >/dev/null; is "paused it does not run" "$(asks a 2 verdict here still)" "$fell"; in_it a docker unpause probe >/dev/null
+
+  rehearsed a 1.0.0 ', "healthcheck": {"test": ["CMD", "true"], "interval": "1s"}'
+  is "a health check that passes" "$(asks a 2 settled_answer probe try | grep ^health)" $'health\tprobe\thealthy'
+  rehearsed a 1.0.0 ', "healthcheck": {"test": ["CMD", "false"], "interval": "1s", "retries": 1}'
+  is "one that fails, with a page that is right" "$(asks a 2 verdict try) | $(asks a 2 settled_answer probe try)" "$differs | why"$'\t'"its own health check does not pass"
+  rehearsed a 1.0.0 ', "command": ["sleep", "100"]'
+  is "nothing to check it by" "$(asks a 2 settled_answer probe try)" "why"$'\t'"there is nothing to check it by"
+
+  # On the network of the server the registry of the machine is in the same list of ports.
+  in_it a sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i -e "/^    networks:/,/^    restart:/{/restart:/!d}" -e "s/^    hostname: probe/    network_mode: host/" docker-compose.yml && DOCKER_CONFIG=/run/asks-docker docker compose up -d' >/dev/null 2>&1
+  is "the app is on the network of the server" "$(in_it a docker inspect -f '{{.HostConfig.NetworkMode}} {{.State.Status}}' probe)" "host running"
+  is "there nothing is asked without the rehearsal" "$(asks a 2 answer probe here | grep -v ^box)" $'health\tprobe\tnone'
+  is "and with it the ports of the app alone" "$(asks a 2 eval 'settled_answer probe here "$(cat /run/old.try)"' | grep -v ^box)" "${page%$'\n'}"
+  wait
+  is "1.3.0 on a copy" "$(cat "$T/late.try")" "$fell"; is "1.3.0 in place" "$(cat "$T/late.here")" "$fell"
 }
 
 group_power() {

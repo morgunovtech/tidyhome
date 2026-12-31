@@ -10,7 +10,7 @@ WAS="$PATH"
 T="$(mktemp -d)" || exit 1
 T="$(cd -P "$T" && pwd)" || exit 1
 made=0
-bye() { [ "$made" = 0 ] || real_gone; rm -rf "${T:?}"; }
+bye() { [ "$made" = 0 ] || real_gone; [ -z "${server:-}" ] || kill "$server" 2>/dev/null; rm -rf "${T:?}"; }
 trap bye EXIT
 R="$T/root" D="$T/docker.has"
 mkdir -p "$T/bin" "$T/proc" "$D" "$R/DATA/AppData" "$R/media/Films" "$R/media/Unplugged" "$R/var/lib/casaos/apps" "$R/run" "$R/dev" "$R/etc"
@@ -19,6 +19,8 @@ printf '%s\n' '/dev/sda8 /DATA ext4 rw 0 0' '/dev/sdb1 /media/Films btrfs rw 0 0
 export TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_LOCK="$T/lock" TIDYHOME_STATE="$T/state" PATH="$T/bin:$PATH"
 # 5 MB stand for 5 GB
 export TIDYHOME_LARGE=5000 TIDYHOME_LOOK=20
+# and seconds for minutes
+export TIDYHOME_PATIENCE=5 TIDYHOME_SECOND_LOOK=1
 # Docker: the containers are in one file, and what Compose says of an app lies beside its docker-compose.yml. It is called
 # without any environment, so it looks for its files beside itself.
 cat >"$T/bin/docker" <<'X'
@@ -31,6 +33,8 @@ case "$1" in
   container) shift 2; jq '[$ARGS.positional[] as $n | .[] | select(.Id == $n)]' "$D/container.json" --args "$@" ;;
   image|volume) what="$1"; shift 2
     jq '[$ARGS.positional[] as $n | .[] | select(.Id == $n or .Name == $n)] | if length == ($ARGS.positional | length) then . else error("no such thing") end' "$D/$what.json" --args "$@" ;;
+  inspect) jq -r --arg id "${*: -1}" --arg what "$3" '.[] | select(.Id == $id).State | if $what | contains("Health") then .Health.Status // "" else .StartedAt end' "$D/container.json" ;;
+  exec|logs) cat "$D/$1" 2>/dev/null ;;
   compose)
     env >"$D/env"; at="${3%/*}"
     [ ! -e "$at/said" ] || cat "$at/said" >&2
@@ -430,6 +434,240 @@ no "Syncthing with a nearer folder that was left out" "$(sync '/DATA/AppData/a|/
 no "Syncthing, the nearer one written first" "$(sync '/media/Films/books|/var/syncthing/config' '/DATA/AppData/a|/var/syncthing')" "$own"
 no "Syncthing with a name that only begins the same" "$(sync '/DATA/AppData/a|/var/sync')" "$own"
 no "Jellyfin with its settings nowhere" "$(one '/DATA/AppData/a|/data' | jq -c '.web.image = "jellyfin/jellyfin"')" "$own"
+alone; clear_desk
+
+# --- does it work: a page and what of it is compared
+page() { printf '%b' "$1" | LC_ALL=C tr -d '\000\r' | jq -Rrs --arg scheme "${2:-http}" --arg host 172.18.0.5 --arg port 8080 "$PAGE_WORDS" | tr '\t' ' '; }
+title() { page "HTTP/1.1 200 OK\r\nServer: x\r\n\r\n<html><head><title>$1</title></head>"; }
+to() { page "HTTP/1.1 302 Found\r\nLocation: $1\r\n\r\n" "${2:-}" | cut -d' ' -f2; }
+is "page: code and title" "$(title "My  Things")" "200 = =my things"
+is "page: no title" "$(page 'HTTP/1.1 404 Not Found\r\n\r\nno')" "404 = ="
+is "page: headers alone" "$(page 'HTTP/2 401 \r\nx: y\r\n\r\n')" "401 = ="
+is "page: early hints come before the answer" "$(page 'HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\nHTTP/1.1 200 OK\r\n\r\n<title>a</title>')" "200 = =a"
+is "page: another program than a web server" "$(page 'SSH-2.0-OpenSSH_9.6\r\n')$(page '')$(page 'HTTP/1.1 abc\r\n\r\n')$(page 'HTTP/1.1\r\n\r\n')" ""
+is "page: a title with attributes, over lines, in capitals" "$(page 'HTTP/1.1 200 OK\n\n<TITLE data-x="1">\n  Big\tthing \n</TITLE><svg><title>arrow</title>')" "200 = =big thing"
+is "page: a word that only begins like a title" "$(page 'HTTP/1.1 200 OK\n\n<titlebar>no</titlebar><title>yes</title>')" "200 = =yes"
+is "page: a title that never ends" "$(page 'HTTP/1.1 200 OK\n\n<title>open')" "200 = =open"
+is "page: another alphabet" "$(title 'Моя Библиотека 图书馆')" "200 = =Моя Библиотека 图书馆"
+is "page: broken letters and control characters" "$(title 'a\0377b\0033[31m\0007c\0000d')" "200 = =a"$'\xef\xbf\xbd'"b [#m cd"
+is "page: a title of 1 MB is cut" "$(title "$(head -c 1000000 /dev/zero | tr '\0' x)" | wc -c)" 208
+is "page: what looks like a command is text" "$(title '\044(touch /tmp/x) \0140id\0140 ; rm -rf /')" '200 = =$(touch /tmp/x) `id` ; rm -rf /'
+same() { is "title, no fault: $1 | $2" "$(title "$1")" "$(title "$2")"; }
+other() { if [ "$(title "$1")" != "$(title "$2")" ]; then echo "ok    title, a fault: $1 | $2"; else echo "FAIL  title, a fault: $1 | $2 are the same: $(title "$1")"; bad=1; fi; }
+same "Thing v1.2.3" "Thing v1.10.0"; same "Thing 1.2.3" "Thing 1.3"; same "Thing (1.2.3-ls45)" "Thing (1.2.4-ls101)"; same "Thing 4.0 (a1b2c3d)" "Thing 4.1 (9f8e7d6)"
+same "Thing 31 December 2026, 11:59 PM" "Thing 1 January 2027, 12:03 AM"; same "2026-12-31T04:30:00+05:00" "2027-01-01T05:31:10+05:00"; same "Thu 31/12/2026" "Fri 1/1/2027"
+same "Thing on 172.18.0.5:8080" "Thing on 172.19.0.12:8080"; same "Thing 3f2a9c1be07d" "Thing 77ab01cd9e4f"; same "id 550e8400-e29b-41d4-a716-446655440000" "id 6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+other "Thing" "Error"; other "Thing 1.2.3" "Thing"; other "Thing 1.2.3" "Setup 1.2.3"; other "Thing v2" "Thing b2"; other "Thing" "Starting Thing"; other "Моя 1.2.3" "Ваша 1.2.3"
+is "redirect: a path" "$(to /login)" "=/login"
+is "redirect: the same with the address" "$(to http://172.18.0.5:8080/login) $(to //172.18.0.5:8080/login) $(to http://localhost:8080/login) $(to login) $(to ./login)" "=/login =/login =/login =/login =/login"
+is "redirect: to HTTPS" "$(to https://172.18.0.5/login) $(to https://172.18.0.5:8443/)" "=https://@:443/login =https://@:8443/"
+is "redirect: the port of the scheme" "$(to https://172.18.0.5:8080/a https)" "=/a"
+is "redirect: to somebody else" "$(to https://auth.example.org/start)" "=https://auth.example.org:443/start"
+is "redirect: a version, a token" "$(to /v1.2.3/web/) $(to '/login;id=8f7a6b5c4d3e2f1a')" "=/v#/web/ =/login;id=#"
+is "redirect: names of the query, not what they hold" "$(to '/login?state=Xyz&next=%2Fhome&b') $(to '/login?next=%2F&b&state=Abc#x')" "=/login?b&next&state =/login?b&next&state"
+is "redirect: a way of the page itself" "$(to '/#/setup') $(to '/#/login?x=1')" "=/#/setup =/#/login?x"
+is "redirect: an empty one" "$(page 'HTTP/1.1 302 Found\r\nLocation:\r\n\r\n')" "302 = ="
+is "redirect: only of an answer that sends one on" "$(page 'HTTP/1.1 200 OK\r\nLocation: /x\r\n\r\n')" "200 = ="
+is "redirect: letters of the header" "$(page 'HTTP/1.1 301 Moved\r\nLOCATION:   /x \r\n\r\n')" "301 =/x ="
+
+# --- which ports are open: the lists of Linux itself
+mkdir -p "$T/proc/7/net"
+echo "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode" | tee "$T/proc/7/net/tcp" >"$T/proc/7/net/tcp6"
+printf '   0: %s 00000000:0000 %s 00000000:00000000 00:00000000 00000000     0        0 1 1\n' 00000000:1F90 0A 0B00007F:A001 0A 0100007F:0050 0A 050012AC:0051 0A 050012AC:0052 01 "x[\$(id)]:1" 0A >>"$T/proc/7/net/tcp"
+any=00000000000000000000000000000000
+printf '   0: %s 0:0 %s 0\n' $any:1F90 0A $any:0035 0A 00000000000000000000000001000000:0053 0A 0000000000000000FFFF00000100007F:0054 0A 0000000000000000FFFF0000050012AC:0055 0A >>"$T/proc/7/net/tcp6"
+is "ports: open ones, not those of the container alone, each once" "$(open_ports 7 | xargs)" "53 81 85 8080"
+rm "$T/proc/7/net/tcp6"; is "ports: without IPv6" "$(open_ports 7 | xargs)" "81 8080"
+is "ports: a process that is gone" "$(open_ports 8)" ""
+is "addresses: those of containers" "$(for i in 10.0.0.2 172.16.0.1 172.31.255.4 192.168.1.9 172.32.0.1 172.15.0.1 8.8.8.8 100.64.0.1 192.169.0.1 '10.0.0.2@x.org' 10.0.0.2.x 10.0.0 ""; do ! private "$i" || echo "$i"; done | xargs)" \
+  "10.0.0.2 172.16.0.1 172.31.255.4 192.168.1.9"
+
+# --- an app that answers. The server is real and has an address of its own; each port sends what lies in the file with its number
+W="$T/web" at="127.9.$(($$ / 250 % 250)).$(($$ % 250 + 1))"; mkdir "$W"   # several runs of this test side by side: each has its own
+private() { [ "$1" = "$at" ]; }
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=home -days 2 -keyout "$W/key" -out "$W/cert" 2>/dev/null
+cat >"$T/server.py" <<'X'
+import os, secrets, socket, ssl, sys, threading, time
+at, folder = sys.argv[1:]
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(folder + "/cert", folder + "/key")
+def one(c, port, n):
+    try:
+        c.settimeout(20)
+        if port == 8443: c = tls.wrap_socket(c, server_side=True)
+        c.recv(65536)
+        try: said = open(f"{folder}/{port}", "rb").read()
+        except OSError: return c.close()
+        if said == b"silent": time.sleep(15)
+        elif said == b"endless":
+            c.sendall(b"HTTP/1.1 200 OK\r\n\r\n<title>Large</title>")
+            while True: c.sendall(b"x" * 1000000)
+        else: c.sendall(said.replace(b"@N@", b"a" * (n % 7 + 1)).replace(b"@CODE@", b"200" if n % 2 else b"404"))
+        c.close()
+    except OSError: pass
+def serve(s, port):
+    n = 0
+    while True:
+        c, _ = s.accept(); n += 1
+        threading.Thread(target=one, args=(c, port, n), daemon=True).start()
+for port in (8080, 8081, 8082, 8096, 8123, 8443): threading.Thread(target=serve, args=(socket.create_server((at, port), backlog=50), port), daemon=True).start()
+open(folder + "/up", "w").close()
+while True: time.sleep(60)
+X
+python3 -I "$T/server.py" "$at" "$W" & server=$!
+for _ in {1..100}; do [ ! -e "$W/up" ] || break; sleep 0.1; done
+[ -e "$W/up" ] || { echo "FAIL  the server of the test does not start"; exit 1; }
+says_page() { printf 'HTTP/1.1 %b\r\n\r\n<title>%b</title>' "$2" "$3" >"$W/$1.new"; mv "$W/$1.new" "$W/$1"; }   # PORT CODE-AND-HEADERS TITLE
+listens() { # APP-SERVICE PORT…: these are open in its container, which has the address of the server
+  local p port; p="$(of "$1")"; shift; mkdir -p "$T/proc/$p/net"
+  for port; do printf '   0: 00000000:%04X 00000000:0000 0A 0\n' "$port"; done >"$T/proc/$p/net/tcp"
+  change "map(if .State.Pid == $p then .NetworkSettings.Networks[] += {IPAddress: \"$at\"} | .State.StartedAt = \"2026-12-30T04:30:00Z\" else . end)"
+}
+health() { change "map(if .Id == \"id-$1\" then .State.Health = {Status: \"$2\"} else . end)"; }
+look() { answer "${1:-a}" "${2:-here}" ${3+"$3"} | grep -v '^box' | tr '\t\n' ' ;'; }
+web='{"web":{"image":"maker/thing:1.2.3"}}'
+
+app a "$web"; listens a-web 8080 8081 8082 8443
+says_page 8080 "302 Found\r\nLocation: /login" "Thing 1.2.3"; says_page 8081 "200 OK" "Второй"; printf 'SSH-2.0-x\r\n' >"$W/8082"; says_page 8443 "200 OK" "Safe"
+is "answer: every port that speaks HTTP, HTTPS too, each with its line" "$(look)" "health web none;page web 8080 http 302 =/login =thing #;page web 8081 http 200 = =Второй;page web 8443 https 200 = =safe;"
+is "answer: the containers" "$(answer a here | grep '^box' | tr '\t' ' ')" "box web runs 0 id-a-web@2026-12-30T04:30:00Z"
+is "answer: only the ports known from the rehearsal" "$(look a here $'page\tweb\t8081\thttp\t200\t=\t=x\npage\tother\t8080\thttp\t200\t=\t=x')" "health web none;page web 8081 http 200 = =Второй;"
+is "answer: a port that is no number is not asked" "$(look a here $'page\tweb\t8081/x\thttp\t200\t=\t=x\npage\tweb\t$(id)\thttp\t200\t=\t=x')" "health web none;"
+is "answer: the rehearsal is another project" "$(answer a try | tr '\t' ' ')" "box web missing 0 -"
+change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
+is "answer: and is found by its name" "$(look a try | cut -d';' -f1,2)" "health web none;page web 8080 http 302 =/login =thing #"
+is "answer: it is never taken for the app" "$(answer a here | tr '\t' ' ')" "box web missing 0 -"
+printf silent >"$W/8082"; printf endless >"$W/8081"; app a "$web"; listens a-web 8080 8081 8082
+began=$SECONDS; is "answer: a silent port is none, of an endless body the beginning is read" "$(look)" "health web none;page web 8080 http 302 =/login =thing #;page web 8081 http 200 = =large;"
+is "answer: silence is waited for 10 seconds, once" "$([ $((SECONDS - began)) -ge 9 ] && [ $((SECONDS - began)) -le 14 ] && echo yes)" yes
+app a '{"web":{"image":"maker/thing:1.2.3","network_mode":"host"}}'; listens a-web 8080
+is "answer: on the network of the server nothing is asked without the rehearsal" "$(look)" "health web none;"
+asked="$(ask_app() { echo "$*" >>"$T/asked"; }; answer a here $'page\tweb\t8080\thttp\t200\t=\t=x' >/dev/null; sort -u "$T/asked" | xargs)"
+is "answer: and with it 127.0.0.1" "$asked" "http 127.0.0.1 8080 / -i https 127.0.0.1 8080 / -i"
+is "answer: nor are the open ports of the server looked up" "$(open_ports() { echo 8080; }; ask_app() { echo "$*" >>"$T/asked2"; }; answer a here >/dev/null; cat "$T/asked2" 2>/dev/null)" ""
+is "asking: only this server and containers, never the internet" "$(private() { [ "$1" = 10.0.0.2 ]; }; curl() { echo "${*: -1}"; }; for i in 127.0.0.1 10.0.0.2 192.0.2.1 example.org; do ask_app http $i 80 /; done | xargs)" "http://127.0.0.1:80/ http://10.0.0.2:80/"
+touch "$D/silent"; is "answer: Docker does not answer" "$(answer a here)" "why"$'\t'"Docker does not answer"; rm "$D/silent"
+is "answer: no such app" "$(answer nobody here)" "why"$'\t'"its docker-compose.yml cannot be read"
+
+# --- is one answer as good as the other
+box=$'box\tweb\truns\t0\tx@1' none=$'health\tweb\tnone' well=$'health\tweb\thealthy' first=$'page\tweb\t80\thttp\t200\t=\t=thing #' login=$'page\tweb\t81\thttp\t302\t=/login\t='
+lines() { printf '%s\n' "$@"; }
+judge() { local got; if same_answer "$3" "$4"; then got=0; else got=1; fi; is "same: $1" "$got" "$2"; }   # WHAT 0|1 OLD NEW
+judge "the same" 0 "$(lines "$box" "$none" "$first" "$login")" "$(lines "$box" "$none" "$first" "$login")"
+judge "another order, another container" 0 "$(lines "$box" "$none" "$first" "$login")" "$(lines "$login" "$first" "$none" "${box/x@1/y@2}")"
+judge "a new port" 0 "$(lines "$box" "$none" "$first")" "$(lines "$box" "$none" "$first" "$login")"
+judge "a port is gone" 1 "$(lines "$box" "$none" "$first" "$login")" "$(lines "$box" "$none" "$first")"
+for i in 401 500 404 302 204; do judge "200 -> $i" 1 "$(lines "$box" "$none" "$first")" "$(lines "$box" "$none" "${first/200/$i}")"; done
+judge "a redirect to another path" 1 "$(lines "$box" "$none" "$login")" "$(lines "$box" "$none" "${login/login/setup}")"
+judge "another title" 1 "$(lines "$box" "$none" "$first")" "$(lines "$box" "$none" "${first/thing/error}")"
+judge "HTTPS instead of HTTP" 1 "$(lines "$box" "$none" "$first")" "$(lines "$box" "$none" "${first/http/https}")"
+judge "a title that is another one each time" 0 "$(lines "$box" "$none" "${first/=thing #/\~}")" "$(lines "$box" "$none" "$first")"
+judge "an app that calls itself ~" 1 "$(lines "$box" "$none" "${first/=thing #/=\~}")" "$(lines "$box" "$none" "$first")"
+judge "one that became restless" 1 "$(lines "$box" "$none" "$first")" "$(lines "$box" "$none" "${first/=thing #/\~}")"
+judge "a port that says something else each time is gone" 1 "$(lines "$box" "$none" "$login" $'page\tweb\t82\thttp\t200\t~\t~')" "$(lines "$box" "$none" "$login")"
+judge "stopped" 1 "$(lines "$box" "$none" "$first")" "$(lines "${box/runs/stopped}" "$none" "$first")"
+judge "a container is missing" 1 "$(lines "$box" "$none" "$first" $'box\tdb\truns\t0\tx@1')" "$(lines "$box" "$none" "$first")"
+judge "healthy and healthy, no page" 0 "$(lines "$box" "$well")" "$(lines "$box" "$well")"
+for i in starting unhealthy; do judge "healthy -> $i" 1 "$(lines "$box" "$well" "$first")" "$(lines "$box" "${well/healthy/$i}" "$first")"; judge "none -> $i" 1 "$(lines "$box" "$none" "$first")" "$(lines "$box" "${well/healthy/$i}" "$first")"; done
+judge "a health check that is new" 0 "$(lines "$box" "$none" "$first")" "$(lines "$box" "$well" "$first")"
+judge "no health check any more, but a page" 0 "$(lines "$box" "$well" "$first")" "$(lines "$box" "$none" "$first")"
+judge "no health check any more, and nothing else" 1 "$(lines "$box" "$well")" "$(lines "$box" "$none")"
+judge "one of two has no health check any more, and there is no page" 1 "$(lines "$box" "$well" $'health\tdb\thealthy')" "$(lines "$box" "$well" $'health\tdb\tnone')"
+judge "a new container is ill" 1 "$(lines "$box" "$none" "$first")" "$(lines "$box" "$none" "$first" $'health\tnew\tunhealthy')"
+judge "nothing to go by" 1 "$(lines "$box" "$none")" "$(lines "$box" "$none")"
+judge "nothing at all" 1 "" ""; judge "no old answer" 1 "" "$(lines "$box" "$none" "$first")"; judge "no new answer" 1 "$(lines "$box" "$none" "$first")" ""
+judge "its own check" 0 "$(lines "$box" "$none" $'own\tadguard\t0')" "$(lines "$box" "$none" $'own\tadguard\t0')"
+judge "its own check fails, the page is the same" 1 "$(lines "$box" "$none" "$first" $'own\tadguard\t0')" "$(lines "$box" "$none" "$first" $'own\tadguard\tno')"
+judge "more books" 0 "$(lines "$box" "$well" $'own\tcalibre\t9')" "$(lines "$box" "$well" $'own\tcalibre\t10')"
+judge "fewer books" 1 "$(lines "$box" "$well" $'own\tcalibre\t10')" "$(lines "$box" "$well" $'own\tcalibre\t9')"
+
+# --- the lasting answer
+later() { ( sleep "$1"; eval "$2" ) & late=$!; }   # SECONDS COMMAND: something happens while the app is looked at
+settled() { settled_answer a here | grep -v '^box' | tr '\t\n' ' ;'; }
+app a "$web"; listens a-web 8080 8081; rm "$W/8081"; says_page 8080 "200 OK" "Thing 1.2.3"
+is "settled: two looks that agree" "$(settled)" "health web none;page web 8080 http 200 = =thing #;"
+says_page 8080 "200 OK" "Thing @N@"; is "settled: another title each time" "$(settled)" "health web none;page web 8080 http 200 = ~;"
+says_page 8080 "302 Found\r\nLocation: /@N@" "Thing"; is "settled: another redirect each time" "$(settled)" "health web none;page web 8080 http 302 ~ =thing;"
+says_page 8080 "@CODE@ OK" "Thing"; says_page 8081 "200 OK" "Second"; is "settled: another code each time, and a port that is steady" "$(settled)" "health web none;page web 8081 http 200 = =second;"
+rm "$W/8081"; is "settled: nothing is steady" "$(settled)" "why $NO_PROOF;"
+rm "$W/8080"; is "settled: nobody speaks HTTP" "$(settled)" "why $NO_PROOF;"
+health a-web healthy; is "settled: but it has a health check" "$(settled)" "health web healthy;"
+health a-web unhealthy; says_page 8080 "200 OK" "Thing"; is "settled: the health check fails" "$(settled)" "why its own health check does not pass;"
+health a-web none
+says_page 8080 "200 OK" "Starting"; later 0.6 "says_page 8080 \"200 OK\" \"Thing\""; is "settled: a page of the start is not the answer" "$(settled)" "health web none;page web 8080 http 200 = =thing;"; wait "$late"
+says_page 8080 "503 No" "Thing"; later 1.5 "says_page 8080 \"200 OK\" \"Thing\""; is "settled: an error of the server is waited for" "$(settled)" "health web none;page web 8080 http 200 = =thing;"; wait "$late"
+says_page 8080 "502 No" "Thing"; is "settled: an error that stays proves nothing" "$(settled)" "why $NO_PROOF;"
+says_page 8081 "200 OK" "Second"; is "settled: and is left out beside a good page" "$(settled)" "health web none;page web 8081 http 200 = =second;"
+says_page 8080 "200 OK" "Thing"; change 'map(.RestartCount = 3)'; is "settled: what Docker did last month does not count" "$(settled | grep -c thing)" 1
+later 0.7 "change 'map(.RestartCount = 4)'"; is "settled: started again meanwhile" "$(settled)" "why $FELL;"; wait "$late"
+change 'map(.State.Status = "exited")'; is "settled: it has stopped" "$(settled)" "why $FELL;"
+
+# --- the new version is there: does it work
+fresh() { app a "$web"; listens a-web 8080; says_page 8080 "200 OK" "Thing 1.2.4"; }
+want="$(lines "$box" "$none" "$first")"; want="${want/$'\t80\t'/$'\t8080\t'}"
+tried() { local began=$SECONDS; WHY=""; if works a here "$want" "$@"; then took=$((SECONDS - began)); echo yes; else took=$((SECONDS - began)); echo "$WHY"; fi; echo $took >"$T/took"; }
+fresh; is "works: the same with another version" "$(tried)" yes
+rm "$W/8080"; later 2 "says_page 8080 \"200 OK\" \"Thing 1.2.4\""; is "works: it needs a while" "$(tried)" yes; wait "$late"
+says_page 8080 "500 No" "Thing 1.2.4"; is "works: another code" "$(tried)" "it does not answer as it did before"
+is "works: it was given its time" "$([ "$(cat "$T/took")" -ge 5 ] && echo yes)" yes
+fresh; later 0.8 "says_page 8080 \"500 No\" \"Thing\""; is "works: only at first" "$(tried)" "it does not answer as it did before"; wait "$late"
+fresh; later 0.8 "change 'map(.RestartCount = 1)'"; is "works: Docker had to start it again after the first look" "$(tried)" "$FELL"; wait "$late"
+fresh; later 0.8 "change 'map(.State.StartedAt = \"2026-12-31T04:40:00Z\")'"; is "works: somebody started it again" "$(tried)" "$FELL"; wait "$late"
+fresh; change 'map(.RestartCount = 1)'; is "works: and before it" "$(tried)" "$FELL"
+is "works: which does not count for one that has run for longer" "$(tried still)" yes
+fresh; change 'map(.State.Status = "exited")'; is "works: it has stopped" "$(tried)" "$FELL"; is "works: and nobody waits for it" "$([ "$(cat "$T/took")" -le 2 ] && echo yes)" yes
+fresh; touch "$D/silent"; later 2 "rm \"\$D/silent\""; is "works: Docker is slow, that is no stop" "$(tried)" yes; wait "$late"
+want="$(lines "$box" "$none")"; is "works: with nothing to go by" "$(tried)" "$NO_PROOF"
+
+# --- the seven
+own() { if o="$(own_answer "$1" "${2:-here}" id-a-web "$at" "${3:-x/y:1.2.3}" "${4:--}")"; then echo "yes $o"; else echo "no$o"; fi; }
+cat >"$T/bin/nslookup" <<'X'
+#!/bin/bash
+D="${0%/bin/nslookup}/docker.has"; echo "$*" >>"$D/names"
+printf 'Server:\t%s\nAddress:\t%s:53\n\n' "$2" "$2"
+if [ "$1" = example.org ]; then [ -e "$D/online" ]; else cat "$D/listed"; fi
+X
+chmod +x "$T/bin/nslookup"
+echo "Address: 0.0.0.0" >"$D/listed"
+is "AdGuard Home: in a rehearsal its lists are enough" "$(own adguard try)" "yes 0"; is "AdGuard Home: here it must also reach the internet" "$(own adguard)" no
+touch "$D/online"; is "AdGuard Home: and it does" "$(own adguard)" "yes 0"; echo "Address: 10.0.0.0" >"$D/listed"; is "AdGuard Home: the name is not blocked" "$(own adguard)$(own adguard try)" nono
+echo '{"BackendState":"Running","HaveNodeKey":true}' >"$D/exec"; is "Tailscale: running" "$(own tailscale) $(own tailscale try)" "yes 0 yes 0"
+echo '{"BackendState":"Starting","HaveNodeKey":true}' >"$D/exec"; is "Tailscale: cut off it has its keys" "$(own tailscale) $(own tailscale try)" "no yes 0"
+echo '{"BackendState":"NeedsLogin","HaveNodeKey":true}' >"$D/exec"; is "Tailscale: it asks to sign in" "$(own tailscale)$(own tailscale try)" nono
+echo '{"BackendState":"Starting","HaveNodeKey":false}' >"$D/exec"; is "Tailscale: without keys" "$(own tailscale try)" no
+rm "$D/exec"; is "Tailscale: silent" "$(own tailscale)$(own tailscale try)" nono
+echo OK >"$D/exec"; is "Syncthing" "$(own syncthing)" "yes 0"; rm "$D/exec"; is "Syncthing: silent" "$(own syncthing)" no
+raw() { printf 'HTTP/1.1 %s\r\n\r\n%s' "$2" "$3" >"$W/$1"; }
+cat >"$W/8096" <<<"HTTP/1.1 200 OK"$'\r\n\r\n'"Healthy"; is "Jellyfin: health alone is not enough" "$(own jellyfin)" no
+ask_real="$(declare -f ask_app)"
+ask_app() { case "$4" in /health) printf %s "$H" ;; /System/Info/Public) printf %s "$I" ;; esac; }
+H=Healthy I='{"StartupWizardCompleted":true}'; is "Jellyfin: its database is read" "$(own jellyfin)" "yes 0"
+I='{"StartupWizardCompleted":false}'; is "Jellyfin: the first setup is offered" "$(own jellyfin)" no; I=""; is "Jellyfin: healthy, and says nothing more" "$(own jellyfin)" no; H=Degraded I='{"StartupWizardCompleted":true}'; is "Jellyfin: not healthy" "$(own jellyfin)" no
+eval "$ask_real"
+beat() { raw 8080 "${3:-200 OK}" "{\"SYSTEM\":{\"VERSION\":\"$1\",\"SHOW_SETUP_WIZARD\":$2}}"; }
+beat 4.0.1 false; is "RomM: the version asked for" "$(own romm here rommapp/romm:4.0.1)" "yes 0"; is "RomM: another one" "$(own romm here rommapp/romm:4.0.2)" no
+is "RomM: a tag without a version" "$(own romm here rommapp/romm:latest) $(own romm here "rommapp/romm@sha256:1")" "yes 0 yes 0"
+beat "" false; is "RomM: which must name one still" "$(own romm here rommapp/romm:latest)" no; beat 4.0.1 true; is "RomM: the setup is offered" "$(own romm here rommapp/romm:4.0.1)" no
+beat 4.0.1 false "500 No"; is "RomM: an error" "$(own romm here rommapp/romm:4.0.1)" no
+raw 8123 "200 OK" '{}'; echo "all is well" >"$D/logs"; app a "$web"; listens a-web 8123; is "Home Assistant" "$(own homeassistant)" "yes 0"
+echo "Activating recovery mode" >>"$D/logs"; is "Home Assistant: in recovery mode" "$(own homeassistant)" no; echo "finish process" >>"$D/logs"; is "Home Assistant: started again from its page" "$(own homeassistant)" "yes 0"
+rm "$D/logs"; is "Home Assistant: its log cannot be read" "$(own homeassistant)" no; echo x >"$D/logs"; raw 8123 "500 No" ''; is "Home Assistant: an error" "$(own homeassistant)" no
+is "the seven: another app has no such check" "$(own thing)" no
+
+lib="$R/DATA/AppData/lib"; mkdir -p "$lib/calibre-library" "$lib/in"; sqlite3 "$lib/calibre-library/metadata.db" 'CREATE TABLE books(id INTEGER); INSERT INTO books VALUES(1),(2),(3)'
+app a "$(jq -nc --arg l "$lib" '{web: {image: "crocodilestick/calibre-web-automated:v3.1.4", volumes: [[$l, "/config"], [($l + "/calibre-library"), "/calibre-library/"], [($l + "/in"), "/cwa-book-ingest"]]}}')"
+listens a-web; health a-web healthy
+is "Calibre: its books are counted where they lie on the disk" "$(look)" "health web healthy;own calibre 3;"
+is "Calibre: a rehearsal of it is asked about its copy" "$(change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'; look a try)" "health web healthy;own calibre 3;"
+health a-web starting; is "Calibre: not healthy yet" "$(look a try)" "health web starting;own calibre no;"
+boxes a; listens a-web; health a-web healthy
+want=$'box\tweb\truns\t0\tx@1\nhealth\tweb\thealthy\nown\tcalibre\t4'; is "Calibre: a book is missing" "$(tried)" "it does not answer as it did before"; is "Calibre: after a power cut that is no fault" "$(tried still)" yes
+printf 'x' | dd of="$lib/calibre-library/metadata.db" bs=1 seek=20 conv=notrunc 2>/dev/null; head -c 5000 /dev/zero | dd of="$lib/calibre-library/metadata.db" bs=1 seek=4000 conv=notrunc 2>/dev/null
+is "Calibre: a spoilt database" "$(look)" "health web healthy;own calibre no;"
+takes() { if importing a; then echo yes; else echo no; fi; }
+is "Calibre: no books on their way" "$(takes)" no; touch "$lib/in/.hidden"; is "Calibre: a hidden file is none" "$(takes)" no
+mkdir "$lib/in/more"; touch "$lib/in/more/a book.epub"; is "Calibre: a book is on its way" "$(takes)" yes; rm -r "$lib/in"; is "Calibre: the folder cannot be looked through" "$(takes)" yes
+app a "$web"; is "importing: another app does not" "$(takes)" no
+kill "$server"; wait 2>/dev/null; server=""
 alone; clear_desk
 
 # --- a real Docker
