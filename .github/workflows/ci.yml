@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-clean.sh tests/*.sh scripts/*.sh
+      - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-clean.sh tests/*.sh tests/update/*.sh tests/update/systemctl tests/update/probe/run.sh tests/update/probe/index.cgi scripts/*.sh
       - run: node --check src/home.js && node --check demo/serve.mjs && node --check tests/ui.mjs
       - run: bash tests/figures.test.sh
       - run: shellcheck src/tidy-registry.sh && bash tests/registry.test.sh
@@ -35,6 +35,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo bash tests/bench.sh
       - run: sudo TIDYHOME_TEST=1 bash tests/install.test.sh
+  update:   # updates of apps with a real Docker; the groups are those of the script, and it checks that
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy: { fail-fast: false, matrix: { group: [bad, good, late, power] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo TIDYHOME_TEST=1 bash tests/update.test.sh ${{ matrix.group }}
   module:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
