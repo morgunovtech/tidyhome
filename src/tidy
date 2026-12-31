@@ -168,7 +168,7 @@ tidy_run() {
   # a night cut off by a power loss must not leave the good word of the one before it.
   # Marks of an age without the clock they were made by could be from before a jump: they begin anew.
   rm -f "${STATE:?}/left-alone" && { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
-    { [ -n "$WHY" ] || [ -n "$(number since)" ] || now | keep since; } &&
+    { [ -n "$WHY" ] || [ -n "$(number since)" ] || { rm -f "${STATE:?}/freed" && now | keep since; }; } &&   # "freed since": both begin together
     echo "${WHY:-it is still at work or was cut off}" | keep why && write_status unknown ||
     { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
   if [ -n "$WHY" ]; then echo "Nothing was deleted: $WHY."; return; fi

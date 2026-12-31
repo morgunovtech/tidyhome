@@ -262,6 +262,7 @@ fresh; at $((400 * DAY)); night tidy_run >/dev/null; for i in 0 1 2; do at $((i 
 is "the first clock was far ahead: each night is left out, and the remedy is told" "$(of state) $(called) $(says 'delete the files clock, last and since in /etc/tidyhome/state\.$')" "unknown  1"
 rm "$S"/{clock,last,since}; night tidy_run >/dev/null
 is "the first clock was far ahead, the remedy: goes on, and the month before the trash starts anew" "$(of state) $(called) $(cat "$S/since")" "ok one 0 two 0  $((base + 2 * DAY))"
+is "the first clock was far ahead, the remedy: what is freed counts from the new date too" "$(of since) $(of freed)" "$((base + 2 * DAY)) 1524"
 mkdir "$S/clock.new"; is "the clock cannot be written down: a failure, and nothing called" "$(night tidy_run)$(called)" 1; rmdir "$S/clock.new"
 
 # --- the cleaners themselves
