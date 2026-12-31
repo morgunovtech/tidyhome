@@ -521,6 +521,7 @@ FELL="one of its containers has stopped or was started again"
 NO_PROOF="there is no way to tell whether it works"
 DIFFERS="it does not answer as it did before"
 SILENT="Docker does not answer"
+WORKED=""                                    # the lines "box" of an app that "works" has called good: what has started since then has fallen
 
 nap_short() { if [ "$PATIENCE" -lt 60 ]; then sleep 1; else sleep 5; fi; }
 within() { # SECONDS -> the same, or fewer if a look must be over before that: at the second UNTIL, set by whoever looks
@@ -918,7 +919,7 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
     if [ "$SECONDS" -ge "$end" ]; then [ $rc != 2 ] || return 2; return 1; fi
     nap_short
   done
-  good="$(boxes_in "$now")"
+  good="$(boxes_in "$now")" WORKED=""
   sleep "$SECOND_LOOK"
   # An app that is busy may be silent for a moment, so it is asked again for as long as that. But nothing may have fallen meanwhile.
   end=$((SECONDS + SECOND_LOOK)) UNTIL=$((SECONDS + SECOND_LOOK + 10))
@@ -926,7 +927,9 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
       WHY="$FELL"; unbroken "$good" "" "$now" "" || return 1
-      WHY=""; ! same_answer "$want" "$now" || return 0
+      WHY=""
+      # shellcheck disable=SC2034  # read by src/tidy-move.sh
+      if same_answer "$want" "$now"; then WORKED="$good"; return 0; fi
       WHY="$DIFFERS"
     else
       WHY="${now#*$'\t'}"

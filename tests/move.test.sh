@@ -6,7 +6,7 @@
 # shellcheck disable=SC2016,SC2030,SC2031  # words of other shells; a group and a check may have a T of their own
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-GROUPS_ALL="ages back begin file finish hand move parts person tag together"
+GROUPS_ALL="ages back begin file finish hand meanwhile move parts person proof tag together words"
 [ "${TIDYHOME_TEST:-0}" = 1 ] || { echo "It starts privileged containers. On a Linux you can throw away: TIDYHOME_TEST=1 bash tests/move.test.sh" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run it as root" >&2; exit 1; }
 for i in /etc/tidyhome /var/lib/casaos; do [ ! -e "$i" ] || { echo "$i is there: this is somebody's server" >&2; exit 1; }; done
@@ -180,8 +180,10 @@ group_file() {
   done
   in_it f rm -rf /var/lib/casaos/apps/odd
 
+  is "a file with a second name is left alone" "$(in_it f sh -c 'cd /var/lib/casaos/apps/probe && ln docker-compose.yml twin'; night f move_to 1.1.0; in_it f rm /var/lib/casaos/apps/probe/twin)" "4: its docker-compose.yml has a second name"
+
   # The whole way with this file, and with owner and rights of its own.
-  in_it f sh -c 'cd /var/lib/casaos/apps/probe && docker rm -f probe >/dev/null && cat /run/odd.yml >docker-compose.yml && chown 1000:1001 docker-compose.yml && chmod 640 docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1
+  in_it f sh -c 'cd /var/lib/casaos/apps/probe && docker rm -f probe >/dev/null && cat /run/odd.yml >docker-compose.yml && chown 1000:1001 docker-compose.yml && chmod 640 docker-compose.yml && python3 -c "import os; os.setxattr(\"docker-compose.yml\", \"user.note\", b\"kept\")" && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1
   # What ZimaOS has noted beside it, and its panel
   in_it f bash -c 'cd /var/lib/casaos/apps/probe && mkdir -p .zimaapp/package .zimaapp/relocated /run/casaos && printf "services:\n  probe:\n    image: 127.0.0.1:5000/probe:1.0.0\n" | tee .zimaapp/package/docker-compose.override.yml >.zimaapp/relocated/docker-compose.yml
     echo http://127.0.0.1:18099/ >/run/casaos/app-management.url
@@ -196,7 +198,7 @@ X
  '; answers f
   is "such a file is moved" "$(night f move_to 1.1.0)" yes
   is "and is the same but for that" "$(in_it f cat /var/lib/casaos/apps/probe/docker-compose.yml | cksum)" "$want"
-  is "its owner and rights too" "$(in_it f stat -c '%u:%g %a' /var/lib/casaos/apps/probe/docker-compose.yml)" "1000:1001 640"
+  is "its owner and rights too" "$(in_it f stat -c '%u:%g %a' /var/lib/casaos/apps/probe/docker-compose.yml) $(in_it f python3 -c 'import os; print(os.getxattr("/var/lib/casaos/apps/probe/docker-compose.yml", "user.note").decode())')" "1000:1001 640 kept"
   is "both services are new" "$(in_it f docker inspect -f '{{.Config.Image}}' probe second | xargs)" "127.0.0.1:5000/probe:1.1.0 127.0.0.1:5000/probe:1.1.0"
   is "the notes of ZimaOS too" "$(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -h image: package/* relocated/* | sort -u | xargs')" "image: 127.0.0.1:5000/probe:1.1.0"
   is "its panel did not answer: that is not forgotten" "$(in_it f cat /etc/tidyhome/state/panel-stale)" 1
@@ -288,7 +290,7 @@ hand_case() { # what a person, or anything else, has changed while an update was
     spoilt) in_it "$n" docker start probe >/dev/null; sleep 2 ;;
     image) in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && sed -i s/probe:1.6.0/probe:2.0.0/ docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; sleep 2 ;;
     folder) in_it "$n" sed -i 's|source: /DATA/AppData/probe/data|source: /DATA/AppData/probe|' "$file" ;;
-    removed) in_it "$n" sh -c 'docker rm -f probe; rm -r /var/lib/casaos/apps/probe' >/dev/null ;;
+    removed) in_it "$n" sh -c 'mkdir -p /var/lib/casaos/apps/another && echo "services: {}" >/var/lib/casaos/apps/another/docker-compose.yml; docker rm -f probe; rm -r /var/lib/casaos/apps/probe' >/dev/null ;;
     format) in_it "$n" sh -c 'echo 2 >/DATA/.tidyhome/kept/probe/format' ;;
     whole) in_it "$n" rm /DATA/.tidyhome/kept/probe/whole ;;
     shared) night "$n" 'other_app foreign -v /media/ZimaOS-HD/AppData/probe:/data' ;;
@@ -321,27 +323,218 @@ hand_case() { # what a person, or anything else, has changed while an update was
     room)
       is "$n: Docker says that it has stopped, and it has not" "$(night "$n" 'before dock; dock() { [ "$2" != stop ] || return 0; real_dock "$@"; }; night')" "1: it cannot be stopped"
       is "$n: nothing is copied under it" "$(in_it "$n" data_sum)" "$was"
-      is "$n: too little for the way back" "$(night "$n" 'free_at() { echo 40000; }; night')" "1: there is not enough free room to bring its data back"
-      is "$n: nothing was stopped or changed" "$(in_it "$n" docker inspect -f '{{.State.Running}}' probe) $(in_it "$n" data_sum)" "true $was"
+      is "$n: too little for the way back" "$(night "$n" 'free_at() { echo 40000; }; night' | sed 's|[0-9]* MB|N MB|')" "1: there is not enough free room to bring its data back, N MB more are needed"
+      is "$n: what does not work stands still till then, and nothing is changed" "$(in_it "$n" docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' probe) $(in_it "$n" data_sum)" "false no $was"
+      like "$n: the status names it" "$(in_it "$n" cat /etc/tidyhome/state/apps)" "it did not come back after an update: there is not enough free room to bring its data back, "
       is "$n: with room it goes" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
   esac
   gone "$n"
 }
 
+# Is the version before really back? Only then its copy may go.
+group_proof() { side_by_side proof_case gone down anchor disk elsewhere names silence half amount; }
+proof_case() {
+  local n="$1" old was file=/var/lib/casaos/apps/probe/docker-compose.yml kept=/DATA/.tidyhome/kept/probe
+  installed "$n" || { is "$n: a machine" no yes; return; }
+  has "$n" 1.1.0; has "$n" 1.6.0; old="$(in_it "$n" data_sum)"
+  case "$n" in
+    gone|down) # the new version has run, and its container is not there any more
+      if [ "$n" = gone ]; then stop_at "$n" up move_to 1.1.0; in_it "$n" docker rm -f probe >/dev/null
+      else night "$n" 'works() { WHY="?"; return 2; }; move_to 1.1.0' >/dev/null; in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose down' >/dev/null 2>&1; fi
+      is "$n: the old version comes back with its data" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old"
+      like "$n: the journal says where the rest is" "$(in_it "$n" cat /DATA/journal)" "is in /DATA/.tidyhome/aside/probe/2"
+      is "$n: and the state" "$(in_it "$n" sh -c 'IFS="	" read -r app at path </etc/tidyhome/state/set-aside; [ "$at" -gt 1700000000 ] && echo "$app" && cat "$path/data/1/files/new"' | xargs)" "probe new" ;;
+    anchor) # the image is written in a way that Compose reads and this program does not
+      is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
+      for was in 's/image: /image: \&img /' 's/image: &img /"image": /'; do
+        in_it "$n" sed -i "$was" "$file"
+        like "$n: no way back is begun" "$(night "$n" 'back_app probe --yes; echo $?' | xargs)" "It is not possible to go back: the image in its docker-compose.yml is written in a way that cannot be changed back. Nothing was changed."
+        is "$n: and nothing is lost" "$(in_it "$n" version_now) $(night "$n" marks_left) $(in_it "$n" data_sum "$kept/data/1")" "1.1.0 probe:good,started $old"
+      done
+      in_it "$n" sed -i 's/"image": /image: /' "$file"
+      # The other guard: whatever the reason, if the new version is what runs in the end, the copy stays.
+      like "$n: the new version is not taken for the old one" "$(night "$n" 'up() { compose 60 "$1" up -d --no-deps --pull never "${MOVING[@]}" >/dev/null 2>&1; }; put() { :; }; first_ones() { return 1; }; back_app probe --yes')" "Its data from before are in $kept"
+      is "$n: and its copy stays" "$(in_it "$n" data_sum "$kept/data/1")" "$old"
+      is "$n: the night puts it right" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
+    disk) # one of its folders lies on a disk that is not there after the power cut
+      in_it "$n" bash -c 'mkdir -p /DATA/second/films /media/Two && echo film >/DATA/second/films/one && mount --bind /DATA/second /media/Two && cd /var/lib/casaos/apps/probe &&
+        sed -i "s|^    volumes:|&\n      - {type: bind, source: /media/Two/films, target: /films}|" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+      stop_at "$n" data-back move_to 1.6.0
+      is "$n: nothing is started on an empty folder" "$(night "$n" night) $(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" "1: one of its folders is missing false"
+      is "$n: the copy stays" "$(in_it "$n" data_sum "$kept/data/$(in_it "$n" awk '/AppData/ { print $1 }' "$kept/folders")")" "$old"
+      is "$n: nor if only the folder is there" "$(in_it "$n" mkdir -p /media/Two/films; night "$n" night) $(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" "1: one of its disks is not there false"
+      is "$n: with the disk it goes on" "$(in_it "$n" mount --bind /DATA/second /media/Two; night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(in_it "$n" docker exec probe cat /films/one)" "yes 1.0.0 $old film" ;;
+    elsewhere) # two folders on another disk, and a single file beside the other data
+      in_it "$n" bash -c 'mkdir -p /media/Two && mount -t tmpfs -o size=200m two /media/Two && mkdir -p /media/Two/conf/deep /media/Two/more && cd /media/Two && echo old >conf/changed && echo old >conf/deep/gone && ln conf/changed conf/twin &&
+        chmod 600 conf/changed && echo stays >more/same && echo old >/DATA/AppData/probe/one.conf && chown 1000:1001 /DATA/AppData/probe/one.conf && cd /var/lib/casaos/apps/probe &&
+        sed -i "s|^    volumes:|&\n      - {type: bind, source: /media/Two/conf, target: /conf}\n      - {type: bind, source: /media/Two/more, target: /more}\n      - {type: bind, source: /DATA/AppData/probe/one.conf, target: /one.conf}|" docker-compose.yml &&
+        DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+      both() { in_it "$n" sh -c 'cd /media/Two && tar --sort=name --numeric-owner -cf - conf more | sha256sum; ls -i conf | cut -d" " -f1 | sort | uniq -d | wc -l; stat -c "%u:%g %a" /DATA/AppData/probe/one.conf; cat /DATA/AppData/probe/one.conf; ls -A /DATA/AppData/probe' | xargs; }
+      was="$(both)"
+      is "$n: they come back" "$(night "$n" 'before works; works() { [ -e /run/once ] || { : >/run/once; echo new >/media/Two/conf/changed; rm /media/Two/conf/deep/gone; echo new >/media/Two/conf/new; echo new >/DATA/AppData/probe/one.conf
+        echo half >/DATA/AppData/probe/.one.conf.tidyhome; }; real_works "$@"; }; move_to 1.6.0') $(both) $(in_it "$n" data_sum)" "1: it does not answer as it did before $was $old"
+      is "$n: and what was there is set aside, and only that" "$(in_it "$n" sh -c 'cd /DATA/.tidyhome/aside/probe/2*/data && find . -type f ! -path "*/files/*" ! -name "probe.db*" | sed "s|^\./[0-9]*/||" | sort | xargs; find . -name new ! -path "*/files/*" -exec cat {} +; cat */one.conf' | xargs)" "changed new one.conf twin new new"
+      is "$n: too little room there for the two together" "$(night "$n" 'before free_at; free_at() { case "$1" in /media/Two*) echo $((SPARE / 30 + 14)) ;; *) real_free_at "$@" ;; esac; }; move_to 1.1.0' | cut -c1-58)" "4: there is not enough free room to bring its data back, 1" ;;
+    names) # Compose was killed when it had made the container and not given it its name yet
+      stop_at "$n" tags-back move_to 1.6.0
+      in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose up --no-start && docker rename probe 0123456789ab_probe' >/dev/null 2>&1
+      is "$n: it was so" "$(in_it "$n" docker ps -a --format '{{.Names}} {{.Image}}')" "0123456789ab_probe 127.0.0.1:5000/probe:1.0.0"
+      is "$n: it has its own name again" "$(night "$n" night) $(in_it "$n" docker ps -a --format '{{.Names}}') $(in_it "$n" data_sum)" "yes probe $old" ;;
+    silence) # the way back is done but for its last step, and Docker does not answer once
+      stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'
+      is "$n: not known is not spoilt" "$(night "$n" 'before spoilt; spoilt() { own_boxes() { return 1; }; real_spoilt "$@"; }; night') $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(in_it "$n" version_now)" "1: Docker does not answer dear 1.0.0"
+      is "$n: what was written since stays in the app" "$(night "$n" night) $(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(night "$n" marks_left)" "yes dear none" ;;
+    half) # a person asks for a way back that has brought the data back already
+      stop_at "$n" woken move_to 1.6.0; in_it "$n" sh -c 'echo dear >/DATA/AppData/probe/data/files/diary'
+      was="$(night "$n" 'back_app probe --yes; echo $?' | xargs)"
+      like "$n: it says so" "$was" "probe is on its way back to 1.0.0 already, and its data are the old ones."
+      like "$n: and ends it" "$was" "probe works again with 1.0.0. 0"
+      is "$n: what was written since stays in the app" "$(in_it "$n" cat /DATA/AppData/probe/data/files/diary) $(night "$n" marks_left)" "dear none" ;;
+    amount) # something is missing in the copy
+      stop_at "$n" up move_to 1.6.0; was="$(in_it "$n" data_sum)"
+      in_it "$n" sh -c "touch -r $kept/data/1 /DATA/time; mv $kept/data/1/files /DATA/elsewhere"
+      is "$n: nothing is brought back from it" "$(night "$n" night) $(in_it "$n" data_sum)" "1: its copy is not as it was made $was"
+      in_it "$n" sh -c "mv /DATA/elsewhere $kept/data/1/files; touch -r /DATA/time $kept/data/1"
+      is "$n: whole again it is good" "$(night "$n" night) $(in_it "$n" data_sum)" "yes $old" ;;
+  esac
+  gone "$n"
+}
+
+# What a person does while an update or a way back is at work, and what is not of the app
+group_meanwhile() { side_by_side meanwhile_case away edited back-edited foreign beside older closed limit fell panel; }
+meanwhile_case() {
+  local n="$1" old was apps=/var/lib/casaos/apps file=/var/lib/casaos/apps/probe/docker-compose.yml
+  installed "$n" || { is "$n: a machine" no yes; return; }
+  has "$n" 1.1.0; has "$n" 1.6.0; old="$(in_it "$n" data_sum)"
+  case "$n" in
+    away) # the disk with the apps is not there for one night
+      stop_at "$n" half-back move_to 1.6.0
+      for was in 'mkdir /var/lib/casaos/apps' ':'; do
+        in_it "$n" sh -c "mv $apps $apps.away; $was"
+        is "$n: no app was removed" "$(night "$n" night) $(night "$n" marks_left)" "1: the folder of the apps is not there, or nothing is in it probe:back,started"
+        in_it "$n" sh -c "rm -rf $apps; mv $apps.away $apps"
+      done
+      in_it "$n" sh -c "mkdir $apps/another; echo 'services: {}' >$apps/another/docker-compose.yml; mv $file /run/file"
+      is "$n: nor when only its file is gone" "$(night "$n" night) $(night "$n" marks_left)" "1: its docker-compose.yml is gone, and its containers are not probe:back,started"
+      in_it "$n" sh -c "mv /run/file $file; mv $apps/probe /run/probe"
+      is "$n: nor when its folder is" "$(night "$n" night) $(night "$n" marks_left)" "1: its folder is gone, and its containers are not probe:back,started"
+      in_it "$n" mv /run/probe "$apps/probe"
+      is "$n: with all there it is ended" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
+    edited)
+      was='before at_step; at_step() { real_at_step "$@"; [ "$1" != AT ] || sed -i "s/^    restart: .*/&\n    stop_grace_period: 7s/" "$APPS/probe/docker-compose.yml"; }; move_to 1.1.0'
+      for i in copied started; do
+        is "$n at $i: it is not written over" "$(night "$n" "${was/AT/$i}") $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file")" "4: it was changed by hand meanwhile 1"
+        is "$n at $i: nothing else is changed" "$(in_it "$n" version_now) $(night "$n" marks_left) $(in_it "$n" data_sum)" "1.0.0 none $old"
+        in_it "$n" sed -i '/stop_grace_period: 7s/d' "$file"
+      done ;;
+    back-edited)
+      was='before at_step; at_step() { real_at_step "$@"; [ "$1" != copied-back ] || sed -i -f /run/edit "$APPS/probe/docker-compose.yml"; }; move_to 1.6.0'
+      in_it "$n" sh -c 'printf "%s\n" "s/^    restart: .*/&\\n    stop_grace_period: 7s/" >/run/edit'
+      is "$n: what was written during the way back stays" "$(night "$n" "$was") $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file") $(in_it "$n" version_now)" "1: it does not answer as it did before 1 1.0.0"
+      in_it "$n" sh -c 'printf "%s\n" "s/image: /image: \\&img /" >/run/edit'
+      like "$n: so does what cannot be changed back" "$(night "$n" "$was")" "3: the image in its docker-compose.yml is written in a way"
+      is "$n: and the copy with it" "$(in_it "$n" grep -c 'image: &img 127.0.0.1:5000/probe:1.6.0' "$file") $(night "$n" marks_left)" "1 probe:back,data-back,started"
+      in_it "$n" sed -i 's/&img //' "$file"
+      is "$n: put right, it is ended" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
+    foreign) # another project with the same name
+      is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
+      in_it "$n" bash -c 'mkdir -p /DATA/mine && cd /DATA/mine && printf "name: probe\nservices:\n  mydb: {image: \"127.0.0.1:5000/probe:1.0.0\", container_name: mydb, restart: always}\n  off: {image: \"127.0.0.1:5000/probe:1.0.0\", container_name: off}\n" >docker-compose.yml &&
+        DOCKER_CONFIG=/run/x docker compose up -d && docker stop -t 1 off' >/dev/null 2>&1
+      was="$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' mydb off probe)"
+      like "$n: no way back is begun" "$(night "$n" 'back_app probe --yes')" "It is not possible to go back: another project on this server has the same name. Nothing was changed."
+      is "$n: nothing of it was touched" "$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' mydb off probe)" "$was"
+      is "$n: nor is an update" "$(has "$n" 2.0.0; in_it "$n" docker start off >/dev/null; night "$n" move_to 2.0.0 | cut -c1-2) $(night "$n" marks_left)" "4: probe:good,started" ;;
+    beside) # a part that stays, stopped for the way back when the person changes the app
+      in_it "$n" bash -c 'cd /var/lib/casaos/apps/probe && sed -i "s|^networks:|  side:\n    image: 127.0.0.1:5000/probe:1.1.0\n    container_name: side\n    restart: unless-stopped\n    entrypoint: [sleep]\n    command: [\"100000\"]\n    stop_signal: SIGKILL\n&|" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+      stop_at "$n" halted move_to 1.6.0
+      is "$n: it stands still" "$(in_it "$n" docker inspect -f '{{.State.Running}}' side) $(policy "$n" side)" "false no"
+      in_it "$n" sh -c 'sed -i s/probe:1.6.0/probe:1.1.0/ /var/lib/casaos/apps/probe/docker-compose.yml; cd /var/lib/casaos/apps/probe && DOCKER_CONFIG=/run/x docker compose up -d --no-deps probe' >/dev/null 2>&1
+      is "$n: the night is done with it" "$(night "$n" night) $(night "$n" marks_left)" "yes none"
+      is "$n: Docker may start it again, and we do not" "$(in_it "$n" docker inspect -f '{{.State.Running}}' side) $(policy "$n" side)" "false unless-stopped"
+      like "$n: the journal says so" "$(in_it "$n" cat /DATA/journal)" "It had been stopped for that, and is not started again." ;;
+    older) # the copy from the update before
+      is "$n: an update" "$(night "$n" move_to 1.1.0)" yes; has "$n" 2.0.0; was="$(in_it "$n" data_sum)"
+      is "$n: one that does not begin" "$(night "$n" 'before put; put() { [ "$2" != "$KEPT/new.yml" ] || return 1; real_put "$@"; }; move_to 2.0.0')" "4: its docker-compose.yml could not be changed"
+      is "$n: leaves the copy from before" "$(night "$n" marks_left) $(in_it "$n" cut -f2 /DATA/.tidyhome/kept/probe/images) $(in_it "$n" ls -A /DATA/.tidyhome/kept)" "probe:good,started 127.0.0.1:5000/probe:1.0.0 probe"
+      is "$n: too little room for a way back" "$(night "$n" 'before room_back; room_back() { free_at() { echo 40000; }; real_room_back; }; move_to 2.0.0' | sed 's|[0-9]* MB|N MB|')" "4: there is not enough free room to bring its data back, N MB more are needed"
+      is "$n: nothing was changed for that" "$(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "1.1.0 $was probe:good,started"
+      stop_at "$n" older move_to 2.0.0
+      is "$n: nor does one that was cut off" "$(night "$n" night) $(night "$n" marks_left) $(in_it "$n" cut -f2 /DATA/.tidyhome/kept/probe/images)" "yes probe:good,started 127.0.0.1:5000/probe:1.0.0"
+      like "$n: so one can still go back" "$(night "$n" 'back_app probe --yes')" "probe works again with 1.0.0"
+      is "$n: with the data from then" "$(in_it "$n" data_sum)" "$old" ;;
+    closed) # the way back closes while the question waits
+      is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
+      was="$(docker exec -i "$(box "$n")" script -qec "bash /bench/moves.sh 'before can_go_back; can_go_back() { [ ! -e /run/once ] || echo x >\$COPIES/kept/probe/format; : >/run/once; real_can_go_back \"\$@\"; }; back_app probe'" /dev/null <<<y | tr -d '\r')"
+      like "$n: it is asked again after the answer" "$was" "It is not possible to go back: its copy was made by another version of TidyHome. Nothing was changed."
+      is "$n: that is so, and nobody is told that it is down" "$(in_it "$n" version_now) $(night "$n" marks_left) $(night "$n" 'refusals probe; is_down probe && echo down')" "1.1.0 probe:good,started " ;;
+    limit) # Docker hangs
+      stop_at "$n" up move_to 1.6.0; was="$(how_it_is "$n")"
+      is "$n: no time at all" "$(night "$n" 'finish_rest; said finish_all 0')" "1: "
+      in_it "$n" pkill -STOP dockerd
+      is "$n: with Docker hanging it ends" "$(night "$n" 'SECONDS=0; finish_all 20; echo "$?"; [ $SECONDS -le 90 ] && echo soon' | xargs)" "1 soon"
+      in_it "$n" pkill -CONT dockerd; sleep 1
+      is "$n: nothing was changed" "$(how_it_is "$n")" "$was"
+      is "$n: the next night ends it" "$(night "$n" 'said finish_all 200') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
+    panel) # as the panel of ZimaOS makes an app: its network has no config-hash, and its containers have another one than Compose works out
+      in_it "$n" bash -c 'cd /var/lib/casaos/apps/probe && sed -i "s|^networks:|  side:\n    image: 127.0.0.1:5000/probe:1.1.0\n    container_name: side\n    restart: unless-stopped\n    entrypoint: [sleep]\n    command: [\"100000\"]\n    stop_signal: SIGKILL\n&|" docker-compose.yml &&
+        export DOCKER_CONFIG=/run/x && docker rm -f probe && docker network rm probe_default &&
+        docker network create --label com.docker.compose.project=probe --label com.docker.compose.network=default --label com.docker.compose.version= probe_default && docker compose up -d --no-recreate &&
+        for i in side probe; do
+          mapfile -t labels < <(docker inspect $i | jq -r ".[0].Config.Labels | to_entries[] | select(.key != \"com.docker.compose.config-hash\") | \"--label=\(.key)=\(.value)\"")
+          docker rm -f $i; more=(-e TZ=Etc/UTC -p 8080:8080 -v /DATA/AppData/probe/data:/data "127.0.0.1:5000/probe:1.0.0"); [ $i = probe ] || more=(--stop-signal SIGKILL --entrypoint sleep "127.0.0.1:5000/probe:1.1.0" 100000)
+          docker run -d --name $i --restart unless-stopped --network probe_default --network-alias $i "${labels[@]}" --label com.docker.compose.config-hash=0123 "${more[@]}"
+        done' >"$T/$GROUP.$n.made" 2>&1 || tail -n 5 "$T/$GROUP.$n.made"
+      answers "$n"
+      was="$(in_it "$n" sh -c 'docker network inspect -f "{{.Id}} {{index .Labels \"com.docker.compose.config-hash\"}}" probe_default; docker inspect -f "{{.Id}}" side')"
+      is "$n: the way back" "$(night "$n" move_to 1.6.0) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "1: it does not answer as it did before 1.0.0 $old"
+      is "$n: an update" "$(night "$n" move_to 1.1.0) $(in_it "$n" version_now)" "yes 1.1.0"
+      is "$n: neither the network nor what stays was made anew" "$(in_it "$n" sh -c 'docker network inspect -f "{{.Id}} {{index .Labels \"com.docker.compose.config-hash\"}}" probe_default; docker inspect -f "{{.Id}}" side')" "$was"
+      is "$n: both run, and are in it" "$(in_it "$n" docker inspect -f '{{.State.Running}} {{json .NetworkSettings.Networks.probe_default.Aliases}}' side probe | grep -c '^true .*\(side\|probe\)')" 2 ;;
+    fell) # it falls after "works" has called it good
+      is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
+      is "$n: it has not fallen" "$(night "$n" 'said still_works probe') $(in_it "$n" version_now)" "yes 1.1.0"
+      in_it "$n" sh -c 'echo later >/DATA/AppData/probe/data/files/later; kill -9 $(docker inspect -f "{{.State.Pid}}" probe)'; answers "$n"
+      is "$n: now it has, and the old one is back" "$(night "$n" 'said still_works probe') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "1: one of its containers has stopped or was started again 1.0.0 $old"
+      is "$n: it is refused" "$(night "$n" 'refused probe 1.1.0 && echo yes') $(night "$n" marks_left) $(night "$n" 'said still_works probe')" "yes none yes" ;;
+  esac
+  gone "$n"
+}
+
+group_words() { # what is written into the journal and the state
+  local x
+  installed w || return 1
+  has w 1.1.0
+  in_it w sh -c "sed -i 's|^    command: .*|    entrypoint: [/bin/app-that-is-not-there, --token=S3CRET-EP]|' /var/lib/casaos/apps/probe/docker-compose.yml"
+  night w 'copies_ready; read_spec probe; MOVING=(probe); KEPT=/run/kept; mkdir -p $KEPT; printf "probe\tno\tx\tprobe\n" >$KEPT/boxes; up probe'
+  x="$(in_it w cat /DATA/journal)"
+  like "it says that it could not be started" "$x" "docker logs probe"
+  is "and nothing of what the app was called with" "$(grep -cE 'S3CRET|not-there' <<<"$x")" 0
+  is "only what comes before the first quoted word" "$(night w 'echo "Error: cannot start service probe: exec: \"/bin/x\": no" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose said: Error: cannot start service probe:  … See: docker logs probe"
+  is "a line with a value from its settings is not written" "$(night w 'echo "Error: S3CRET-EP is wrong" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "Compose could not start it. See: docker logs probe"
+  like "a port that Docker itself holds" "$(night w 'echo "Bind for 0.0.0.0:8080 failed: port is already allocated" >/run/said; KEPT=/run/kept MOVING=(probe); spoken probe /run/said')" "port is already allocated … If no other app has this port, Docker itself holds it after a power cut: then a restart of the server helps"
+  # Versions that are refused
+  is "an app called x.new keeps its own" "$(night w 'refuse x.new 1.0.0 always; refuse x 2.0.0; refusals x.new')" 1.0.0
+  is "seven days begin when the clock is right" "$(night w 'export TIDYHOME_NOW=1000; CLOCK=1000 NOW=1000; refuse probe 3.0.0; refusals probe'; night w days 1 refusals probe; night w days 7 refusals probe; night w days 9 refusals probe)" $'3.0.0\n3.0.0\n3.0.0'
+}
+
 group_together() { side_by_side together_case versions digests; }
 together_case() { # what chooses the version, tries it and moves the app, one after the other as in a night
-  local n="$1" old bad="1: it does not answer as it did before | failed it does not answer as it did before"
+  local n="$1" old turned="1: it does not answer as it did before | failed it does not answer as it did before"
   if [ "$n" = versions ]; then
     installed "$n" || return 1
-    is "$n: a good one, chosen, tried and put in place" "$(night "$n" 'for i in 1.6.0 1.5.0 1.4.0 1.3.0 1.2.0 2.0.0; do refuse probe $i; done; tonight 0')" "0: it has a new version | ok"
+    # In a registry folder of its own, where a new version is there only when it comes out.
+    comes_out() { in_it "$n" sh -c 'docker pull -q 127.0.0.1:5000/probe:$1 && docker tag 127.0.0.1:5000/probe:$1 127.0.0.1:5000/night:$1 && docker push -q 127.0.0.1:5000/night:$1; docker rmi 127.0.0.1:5000/night:$1 127.0.0.1:5000/probe:$1' _ "$1" >/dev/null 2>&1; }
+    comes_out 1.0.0; comes_out 1.1.0
+    in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && sed -i s,5000/probe:,5000/night:, docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+    is "$n: a good one, chosen, tried and put in place" "$(night "$n" tonight 0)" "0: it has a new version | ok"
     is "$n: it works, with its data, and a copy is kept" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(night "$n" marks_left)" "1.1.0, whole, step 2, probe:good,started"
-    is "$n: a week of rest" "$(night "$n" tonight 3) $(in_it "$n" version_now)" "0: it was updated less than a week ago | ok 1.1.0"
+    is "$n: a week of rest" "$(night "$n" tonight 3) $(in_it "$n" version_now)" "0: less than a week has passed since its last update was begun | ok 1.1.0"
     in_it "$n" sh -c 'cd /DATA/AppData/probe/data/files && rm new && echo mine >nothing'   # what the next version is going to write, and to delete
-    old="$(in_it "$n" data_sum)"
-    is "$n: 1.6.0 is good on a copy, and bad in its place" "$(night "$n" tonight 8)" "$bad"
+    old="$(in_it "$n" data_sum)"; comes_out 1.6.0
+    is "$n: 1.6.0 is good on a copy, and bad in its place" "$(night "$n" tonight 8)" "$turned"
     is "$n: the one before is back with its data" "$(in_it "$n" version_now) $(in_it "$n" data_sum) $(policy "$n")" "1.1.0 $old always"
     is "$n: the bad one is refused, by its image too" "$(night "$n" 'refusals probe | cut -c1-7 | sort -u | xargs')" "1.6.0 sha256:"
-    is "$n: its image is not kept" "$(in_it "$n" docker image ls -q "127.0.0.1:5000/probe:1.6.0" | wc -l)" 0
+    is "$n: its image is not kept" "$(in_it "$n" docker image ls -q "127.0.0.1:5000/night:1.6.0" | wc -l)" 0
   else
     machine "$n" && in_it "$n" app_at latest && answers "$n" || return 1
     in_it "$n" latest_is 1.1.0
@@ -354,7 +547,7 @@ m = u.urlopen(u.Request(at + "1.1.0", headers={"Accept": kind})).read(); u.urlop
     old="$(in_it "$n" data_sum)"
     night "$n" tonight 9 >"$T/$GROUP.$n.said"
     is "$n: it does not return under another digest" "$(in_it "$n" version_now) $(in_it "$n" data_sum)" "1.0.0 $old"
-    is "$n: that was looked at" "$(cut -d: -f1 "$T/$GROUP.$n.said") $(night "$n" 'days 9 refusals probe | grep -c "^sha256:"')" "1 3"
+    is "$n: that was looked at" "$(cut -d: -f1 "$T/$GROUP.$n.said") $(night "$n" 'days 9 refusals probe | grep -c "^sha256:"')" "0 3"
     in_it "$n" latest_is 1.1.0
     night "$n" tonight 400 >/dev/null
     is "$n: nor ever" "$(in_it "$n" version_now) $(in_it "$n" data_sum)" "1.0.0 $old"
@@ -391,7 +584,7 @@ group_ages() {
   has g 1.1.0; night g move_to 1.1.0 >/dev/null
   # Beside the copy: what was set aside, and what this program has not made.
   in_it g sh -c 'cd /DATA/.tidyhome && mkdir -p aside/probe/2026-01-02-030405/data aside/probe/mine "aside/probe/2026-01-02-030406 b" kept/broken /DATA/theirs && echo x >aside/probe/2026-01-02-030405/data/1 &&
-    echo x >/DATA/theirs/file && ln -s /DATA/theirs aside/probe/2026-01-02-030407 && ln -s /DATA/theirs kept/linked && echo 1 >kept/broken/started && ln -s /DATA/theirs aside/linked'
+    echo x >/DATA/theirs/file && ln -s /DATA/theirs aside/probe/2026-01-02-030407 && ln -s /DATA/theirs kept/linked && echo 1 >kept/broken/started && ln -s /DATA/theirs aside/linked && mkdir /DATA/theirs/2026-01-02-030405 && ln -s /DATA/theirs aside/a-link'
   all="$(in_it g sh -c 'cd /DATA/.tidyhome && ls -d */* aside/*/*')"
   left() { in_it g sh -c 'cd /DATA/.tidyhome && ls -d */* aside/*/*'; }
   step() { night g "days $1 clean_copies; echo \$?" | cut -f2-; }
@@ -405,7 +598,7 @@ group_ages() {
   is "29 days" "$(step 29)" 0
   is "a place something is mounted into is not deleted" "$(in_it g sh -c 'mkdir aside; mount --bind /DATA/theirs /DATA/.tidyhome/aside/probe/2026-01-02-030405/data'; step 31 | tail -n 1; in_it g umount /DATA/.tidyhome/aside/probe/2026-01-02-030405/data; in_it g cat /DATA/theirs/file)" $'1\nx'
   is "31 days" "$(step 31)" $'copy\taside/probe/2026-01-02-030405\n0'
-  is "the rest is not ours" "$(left | grep -v '^kept/broken\|^gone' | sort -u | xargs)" "aside/linked aside/linked/file aside/probe aside/probe/2026-01-02-030406 b aside/probe/2026-01-02-030407 aside/probe/mine kept/linked"
+  is "the rest is not ours" "$(left | grep -v '^kept/broken\|^gone' | sort -u | xargs)" "aside/a-link aside/a-link/2026-01-02-030405 aside/a-link/file aside/linked aside/linked/2026-01-02-030405 aside/linked/file aside/probe aside/probe/2026-01-02-030406 b aside/probe/2026-01-02-030407 aside/probe/mine kept/linked"
   is "and what the links lead to" "$(in_it g cat /DATA/theirs/file)" x
 }
 
