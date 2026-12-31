@@ -669,7 +669,7 @@ still_works() { # APP SINCE, see the head of this file
   all="$(own_boxes "$1")" && now="$(jq -r "$WORDS$POLICY"' .[] | [labelled("service") // "-", .Id, .State.StartedAt, .RestartCount // 0, .State.Status, policy] | @tsv' <<<"$all" 2>/dev/null)" || { looked_again "$1"; return; }
   # fell: Docker had to start it, or it has ended by itself. off: a person has stopped it or taken it away; one that ends by itself is started
   # again by Docker with these two policies. anew: another start, of a person, the panel or the server
-  is="$(awk -F '\t' 'FILENAME == ARGV[1] { if ($1 == "box" && $6 != "beside") { split($5, i, "@"); id[$2] = i[1]; start[$2] = i[2]; count[$2] = $4 } next }
+  is="$(awk -F '\t' 'FILENAME == ARGV[1] { if ($1 == "box" && $6 != "beside") { split($5, part, "@"); id[$2] = part[1]; start[$2] = part[2]; count[$2] = $4 } next }
     !($1 in id) { next }
     $2 != id[$1] { if ($5 == "running") other[$1]; next }
     { there[$1]
@@ -677,7 +677,7 @@ still_works() { # APP SINCE, see the head of this file
       else if ($5 != "running") { if ($5 == "paused" || $6 ~ /^(always|unless-stopped)$/) off = 1; else fell = 1 }
       else if ($3 != start[$1] || $4 != count[$1]) anew = 1 }
     END { for (i in id) if (!(i in there)) { if (i in other) anew = 1; else off = 1 }
-      print (fell ? "fell" : (off ? "off" : (anew ? "anew" : "same"))) }' "$KEPT/ran" - <<<"$now")"
+      print (fell ? "fell" : (off ? "off" : (anew ? "anew" : "same"))) }' "$KEPT/ran" - <<<"$now")" || is=""
   WHY=""
   case "$is" in
     same) return 0 ;;
@@ -686,7 +686,8 @@ still_works() { # APP SINCE, see the head of this file
       judged "$1" still || rc=$?
       [ $rc != 0 ] || ! settled "$1" || return 0
       [ $rc = 1 ] || { looked_again "$1"; return; } ;;
-    *) WHY="$FELL" ;;
+    fell) WHY="$FELL" ;;
+    *) WHY="whether it has fallen cannot be told"; looked_again "$1"; return ;;   # an awk that fails says nothing about the app
   esac
   all="$WHY"; journal "$1: after its update: $WHY"
   rm -f "${KEPT:?}/halted" "${KEPT:?}/set-aside" && mark back "$(date +%s) bad" && unmark good || { looked_again "$1"; return; }
