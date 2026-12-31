@@ -110,10 +110,23 @@ left() { # SECONDS -> as many, or fewer if finish_rest was given less time. Neve
   echo "$most"
 }
 late() { [ -n "$GIVE_UP" ] && [ "$(ticks)" -ge "$GIVE_UP" ]; }
+BAD_MARK="an app may still be paused, but which one cannot be told any more. This shows it: sudo docker ps --filter status=paused. This wakes it: sudo docker unpause NAME"
+read_mark() { # the file "frozen", the numbers of what we have paused and then the name of the app -> PAUSED, PAUSED_APP. 1: it cannot be read, or not all of it is there
+  local line text whole=0
+  PAUSED=() PAUSED_APP=""
+  text="$(tr -d '\0' 2>/dev/null <"$(state frozen)")" || whole=1
+  while read -r line; do
+    if [[ "$line" =~ ^[0-9a-f]{64}$ ]]; then PAUSED+=("$line")
+    elif [ -n "$PAUSED_APP" ] || { [[ "$line" =~ ^[0-9a-f]+$ ]] && [ ! -d "$APPS/$line" ]; }; then whole=1   # a number that was cut
+    else PAUSED_APP="$line"; fi
+  done <<<"$text"
+  [ $whole = 0 ] && [ "${#PAUSED[@]}" != 0 ]
+}
 thaw() { # what we have paused goes on. The file "frozen" in the state names it, so this works in the next night too. 1: something is still paused
-  local id ids=() all i rest app=""
+  local id ids=() all i rest app="" whole=0 PAUSED PAUSED_APP
   [ -e "$(state frozen)" ] || return 0
-  while read -r id; do if [[ "$id" =~ ^[0-9a-f]{64}$ ]]; then ids+=("$id"); else app="$id"; fi; done < <(cat "$(state frozen)" 2>/dev/null)
+  read_mark || whole=1
+  ids=(${PAUSED[@]+"${PAUSED[@]}"}) app="$PAUSED_APP"
   for i in 1 2 3 4 5; do
     [ "${#ids[@]}" != 0 ] && ! late || break
     dock "$(left 30)" unpause "${ids[@]}" >/dev/null   # all at once: one that hangs must not keep the others waiting
@@ -126,16 +139,21 @@ thaw() { # what we have paused goes on. The file "frozen" in the state names it,
     ids=(${rest[@]+"${rest[@]}"})
     [ "${#ids[@]}" = 0 ] || sleep "$(left "$i")"
   done
+  if [ $whole = 1 ]; then   # only Docker can still tell whether something is paused. The mark stays as it is until nothing is
+    all="$(dock "$(left 20)" ps -q --no-trunc --filter status=paused)" && [ -z "$all" ] || { WHY="$BAD_MARK"; return 1; }
+    journal "What was paused for a copy could not be read any more, but nothing on this server is paused now"
+    ids=()
+  fi
   [ "${#ids[@]}" != 0 ] || { rm -f "$(state frozen)"; return; }
   keep frozen "$(printf '%s\n' "${ids[@]}" ${app:+"$app"})"
   WHY="it is paused, and Docker does not let it go on"; return 1
 }
 still_paused() { # -> which app may be, and how to wake it: Docker did not say that it goes on
-  local id numbers="" app="An app"
-  while read -r id; do
-    if [[ "$id" =~ ^[0-9a-f]{64}$ ]]; then numbers+=" ${id:0:12}"; elif named "$id"; then app="$id"; fi
-  done < <(cat "$(state frozen)" 2>/dev/null)
-  echo "$app may still be paused. When Docker answers again, this wakes it: sudo docker unpause${numbers:- NAME}. The next start of the server does it too."
+  local id numbers="" app="An app" PAUSED PAUSED_APP
+  read_mark || { echo "A${BAD_MARK#a}."; return; }
+  for id in "${PAUSED[@]}"; do numbers+=" ${id:0:12}"; done
+  ! named "$PAUSED_APP" || app="$PAUSED_APP"
+  echo "$app may still be paused. When Docker answers again, this wakes it: sudo docker unpause$numbers. The next start of the server does it too."
 }
 # shellcheck disable=SC2120 # the unit of the night gives it a limit, after a night that was killed
 finish_rest() { # [SECONDS]

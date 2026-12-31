@@ -1831,7 +1831,7 @@ anew; flock "$T/lock" sleep 3 & sleep 0.5; is "off: somebody is at work: the tim
 anew; cut_up; is "off: it cannot be finished: off all the same, and where the data are" "$(hour tidy_off) $(of state) $(says "$COPIED/kept/a$")" "1 off 1"
 leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave ); }
 is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a$") $(says 'move the folder named above')" "1 1 1"
-anew; echo - >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'An app may still be paused.*sudo docker unpause NAME\.') $(says 'folder named above')" "1 1 0"
+anew; echo - >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'An app may still be paused, but which one cannot be told any more\..*sudo docker unpause NAME\.') $(says 'folder named above')" "1 1 0"
 anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"
 is "leave: and which one, how to wake it, and that Docker is silent" "$(leave) $(says '^  a may still be paused.*sudo docker unpause 000000000000\.') $(says '^  Docker does not answer\. Start it')" "1 1 1"
 anew; cut_up; : >"$T/docker.silent"

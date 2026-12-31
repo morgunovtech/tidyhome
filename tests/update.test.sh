@@ -349,6 +349,15 @@ os.setxattr("nothing", "system.posix_acl_access", struct.pack("<I", 2) + e(1, 6,
     else in_it c sh -c "kill -$i \$(cat /run/night)"; for _ in {1..80}; do [ "$(nothing_left c)" != nothing ] || break; sleep 0.1; done; fi
     is "$i: the app goes on, half a copy is gone" "$(same_app c) $(in_it c version_now) $(nothing_left c)" "$app 1.0.0 nothing"
   done
+  # A mark of the pause that is damaged: cut in the middle of a number, zeros, nothing at all. It must not go while something is paused.
+  for i in 'head -c 30 /run/mark' 'head -c 80 /dev/zero' true 'cat /run/mark; head -c 30 /run/mark'; do
+    in_it c sh -c 'docker pause probe >/dev/null; docker inspect -f "{{.Id}}" probe >/run/mark'
+    in_it c sh -c "{ $i; } >/etc/tidyhome/state/frozen"
+    case "$i" in *';'*) was="yes, and the note is gone" ;; *) was="1: an app may still be paused, but which one cannot be told any more" ;; esac
+    is "a damaged note of what is paused: $i" "$(night c 'said finish_rest | cut -d. -f1; [ -e "$(state frozen)" ] || echo ", and the note is gone"' | paste -sd '' -)" "$was"
+    in_it c docker unpause probe >/dev/null 2>&1
+    is "and once nothing is paused it goes, and the journal says so" "$(night c 'said finish_rest; ls $STATE; echo x >"$(state frozen)"; journal() { echo "$1"; }; finish_rest')" "yes"$'\n'"What was paused for a copy could not be read any more, but nothing on this server is paused now"
+  done
   is "a container that is gone holds nobody up" "$(night c 'keep frozen "$(printf %064d 7)"; said finish_rest; ls $STATE')" yes
   is "a stopped app is not copied" "$(in_it c docker stop -t 0 probe >/dev/null; night c 'said take probe $T')" "1: it is switched off"
   is "its data are as they were" "$(in_it c data_sum)" "$sum"
