@@ -20,7 +20,7 @@ export TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_LOCK="$T/lock" TIDYHO
 # 5 MB stand for 5 GB
 export TIDYHOME_LARGE=5000 TIDYHOME_LOOK=20
 # and seconds for minutes
-export TIDYHOME_PATIENCE=5 TIDYHOME_SECOND_LOOK=1
+export TIDYHOME_PATIENCE=5 TIDYHOME_SECOND_LOOK=1 TIDYHOME_STARTING=2
 # Docker: the containers are in one file, and what Compose says of an app lies beside its docker-compose.yml. It is called
 # without any environment, so it looks for its files beside itself.
 cat >"$T/bin/docker" <<'X'
@@ -28,6 +28,8 @@ cat >"$T/bin/docker" <<'X'
 D="${0%/bin/docker}/docker.has"
 echo "$*" >>"$D/asked"
 [ ! -e "$D/silent" ] || exit 1
+# "hangs": no answer about one container in time, or none to the command that stands there. "awake": but "exec … true" ends at once, with the code that stands there
+if [ -e "$D/hangs" ]; then case "$1 ${*: -1}" in "exec true") [ -e "$D/awake" ] || exit 124; exit "$(cat "$D/awake")" ;; exec*|inspect*|logs*) [[ "$1" != "$(cat "$D/hangs")"* ]] || exit 124 ;; esac; fi
 case "$1" in
   ps) jq -r '.[].Id' "$D/container.json" ;;
   container) shift 2; jq '[$ARGS.positional[] as $n | .[] | select(.Id == $n)]' "$D/container.json" --args "$@" ;;
@@ -606,7 +608,7 @@ def serve(s, port):
     while True:
         c, _ = s.accept(); n += 1
         threading.Thread(target=one, args=(c, port, n), daemon=True).start()
-for port in (8080, 8081, 8082, 8096, 8123, 8443): threading.Thread(target=serve, args=(socket.create_server((at, port), backlog=50), port), daemon=True).start()
+for port in (8080, 8081, 8082, 8096, 8123, 8443, 40001, 40002): threading.Thread(target=serve, args=(socket.create_server((at, port), backlog=50), port), daemon=True).start()
 open(folder + "/up", "w").close()
 while True: time.sleep(60)
 X
@@ -759,6 +761,12 @@ part "$pair" worker; timed settled_answer a here >"$T/said"; is "settled: anothe
 known="$(cat "$T/said")"; timed settled_answer a here "$known" >"$T/said"; is "settled: which is known from the rehearsal" "$(grep '^health' "$T/said" | xargs) $([ $took -le 3 ] && echo yes)" "health web none health worker healthy yes"
 part "$pair" worker 8080; says_page 8080 "500 No" "Thing"; is "settled: but not for an app with an error" "$(settled)" "why $NO_PROOF;"
 part "$pair" worker; listens a-worker 8081; health a-worker none; says_page 8081 "200 OK" "Work"; is "settled: with its page too" "$(settled)" "health web none;health worker none;page worker 8081 http 200 = =work;"
+# In place a database is not asked for pages, or it shuts out everybody who comes from the server.
+part "$two" db 8080; listens a-db 8081; says_page 8080 "200 OK" "Thing"; says_page 8081 "200 OK" "Tables"; other=$'left\tdb\t8081\t404'
+for i in "here||0" "here|$other|1" "try||1"; do
+  IFS='|' read -r where known n <<<"$i"; : >"$W/log"; [ "$where" = here ] || change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
+  answer a "$where" "$known" >/dev/null; is "beside: asked $where, known \"$known\"" "$(grep -c '^8080' "$W/log") $(grep -c '^8081' "$W/log")" "1 $n"
+done
 
 # An app that starts before its database does ends, and Docker starts it again.
 app a "$web"; listens a-web 8080; wipe_pages; change 'map(.State.Status = "restarting" | .RestartCount = 40)'
@@ -769,7 +777,8 @@ rm "$W/8080"; later 1.5 "change 'map(.RestartCount = 49)'"; is "settled: but not
 tried_out() { settled_answer a try | grep -v '^box' | tr '\t\n' ' ;'; }
 app a "$web"; listens a-web 8080; change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
 says_page 8080 "200 OK" "Starting"; later 1.6 "says_page 8080 \"200 OK\" \"Thing\""; is "settled: in a rehearsal it is looked at three times" "$(tried_out)" "health web none;page web 8080 http 200 = =thing;"; wait "$late"
-change 'map(.RestartCount = 6)'; is "settled: its containers are new there, so each start counts" "$(tried_out)" "why $FELL;"
+change 'map(.RestartCount = 6)'; is "settled: started again until its database was there" "$(tried_out)" "health web none;page web 8080 http 200 = =thing;"
+wipe_pages; is "settled: its containers are new there, so each start counts" "$(tried_out)" "why $FELL;"
 
 # In place every page of the app is asked, whatever the rehearsal had.
 app a "$web"; listens a-web 8080 8081; health a-web healthy; says_page 8080 "200 OK" "Thing"; says_page 8081 "502 No" ""
@@ -778,6 +787,15 @@ is "in place: a page that had an error in the rehearsal" "$(grep -v '^box' "$T/s
 is "in place: an error the rehearsal had too is not waited for" "$([ $took -le 3 ] && echo yes)" yes
 says_page 8080 "500 No" "Error"; : >"$W/log"; is "in place: and broken by the update" "$(works a here "$(cat "$T/said")" || echo "$WHY")" "it does not answer as it did before"
 is "in place: the one with an error before is not asked" "$(grep -c '^8081' "$W/log")" 0; wipe_pages
+# A port by chance, which the rehearsal did not have: another one at each start.
+known=$'box\tweb\truns\t0\tx@1\tmain\nhealth\tweb\tnone\npage\tweb\t8080\thttp\t200\t=\t=thing'
+app a "$web"; listens a-web 8080 8081 40001; for i in 8080 8081 40001 40002; do says_page $i "200 OK" "Thing"; done
+settled_answer a here "$known" >"$T/said"; is "by chance: such a page is no duty, another one is" "$(grep -v '^box' "$T/said" | tr '\t\n' ' ;')" "health web none;left web 40001 ~;page web 8080 http 200 = =thing;page web 8081 http 200 = =thing;"
+app a "$web"; listens a-web 8080 8081 40002; rm "$W/40001"; is "by chance: after the update it is another port" "$(works a here "$(cat "$T/said")" || echo "$WHY")" ""
+change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
+is "by chance: in a rehearsal it counts" "$(settled_answer a try | grep -c $'^page\tweb\t40002')" 1; change 'map(del(.Config.Labels["com.docker.compose.project"]))'
+is "by chance: the rehearsal had it" "$(settled_answer a here "${known/8080/40002}" | grep -c $'^page\tweb\t40002')" 1; is "by chance: or had it with an error" "$(settled_answer a here "$known"$'\nleft\tweb\t40002\t500' | grep -c $'^page\tweb\t40002')" 1
+wipe_pages; says_page 40002 "200 OK" "Thing"; is "by chance: it proves nothing" "$(settled_answer a here "$known")" "why"$'\t'"$NO_PROOF"; wipe_pages
 
 # --- the new version is there: does it work
 fresh() { wipe_pages; app a "$web"; listens a-web 8080; says_page 8080 "200 OK" "Thing 1.2.4"; }
@@ -791,7 +809,9 @@ fresh; later 0.8 "says_page 8080 \"500 No\" \"Thing\""; is "works: only at first
 fresh; later 0.8 "change 'map(.RestartCount = 1)'"; is "works: Docker had to start it again after the first look" "$(tried)" "$FELL"; wait "$late"
 fresh; later 0.8 "change 'map(.State.StartedAt = \"2026-12-31T04:40:00Z\")'"; is "works: somebody started it again" "$(tried)" "$FELL"; wait "$late"
 fresh; change 'map(.RestartCount = 5)'; is "works: and before it, as its database was not ready" "$(tried)" yes
-fresh; change 'map(.RestartCount = 6)'; is "works: but not more than five times" "$(tried)" "$FELL"
+fresh; change 'map(.RestartCount = 9)'; is "works: as often as it likes at first" "$(tried)" yes
+fresh; rm "$W/8080"; change 'map(.RestartCount = 5)'; is "works: five times, and still nothing" "$(tried)" "$FELL"; n="$(cat "$T/took")"; is "works: known as soon as a start may last" "$([ "$n" -ge 2 ] && [ "$n" -le 4 ] && echo yes)" yes
+change 'map(.RestartCount = 4)'; is "works: four times is not enough for that" "$(tried)" "it does not answer as it did before"
 fresh; change 'map(.State.Status = "restarting")'; later 1.5 "change 'map(.State.Status = \"running\" | .RestartCount = 2)'"; is "works: it is waited for between two starts" "$(tried)" yes; wait "$late"
 fresh; change 'map(.State.Status = "restarting")'; is "works: and that has an end" "$(tried)" "$FELL"
 fresh; change 'map(.RestartCount = 40)'; is "works: which does not count for one that has run for longer" "$(tried still)" yes
@@ -838,7 +858,19 @@ beat "" false; is "RomM: which must name one still" "$(own romm here rommapp/rom
 beat 4.0.1 false "500 No"; is "RomM: an error" "$(own romm here rommapp/romm:4.0.1)" no
 raw 8123 "200 OK" '{}'; echo "all is well" >"$D/logs"; app a "$web"; listens a-web 8123; is "Home Assistant" "$(own homeassistant)" "yes 0"
 echo "Activating recovery mode" >>"$D/logs"; is "Home Assistant: in recovery mode" "$(own homeassistant)" no; echo "finish process" >>"$D/logs"; is "Home Assistant: started again from its page" "$(own homeassistant)" "yes 0"
+app a "$web"; touch "$D/hangs"; for i in tailscale syncthing calibre homeassistant; do
+  rm -f "$D/awake"; own_answer $i here id-a-web "$at" x/y:1 /x >/dev/null; n=$?
+  for j in 0 126; do echo $j >"$D/awake"; own_answer $i here id-a-web "$at" x/y:1 /x >/dev/null; n+=" $?"; done
+  is "$i: no answer in time, and Docker hangs, or not" "$n" "2 1 1"
+done
+rm "$D/awake"; echo logs >"$D/hangs"; own_answer homeassistant here id-a-web "$at" x/y:1 /x >/dev/null; n=$?; echo 0 >"$D/awake"
+own_answer homeassistant here id-a-web "$at" x/y:1 /x >/dev/null; is "homeassistant: only its log hangs" "$n $?" "2 1"
+rm "$D/hangs" "$D/awake"
 rm "$D/logs"; is "Home Assistant: its log cannot be read" "$(own homeassistant)" no; echo x >"$D/logs"; raw 8123 "500 No" ''; is "Home Assistant: an error" "$(own homeassistant)" no
+app a '{"web":{"image":"syncthing/syncthing:2"}}'; listens a-web; health a-web healthy; echo OK >"$D/exec"; known=$'box\tweb\truns\t0\tx@1\tmain\nhealth\tweb\thealthy\nown\tsyncthing\t0'
+is "Syncthing: it works" "$(works a here "$known"; echo "$? $WHY")" "0 "; touch "$D/hangs"
+is "Syncthing: Docker hangs, and that is no word about the app" "$(works a here "$known"; echo "$? $WHY") $(settled_answer a here >/dev/null; echo $?)" "2 Docker does not answer 2"
+echo 0 >"$D/awake"; is "Syncthing: it hangs itself" "$(works a here "$known"; echo "$? $WHY")" "1 it does not answer as it did before"; rm "$D/hangs" "$D/awake" "$D/exec"
 is "the seven: another app has no such check" "$(own thing)" no
 
 lib="$R/DATA/AppData/lib"; mkdir -p "$lib/calibre-library" "$lib/in"; sqlite3 "$lib/calibre-library/metadata.db" 'CREATE TABLE books(id INTEGER); INSERT INTO books VALUES(1),(2),(3)'

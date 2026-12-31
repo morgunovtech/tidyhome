@@ -143,8 +143,9 @@ group_late() {
 }
 
 # What src/tidy-apps.sh says of the app of the bench, in place and in a rehearsal, against the real Docker of ZimaOS.
-asks() { # NAME SECOND-LOOK COMMAND…: a function of the night service, in the machine. "verdict" is "works" with its reason in words
-  in_it "$1" env TIDYHOME_LOCK=/run/asks TIDYHOME_PATIENCE=8 TIDYHOME_SECOND_LOOK="$2" bash -c '. /etc/tidyhome/tidy; . /etc/tidyhome/tidy-registry.sh; . /etc/tidyhome/tidy-apps.sh
+asks() { # NAME SECOND-LOOK COMMAND…: a function of the night service, in the machine. "verdict" is "works" with its reason in words.
+  # WAIT: so many seconds may pass until the first good answer
+  in_it "$1" env TIDYHOME_LOCK=/run/asks TIDYHOME_PATIENCE="${WAIT:-8}" TIDYHOME_SECOND_LOOK="$2" bash -c '. /etc/tidyhome/tidy; . /etc/tidyhome/tidy-registry.sh; . /etc/tidyhome/tidy-apps.sh
     verdict() { if works probe "$1" "$(cat "/run/old.$1")" ${2+"$2"}; then echo works; else echo "$WHY"; fi; }
     "$@"' _ "${@:3}"
 }
@@ -154,6 +155,11 @@ rehearsed() { # NAME VERSION [MORE]: this version on a fresh copy of the good da
  "volumes": [{"type": "bind", "source": "/DATA/copy", "target": "/data"}] $2}}}
 X
     docker compose -f /run/try.json down -v -t 0; rm -rf /DATA/copy; cp -a /DATA/good /DATA/copy; docker compose -f /run/try.json up -d --quiet-pull' _ "$2" "${3:-}" >/dev/null 2>&1
+}
+needs_database() { # NAME SECONDS: 1.1.0 in place, which ends at once until its database is there, so many seconds from now. No health check
+  in_place "$1" 1.1.0
+  in_it "$1" sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i "s|^    command: .*|    command: [sh, -c, \"[ \$\$(date +%s) -ge $(($(date +%s) + $1)) ] \|\| exit 1; exec sh /run.sh\"]|" docker-compose.yml &&
+    DOCKER_CONFIG=/run/asks-docker docker compose up -d' _ "$2" >/dev/null 2>&1
 }
 group_answers() {
   local page=$'health\tprobe\tnone\npage\tprobe\t8080\thttp\t200\t=\t=probe\n' i v want began
@@ -166,6 +172,10 @@ group_answers() {
     is "$i: 1.0.0 in place" "$(in_it "$i" grep -v ^box /run/old.here)" "${page%$'\n'}"
   done
   is "each is asked in its own container" "$(in_it a sh -c 'cat /run/old.try /run/old.here | grep -c "^box.probe.runs.0"; cut -f5 /run/old.try /run/old.here | grep @ | sort -u | wc -l' | xargs)" "2 2"
+  # On a machine of its own, for it takes a minute: the database of this one never comes.
+  machine c || return 1
+  good_data c; in_it c sh -c 'printf "%s\n" "$1" >/run/old.here' _ "$(in_it a cat /run/old.here)"; needs_database c 1000
+  { began=$SECONDS; WAIT=200 asks c 2 verdict here; echo $((SECONDS - began)); } >"$T/never" &
   # 1.3.0 ends after 40 seconds. Whoever looks once believes it; the second look must come later than that.
   rehearsed b 1.3.0; in_place b 1.3.0
   asks b 45 verdict try >"$T/late.try" & asks b 45 verdict here >"$T/late.here" &
@@ -185,13 +195,9 @@ group_answers() {
   is "Docker had to start it again before it answered" "$(asks a 2 verdict here) | $(asks a 2 verdict here still)" "works | works"
   asks a 5 verdict here >"$T/killed" & i=$!; sleep 3; in_it a sh -c 'kill -9 "$(docker inspect -f "{{.State.Pid}}" probe)"'; wait "$i"
   is "and after it" "$(cat "$T/killed")" "$fell"
-  # An app ends when its database is not ready yet, and Docker starts it again: here so many times.
-  for i in "2 works" "30 $fell"; do
-    in_place a 1.1.0; in_it a sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i "s|^    command: .*|    command: [sh, -c, \"echo x >>/n; [ \$\$(wc -l </n) -gt $1 ] \|\| exit 1; exec sh /run.sh\"]|" docker-compose.yml &&
-      DOCKER_CONFIG=/run/asks-docker docker compose up -d' _ "${i%% *}" >/dev/null 2>&1
-    is "it ends ${i%% *} times before its first answer" "$(asks a 2 verdict here)" "${i#* }"
-    [ "$i" != "2 works" ] || is "and was started as often" "$(restarts a)" "running 2"
-  done
+  # An app ends when its database is not ready yet, and Docker starts it again, more than five times in ten seconds.
+  needs_database a 20; is "its database needs 20 seconds" "$(WAIT=60 asks a 2 verdict here)" works
+  is "and until then it had ended more than five times" "$([[ "$(restarts a)" =~ ^running\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt 5 ] && echo yes)" yes
   in_place a 1.1.0
   in_it a docker pause probe >/dev/null; is "paused it does not run" "$(asks a 2 verdict here still)" "$fell"; in_it a docker unpause probe >/dev/null
 
@@ -212,6 +218,8 @@ group_answers() {
   is "there nothing is asked without the rehearsal" "$(asks a 2 answer probe here | grep -v ^box)" $'health\tprobe\tnone'
   is "and with it the ports of the app alone" "$(asks a 2 eval 'settled_answer probe here "$(cat /run/old.try)"' | grep -v ^box)" "${page%$'\n'}"
   wait
+  { read -r v; read -r i; } <"$T/never"; is "a database that never comes" "$v" "$fell"
+  is "that is known soon after a minute ($i s)" "$([ "$i" -ge 60 ] && [ "$i" -le 80 ] && echo yes)" yes
   is "1.3.0 on a copy" "$(cat "$T/late.try")" "$fell"; is "1.3.0 in place" "$(cat "$T/late.here")" "$fell"
 }
 
@@ -402,7 +410,7 @@ X
     $'/DATA/.tidyhome/try/data/1 /data true\n/DATA/.tidyhome/try/empty/2 /films true\n/etc/zone /etc/zone false'
   is "the films are not seen" "$(in_it m docker exec "$one" ls -A /films | wc -l)" 0
   is "a word with a dollar, and the old name of the other service" "$(in_it m docker exec "$one" sh -c 'echo "$WORD$VIRTUAL_HOST"; nslookup pair-db >/dev/null 2>&1 && echo found')" $'a$b c\nfound'
-  for _ in {1..300}; do [ "$(wc -l <"$T/m")" -lt 5 ] || break; sleep 0.1; done
+  wait   # for the last word of the night there: only then is all of it taken away
   is "it works" "$(cat "$T/m")" $'yes\ncopy\t/DATA/AppData/pair/app\nout\t/DATA/Films\ncopy\t/DATA/AppData/pair/db\nyes'
   is "nothing is left" "$(nothing_left m)" nothing
   is "the film is there" "$(in_it m cat /DATA/Films/one)" film

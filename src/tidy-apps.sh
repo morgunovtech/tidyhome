@@ -492,8 +492,9 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
 #   importing APP                      0: it is taking in books just now, and an update would cut that short
 # PLACE is "here", where the app lives, or "try", its rehearsal: the containers of the project $TRIAL. Compared is only what was
 # asked in the same place. KNOWN is the answer of the rehearsal: on the network of the server only the ports named in it are asked,
-# for there the ports of all apps are in one list. Without it a container on that network is asked for no page at all. "only":
-# KNOWN is what will be compared, and nothing but its pages is asked.
+# for there the ports of all apps are in one list. Without it a container on that network is asked for no page at all. The same
+# holds, on any network, for a service that stays: a database may shut out who asks it for a page too often. "only": KNOWN is what
+# will be compared, and nothing but its pages is asked.
 # What proves that the app works is its main service, by a page, a health check or the check made for this app. If that one has
 # nothing of the kind, another service that moves with it may speak for it, but never one that stays: a sound database says
 # nothing about the program beside it. Without a proof the app is not updated.
@@ -504,12 +505,14 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
 #           main|moves|beside: the main service, one that moves with it, one that stays
 #   health  service, the health check of the image or of the file: healthy, starting, unhealthy, none
 #   page    service, port, http|https, code, =redirect, =title    "~" instead of the last two: another one at each look
-#   left    service, port, code                                   a page that is not compared, for it proves nothing. "~": as above
+#   left    service, port, code                                   a page that is not compared, for it proves nothing. "~": another code at each
+#                                                                 look, or a port chosen by chance, which the rehearsal did not have
 #   own     which of the seven, "no" or a number                  the number is that of the books of Calibre, else 0
 # Of a redirect and a title only what a new version leaves alone is kept: "Thing v1.2.3" is "thing v#". A redirect within the page
 # is followed; then the code and the title are those of the last answer, and the redirect says where that was.
 PATIENCE="${TIDYHOME_PATIENCE:-600}"         # seconds a new version has for its first good answer: it may convert its database first
-SECOND_LOOK="${TIDYHOME_SECOND_LOOK:-60}"    # seconds to the look after it: some fall only then. Both: other values only for a test
+SECOND_LOOK="${TIDYHOME_SECOND_LOOK:-60}"    # seconds to the look after it: some fall only then
+STARTING="${TIDYHOME_STARTING:-60}"          # seconds in which it may end as often as it likes. All three: other values only for a test
 TRIAL=tidyhome-try                           # the project of a rehearsal
 FELL="one of its containers has stopped or was started again"
 NO_PROOF="there is no way to tell whether it works"
@@ -631,8 +634,15 @@ count_books() { # FOLDER of the library of Calibre -> how many books its databas
     [[ "$said" =~ ^ok$'\n'([0-9]{1,9})$ ]] && echo "${BASH_REMATCH[1]}"
 }
 is_true() { [ "$(jq "$@" 2>/dev/null)" = true ]; }   # [OPTION…] QUESTION, JSON on stdin. "jq -e" is no judge: for an empty answer version 1.6 says yes
-own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for this one app. Prints the number of its books, 0 for the others
+hung() { # CODE CONTAINER: a question to Docker ended with this code, and it was Docker that hung, not the app
+  [ "$1" = 124 ] || return 1
+  dock 5 exec "$2" true >/dev/null
+  [ "$?" = 124 ]   # any answer will do, an error too
+}
+own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for this one app. Prints the number of its books, 0 for the others.
+  # 1: it does not pass. 2: Docker hangs, so nobody knows
   local p v n=0
+  local -a rc
   case "$1" in
     adguard) # a name from its lists; in place also one from the internet
       timeout "$(within 20)" nslookup doubleclick.net "$4" </dev/null 2>/dev/null | grep -qE '(^|[^0-9.])0\.0\.0\.0([^0-9.]|$)' &&
@@ -641,12 +651,17 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       # Cut off it cannot be Running; there the question is whether it has read its keys. Without them it would ask to sign in,
       # and the way into the server would be gone.
       p='.BackendState == "Running"'; [ "$2" != try ] || p='.HaveNodeKey == true and .BackendState != "NeedsLogin"'
-      dock "$(within 20)" exec "$3" tailscale status --json | is_true "$p" ;;
+      v="$(dock "$(within 20)" exec "$3" tailscale status --json)"; ! hung $? "$3" || return 2
+      is_true "$p" <<<"$v" ;;
     jellyfin) # with its database read, or it would offer the first setup
       [ "$(ask_app http "$4" 8096 /health -f | head -c 100 | tr -d '\000')" = Healthy ] &&
         ask_app http "$4" 8096 /System/Info/Public -f | head -c 262144 | is_true '.StartupWizardCompleted == true' ;;
-    syncthing) dock "$(within 20)" exec "$3" curl -fkLsS -m 5 127.0.0.1:8384/rest/noauth/health | grep -q OK ;;
-    calibre) [ "$(dock "$(within 20)" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$3")" = healthy ] && [[ "$6" = /* ]] && n="$(count_books "$6")" ;;
+    syncthing)
+      v="$(dock "$(within 20)" exec "$3" curl -fkLsS -m 5 127.0.0.1:8384/rest/noauth/health)"; ! hung $? "$3" || return 2
+      [[ "$v" = *OK* ]] ;;
+    calibre)
+      v="$(dock "$(within 20)" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$3")"; ! hung $? "$3" || return 2
+      [ "$v" = healthy ] && [[ "$6" = /* ]] && n="$(count_books "$6")" ;;
     romm) # its version, and its database read: the setup wizard is offered when no user is found there
       v="$(jq -rn --arg i "$5" "$WORDS"'$i | image | .tag' 2>/dev/null)" || return 1
       [ -n "$v" ] && ! floating "$v" || v=""   # a tag that is fetched anew names no version to ask for
@@ -654,12 +669,17 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       ask_app http "$4" 8080 /api/heartbeat -f | head -c 262144 |
         is_true --arg v "$v" '.SYSTEM.SHOW_SETUP_WIZARD == false and (.SYSTEM.VERSION | type == "string" and . != "" and ($v == "" or . == $v or . == ($v | split("-")[0])))' ;;
     homeassistant) # in recovery mode it answers too, with nothing of the house loaded
-      ask_app http "$4" 8123 /manifest.json -f -o /dev/null && p="$(dock "$(within 20)" inspect -f '{{.State.StartedAt}}' "$3")" && [ -n "$p" ] || return 1
+      ask_app http "$4" 8123 /manifest.json -f -o /dev/null || return 1
+      p="$(dock "$(within 20)" inspect -f '{{.State.StartedAt}}' "$3")"; ! hung $? "$3" || return 2
+      [ -n "$p" ] || return 1
       # Restarted from its own page it goes on in the same log.
-      ( set -o pipefail; timeout "$(within 60)" docker logs --since "$p" "$3" 2>&1 </dev/null |
-        awk '/Activating recovery mode/ { r = 1 } /finish process/ { r = 0 } END { exit r }' ) ;;
+      timeout "$(within 60)" docker logs --since "$p" "$3" 2>&1 </dev/null |
+        awk '/Activating recovery mode/ { r = 1 } /finish process/ { r = 0 } END { exit r }'
+      rc=("${PIPESTATUS[@]}"); ! hung "${rc[0]}" "$3" || return 2
+      [ "${rc[*]}" = "0 0" ] ;;
     *) return 1 ;;
-  esac && echo "$n"
+  esac || return 1
+  echo "$n"
 }
 importing() { # APP: Calibre has files waiting in the folder it takes books from. A folder that cannot be looked through could hold some
   local from out
@@ -671,7 +691,7 @@ importing() { # APP: Calibre has files waiting in the folder it takes books from
 }
 
 # The containers for the shell: the lines "box" and "health" of an answer, and for each one that runs
-#   ask  service, container, process, its private addresses with commas between them, image, folder with the library of Calibre
+#   ask  service, container, process, its private addresses with commas between them, image, folder with the library of Calibre, as in "box": role
 BOXES=' def shown: if . == null or . == "" or (explode | any(.[]; . < 32 or . == 127)) then "-" else . end;
   def role: if . == $main then "main" elif . as $n | any($moving | split("\n")[]; . == $n) then "moves" else "beside" end;
   $s[0] as $s | [.[] | select(if $place == "try" then labelled("project") == $trial else labelled("project.working_dir") == $dir and labelled("project") != $trial end)] as $mine
@@ -681,10 +701,10 @@ BOXES=' def shown: if . == null or . == "" or (explode | any(.[]; . < 32 or . ==
       "health\t\($n)\t\(.State.Health.Status | if shown == "-" then "none" else . end)",
       if $on then "ask\t\($n)\t\(.Id)\t\(.State.Pid // 0)\t\(if .HostConfig.NetworkMode == "host" then "127.0.0.1"
           else [.NetworkSettings.Networks // {} | to_entries[] | .value.IPAddress | shown] | join(",") | if . == "" then "-" else . end end)\t\(.Config.Image | shown)\t\(
-          first((.Mounts[]? | select(.Type == "bind" and (.Destination | clean) == "/calibre-library") | .Source | shown), "-"))"
+          first((.Mounts[]? | select(.Type == "bind" and (.Destination | clean) == "/calibre-library") | .Source | shown), "-"))\t\($n | role)"
       else empty end)'
 answer() { # APP PLACE [KNOWN [only]], see above
-  local all list main moving kind name id pid at image library port said own i ports opened n=0
+  local all list main moving kind name id pid at image library role port said own i ports opened rc n=0
   local -a addresses
   read_spec "$1" || { cannot "$WHY"; return; }
   main="$(main_of "$1")" || { printf '%s\n' "$main"; return 1; }
@@ -693,15 +713,15 @@ answer() { # APP PLACE [KNOWN [only]], see above
   all="$(described container)" || { cannot "$SILENT"; return 2; }
   list="$(jq -r --arg dir "$APPS/$1" --arg place "$2" --arg trial "$TRIAL" --arg main "$main" --arg moving "$moving" --slurpfile s "$SPEC" "$WORDS$BOXES" <<<"$all" 2>/dev/null)" &&
     [ -n "$list" ] || { cannot "its containers cannot be told"; return; }
-  {
+  said="$({
     grep -v '^ask' <<<"$list"
     # All ports are asked at the same time, twenty at most. A line is written in one piece.
-    while IFS=$'\t' read -r kind name id pid at image library; do
+    while IFS=$'\t' read -r kind name id pid at image library role; do
       [ "$kind" = ask ] || continue
       # A container may be in more than one network, and not each of them can be reached from the server.
       addresses=()
       for i in ${at//,/ }; do [ "$i" != 127.0.0.1 ] && ! private "$i" || addresses+=("$i"); done
-      if [ "$at" != 127.0.0.1 ] && [ -z "${4:-}" ]; then ports="$(open_ports "$pid")"; else ports="$(known_ports "$name" "${3:-}" "${4:-}")"; fi
+      if [ "$at" != 127.0.0.1 ] && [ -z "${4:-}" ] && [ "$2 $role" != "here beside" ]; then ports="$(open_ports "$pid")"; else ports="$(known_ports "$name" "${3:-}" "${4:-}")"; fi
       # On the network of the server another program may have taken the port of the app.
       opened=""; [ "$at" != 127.0.0.1 ] || [ -z "$ports" ] || opened=" $(open_ports "$pid" "$id" | tr '\n' ' ')"
       for port in $ports; do
@@ -713,12 +733,16 @@ answer() { # APP PLACE [KNOWN [only]], see above
         n=$((n + 1)); [ $((n % 20)) != 0 ] || wait
       done
       [ -n "$own" ] && [ "$name" = "$main" ] || continue
-      said=no
-      for i in "${addresses[@]:--}"; do ! said="$(own_answer "$own" "$2" "$id" "$i" "$image" "$library")" || break; said=no; done
+      for i in "${addresses[@]:--}"; do
+        rc=0; said="$(own_answer "$own" "$2" "$id" "$i" "$image" "$library")" || rc=$?
+        case $rc in 0) break ;; 2) said=hangs; break ;; *) said=no ;; esac
+      done
       printf 'own\t%s\t%s\n' "$own" "$said"
     done <<<"$list"
     wait
-  } | LC_ALL=C sort
+  } | LC_ALL=C sort)"
+  ! grep -q $'^own\t[^\t]*\thangs$' <<<"$said" || { cannot "$SILENT"; return 2; }
+  printf '%s\n' "$said"
 }
 known_ports() { # SERVICE ANSWER [only] -> the ports of its pages there; without "only" those too that did not answer well
   local kind name port _
@@ -731,11 +755,12 @@ not_asked() { # ANSWER -> "service port, service port", nothing of what the app 
 }
 
 boxes_in() { grep '^box' <<<"$1"; }   # ANSWER -> its lines about the containers. They stay the same as long as nothing stops or is started again
-unbroken() { # GOOD BEFORE ANSWER: its containers have not fallen. GOOD are those of the first good answer: from then on nothing may change.
-  # Without it Docker may have started each again five times since BEFORE: an app ends when its database is not ready yet
+unbroken() { # GOOD BEFORE ANSWER SECONDS: its containers have not fallen. GOOD are those of the first good answer: from then on nothing may change.
+  # Without it an app may end when its database is not ready yet, and Docker starts it again, ten times in the first minute. It has
+  # fallen when that has happened five times since BEFORE, and SECONDS, the time since the first look, are more than such a start takes
   [ -z "$1" ] || { [ "$(boxes_in "$3")" = "$1" ]; return; }
-  printf '%s\nnow\n%s\n' "$2" "$3" | awk -F '\t' '$1 == "now" { now = 1 } $1 != "box" { next } { split($5, id, "@") } !now { was[id[1]] = $4; next }
-    $3 != "runs" && $3 != "restarts" || $4 - was[id[1]] > 5 { fell = 1 } END { exit fell }'
+  printf '%s\nnow\n%s\n' "$2" "$3" | awk -F '\t' -v late="$(($4 >= STARTING))" '$1 == "now" { now = 1 } $1 != "box" { next } { split($5, id, "@") } !now { was[id[1]] = $4; next }
+    $3 != "runs" && $3 != "restarts" || late && $4 - was[id[1]] >= 5 { fell = 1 } END { exit fell }'
 }
 speaker() { # ANSWER -> who in it proves that the app works: "main", or "moves" if the main service has no way to do so; else nothing
   awk -F '\t' '$1 == "box" { role[$2] = $6; if ($6 == "main") main = $2 }
@@ -806,6 +831,13 @@ lasting() { # ANSWER NOW -> ANSWER with "left" instead of each page that proves 
     $1 == "page" { seen[$2, $3] = 1 }
     bad || now { print "left", $2, $3, (bad ? $5 : "~"); next } 1' | LC_ALL=C sort
 }
+by_chance() { # ANSWER KNOWN left|rest: Linux gives a program that names no port one from 32768 on, another one at each start. An app may open
+  # such a page only where it has the internet or its devices, so the rehearsal did not have it: that is no duty. These pages as
+  # "left", or the rest of ANSWER without them
+  printf '%s\nnow\n%s\n' "$2" "$1" | awk -F '\t' -v OFS='\t' -v want="$3" '!now && $0 == "now" { now = 1; next }
+    !now { if ($1 == "page" || $1 == "left") known[$2, $3] = 1; next }
+    $1 == "page" && $3 >= 32768 && !(($2, $3) in known) { if (want == "left") print "left", $2, $3, "~"; next } want == "rest"'
+}
 waited_for() { # ANSWER KNOWN: a page in it has an error of the server (5xx), which may go away. Not one that had it in the rehearsal too
   printf '%s\nnow\n%s\n' "$2" "$1" | awk -F '\t' '$0 == "now" { now = 1 } $1 != "left" || $4 !~ /^5/ { next } !now { known[$2, $3] = 1; next }
     !(($2, $3) in known) { new = 1 } END { exit !new }'
@@ -815,7 +847,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
   # new, and a page that only says "starting" may stay for a minute. If an app says something else each time, three looks must
   # differ in the same places, and those are left out. A page with an error of the server (5xx) is waited for till the end, and is
   # then no proof of anything. So is a main service with nothing to show: it may open its page later than the others.
-  local end=$((SECONDS + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 looked=0 now new who why="$SILENT" rc
+  local end=$((SECONDS + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" now new who why="$SILENT" rc chance=""
   [ "$2" != try ] || need=2
   while :; do
     rc=0; now="$(answer "$@")" || rc=$?
@@ -823,8 +855,9 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
       why="${now#*$'\t'}"
     else
       # In a rehearsal the containers are new, so all their starts count; in place only those since the first look.
-      if [ $looked = 0 ]; then looked=1; [ "$2" = try ] || before="$(boxes_in "$now")"; fi
-      unbroken "$good" "$before" "$now" || { cannot "$FELL"; return; }
+      if [ -z "$first" ]; then first=$SECONDS; [ "$2" = try ] || before="$(boxes_in "$now")"; fi
+      unbroken "$good" "$before" "$now" $((SECONDS - first)) || { cannot "$FELL"; return; }
+      if [ "$2" = here ]; then chance="$(by_chance "$now" "$known" left)" now="$(by_chance "$now" "$known" rest)"; fi
       new=""
       if ! in_order "$now"; then
         last="" both="" held="" agreed=0 why="$WHY"
@@ -843,7 +876,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
         last="$now"
       fi
       if [ -n "$new" ]; then
-        held="$(lasting "$new" "$now")" who="$(speaker "$held")"
+        held="$({ lasting "$new" "$now"; [ -z "$chance" ] || printf '%s\n' "$chance"; } | LC_ALL=C sort)" who="$(speaker "$held")"
         if [ $agreed -ge $need ] && [ -n "$who" ] && { [ "$who" = main ] || [ "$(speaker "$known")" = "$who" ]; } && ! waited_for "$held" "$known"; then
           printf '%s\n' "$held"; return 0
         fi
@@ -859,7 +892,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
 works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were made or started a moment ago.
   # "still": they have run for longer, after a power cut for instance. How often Docker had to start them before this look does not
   # count then, nor do the books: since OLD was written down, some may have been deleted on purpose.
-  local want="$3" long="$PATIENCE" end now good="" before="" looked=0 rc UNTIL=""
+  local want="$3" long="$PATIENCE" end now good="" before="" first="" rc UNTIL=""
   WHY="$NO_PROOF"; [ -n "$(speaker "$want")" ] || return 1
   [ "${4:-}" != still ] || want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")"
   # The network of the house rests on these two.
@@ -868,8 +901,8 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
   while :; do
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
-      if [ $looked = 0 ]; then looked=1; [ "${4:-}" != still ] || before="$(boxes_in "$now")"; fi
-      WHY="$FELL"; unbroken "" "$before" "$now" || return 1
+      if [ -z "$first" ]; then first=$SECONDS; [ "${4:-}" != still ] || before="$(boxes_in "$now")"; fi
+      WHY="$FELL"; unbroken "" "$before" "$now" $((SECONDS - first)) || return 1
       ! same_answer "$want" "$now" || break
       boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
     else
@@ -885,7 +918,7 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
   while :; do
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
-      WHY="$FELL"; unbroken "$good" "" "$now" || return 1
+      WHY="$FELL"; unbroken "$good" "" "$now" 0 || return 1
       WHY=""; ! same_answer "$want" "$now" || return 0
       WHY="$DIFFERS"
     else
