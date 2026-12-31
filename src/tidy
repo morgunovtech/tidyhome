@@ -467,12 +467,20 @@ bus() { # METHOD PATH [BODY]
 }
 # ZimaOS deletes every card whose id begins with the one it is given, and "_" fits any letter there. So not the name, but a sum of it.
 card_id() { echo "tidyhome:app-down:$(printf %s "$1" | sha256sum | cut -c1-16)"; }
-card_up() { # APP TITLE. ZimaOS says yes before it has kept the card: so it is read back, once
-  local id card
+card_up() { # APP TITLE. ZimaOS says yes before it has kept the card, and may lose it all the same: so it is looked for, and asked for three times in all.
+  # TIDYHOME_CARD_PAUSE: other seconds between them only for a test
+  local id card try
   id="$(card_id "$1")"
   card="$(jq -cn --arg i "$id" --arg t "$2 is down after an update" '"/src/assets/img/welcome/appstore.svg" as $icon | {id: $i, cardType: "long-notice", renderType: "icon-text-notice",
     content: {titleIcon: $icon, titleText: "TidyHome", bodyIconWithText: {icon: $icon, description: $t}}} | {"card:body": tojson}')" &&
-    bus POST /event/ysk/ysk:card:upsert "$card" >/dev/null && sleep 1 && card_there "$id" || journal "ZimaOS did not keep a notice about an app that is down"
+    for try in 1 2 3; do
+      if [ "$try" != 1 ]; then
+        [ -e "$BUS" ] && sleep "${TIDYHOME_CARD_PAUSE:-10}" || break
+        ! card_there "$id" || return 0   # kept late. Were it not seen, asking again would still give no second one: it has the same id
+      fi
+      bus POST /event/ysk/ysk:card:upsert "$card" >/dev/null && sleep 1 && card_there "$id" && return
+    done
+  journal "ZimaOS did not keep a notice about an app that is down"
 }
 # shellcheck disable=SC2016  # a variable of jq
 card_there() { bus GET /ysk | is_true --arg i "$1" 'any(.data[]?; .id == $i)'; }   # ID

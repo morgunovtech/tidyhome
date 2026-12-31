@@ -181,8 +181,8 @@ notices() {
   within 60 "ZimaOS answers for its notices, and there is none of ours" rings
   echo "$(cat /run/casaos/message-bus.url 2>&1), $(bell bus GET /ysk | head -c 300)" | says
   id="$(bell card_id $T)"
-  # Once in five runs ZimaOS had said yes and kept none for some seconds. How often it had to be asked is said here.
-  within 60 "a notice about an app that is down: ZimaOS keeps it" kept "$id"; echo "notices that ZimaOS said yes to and did not keep: $lost" | says
+  # Once in five runs ZimaOS had said yes and kept none for some seconds. "card_up" asks up to three times; how often that was not enough is said here.
+  within 60 "a notice about an app that is down: ZimaOS keeps it" kept "$id"; echo "notices that ZimaOS had not kept after it was asked three times: $lost" | says
   bell bus GET /ysk | jq -c --arg i "$id" '.data[] | select(.id == $i)' | head -c 700 | says
   [ "$(bell bus GET /ysk | jq -r --arg i "$id" '.data[] | select(.id == $i) | .content.bodyIconWithText.description')" = "An app is down after an update" ]; ok $? "with its words"
   bell card_up $T "An app"; [ "$(cards)" = 1 ]; ok $? "twice the same is one notice"

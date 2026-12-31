@@ -1283,7 +1283,7 @@ command -v python3 >/dev/null || { echo "skip  what became of the apps: it needs
 real="$(PATH="${PATH#*:}"; command -v curl)"
 cat >"$T/server.py" <<'X'
 import http.server, json, os, sys
-T = sys.argv[1]; cards = {}
+T = sys.argv[1]; cards = {}; late = []
 class H(http.server.BaseHTTPRequestHandler):
     def answer(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
@@ -1294,8 +1294,13 @@ class H(http.server.BaseHTTPRequestHandler):
         elif self.path == "/half": code = 304
         elif self.path == "/v2/message_bus/event/ysk/ysk:card:upsert":
             card = json.loads(json.loads(body)["card:body"])
-            if not os.path.exists(T + "/forget"): cards[card["id"]] = card
-        elif self.path == "/v2/message_bus/ysk": out = json.dumps({"data": list(cards.values())})
+            if os.path.exists(T + "/forget-once"): os.remove(T + "/forget-once")
+            elif os.path.exists(T + "/late"): os.remove(T + "/late"); late.append(card)
+            elif not os.path.exists(T + "/forget"): cards[card["id"]] = card
+        elif self.path == "/v2/message_bus/ysk":
+            out = json.dumps({"data": list(cards.values())})
+            for card in late: cards[card["id"]] = card
+            late.clear()
         elif self.command == "DELETE":
             for i in [i for i in cards if i.startswith(self.path[len("/v2/message_bus/ysk/"):])]: del cards[i]
         self.send_response(code)
@@ -1314,7 +1319,7 @@ for ((i = 0; i < 100; i++)); do [ ! -s "$T/port" ] || break; sleep 0.1; done
 port="$(cat "$T/port")"
 printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$T/journal"' >"$T/bin/logger"
 printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$T/curl.asked"' "exec $real \"\$@\"" >"$T/bin/curl"; chmod +x "$T/bin/logger" "$T/bin/curl"
-export TIDYHOME_PAUSE=0 TIDYHOME_SECOND_LOOK=0
+export TIDYHOME_PAUSE=0 TIDYHOME_SECOND_LOOK=0 TIDYHOME_CARD_PAUSE=0
 bus() { echo "http://127.0.0.1:$port" >"$T/bus.url"; }
 heard() { cat "$T/heard" 2>/dev/null; rm -f "$T/heard"; }
 word() { heard | sed -n 's/^POST \/topic //p'; }
@@ -1356,6 +1361,10 @@ is "refused: the notice too" "$(grep -c 'did not keep a notice' "$T/journal")" 1
 is "refused: the app is down all the same" "$(lists)" '["down",null,["one"],[],[]]'
 rm "$T/refuse"; night app_up one >/dev/null; heard >/dev/null; rm "$T/journal"
 : >"$T/forget"; night app_down one >/dev/null; rm "$T/forget"; is "ZimaOS says yes and keeps nothing: the journal" "$(cat "$T/journal")" "-t tidyhome-tidy -- ZimaOS did not keep a notice about an app that is down"
+asked() { grep -c '^POST .*card:upsert' "$T/heard"; }
+is "it was asked for three times, and no more" "$(asked)" 3
+begin; bus; : >"$T/forget-once"; night app_down one >/dev/null; is "a notice that is lost once is asked for again" "$(asked) $(cards)|$(cat "$T/journal" 2>/dev/null)" "2 The First is down after an update|"
+begin; bus; : >"$T/late"; night app_down one >/dev/null; is "one that is kept late is not asked for again, and is one" "$(asked) $(cards)|$(cat "$T/journal" 2>/dev/null)" "1 The First is down after an update|"
 heard >/dev/null; sed -i s/topic/moved/ "$H/settings.conf"; night send_word x >/dev/null; is "sent elsewhere: not followed" "$(heard | grep -c elsewhere)" 0
 is "sent elsewhere: not sent, and the journal says so" "$(night send_word x) $(heard | grep -c moved) $(grep -c 'NOTIFY_URL did not go out' "$T/journal")" "1 2 2"
 sed -i s/moved/half/ "$H/settings.conf"; is "an answer that is no 2xx: not sent" "$(night send_word x)" 1; heard >/dev/null
