@@ -160,6 +160,8 @@ Neither works while a night is at work. A night that a power cut or `tidy off` h
 - One that opens a port by chance in its trial, another one each time: it will most likely be refused.
 - One with so many small files that the last part of the copy takes more than 2 minutes.
 
+If the home screen keeps something for a user that cannot be read, no app at all is updated that night: that user may have left one out. The reason stands in the widget Tidy.
+
 ### What it cannot see or do
 
 - **A page that opens is not yet an app that works.** It compares the answers of the pages, the health check of the app, and for seven apps something of their own (AdGuard Home, Calibre-Web Automated, Home Assistant, Jellyfin, RomM, Syncthing, Tailscale). So it notices a version that is wholly broken, not one in which a single function is.

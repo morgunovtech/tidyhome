@@ -1256,7 +1256,7 @@ is "left out on the home screen, by whichever user" "$(who '') $(cat "$T/journal
 is "both: the settings have the first word" "$(who UPDATE_SKIP=one)" "one:UPDATE_SKIP Big:it 0"
 printf '%s' '{"skip":["gone","../two","",null,7,["two"],{"two":1},"two\ntwo","$(touch $T/ran)","my_app"]}' | page 1; rm "$P/12/tidyhome.json"
 is "from a profile only names of apps that are here" "$(who '') $(cat "$T/journal")$(ls "$T/ran" 2>/dev/null)" "my_app:it 0 "
-unread() { is "a profile that cannot be read stops nobody, the others count, and the journal tells: $1" "$(who '') $(grep -c 'profile of the home screen could not be read' "$T/journal")" "two:it 0 1"; }
+unread() { is "a profile that cannot be read: the others count, and the journal tells: $1" "$(who '') $(grep -c 'profile of the home screen could not be read' "$T/journal")" "two:it 0 1"; }
 echo '{"skip":["two"]}' | page 2
 for i in '{"skip":["one"]' '' '["one"]' '{"skip":"one"}' '{"skip":{"one":1}}' '{"skip":["one"]}{'; do printf %s "$i" | page 1; unread "$i"; done
 { printf '{"skip":["one"],"x":"'; head -c 65536 /dev/zero | tr '\0' x; printf '"}'; } | page 1; unread "too long"
@@ -1580,6 +1580,15 @@ for i in "1490 14950 waits" "1490 14800 goes" "590 18000 goes" "3600 18000 goes"
   anew; echo "echo \"$up.0 1\" >\"\$T/proc/uptime\"; WHY=\"it had the time\"" >"$T/does.a"; slow b "$every"
   is "its check comes every $every s, and the night has lasted $((up - 5000)) s: it $how" "$(did)" "rest all a$([ $how = waits ] || echo " b") c clean unused [] "; done
 echo "5000.1 1" >"$T/proc/uptime"
+
+# --- a profile of the home screen that is there and cannot be read: its user may have left out any app
+torn_page() { mkdir -p "$T/profiles/1"; echo '{"skip":["b"' >"$T/profiles/1/tidyhome.json"; }
+anew; torn_page; is "a profile that cannot be read: no app is updated, and the clean-up goes on" "$(did) $(of state)" "rest all clean unused []  unknown"
+is "and the reason names it" "$(cat "$S/why")" "a profile of the home screen could not be read, and which apps its user has left out is not known, so no app was updated"
+hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: a profile of the home screen could not be read')" 1
+rm -r "$T/profiles"; at $((2 * DAY)); is "it is whole again: they are updated" "$(did) $(of state)" "rest all a b c clean unused []  ok"
+anew; { declare -f torn_page; echo 'torn_page; WHY="it was looked at"'; } >"$T/does.a"; is "it breaks in the middle of the night: no other app" "$(did) $(cat "$S/why")" "rest all a clean unused []  a profile of the home screen could not be read, and which apps its user has left out is not known, so from then on no app was updated"
+rm -r "$T/profiles"
 
 # --- switches: what was cut off is finished whatever they say
 anew; echo UPDATE=0 >"$H/settings.conf"; is "UPDATE=0: no app, but what was cut off, and the clean-up" "$(did) $(of state)" "rest all clean unused []  ok"

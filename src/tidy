@@ -384,9 +384,10 @@ only_down() { # updates are off: how the others stood would be old when they are
 declare -A LEFT_OUT=()
 BY_SCREEN="it was left out on the home screen" BY_SETTINGS="UPDATE_SKIP in the settings leaves it out"
 SKIP_UNKNOWN=()   # names in UPDATE_SKIP that are no app here
+UNREAD=""   # a profile is there and cannot be read. Its user may have left out any app: then none is updated
 read_skips() { # [quiet]: without a line in the journal, for who only looks
   local d text name list=() here=" " say=journal
-  LEFT_OUT=() SKIP_UNKNOWN=()
+  LEFT_OUT=() SKIP_UNKNOWN=() UNREAD=""
   [ "${1:-}" != quiet ] || say=:
   for d in "$APPS"/*/; do d="${d%/}"; here+="${d##*/} "; done
   # The profiles lie in /DATA, which apps can write to: no way out of it by a link, nothing endless, and only names of apps that are here count.
@@ -397,7 +398,10 @@ read_skips() { # [quiet]: without a line in the journal, for who only looks
     if [ -n "$text" ] && [ "$(LC_ALL=C; echo ${#text})" -le 65536 ] &&
       text="$(jq -r 'if type == "object" and ((.skip // []) | type) == "array" then "read", ((.skip // [])[] | strings | select(contains("\n") | not)) else error("no") end' <<<"$text" 2>/dev/null)"; then
       mapfile -t list <<<"$text"
-    else $say "A profile of the home screen could not be read: which apps its user has left out of the updates is not known"; fi
+    else
+      UNREAD="a profile of the home screen could not be read, and which apps its user has left out is not known"
+      $say "A${UNREAD#a}"
+    fi
     for name in ${list[@]+"${list[@]:1}"}; do ! named "$name" || [ ! -d "$APPS/$name" ] || LEFT_OUT["${name,,}"]="$BY_SCREEN"; done
   done
   # However a person parts the names or puts them in quotes, they mean the same: an app that they left out must not be updated.
@@ -607,7 +611,7 @@ cut_off() { # 0: an update was, and something of it is still to be done
 # much of that would look like a word about an app. So each is asked one small thing first whose answer is known.
 WAY_BACK=(cat cmp cp cut df find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
 NEEDED=("${WAY_BACK[@]}" curl date du sha256sum wc)
-UNABLE=""   # one of them does not work: then no app is updated in this night, and this says which
+UNABLE=""   # one of them does not work, or see UNREAD: then no app is updated in this night, or no other one, and this says why
 does() { # PROGRAM: it does what it is asked
   local LC_ALL=C self="${BASH_SOURCE[0]}"
   case "$1" in
@@ -706,7 +710,7 @@ waits_too_long() { # APP: its health check is waited for up to three times, twic
 update_apps() { # on a night with a clock that is right. All of it has a WHY of its own: that of the clock decides about the clean-up
   local WHY="" UNREACHED=0 UNTRIED="" MOVED="" since app was rc list=()
   UNABLE=""
-  [ "$UPDATE" != 1 ] || able "${NEEDED[@]}" || { UNABLE="$WHY"; echo "No app is updated: $UNABLE."; return 0; }   # first of all: what follows reads files with them
+  [ "$UPDATE" != 1 ] || able "${NEEDED[@]}" || { UNABLE="$WHY, so no app was updated"; echo "No app is updated: $WHY."; return 0; }   # first of all: what follows reads files with them
   since="$(number updates-since)"
   # Written with UPDATE=0 too. One that lies ahead is of a clock that was wrong: the day begins anew.
   if [ -z "$since" ] || [ "$since" -gt "$CLOCK" ]; then keep updates-since "$CLOCK"; since=$CLOCK; fi
@@ -715,6 +719,7 @@ update_apps() { # on a night with a clock that is right. All of it has a WHY of 
   [ -z "$DOUBT$NO_DATA" ] || { echo "No app is updated: ${DOUBT:-$NO_DATA}."; return 0; }
   [ "$LEFT" = 0 ] || { echo "No app is updated: what an update has left could not be put right."; return 0; }
   read_skips   # once with a line in the journal about names that are no app
+  [ -z "$UNREAD" ] || { UNABLE="$UNREAD, so no app was updated"; echo "No app is updated: $UNREAD."; return 0; }
   mapfile -t list < <(in_turn)
   [ ${#list[@]} = 0 ] || wait_warm
   for app in ${list[@]+"${list[@]}"}; do
@@ -724,6 +729,7 @@ update_apps() { # on a night with a clock that is right. All of it has a WHY of 
     if waits_too_long "$app"; then app_said "$app" "it waits for the next night, for its own health check comes so late that this one could last for more than four hours"; continue; fi
     if [ $(($(ticks) - BEGAN)) -ge "$LONGEST" ]; then app_said "$app" "it waits for the next night, this one has lasted for four hours"; continue; fi
     read_skips quiet   # hours may have passed, and a person may have left it out meanwhile
+    [ -z "$UNREAD" ] || { UNABLE="$UNREAD, so from then on no app was updated"; echo "No other app is updated: $UNREAD."; break; }
     if left_out "$app"; then app_skipped "$app" "$WHY"; app_said "$app" "$WHY"; continue; fi
     if untried "$app"; then
       recorded "$app"; [ -n "$WORD" ] || app_skipped "$app" "$UNTRIED_YET"
@@ -763,7 +769,8 @@ skips_now() { # who is left out may have changed since each had its turn, and wh
   local WHY="" line lines dir app was said
   tidy_settings again
   [ "$UPDATE" = 1 ] && [ -z "$DOUBT" ] || return 0
-  read_skips quiet; read_records || return
+  read_skips quiet; [ -z "$UNREAD" ] || return 0
+  read_records || return
   lines=(${RECORDS[@]+"${RECORDS[@]}"})
   for line in ${lines[@]+"${lines[@]}"}; do
     IFS=$'\t' read -r app was _ _ said <<<"$line"
@@ -838,7 +845,7 @@ the_night() {
   rest=""
   if [ "$LEFT" != 0 ]; then rest="what an update has left could not be put right"; elif [ "$OPEN" != 0 ] || cut_off; then rest="$STILL_OPEN"; fi
   [ -z "$NO_DATA" ] || rest="${rest:+$rest, and }$NO_DATA"
-  [ -z "$UNABLE" ] || rest="${rest:+$rest, and }$UNABLE, so no app was updated"
+  [ -z "$UNABLE" ] || rest="${rest:+$rest, and }$UNABLE"
   [ -z "$DOUBT" ] || rest="${rest:+$rest, and }$DOUBT, so from then on no app was updated and nothing deleted"
   if [ -n "$clock" ]; then
     echo "Nothing was deleted: $clock."
@@ -909,6 +916,7 @@ dry_updates() { # asks no registry: whether there is a new version only the nigh
   local LOCK="$LOCK-dry-$$"
   trap clear_desk EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   read_skips quiet
+  [ -z "$UNREAD" ] || { echo "No app would be updated: $UNREAD."; clear_desk; return 0; }
   echo "Updates of apps:"
   since="$(number updates-since)"
   [ -n "$since" ] && [ "$since" -le "$CLOCK" ] && [ $((CLOCK - since)) -ge "$BEFORE_FIRST" ] || echo "  They begin a day after the first night of this version. After that:"
