@@ -395,6 +395,8 @@ const key = async (t, name) => {
   for (const type of ["keyDown", "keyUp"]) await t.c("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: { Enter: 13, Tab: 9 }[name] || 27, text: name === "Enter" && type === "keyDown" ? "\r" : undefined });
 };
 const PROFILE = `fetch("/v1/users/current/custom/tidyhome", { headers: { Authorization: localStorage.getItem("access_token") } }).then((r) => r.json()).then((d) => d.data)`;
+// On the first opening the page writes its own word (`told`) into the profile, with the first drawing. A layout written by a check before that is overwritten.
+const NOTED = `${PROFILE}.then((d) => d?.told === true)`;
 // The smallest of our letters, in pixels.
 const LEAST = `Math.min(...[...document.querySelectorAll(".gs-box *, .apps-panel-app-card-item span")].filter((e) => !e.matches(".gs-grip") && e.offsetWidth && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => parseFloat(getComputedStyle(e).fontSize)))`;
 const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
@@ -479,9 +481,10 @@ const tiny = async () => {
   const s = await server({ DEMO: "alarm" });
   const t = await tab(s.url);
   await t.until(DRAWN);
+  ok(await t.until(NOTED), "small tiles: the page has written its own word first");
   await t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, size: "s", at: { now: 2 } }) }).then(() => 1)`);
   await t.reload();
-  await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`);
+  ok(await t.until(`document.documentElement.dataset.gsSize === "s" && ${DRAWN}`), "small tiles: the saved size is there");
   await wait(1000);
   ok((await t.js(LEAST)) >= 12, "small tiles: no letter is smaller than 12", await t.js(LEAST));
   await whole(t, "small tiles");
@@ -923,6 +926,7 @@ async function sky(locale, short) {
   const s = await server({});
   const t = await tab(s.url, { locale, init: SKY });
   await t.until(DRAWN);
+  ok(await t.until(NOTED), `${locale}: the page has written its own word first`);
   await t.js(PLACE);
   await t.reload();
   ok(await t.until(`document.querySelector(".gs-weather")?.children.length === 3`), `${locale}: the weather is there`);

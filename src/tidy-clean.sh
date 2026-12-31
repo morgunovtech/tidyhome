@@ -196,6 +196,8 @@ bytes() { # words like 1.5MB, one a line -> their sum in bytes
   LC_ALL=C awk '{ n = $1 + 0; sub(/^[0-9.]+/, "", $1); p = index("bkmgt", tolower(substr($1, 1, 1))); if (p) s += n * 1000 ^ (p - 1) } END { printf "%.0f\n", s }'
 }
 clean_builds() { # what Docker keeps to build faster, unused for seven days
+  # "builder prune" is done by a plugin of Docker, buildx, which makes a folder for itself in the home folder of root. On
+  # ZimaOS that is read-only and the plugin gives up, so it gets one of its own beside the lock: the night can write there.
   local days out sum
   days=$((7 + $(raised 7)))
   if [ "$DRY" = 1 ]; then
@@ -203,7 +205,11 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
       out="$(jq -r --argjson t $((NOW - days * 86400)) "$MOMENT"' (. // [])[] | select((.InUse | tostring) == "false")
         | select(((.LastUsedAt // "") | if . == "" then null else . end) // .CreatedAt | try (moment < $t) catch false) | .Size' <<<"$out" 2>/dev/null)" || return 1
   else
-    out="$(dock 600 builder prune -af --filter "until=$((days * 24))h")" || return 1
+    # The folder goes also when Docker fails, hangs or the night is stopped, even while it is being made. systemd then sends its
+    # signal twice: the first one waits for Docker to end, the second must not stop the "rm".
+    out="$(own=""; trap 'trap "" TERM INT HUP; [ -z "$own" ] || rm -rf "$own"' EXIT; trap 'exit 1' TERM INT HUP
+      own="$(mktemp -d "${LOCK%.lock}-buildx.XXXXXX" 2>/dev/null)" || exit 1
+      BUILDX_CONFIG="$own" dock 600 builder prune -af --filter "until=$((days * 24))h")" || return 1
     out="$(awk '/^Total/ { t = $NF } END { print t }' <<<"$out")"
   fi
   sum="$(bytes <<<"$out")"
