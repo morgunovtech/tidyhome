@@ -16,6 +16,7 @@ KillMode=control-group
 TimeoutStopSec=90
 ExecStopPost=-/bin/bash /etc/tidyhome/tidy rest
 OOMScoreAdjust=1000
+SyslogIdentifier=tidyhome-tidy
 
 [Install]
 WantedBy=multi-user.target

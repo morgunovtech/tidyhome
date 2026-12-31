@@ -1508,7 +1508,10 @@ at $((DAY - 1700)); is "the next night, half an hour early: all of them, before 
 is "installed again: the day does not begin anew" "$(cat "$S/updates-since")" "$base"
 is "one line for each app in the journal" "$(journaled)" $'a: it has the newest version\nb: it has the newest version\nc: it has the newest version'
 is "and for the person who waits" "$(says '^  a: it has the newest version$')" 1
-JOURNAL_STREAM=8:1 hour >/dev/null; is "in the unit each line stands there once" "$(says '^  a:') $(journaled | grep -c '^a:')" "0 1"
+# What the unit prints is in the journal with its name for sure; a line of "logger" may be there without it.
+in_unit() { JOURNAL_STREAM="$(stat -c %d:%i "$T/said")" hour "to_unit; tidy_run"; }
+in_unit >/dev/null; is "in the unit each line stands there once, printed by the night itself" "$(says '^a: it has') $(says '^  a:') $(journaled | grep -c '^a:')" "1 0 0"
+JOURNAL_STREAM=8:1 hour "to_unit; tidy_run" >/dev/null; is "by hand, in a terminal that a service has opened: as everywhere" "$(says '^a:') $(says '^  a:') $(journaled | grep -c '^a:')" "0 1 1"
 echo $((base + 90 * DAY)) >"$S/updates-since"; is "a day that lies ahead begins anew" "$(did)" "rest all clean unused [] "
 
 # --- who has waited longest

@@ -56,6 +56,11 @@ t "if memory runs out, the night is stopped first, and the screen like any other
 t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service
 t "a night: went well" state ok
+# "check" sends people to "journalctl -u". What the night says of the apps has to be there, once, and under its name as well.
+echo UPDATE_SKIP=nobody >$DIR/settings.conf; since="$(cat $S/updates-since)"; echo $(($(date +%s) - 90000)) >$S/updates-since; systemctl start $N.service; journalctl --sync
+told() { journalctl "$@" --since -1min -o cat | grep -c 'names what is no app here: nobody$'; }
+t "the journal of the unit has what the night says of the apps, once" test "$(told -u $N.service) $(told -t $N)" = "1 1"
+rm $DIR/settings.conf; echo "$since" >$S/updates-since
 # What an update has left, under a real systemd. A line that names no container goes as soon as somebody looks after it.
 F9=tidyhome-finish.service
 gone_soon() { local _; for _ in {1..80}; do [ -e "$1" ] || return 0; sleep 0.25; done; return 1; }

@@ -372,7 +372,15 @@ first_update() { # when that night begins, for the screen; 0: that is over, or i
 }
 
 # --- a word outside, when an app is down after an update, and when it works again. It holds the title of the app and nothing else
-journal() { logger -t tidyhome-tidy -- "${1:0:300}" 2>/dev/null; }
+OUT=""   # in the unit of the night, or in that of the start: where its output goes, and that is the journal
+to_unit() { # sets OUT. JOURNAL_STREAM alone does not tell: a terminal in the browser may come from a service, and then it is there too
+  local fd
+  exec {fd}>&1
+  if [ -n "${JOURNAL_STREAM:-}" ] && [ "$(stat -Lc %d:%i "/dev/fd/$fd" 2>/dev/null)" = "$JOURNAL_STREAM" ]; then OUT=$fd; else exec {fd}>&-; fi
+}
+journal() { # In a unit it is printed: "journalctl -u" knows a line of "logger" only if that program lives long enough to be asked whose it is
+  if [ -n "$OUT" ]; then printf '%s\n' "${1:0:300}" >&"$OUT"; else logger -t tidyhome-tidy -- "${1:0:300}" 2>/dev/null; fi
+}
 title_of() { # APP -> the name that stands under its picture
   local title
   title="$(read_spec "$1" && jq -r '.["x-casaos"].title | if type == "object" then [.custom, .en_us, .en_US, .[]] else [.] end | map(strings | select(explode | any(. > 32))) | .[0] // empty' "$SPEC" 2>/dev/null)"
@@ -503,9 +511,9 @@ LEFT=0                  # 1: a container may still be paused, or something of a 
 declare -A FRESH=()     # the apps with a new version of this night, and when they had been updated before; "-": not known
 UNTRIED_YET="it could not be tried on a copy a short time ago"
 
-app_said() { # APP SENTENCE: a line in the journal, and one for the person who waits. In the unit of the night both are the same place
+app_said() { # APP SENTENCE: a line in the journal, and one for the person who waits. In a unit both are the same place
   journal "$1: $2"
-  [ -n "${JOURNAL_STREAM:-}" ] || printf '  %s: %s\n' "$1" "$2"
+  [ -n "$OUT" ] || printf '  %s: %s\n' "$1" "$2"
 }
 own_docker() { # a folder for the programs of Docker, one for the whole run: the home folder of root is read-only on ZimaOS. It lies on the desk and goes with it
   desk && { [ -d "$DESK/docker/buildx" ] || mkdir -m 700 "$DESK/docker/buildx" 2>/dev/null; } && export DOCKER_CONFIG="$DESK/docker" BUILDX_CONFIG="$DESK/docker/buildx"
@@ -693,7 +701,7 @@ tidy_finish() { # by hand too. Soon after the start of the server, by tidyhome-f
   cut_off || return 0   # who had the lock has done it
   begin_work
   forget_gone
-  if [ -n "${JOURNAL_STREAM:-}" ]; then put_right; else put_right_aloud || rc=1; fi   # in the unit the journal has it already
+  if [ -n "$OUT" ]; then put_right; else put_right_aloud || rc=1; fi   # in the unit the journal has it already
   write_status again
   return $rc
 }
@@ -921,8 +929,8 @@ case "${1:-status}" in
   updates) updates_told ;;
   no-cards) cards_away ;;   # for "tidyhome uninstall"
   --dry-run) root "$1"; tidy_dry ;;
-  finish|rest) root "$1"; "tidy_$1" ;;   # for the units
-  run|on|off|status) root "${1:-status}"; "tidy_${1:-status}" ;;
+  finish|rest) root "$1"; to_unit; "tidy_$1" ;;   # for the units
+  run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
   leave) root "$1"; tidy_leave ;;   # for "tidyhome uninstall"
   try) [ $# = 2 ] || [ $# = 3 ] || usage; root "$1"; tidy_try "${@:2}" ;;
   back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; root "$1"; tidy_back "${@:2}" ;;

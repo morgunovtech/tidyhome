@@ -23,3 +23,5 @@ Nice=10
 IOSchedulingClass=idle
 # If memory runs out, the clean-up is stopped first, and not somebody's app.
 OOMScoreAdjust=1000
+# By this name "journalctl -t" finds the lines too, with those of a run by hand.
+SyslogIdentifier=tidyhome-tidy
