@@ -167,6 +167,27 @@ idle() { # $1: a release from before the night service. The way back to it leave
   planted "$2"
 }
 
+# ZimaOS's own notices: that it takes one from TidyHome, keeps it and gives it back. Its interface is not a promised one: this is where
+# a new version of ZimaOS shows that it changed. With the very functions of the night service.
+# shellcheck disable=SC1091  # it lies there once TidyHome is installed
+bell() { (. /etc/tidyhome/tidy; "$@"); }
+cards() { bell bus GET /ysk | jq -r '.data[].id' | grep -c '^tidyhome:'; }
+# shellcheck disable=SC2329  # "within" calls it
+rings() { [ "$(cards)" = 0 ]; }
+notices() {
+  local id
+  within 60 "ZimaOS answers for its notices, and there is none of ours" rings
+  echo "$(cat /run/casaos/message-bus.url 2>&1), $(bell bus GET /ysk | head -c 300)" | says
+  id="$(bell card_id $T)"
+  bell card_up $T "An app"; bell card_there "$id"; ok $? "a notice about an app that is down: ZimaOS keeps it"
+  bell bus GET /ysk | jq -c --arg i "$id" '.data[] | select(.id == $i)' | head -c 700 | says
+  [ "$(bell bus GET /ysk | jq -r --arg i "$id" '.data[] | select(.id == $i) | .content.bodyIconWithText.description')" = "An app is down after an update" ]; ok $? "with its words"
+  bell card_up $T "An app"; [ "$(cards)" = 1 ]; ok $? "twice the same is one notice"
+  bell card_up $T-2 "Another app"; bell card_away $T; sleep 1
+  ! bell card_there "$id" && [ "$(cards)" = 1 ]; ok $? "it is taken away, and no other with it"
+  bell cards_away; rings; ok $? "none is left"
+}
+
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 
 echo; echo "== $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release), start $(cat $S/start 2>/dev/null || echo 1), $(cut -d' ' -f1 /proc/uptime) s after the kernel"
@@ -191,6 +212,7 @@ if [ ! -f $S/start ]; then
   tools
   plant
   night
+  notices
   $G check | says
   browser
   z install --force $FROM/next/tidyhome.raw; ok $? "zpkg install --force of a newer version"
@@ -224,7 +246,10 @@ idle "$last" "after the uninstall of $last"
 z install $FROM/tidyhome.raw; ok $? "zpkg install of this version, to take it away by its own means"
 within 130 "$this is on" version "$this"
 within 10 "its night service too" night_on
-$G uninstall; z remove tidyhome; ok $? "uninstall, then zpkg remove"
+bell card_up $T "An app"; [ "$(cards)" -ge 1 ]; ok $? "a notice, for the uninstall to take away"
+$G uninstall; port="$(sed -n 's|^http://127.0.0.1:||p' /run/casaos/message-bus.url)"; sleep 1
+bells="$(curl -s -m 5 "http://127.0.0.1:$port/v2/message_bus/ysk")"; grep -q '"data"' <<<"$bells" && ! grep -q tidyhome: <<<"$bells"; ok $? "the uninstall leaves no notice of ours"
+z remove tidyhome; ok $? "uninstall, then zpkg remove"
 within 20 "ZimaOS's own page to the byte" native
 within 5 "nothing is left" clean; left | says
 planted "after the uninstall"

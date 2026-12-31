@@ -244,12 +244,45 @@ is "and still JSON after the cut" "$(json "$night")" 1
 rm "$T/state/left-alone"; printf '%s\n' 'the "clock" went \back' >"$T/state/why"
 is "why it is not known how the night went" "$(tells 60 unknown | sed 's/.*"since":7,//')" '"left":[],"why":"the \"clock\" went \\back"}'
 is "the reason of an earlier night is not told with a good one" "$(tells 60 ok | sed 's/.*"since":7,//')" '"left":[],"why":""}'
+is "an app is down, and the night did not end well either" "$(tells 60 down | sed 's/.*"since":7,//')" '"left":[],"why":"the \"clock\" went \\back"}'
 rm "$T/state/why"; is "not known, and no reason" "$(tells 60 unknown | sed 's/.*"since":7,//')" '"left":[],"why":""}'
-# The writer itself: what it writes is what is read here.
-for i in ok busy down stale off unknown; do
-  bash -c '. src/tidy; EPOCHSECONDS=$2 TRASH_DAYS=90; write_status "$1"' _ $i "$EPOCHSECONDS" >/dev/null 2>&1
-  is "as src/tidy writes it: $i" "$(asked | sed 's/"at":[0-9]*,//')" "{\"state\":\"$i\",\"moving\":null,\"down\":[],\"stale\":[],\"skipped\":[],\"freed\":0,\"since\":0,\"days\":90,\"left\":[],\"why\":\"\"}"
-done
+# The writer itself: what it writes is what is read here. "first": the first night that updates, as the screen may tell it once.
+mkdir -p "$T/root/var/lib/casaos/apps"/{one,two,three,four}
+writes() { # WORDS OF write_status, then anything to do before it
+  TIDYHOME_ROOT="$T/root" bash -c '. src/tidy; EPOCHSECONDS=$2 TRASH_DAYS=90; eval "$3"; write_status $1' _ "$1" "$EPOCHSECONDS" "${2:-}" >/dev/null 2>&1
+  asked | sed 's/"at":[0-9]*,//'
+}
+wrote() { echo "{\"state\":\"$1\",\"moving\":$2,\"down\":[$3],\"stale\":[$4],\"skipped\":[$5],\"freed\":0,\"since\":0,\"days\":90,\"update\":${7:-1},\"first\":0,\"left\":[],\"why\":\"\"${6:+,\"reasons\":{$6\}}}"; }
+for i in ok off unknown; do is "as src/tidy writes it: $i" "$(writes $i)" "$(wrote $i null "" "" "")"; done
+printf 'one\tskipped\t5\t0\tits data are in a volume\nthree\tstale\t5\t0\tit "says" no\ntwo\tdown\t5\t0\tit did not come back\nfour\tok\t5\t0\t\ngone\tdown\t5\t0\tx\n' >"$T/state/apps"
+why='"two":"it did not come back","three":"it \"says\" no","one":"its data are in a volume"'
+is "what became of the apps, and why: down comes first" "$(writes ok)" "$(wrote down null '"two"' '"three"' '"one"' "$why")"
+is "one that is down is said, however the night went" "$(writes unknown | cut -c1-45) $(json "$(asked)")" '{"state":"down","moving":null,"down":["two"], 1'
+is "switched off: only what is down" "$(writes off)" "$(wrote off null '"two"' "" "" '"two":"it did not come back"')"
+is "UPDATE=0: only what is down" "$(writes ok 'UPDATE=0')" "$(wrote down null '"two"' "" "" '"two":"it did not come back"' 0)"
+sed -i '/^two/d' "$T/state/apps"
+is "one is behind" "$(writes ok | cut -c1-16) $(writes unknown | cut -c1-18)" '{"state":"stale" {"state":"unknown"'
+sed -i '/^three/d' "$T/state/apps"
+is "one that cannot be updated is no fault" "$(writes ok)" "$(wrote ok null "" "" '"one"' '"one":"its data are in a volume"')"
+# An app is being updated: as long as the program that says so is there, and the server has not started anew since.
+up="$T/uptime"; mkdir "$up"; echo "9000.12 5.0" >"$up/uptime"
+writes "busy one" >/dev/null; mkdir "$up/$(cat "$T/state/pid")"; busy='"state":"busy","moving":"one"'; cut='"state":"unknown","moving":null'
+now_is() { PROC="$up" asked | grep -oE '"state":"[a-z]*","moving":(null|"[^"]*")'; }
+is "an app is being updated: which one" "$(now_is) $(json "$(PROC="$up" asked)")" "$busy 1"
+echo "0.50 0.1" >"$up/uptime"; sed -i "s/\"at\":[0-9]*/\"at\":$((EPOCHSECONDS - 60))/" "$T/state/status.json"
+is "the server started anew in the middle of it: nobody is at work" "$(now_is) $(json "$(PROC="$up" asked)")" "$cut 1"
+echo "9000.12 5.0" >"$up/uptime"; is "it is not that long ago" "$(now_is)" "$busy"
+rmdir "$up/$(cat "$T/state/pid")"; is "the program was ended in the middle of it: nobody is at work" "$(now_is)" "$cut"
+rm "$T/state/pid"; is "nobody knows which program it was" "$(now_is)" "$cut"
+rm -r "$up"
+# More apps than any server has: the line stays one that is read, and what is in it is whole.
+for i in {1..400}; do mkdir "$T/root/var/lib/casaos/apps/an-app-with-a-long-name-$i"; printf 'an-app-with-a-long-name-%s\tskipped\t5\t0\tits "data" are in a volume\n' "$i"; done >"$T/state/apps"
+writes ok >"$T/many"; is "four hundred apps that are not updated: still read, still JSON" "$(json "$(asked)") $([ "$(grep -o an-app "$T/many" | wc -l)" -gt 200 ] && echo many)" "1 many"
+printf '%s\n' $'a b\tx' $'"x\ty' $'good\ta "b" \\c' $'bad\xff\tx' $'../x\ty' >"$T/state/reasons"
+is "reasons: only plain names of folders" "$(tells 60 ok | grep -o '"reasons".*')" '"reasons":{"good":"a \"b\" \\c"}}'
+rm -rf "$T/state"/{apps,reasons,night} "$T/root"
+for i in '"update":2,"first":0' '"update":1' '"first":0' '"update":1,"first":007' '"update":1,"first":0,"x":1'; do is "not the line of 1.4.0: $i" "$(tells 60 ok "" "30,$i")" null; done
+is "the line of 1.4.0" "$(tells 60 ok "" '30,"update":1,"first":1798700000' | sed 's/.*"days"/"days"/')" '"days":30,"update":1,"first":1798700000,"left":[],"why":""}'
 rm -f "$T/state/status.json"
 
 # Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.

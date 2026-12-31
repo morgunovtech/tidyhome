@@ -51,7 +51,7 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidy-clean.sh tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
@@ -138,7 +138,7 @@ unwritten() { stop "the new files could not be written to $NEW; perhaps the disk
 trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
 { rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
-  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidy-clean.sh" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"; } 2>/dev/null || unwritten
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-{clean,registry,apps,update}.sh "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"; } 2>/dev/null || unwritten
 [ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/" 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten

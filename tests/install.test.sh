@@ -189,6 +189,11 @@ t "a page that is being read right now does not hold it" bash -c "exec 9<$WWW/in
 t "ZimaOS's own page to the byte" test "$(sum)" = "$before"
 $G on >/dev/null
 echo "the end of a log" | gzip >$S/log-app.gz   # it goes with the rest
+# An app that is down is a fault for "check", and none of the installation.
+mkdir /var/lib/casaos/apps/an-app; printf 'an-app\tdown\t5\t0\tit did not come back after an update\n' >$S/apps
+$G check >/tmp/gs-on; t "check: an app is down, exit code 1, and not its name" test "$?$(grep -c '^1 app is down after an update' /tmp/gs-on)$(grep -c an-app /tmp/gs-on)" = 110
+t "an app is down: \"on\" has nothing to complain about" $G on
+rmdir /var/lib/casaos/apps/an-app
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" empty

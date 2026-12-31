@@ -246,6 +246,7 @@ args=(); for i; do i="\${i/#https:\/\//http://127.0.0.1:$port/}"; [ "\$i" != =ht
 exec "$real" "\${args[@]}" <<<"\$config"
 X
 chmod +x "$T/bin/curl"; PATH="$T/bin:$PATH"; hash -r
+# shellcheck disable=SC2034  # src/tidy-registry.sh reads it
 REGISTRY_PAUSE=0.05   # a second in earnest
 fresh() { : >"$T/asked"; : >"$T/called"; : >"$T/config"; }
 get() { # WHAT IMAGE "TAGS": what tags says about it, on one line

@@ -12,7 +12,12 @@ hosts="$(grep -oE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhom
 # The night service asks registries of images which version there is, and nobody else. Who is asked stands in one line of one
 # file, and that file speaks in one place, by https; 127.0.0.1 is the test bench. The service of the screen asks nobody at all.
 rest=(); for i in src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer; do [ "$i" = $asks ] || rest+=("$i"); done
-! grep -hnE '\b(curl|wget)\b|/dev/(tcp|udp)/' "${rest[@]}" | grep -v '127\.0\.0\.1' | grep -vE '^[0-9]+: *#' || no "a service asks somebody outside this server"
+# One line more goes out: the word to the address a person wrote into NOTIFY_URL. "send_word" of src/tidy sends it, nothing else does.
+# shellcheck disable=SC2016  # the words of the files
+word="$(sed -n '/^send_word() {/,/^}/p' src/tidy | grep -E '\bcurl\b' | grep -vE '^ *#')"
+[ "$(grep -c . <<<"$word")" = 1 ] && grep -qF 'curl -q -s -f -g --proto =http,https -m 10 -o /dev/null -A tidyhome -H "Content-Type: text/plain; charset=utf-8" -K - 2>/dev/null && return' <<<"$word" || no "the word to NOTIFY_URL is not sent the way agreed on"
+! grep -hnE '\b(curl|wget)\b|/dev/(tcp|udp)/' "${rest[@]}" | grep -v '127\.0\.0\.1' | grep -vE '^[0-9]+: *#' | grep -vF -- "$word" || no "a service asks somebody outside this server"
+! grep -nE '\$\{?NOTIFY_URL' "${rest[@]}" | grep -vE '^src/tidy:' || no "NOTIFY_URL is read outside src/tidy"
 [ "$(grep -E '^ *REGISTRIES\+?=' $asks)" = 'REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"' ] || no "the list of registries is not the one agreed on"
 ! grep -nE 'REGISTRIES' "${rest[@]}" || no "the list of registries is touched outside its own file"
 hosts="$(grep -vE '^ *#' $asks | grep -oE '\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(io|com|org|net|dev|tech|app|sh|me)\b' | sort -u | grep -vxE '((registry-1|auth|index)\.)?docker\.io|(ghcr|lscr|quay)\.io')"
