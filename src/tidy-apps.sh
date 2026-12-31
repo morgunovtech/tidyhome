@@ -755,12 +755,14 @@ not_asked() { # ANSWER -> "service port, service port", nothing of what the app 
 }
 
 boxes_in() { grep '^box' <<<"$1"; }   # ANSWER -> its lines about the containers. They stay the same as long as nothing stops or is started again
-unbroken() { # GOOD BEFORE ANSWER SECONDS: its containers have not fallen. GOOD are those of the first good answer: from then on nothing may change.
-  # Without it an app may end when its database is not ready yet, and Docker starts it again, ten times in the first minute. It has
-  # fallen when that has happened five times since BEFORE, and SECONDS, the time since the first look, are more than such a start takes
+unbroken() { # GOOD BEFORE ANSWER LATE: its containers have not fallen. GOOD are those of the first good answer: from then on nothing may change.
+  # Without it an app may end when its database is not ready yet, and Docker starts it again, ten times in the first minute. LATE is
+  # what the first look after that minute saw, until then nothing. From there on five ends since BEFORE are a fall, if it waits for its
+  # next start at this moment or has ended once more since LATE. One that has run since then may only be busy with its data
   [ -z "$1" ] || { [ "$(boxes_in "$3")" = "$1" ]; return; }
-  printf '%s\nnow\n%s\n' "$2" "$3" | awk -F '\t' -v late="$(($4 >= STARTING))" '$1 == "now" { now = 1 } $1 != "box" { next } { split($5, id, "@") } !now { was[id[1]] = $4; next }
-    $3 != "runs" && $3 != "restarts" || late && $4 - was[id[1]] >= 5 { fell = 1 } END { exit fell }'
+  printf '%s\nnow\n%s\nnow\n%s\n' "$2" "$4" "$3" | awk -F '\t' '$1 == "now" { now++ } $1 != "box" { next } { split($5, id, "@") }
+    now == 0 { was[id[1]] = $4; next } now == 1 { late[id[1]] = $4; next }
+    $3 != "runs" && $3 != "restarts" || (id[1] in late) && $4 - was[id[1]] >= 5 && ($3 == "restarts" || $4 > late[id[1]]) { fell = 1 } END { exit fell }'
 }
 speaker() { # ANSWER -> who in it proves that the app works: "main", or "moves" if the main service has no way to do so; else nothing
   awk -F '\t' '$1 == "box" { role[$2] = $6; if ($6 == "main") main = $2 }
@@ -847,7 +849,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
   # new, and a page that only says "starting" may stay for a minute. If an app says something else each time, three looks must
   # differ in the same places, and those are left out. A page with an error of the server (5xx) is waited for till the end, and is
   # then no proof of anything. So is a main service with nothing to show: it may open its page later than the others.
-  local end=$((SECONDS + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" now new who why="$SILENT" rc chance=""
+  local end=$((SECONDS + PATIENCE)) known="${3:-}" good="" before="" last="" both="" held="" agreed=0 need=1 first="" minute="" now new who why="$SILENT" rc chance=""
   [ "$2" != try ] || need=2
   while :; do
     rc=0; now="$(answer "$@")" || rc=$?
@@ -856,7 +858,8 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
     else
       # In a rehearsal the containers are new, so all their starts count; in place only those since the first look.
       if [ -z "$first" ]; then first=$SECONDS; [ "$2" = try ] || before="$(boxes_in "$now")"; fi
-      unbroken "$good" "$before" "$now" $((SECONDS - first)) || { cannot "$FELL"; return; }
+      [ -n "$minute" ] || [ $((SECONDS - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
+      unbroken "$good" "$before" "$now" "$minute" || { cannot "$FELL"; return; }
       if [ "$2" = here ]; then chance="$(by_chance "$now" "$known" left)" now="$(by_chance "$now" "$known" rest)"; fi
       new=""
       if ! in_order "$now"; then
@@ -892,7 +895,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
 works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were made or started a moment ago.
   # "still": they have run for longer, after a power cut for instance. How often Docker had to start them before this look does not
   # count then, nor do the books: since OLD was written down, some may have been deleted on purpose.
-  local want="$3" long="$PATIENCE" end now good="" before="" first="" rc UNTIL=""
+  local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc UNTIL=""
   WHY="$NO_PROOF"; [ -n "$(speaker "$want")" ] || return 1
   [ "${4:-}" != still ] || want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")"
   # The network of the house rests on these two.
@@ -902,7 +905,8 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
       if [ -z "$first" ]; then first=$SECONDS; [ "${4:-}" != still ] || before="$(boxes_in "$now")"; fi
-      WHY="$FELL"; unbroken "" "$before" "$now" $((SECONDS - first)) || return 1
+      [ -n "$minute" ] || [ $((SECONDS - first)) -lt "$STARTING" ] || minute="$(boxes_in "$now")"
+      WHY="$FELL"; unbroken "" "$before" "$now" "$minute" || return 1
       ! same_answer "$want" "$now" || break
       boxes_in "$now" | cut -f3 | grep -qvx runs || WHY="$DIFFERS"
     else
@@ -918,7 +922,7 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
   while :; do
     rc=0; now="$(answer "$1" "$2" "$want" only)" || rc=$?
     if [ $rc = 0 ]; then
-      WHY="$FELL"; unbroken "$good" "" "$now" 0 || return 1
+      WHY="$FELL"; unbroken "$good" "" "$now" "" || return 1
       WHY=""; ! same_answer "$want" "$now" || return 0
       WHY="$DIFFERS"
     else

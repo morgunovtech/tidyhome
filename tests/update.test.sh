@@ -144,8 +144,8 @@ group_late() {
 
 # What src/tidy-apps.sh says of the app of the bench, in place and in a rehearsal, against the real Docker of ZimaOS.
 asks() { # NAME SECOND-LOOK COMMAND…: a function of the night service, in the machine. "verdict" is "works" with its reason in words.
-  # WAIT: so many seconds may pass until the first good answer
-  in_it "$1" env TIDYHOME_LOCK=/run/asks TIDYHOME_PATIENCE="${WAIT:-8}" TIDYHOME_SECOND_LOOK="$2" bash -c '. /etc/tidyhome/tidy; . /etc/tidyhome/tidy-registry.sh; . /etc/tidyhome/tidy-apps.sh
+  # WAIT: so many seconds may pass until the first good answer. START: so many in which it may end as often as it likes
+  in_it "$1" env TIDYHOME_LOCK=/run/asks TIDYHOME_PATIENCE="${WAIT:-8}" TIDYHOME_STARTING="${START:-60}" TIDYHOME_SECOND_LOOK="$2" bash -c '. /etc/tidyhome/tidy; . /etc/tidyhome/tidy-registry.sh; . /etc/tidyhome/tidy-apps.sh
     verdict() { if works probe "$1" "$(cat "/run/old.$1")" ${2+"$2"}; then echo works; else echo "$WHY"; fi; }
     "$@"' _ "${@:3}"
 }
@@ -156,10 +156,11 @@ rehearsed() { # NAME VERSION [MORE]: this version on a fresh copy of the good da
 X
     docker compose -f /run/try.json down -v -t 0; rm -rf /DATA/copy; cp -a /DATA/good /DATA/copy; docker compose -f /run/try.json up -d --quiet-pull' _ "$2" "${3:-}" >/dev/null 2>&1
 }
-needs_database() { # NAME SECONDS: 1.1.0 in place, which ends at once until its database is there, so many seconds from now. No health check
+needs_database() { # NAME SECONDS [SILENT]: 1.1.0 in place, which ends at once until its database is there, so many seconds from now, and then
+  # says nothing for SILENT seconds. No health check
   in_place "$1" 1.1.0
-  in_it "$1" sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i "s|^    command: .*|    command: [sh, -c, \"[ \$\$(date +%s) -ge $(($(date +%s) + $1)) ] \|\| exit 1; exec sh /run.sh\"]|" docker-compose.yml &&
-    DOCKER_CONFIG=/run/asks-docker docker compose up -d' _ "$2" >/dev/null 2>&1
+  in_it "$1" sh -c 'docker rm -f probe; cd /var/lib/casaos/apps/probe && sed -i "s|^    command: .*|    command: [sh, -c, \"[ \$\$(date +%s) -ge $(($(date +%s) + $1)) ] \|\| exit 1; sleep $2; exec sh /run.sh\"]|" docker-compose.yml &&
+    DOCKER_CONFIG=/run/asks-docker docker compose up -d' _ "$2" "${3:-0}" >/dev/null 2>&1
 }
 group_answers() {
   local page=$'health\tprobe\tnone\npage\tprobe\t8080\thttp\t200\t=\t=probe\n' i v want began
@@ -176,6 +177,10 @@ group_answers() {
   machine c || return 1
   good_data c; in_it c sh -c 'printf "%s\n" "$1" >/run/old.here' _ "$(in_it a cat /run/old.here)"; needs_database c 1000
   { began=$SECONDS; WAIT=200 asks c 2 verdict here; echo $((SECONDS - began)); } >"$T/never" &
+  # Another one ends more than five times, and then works on its data in silence until long after that minute.
+  machine d || return 1
+  good_data d; in_it d sh -c 'printf "%s\n" "$1" >/run/old.here' _ "$(in_it a cat /run/old.here)"; needs_database d 12 75
+  { WAIT=200 asks d 2 verdict here; restarts d; } >"$T/silent" &
   # 1.3.0 ends after 40 seconds. Whoever looks once believes it; the second look must come later than that.
   rehearsed b 1.3.0; in_place b 1.3.0
   asks b 45 verdict try >"$T/late.try" & asks b 45 verdict here >"$T/late.here" &
@@ -186,9 +191,10 @@ group_answers() {
     [ "$v" != 1.2.0 ] || is "nobody waits for one that has ended" "$([ $((SECONDS - began)) -le 5 ] && echo yes)" yes
   done
   for i in "1.1.0 works" "1.6.0 $differs" "1.2.0 $fell"; do
-    v="${i%% *}" want="${i#* }"; in_place a "$v"; is "$v in place" "$(asks a 2 verdict here)" "$want"
+    v="${i%% *}" want="${i#* }"; in_place a "$v"; [ "$v" != 1.2.0 ] || local WAIT=40 START=5
+    is "$v in place" "$(asks a 2 verdict here)" "$want"
   done
-  in_place a 1.1.0
+  unset WAIT START; in_place a 1.1.0
   in_it a docker kill -s KILL "$(in_it a docker inspect -f '{{.Id}}' probe)" >/dev/null; in_it a docker start probe >/dev/null; sleep 1
   is "started by hand after a kill" "$(asks a 2 verdict here)" works
   in_it a sh -c 'kill -9 "$(docker inspect -f "{{.State.Pid}}" probe)"'; for _ in {1..50}; do [ "$(restarts a)" = "running 1" ] && break; sleep 0.1; done
@@ -220,6 +226,8 @@ group_answers() {
   wait
   { read -r v; read -r i; } <"$T/never"; is "a database that never comes" "$v" "$fell"
   is "that is known soon after a minute ($i s)" "$([ "$i" -ge 60 ] && [ "$i" -le 80 ] && echo yes)" yes
+  { read -r v; read -r i; } <"$T/silent"; is "one that is silent for 75 seconds after its starts" "$v" works
+  is "it had ended five times at least ($i)" "$([[ "$i" =~ ^running\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -ge 5 ] && echo yes)" yes
   is "1.3.0 on a copy" "$(cat "$T/late.try")" "$fell"; is "1.3.0 in place" "$(cat "$T/late.here")" "$fell"
 }
 

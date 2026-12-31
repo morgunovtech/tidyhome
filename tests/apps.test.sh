@@ -771,14 +771,15 @@ done
 # An app that starts before its database does ends, and Docker starts it again.
 app a "$web"; listens a-web 8080; wipe_pages; change 'map(.State.Status = "restarting" | .RestartCount = 40)'
 later 1.5 "says_page 8080 \"200 OK\" \"Thing\"; change 'map(.State.Status = \"running\" | .RestartCount = 43)'"; is "settled: started again before its first good answer" "$(settled)" "health web none;page web 8080 http 200 = =thing;"; wait "$late"
-rm "$W/8080"; later 1.5 "change 'map(.RestartCount = 49)'"; is "settled: but not again and again" "$(settled)" "why $FELL;"; wait "$late"
+rm "$W/8080"; later 1.5 "change 'map(.State.Status = \"restarting\" | .RestartCount = 49)'"; is "settled: but not again and again" "$(settled)" "why $FELL;"; wait "$late"
 
 # In a rehearsal nobody knows yet how it looks when it is ready.
 tried_out() { settled_answer a try | grep -v '^box' | tr '\t\n' ' ;'; }
 app a "$web"; listens a-web 8080; change 'map(.Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
 says_page 8080 "200 OK" "Starting"; later 1.6 "says_page 8080 \"200 OK\" \"Thing\""; is "settled: in a rehearsal it is looked at three times" "$(tried_out)" "health web none;page web 8080 http 200 = =thing;"; wait "$late"
 change 'map(.RestartCount = 6)'; is "settled: started again until its database was there" "$(tried_out)" "health web none;page web 8080 http 200 = =thing;"
-wipe_pages; is "settled: its containers are new there, so each start counts" "$(tried_out)" "why $FELL;"
+wipe_pages; later 3 "says_page 8080 \"200 OK\" \"Thing\""; is "settled: it has run since, and says nothing for a while" "$(PATIENCE=20; tried_out)" "health web none;page web 8080 http 200 = =thing;"; wait "$late"
+wipe_pages; change 'map(.State.Status = "restarting")'; is "settled: its containers are new there, so each start counts" "$(tried_out)" "why $FELL;"
 
 # In place every page of the app is asked, whatever the rehearsal had.
 app a "$web"; listens a-web 8080 8081; health a-web healthy; says_page 8080 "200 OK" "Thing"; says_page 8081 "502 No" ""
@@ -810,14 +811,17 @@ fresh; later 0.8 "change 'map(.RestartCount = 1)'"; is "works: Docker had to sta
 fresh; later 0.8 "change 'map(.State.StartedAt = \"2026-12-31T04:40:00Z\")'"; is "works: somebody started it again" "$(tried)" "$FELL"; wait "$late"
 fresh; change 'map(.RestartCount = 5)'; is "works: and before it, as its database was not ready" "$(tried)" yes
 fresh; change 'map(.RestartCount = 9)'; is "works: as often as it likes at first" "$(tried)" yes
-fresh; rm "$W/8080"; change 'map(.RestartCount = 5)'; is "works: five times, and still nothing" "$(tried)" "$FELL"; n="$(cat "$T/took")"; is "works: known as soon as a start may last" "$([ "$n" -ge 2 ] && [ "$n" -le 4 ] && echo yes)" yes
-change 'map(.RestartCount = 4)'; is "works: four times is not enough for that" "$(tried)" "it does not answer as it did before"
+fresh; rm "$W/8080"; change 'map(.RestartCount = 5)'; later 3 "says_page 8080 \"200 OK\" \"Thing 1.2.4\""; is "works: five times, and it has run since, silent for a while" "$(PATIENCE=20; tried)" yes; wait "$late"
+rm "$W/8080"; is "works: silent for good, which is another fault" "$(tried)" "it does not answer as it did before"
+later 3.5 "change 'map(.RestartCount = 6)'"; is "works: and once more after that time" "$(tried)" "$FELL"; wait "$late"
+change 'map(.State.Status = "restarting" | .RestartCount = 5)'; is "works: five times, and still nothing" "$(tried)" "$FELL"; n="$(cat "$T/took")"; is "works: known as soon as a start may last" "$([ "$n" -ge 2 ] && [ "$n" -le 4 ] && echo yes)" yes
+change 'map(.State.Status = "running" | .RestartCount = 4)'; is "works: four times is not enough for that" "$(tried)" "it does not answer as it did before"
 fresh; change 'map(.State.Status = "restarting")'; later 1.5 "change 'map(.State.Status = \"running\" | .RestartCount = 2)'"; is "works: it is waited for between two starts" "$(tried)" yes; wait "$late"
 fresh; change 'map(.State.Status = "restarting")'; is "works: and that has an end" "$(tried)" "$FELL"
 fresh; change 'map(.RestartCount = 40)'; is "works: which does not count for one that has run for longer" "$(tried still)" yes
-rm "$W/8080"; later 1 "change 'map(.RestartCount = 46)'"; is "works: but what comes then does" "$(tried still)" "$FELL"; wait "$late"
-fresh; later 2.5 "rm '$W/8080'"; ( sleep 5.2; says_page 8080 "200 OK" "Thing 1.2.4" ) & is "works: silent for a moment a minute later" "$(SECOND_LOOK=3; tried)" yes; wait "$late" $!
-fresh; later 2.5 "rm '$W/8080'"; ( sleep 5.2; change 'map(.RestartCount = 1)'; says_page 8080 "200 OK" "Thing 1.2.4" ) & is "works: but not with a new start" "$(SECOND_LOOK=3; tried)" "$FELL"; wait "$late" $!
+rm "$W/8080"; later 1 "change 'map(.State.Status = \"restarting\" | .RestartCount = 46)'"; is "works: but what comes then does" "$(tried still)" "$FELL"; wait "$late"
+fresh; later 5 "rm '$W/8080'"; ( sleep 9; says_page 8080 "200 OK" "Thing 1.2.4" ) & is "works: silent for a moment a minute later" "$(SECOND_LOOK=6; tried)" yes; wait "$late" $!
+fresh; later 5 "rm '$W/8080'"; ( sleep 9; change 'map(.RestartCount = 1)'; says_page 8080 "200 OK" "Thing 1.2.4" ) & is "works: but not with a new start" "$(SECOND_LOOK=6; tried)" "$FELL"; wait "$late" $!
 fresh; change 'map(.State.Status = "exited")'; is "works: it has stopped" "$(tried)" "$FELL"; is "works: and nobody waits for it" "$([ "$(cat "$T/took")" -le 2 ] && echo yes)" yes
 fresh; touch "$D/silent"; later 2 "rm \"\$D/silent\""; is "works: Docker is slow, that is no stop" "$(tried)" yes; wait "$late"
 fresh; read_spec a; touch "$D/silent"; is "works: it says nothing at all, and that is no word about the app" "$(works a here "$want"; echo "$? $WHY")" "2 Docker does not answer"; rm "$D/silent"
