@@ -3,9 +3,10 @@
 | Test | What it proves | Needs |
 |---|---|---|
 | `bash tests/figures.test.sh` | the words about disks, arrays, UPS, backup, viewers, on made-up answers; what is asked how often; the text of `check` | Bash 5, GNU tools, `jq`, `sqlite3`: a part without its tool is skipped, and says so |
-| `bash tests/tidy.test.sh` | the night service on made-up answers of Docker and systemd: what goes, what stays, when it deletes nothing, what it remembers, its settings, on and off; the network trash with the `find` of GNU and of BusyBox | Bash 5, `flock`, GNU tools; `jq`, `busybox` and root for one part each: without them it is skipped, and says so |
+| `bash tests/tidy.test.sh` | the night service on made-up answers of Docker and systemd: what goes, what stays, when it deletes nothing, what it remembers, its settings, on and off; the network trash with the `find` of GNU and of BusyBox. It is in groups that run side by side, as many at once as there are CPUs; `bash tests/tidy.test.sh GROUP…` runs only those (a wrong name prints the list) | Bash 5, `flock`, GNU tools; `jq`, `busybox` and root for one part each: without them it is skipped, and says so |
 | `node tests/ui.mjs` | the screen in a real browser: widgets, alarms, panels, dragging, settings, phone, contrast and size of letters, the way back to the stock page | Node 22+, Chrome |
 | `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
+| `tests/update.test.sh` | the bench for the updates of apps, by itself for now: machines in containers, each with the Docker of ZimaOS and a registry of its own, and in it an app with a database whose versions are good, broken in four ways, or good on a copy only; what a power cut leaves. A power cut there is a kill of all processes: that something was written without `sync` is not found | root and Docker on a Linux to throw away, the internet |
 | `tests/vm.sh` | the module on a real ZimaOS: the last release, this version over it, a newer one, a restart, `zpkg remove`, the way back to the last release. In between `vm-page.mjs` opens its page in a browser: the widgets for who is signed in, no figures for who is not, and a sign-in that runs out. One night of the clean-up runs there too, with files, a volume, images and a log planted beside what may go: only the large log is cut. After the restart who is not signed in is still refused | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |
 
 `install.test.sh` mounts things and writes to `/etc`. In a virtual machine, never on a server you need:
@@ -14,6 +15,12 @@
 sudo bash tests/bench.sh
 sudo TIDYHOME_TEST=1 bash tests/install.test.sh
 ```
+
+```bash
+sudo TIDYHOME_TEST=1 bash tests/update.test.sh          # all groups at the same time; or name one: bad, good, late, power
+```
+
+It takes its containers and images away at the end; `TIDYHOME_BENCH_KEEP=1` leaves the image of the machine for the next run. What a test can ask of a machine: `tests/update/bench.sh` and `inside.sh`.
 
 `bench.sh` makes a folder that looks like the web page of ZimaOS, out of `demo/page.html`. The pages of ZimaOS belong to IceWhale and are not in this repository. If you have a server, copy its `/usr/share/casaos/www` and give the folder to `bench.sh` and `ui.mjs` as the argument: then the tests run on the real page.
 
