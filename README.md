@@ -158,7 +158,7 @@ Neither works while a night is at work. A night that a power cut or `tidy off` h
 - One with a database in a large or shared folder outside `/DATA/AppData`.
 - One whose image is from another registry, was built by you, or is fixed by its digest (`@sha256:…`).
 - One that shows nothing on its copy by which one could tell that it works. That can happen if it needs a device or the internet.
-- One that opens a port by chance in its trial, another one each time: it will most likely be refused.
+- One whose main part shows nothing but a page on a port by chance, another one at each start.
 - One with so many small files that the last part of the copy takes more than 2 minutes.
 
 If the home screen keeps something for a user that cannot be read, no app at all is updated that night: that user may have left one out. The reason stands in the widget Tidy.

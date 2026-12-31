@@ -965,7 +965,11 @@ by_chance() { # ANSWER KNOWN left|rest: Linux gives a program that names no port
   # both it was no chance. These pages as "left", or the rest of ANSWER without them
   printf '%s\nnow\n%s\n' "$2" "$1" | awk -F '\t' -v OFS='\t' -v want="$3" '!now && $0 == "now" { now = 1; next }
     !now { if ($1 == "page" || $1 == "left") known[$2, $3] = 1; next }
-    $1 == "page" && $3 >= 32768 && !(($2, $3) in known) { if (want == "left") print "left", $2, $3, "~"; next } want == "rest"'
+    $1 == "page" && $3 >= 32768 && !(($2, $3) in known) { if (want == "left") print "left", $2, $3, ($5 ~ /^5/ ? $5 : "~"); next } want == "rest"'
+}
+only_by_chance() { # ANSWER of a rehearsal in which another service speaks: the main one has a page of its own, but on a port by chance. It is the
+  # one that people use, and whether it is as before nobody asks. 1: it has none; 2: not known
+  is_yes "$(awk -F '\t' '$1 == "box" && $6 == "main" { main = $2 } $1 == "left" && $3 >= 32768 { left[$2] = 1 } END { print (main in left ? "yes" : "no") }' <<<"$1")"
 }
 waited_for() { # ANSWER KNOWN: a page in it has an error of the server (5xx), which may go away. Not one that had it in the rehearsal too
   printf '%s\nnow\n%s\n' "$2" "$1" | awk -F '\t' '$0 == "now" { now = 1 } $1 != "left" || $4 !~ /^5/ { next } !now { known[$2, $3] = 1; next }
@@ -1045,8 +1049,10 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
         last="$now"
       fi
       if [ -n "$new" ]; then
-        held="$({ lasting "$new" "$now"; [ -z "$chance" ] || printf '%s\n' "$chance"; } | LC_ALL=C sort)" who="$(speaker "$held")"
-        if [ $agreed -ge $need ] && [ -n "$who" ] && { [ "$who" = main ] || [ "$(speaker "$known")" = "$who" ]; } && ! waited_for "$held" "$known"; then
+        new="$(lasting "$new" "$now")"
+        held="$(printf '%s\n' "$new" ${chance:+"$chance"} | LC_ALL=C sort)" who="$(speaker "$held")"
+        if [ "$2" = try ] && [ "$who" = moves ]; then only_by_chance "$held"; [ $? = 1 ] || who="" held=""; fi
+        if [ $agreed -ge $need ] && [ -n "$who" ] && { [ "$who" = main ] || [ "$(speaker "$known")" = "$who" ]; } && ! waited_for "$new" "$known"; then   # a page by chance is not waited for: its port is never known
           printf '%s\n' "$held"; return 0
         fi
       fi

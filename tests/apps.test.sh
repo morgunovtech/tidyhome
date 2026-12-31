@@ -894,6 +894,21 @@ app a "$web"; listens a-web 8080 8081 40002; says_page 40002 "200 OK" "Thing"; r
 is "by chance: the rehearsal had it" "$(settled_answer a here "${known/8080/40002}" | grep -c $'^page\tweb\t40002')" 1; is "by chance: or had it with an error" "$(settled_answer a here "$known"$'\nleft\tweb\t40002\t500' | grep -c $'^page\tweb\t40002')" 1
 wipe_pages; says_page 40002 "200 OK" "Thing"; is "by chance: it proves nothing" "$(settled_answer a here "$known")" "why"$'\t'"$NO_PROOF"; wipe_pages
 
+# The main service has only such a page: another service must not speak for it in the rehearsal. What it says is not lost.
+app a '{"web":{"image":"maker/thing:1.2.3"},"api":{"image":"maker/api:1.2.3"}}'; listens a-web 40001; listens a-api 8081; says_page 8081 "200 OK" "Api"
+change 'map(del(.Config.ExposedPorts) | .Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
+for i in "200 OK" "500 No"; do says_page 40001 "$i" "Thing"; is "by chance: the only page of the main service, with ${i% *}: nobody speaks for it" "$(settled_answer a try)" "why"$'\t'"$NO_PROOF"; done
+is "by chance: an error of the server is told" "$(by_chance $'page\tweb\t40001\thttp\t500 No\t=\t=x\npage\tapi\t40002\thttp\t404\t=\t=x' "" left | tr '\t\n' ' ;')" "left web 40001 500 No;left api 40002 ~;"
+is "by chance: a broken page of the main service: no other one speaks" "$(speaker $'box\tapi\truns\t0\ta@1\tmoves\nbox\tweb\truns\t0\tb@1\tmain\npage\tapi\t8081\thttp\t200\t=\t=x\nleft\tweb\t40001\t500')" ""
+listens a-web; is "by chance: a main service that shows nothing at all: the other one speaks" "$(settled_answer a try | grep -c $'^page\tapi')" 1
+# Immich: its own page has a name, and one more is there by chance that says 404.
+app a '{"web":{"image":"maker/thing:1.2.3","expose":["8080"]},"api":{"image":"maker/api:1.2.3"}}'; listens a-web 8080 40001; listens a-api 8081
+change 'map(del(.Config.ExposedPorts) | .Config.Labels["com.docker.compose.project"] = "tidyhome-try")'
+says_page 8080 "200 OK" "Thing"; for i in "404 No" "500 No"; do says_page 40001 "$i" "x"; began=$SECONDS; settled_answer a try >"$T/said"
+  is "by chance: the main service has a good page with a name, and one more with ${i% *}" "$(grep -v '^box' "$T/said" | grep -c $'^page\tweb\t8080')$(speaker "$(cat "$T/said")")" 1main
+  is "by chance: and the time is not waited out, ${i% *}" "$([ $((SECONDS - began)) -lt $PATIENCE ] && echo yes)" yes; done
+wipe_pages
+
 # --- the new version is there: does it work
 fresh() { wipe_pages; app a "$web"; listens a-web 8080; says_page 8080 "200 OK" "Thing 1.2.4"; }
 want="$(lines "$box" "$none" "$first")"; want="${want/$'\t80\t'/$'\t8080\t'}"
