@@ -26,7 +26,7 @@ grep -qxF 'private() { [[ "$1" =~ ^(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|19
 # What stands behind a line as a comment is no address: it is cut off first.
 # One line only names the programs that updates need.
 # shellcheck disable=SC2016  # the words of the file
-! grep -hvxF 'NEEDED=("${WAY_BACK[@]}" curl date du sha256sum wc)' "${rest[@]}" | grep -nE '\b(curl|wget)\b|/dev/(tcp|udp)/' | grep -vE '^[0-9]+: *#' | sed 's/  *# .*//' | grep -v '127\.0\.0\.1' | grep -vF -- "$word" | grep -vF -- "${ask##*$'\n'}" || no "a service asks somebody outside this server"
+! grep -hvxF 'NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)' "${rest[@]}" | grep -nE '\b(curl|wget)\b|/dev/(tcp|udp)/' | grep -vE '^[0-9]+: *#' | sed 's/  *# .*//' | grep -v '127\.0\.0\.1' | grep -vF -- "$word" | grep -vF -- "${ask##*$'\n'}" || no "a service asks somebody outside this server"
 ! grep -nE '(^|[^|])\| *keep\b|\bkeep [a-z.-]+ *< *<\(' "${rest[@]}" $asks | grep -vE '^[^:]+:[0-9]+: *#' || no "a state file is written from a pipe: half of it would do if the program is killed"
 ! grep -nE '\$\{?NOTIFY_URL' "${rest[@]}" | grep -vE '^src/tidy:' || no "NOTIFY_URL is read outside src/tidy"
 [ "$(grep -E '^ *REGISTRIES\+?=' $asks)" = 'REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"' ] || no "the list of registries is not the one agreed on"
@@ -40,8 +40,8 @@ hosts+="$(grep -oE 'https?://[A-Za-z0-9.-]+' $asks | sort -u | grep -vxE 'https:
 # shellcheck disable=SC2016  # the words of the files
 ! grep -nE '\bwait +"?\$' src/tidyhome src/tidy src/tidy-*.sh install.sh || no "how a program ended is asked with wait, and Bash now and then answers wrong: see \"steps\" in src/tidy"
 ! grep -nE 'sudo tidyhome( |$)' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh || no "a command nobody has: it lies in no PATH, its name is /etc/tidyhome/tidyhome"
-# These files are loaded into one program, src/tidy after all the others: a second function of the same name would take the place of the first without a word.
-twice="$(grep -hoE '^ *[a-z_][a-z_0-9]*\(\)' src/tidy src/tidy-*.sh | tr -d ' ' | sort | uniq -d)"
+# These files are loaded into one program, the screen's first and src/tidy after all the others: a second function of the same name would take the place of the first without a word.
+twice="$(grep -hoE '^ *[a-z_][a-z_0-9]*\(\)' src/tidyhome src/tidy src/tidy-*.sh | tr -d ' ' | sort | uniq -d)"
 [ -z "$twice" ] || no "two functions have the same name: $twice"
 # What ZimaOS 1.8.1 has not. A program that is not there does not stop anything here: it is a "no" on every server, and on no other Linux.
 scripts=(src/tidyhome src/tidy src/tidy-*.sh install.sh)

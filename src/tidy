@@ -609,8 +609,8 @@ cut_off() { # 0: an update was, and something of it is still to be done
 }
 # The programs that updates lean on. One that is gone, or that does not work after an update of ZimaOS, fails each night in the same way, and
 # much of that would look like a word about an app. So each is asked one small thing first whose answer is known.
-WAY_BACK=(cat cmp cp cut df find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
-NEEDED=("${WAY_BACK[@]}" curl date du sha256sum wc)
+WAY_BACK=(cat cmp cp cut df du find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
+NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)
 UNABLE=""   # one of them does not work, or see UNREAD: then no app is updated in this night, or no other one, and this says why
 does() { # PROGRAM: it does what it is asked
   local LC_ALL=C self="${BASH_SOURCE[0]}"

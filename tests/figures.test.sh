@@ -351,7 +351,7 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
   service
   # The clock is set back by five hours while nobody looks: all that was written is from the future then.
   back() ( # how many times the figures were made, for one page that looked once
-    seats() { :; }; stays() { :; }; begin() { n=1; }; k=0; turn() { echo >>"$T/turned"; figures='{"n":1}'; }
+    seats() { :; }; still_ours() { :; }; begin() { n=1; }; k=0; turn() { echo >>"$T/turned"; figures='{"n":1}'; }
     nap() {
       case $((++k)) in
         3) seen=$((EPOCHSECONDS + 18000)); touch -d '5 hours' "$RUN/health" "$RUN/figures"; touch -d '5 hours' "$RUN/rest" ;;

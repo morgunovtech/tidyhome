@@ -1562,6 +1562,8 @@ echo UPDATE=0 >"$H/settings.conf"; is "UPDATE=0: nobody needs it" "$(did_ill) $(
 anew; ill jq 'exit 0'; mkdir -p "$COPIED/kept/a"; printf '%064d\n' 1 >"$COPIED/kept/a/started"; echo x >"$COPIED/kept/a/begun"
 is "an update was cut off, and the way back lacks a program: what is paused goes on, the rest waits, and the journal says why" \
   "$(did_ill) $(journaled | grep -c 'still not finished: the program jq is missing') $(grep -c 'still not finished.*the program jq' "$S/why")" "rest clean unused []  1 1"
+rm -r "$T/ill"; ill du 'exit 1'
+is "the way back measures with du too: without it the rest waits as well" "$(did_ill) $(journaled | grep -c 'still not finished: the program du is missing')" "rest clean unused []  1"
 rm -r "$T/ill"
 
 # --- what a failure stops

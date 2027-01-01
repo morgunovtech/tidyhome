@@ -149,7 +149,7 @@ lay() { # lays the page, or says why not and leaves ZimaOS's own
   chmod 644 "$RUN/index.html" && mount --bind "$RUN/index.html" "$PAGE"
 }
 page_is_ours() { grep -qsF "$MARK" "$PAGE"; }
-stays() { page_is_ours && ! orphan; }
+still_ours() { page_is_ours && ! orphan; }
 
 # --- the figures, as JSON. While somebody looks: files of the kernel every 2 seconds, programs only every 10 seconds and more seldom.
 plain() { printf %b "${1//\\0/\\00}"; } # a name without the escapes of /proc/mounts and lsblk. "%b" alone reads "\0401", a space and a 1, as one number.
@@ -690,7 +690,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
       # A new user of ZimaOS is seen within seconds.
       [ $((++idle % 10)) != 0 ] || seats
       # Once a minute: a module of ZimaOS that was installed lays its system anew, and our page may be gone from it.
-      [ $((idle % 120)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
+      [ $((idle % 120)) != 0 ] || still_ours || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
       nap 0.5; continue
     fi
     # "On battery since" too: the mains may have come and gone while nobody looked.
@@ -700,7 +700,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
     # Written in place: "read since" is asked of this very file. A page that reads it half-written asks again.
     printf '%s\n' "$figures" >"$file" || return 1
     seats
-    [ $((n % 15)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
+    [ $((n % 15)) != 0 ] || still_ours || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
     nap 2
   done
 }
