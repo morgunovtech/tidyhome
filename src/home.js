@@ -2562,13 +2562,13 @@ var GS = (function () {
         busy = false;
       });
   }
-  /* What is told once for all devices: that there is a clean-up, and before the first night of updates that apps update themselves. One at a time, in this order. */
+  /* What is told once for all devices: before the first night of updates that apps update themselves, and that there is a clean-up. One at a time, in this order: only the first of the two has a date after which it comes too late. */
   /* A word is shown only after the profile has kept that it was. From then on it is "unread" until "Got it": it leaves the page together with the widgets and comes back with them. The tab remembers that, too, or a page that loads itself again would lose it. */
   var word = null,
     asking = false,
     WORDS = [
-      { key: "told", mark: "gs-word", text: firstWord },
       { key: "toldUpdates", mark: "gs-word-updates", text: soon, part: "updates" },
+      { key: "told", mark: "gs-word", text: firstWord },
     ];
   WORDS.forEach(function (w) {
     w.unread = noted(w);
@@ -2581,15 +2581,17 @@ var GS = (function () {
     if (!GS.known || asking) {
       return;
     }
+    /* One that could not be kept does not hold up the other. */
     var w = WORDS.filter(function (x) {
-      return (x.unread || !GS.now[x.key]) && x.text(t);
+      return (GS.now[x.key] ? x.unread : !x.asked) && x.text(t);
     })[0];
     if (w && w.unread && GS.now[w.key]) {
       say(w, w.text(t));
       return;
     }
     hush();
-    if (!w || w.asked) {
+    /* Not behind an open window: it would be noted as told, and nobody has seen it. */
+    if (!w || document.querySelector(".gs-window[open], .gs-details[open]")) {
       return;
     }
     w.asked = asking = true;

@@ -813,41 +813,72 @@ const nights = async (screen, list = NIGHTS) => {
   ok(!t.errors.length, `${on}Tidy: no errors of ours`, t.errors);
   t.close(), s.stop();
 };
-// That apps update themselves is told once, before the first time, and after the word about the clean-up: never both.
+// That apps update themselves is told once, before the first time. It has a date, so the word about the clean-up waits for it: never both.
 const NEWS = { ...NIGHT, ...UPDATING, first: ago(-20 * 3600) };
 const SECTION = `document.querySelector(".gs-window [data-gs-section=updates]")`;
 const wordButton = (t, text) => t.js(`(() => { const b = [...document.querySelectorAll(".gs-word button")].find((b) => b.textContent === "${text}"); b?.click(); return !!b })()`);
 const putProfile = (t, what) => t.js(`fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: ${JSON.stringify(JSON.stringify(what))} }).then(() => 1)`);
-const news = async () => {
-  const s = await server({ DEMO: JSON.stringify({ tidy: NEWS }) }), t = await tab(s.url);
+const CLEANS = `/cleans up at night/.test(${WORD})`, COMES = `/^Apps will update themselves from tonight\\.\\s+Settings\\s+Got it$/.test(${WORD})`;
+const news = async (screen) => {
+  const on = screen ? `${screen.width} pixels, ` : "", kept = () => t.js(`${PROFILE}.then((d) => JSON.stringify(d))`);
+  const s = await server({ DEMO: JSON.stringify({ tidy: NEWS }) }), t = await tab(s.url, { ...screen });
   await t.until(DRAWN);
-  ok(await t.until(`/cleans up at night/.test(${WORD})`, 5000), "the word about the updates waits for the one about the clean-up");
+  ok(await t.until(SAID, 5000) && (await t.js(COMES)), `${on}both unread: that the apps update themselves comes first`, await t.js(WORD));
   await wait(2500);
-  ok((await t.js(`document.querySelectorAll(".gs-word").length`)) === 1 && !(await t.js(`${PROFILE}.then((d) => d.toldUpdates)`)), "one word at a time, and the second is not noted as told before it is shown", await t.js(WORD));
-  await wordButton(t, "Got it");
-  ok(await t.until(`/^Apps will update themselves from tonight\\.\\s+Settings\\s+Got it$/.test(${WORD})`, 5000), "then that the apps update themselves", await t.js(WORD));
-  ok((await t.js(`${PROFILE}.then((d) => JSON.stringify(d))`)) === '{"v":1,"told":true,"toldUpdates":true}', "the profile knows both, and nothing else is written", await t.js(`${PROFILE}.then((d) => JSON.stringify(d))`));
-  await t.shot("updates-word");
-  const other = await tab(s.url, PHONE);
-  await other.until(DRAWN);
-  await wait(2500);
-  ok(await other.js(`!!${TIDY} && !document.querySelector(".gs-word")`), "the updates, another device: not told again", await other.js(WORD));
-  other.close();
+  ok((await t.js(`document.querySelectorAll(".gs-word").length`)) === 1 && (await kept()) === '{"v":1,"toldUpdates":true}', `${on}one word at a time, and the one about the clean-up is not noted as told before it is shown`, [await t.js(WORD), await kept()]);
+  if (!screen) await t.shot("updates-word");
   await t.reload();
   await t.until(DRAWN);
-  ok(await t.until(`/^Apps will update/.test(${WORD})`, 5000), "the updates, a reload before it was read: the word is there");
+  ok(await t.until(COMES, 5000), `${on}the updates, a reload before it was read: the word is there`, await t.js(WORD));
   // By the keyboard alone, as a person who does not want it.
   await t.js(`[...document.querySelectorAll(".gs-word button")][0].focus()`);
   await key(t, "Enter");
-  ok(await t.until(`(() => { const e = ${SECTION}, w = document.querySelector(".gs-window"); if (!e) return false; const a = e.getBoundingClientRect(), b = w.getBoundingClientRect(); return a.top >= b.top - 2 && a.top < b.bottom - 100 && e.contains(document.activeElement) })()`, 5000), "Settings opens the window at the updates");
-  ok(await t.js(`!document.querySelector(".gs-word") && /Apps will update themselves from tonight\\./.test(${SECTION}.innerText)`), "the word is gone, and the window tells when they begin");
+  ok(await t.until(`(() => { const e = ${SECTION}, w = document.querySelector(".gs-window"); if (!e) return false; const a = e.getBoundingClientRect(), b = w.getBoundingClientRect(); return a.top >= b.top - 2 && a.top < b.bottom - 100 && e.contains(document.activeElement) })()`, 5000), `${on}Settings opens the window at the updates`);
+  await wait(2500);
+  ok(await t.js(`!document.querySelector(".gs-word") && /Apps will update themselves from tonight\\./.test(${SECTION}.innerText)`), `${on}the word is gone, none comes behind the window, and the window tells when they begin`, await t.js(WORD));
+  ok((await kept()) === '{"v":1,"toldUpdates":true}', `${on}the word about the clean-up is not noted as told while the window hides it`, await kept());
   await key(t, "Escape");
+  ok(await t.until(CLEANS, 5000), `${on}the window is closed: then the word about the clean-up`, await t.js(WORD));
+  const wider = await t.js(WIDER(".gs-word"));
+  ok(!wider.length, `${on}the word after the other holds its words`, wider);
+  ok(await t.js(`${PROFILE}.then((d) => d.v === 1 && d.told && d.toldUpdates && Object.keys(d).length === 3)`), `${on}the profile knows both, and nothing else is written`, await kept());
+  const other = await tab(s.url, screen ? {} : PHONE);
+  await other.until(DRAWN);
+  await wait(2500);
+  ok(await other.js(`!!${TIDY} && !document.querySelector(".gs-word")`), `${on}another device: neither is told again`, await other.js(WORD));
+  other.close();
+  await wordButton(t, "Got it");
   await t.reload();
   await t.until(DRAWN);
   await wait(2500);
-  ok(await t.js(`!!${TIDY} && !document.querySelector(".gs-word")`), "the updates were read: not told again after a reload", await t.js(WORD));
-  ok(!t.errors.length, "the word about the updates: no errors of ours", t.errors);
+  ok(await t.js(`!!${TIDY} && !document.querySelector(".gs-word")`), `${on}both were read: not told again after a reload`, await t.js(WORD));
+  ok(!t.errors.length, `${on}the two words: no errors of ours`, t.errors);
   t.close(), s.stop();
+};
+// Who leaves the word about the clean-up unread is told of the updates all the same, and finds the former again afterwards.
+const unreadFirst = async () => {
+  const s = await server({}), t = await tab(s.url, { init: TWIST }), one = () => t.js(`document.querySelectorAll(".gs-word").length === 1`);
+  await t.until(DRAWN);
+  ok(await t.until(CLEANS, 5000), "only the clean-up has something to say: its word is there", await t.js(WORD));
+  await twist(t, { ...NEWS, state: "down", down: ["demo3"] });
+  ok((await t.until(COMES, 6000)) && (await one()), "it is left unread, and the updates are ahead: their word takes its place, beside an alarm, too", await t.js(WORD));
+  ok(await t.js(`/is down/.test(${ALERTS})`), "the alarm stays where it is", await t.js(ALERTS));
+  await twist(t, { ...NEWS, first: ago(10) });
+  ok((await t.until(CLEANS, 6000)) && (await one()), "the first night of updates begins while the page is open: the one about the clean-up is there again", await t.js(WORD));
+  await twist(t, NEWS);
+  await t.until(COMES, 6000);
+  await wordButton(t, "Got it");
+  ok(await t.until(CLEANS, 5000), "the updates are read: the one about the clean-up is there again", await t.js(WORD));
+  await t.reload();
+  await t.until(DRAWN);
+  ok(await t.until(CLEANS, 5000), "and after a reload", await t.js(WORD));
+  ok(!t.errors.length, "a word left unread: no errors of ours", t.errors);
+  t.close(), s.stop();
+  // The server keeps one of the two and refuses the other.
+  const r = await server({ DEMO: JSON.stringify({ tidy: NEWS }) }), x = await tab(r.url, { init: `(() => { const ask = fetch; window.fetch = (u, o) => (o?.method === "POST" && /toldUpdates/.test(o.body) ? Promise.resolve(new Response("{}", { status: 500 })) : ask(u, o)); })()` });
+  await x.until(DRAWN);
+  ok(await x.until(CLEANS, 8000), "the word about the updates cannot be kept: the other one is not held up", await x.js(WORD));
+  x.close(), r.stop();
 };
 // Who had 1.3 has read the first word long ago.
 const upgraded = async (screen) => {
@@ -1685,7 +1716,7 @@ const GROUPS = {
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
   choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("set back"), notNow("login"), leftAlone(), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
-  news: () => [news(), upgraded(), upgraded(SMALL)],
+  news: () => [news(), news(SMALL), unreadFirst(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],
   widths: () => WIDTHS.map((x) => width(...x)),
 };
