@@ -1068,7 +1068,8 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
 works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were made or started a moment ago.
   # "still": they have run for longer, after a power cut for instance. How often Docker had to start them before this look does not
   # count then, nor do the books: since OLD was written down, some may have been deleted on purpose.
-  local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc due="" usual later steady="" DUE SOUND UNTIL=""
+  local want="$3" long="$PATIENCE" end now good="" before="" first="" minute="" rc due="" usual later steady="" odd="" open="" DUE SOUND UNTIL=""
+  local sick=$'\nhealth\t[^\t\n]*\tunhealthy\n'
   WHY="$UNCLEAR"; now="$(speaker "$want")" || return 2
   WHY="$NO_PROOF"; [ -n "$now" ] || return 1
   if [ "${4:-}" = still ]; then WHY="$UNCLEAR"; want="$(awk -F '\t' '$1 == "own" { print $1 "\t" $2 "\t0"; next } 1' <<<"$want")" && [ -n "$want" ] || return 2; fi
@@ -1085,14 +1086,19 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
       WHY="$FELL"; ! all_run "$now" || WHY="$DIFFERS"
       check_ahead "$now"
       if [ "$DUE" != 0 ] && same_answer "$want" "$SOUND"; then
-        more_time "$DIFFERS"
+        more_time "$DIFFERS"; odd="" open=""
         # It is as before but for that check, and the minutes of its start are over: whatever stops now has fallen.
         [ -z "$minute" ] || [ -n "$steady" ] || steady="$(boxes_in "$now")"
-      else no_more_time; fi
+      # While a check is waited for, many looks are taken, and one page that is slow or odd in a single one is no fault yet: it must be so
+      # still SECOND_LOOK later. What has stopped is known at once, and so is the word of a health check itself.
+      elif [ -z "$due" ] || [ "$WHY" = "$FELL" ] || [[ $'\n'"$now"$'\n' =~ $sick ]]; then no_more_time; open=""
+      elif [ -z "$odd" ]; then odd="$(ticks)" open=1
+      elif [ $(($(ticks) - odd)) -ge "$SECOND_LOOK" ]; then no_more_time; open=""; fi
     else
       WHY="${now#*$'\t'}"
     fi
-    if [ "$(ticks)" -ge "$end" ]; then [ $rc != 2 ] && [ "$WHY" != "$UNCHECKED" ] || return 2; return 1; fi
+    # "open": one odd look and no second one yet. Then the time is not over, but for a look that could not be made.
+    if [ "$(ticks)" -ge "$end" ] && [ "$open $rc" != "1 0" ]; then [ $rc != 2 ] && [ "$WHY" != "$UNCHECKED" ] || return 2; return 1; fi
     nap_short
   done
   good="$(boxes_in "$now")" WORKED=""

@@ -977,8 +977,17 @@ paused unhealthy 0; healed 8; is "check: before the update" "$(settled)" "health
 paused unhealthy 0; is "check: and that has an end" "$(tried) $([ "$(cat "$T/took")" -ge 9 ] && [ "$(cat "$T/took")" -le 14 ] && echo yes)" "it does not answer as it did before yes"
 paused unhealthy 3; is "check: one that has failed is not waited for" "$(tried) $([ "$(cat "$T/took")" -le 8 ] && echo yes)" "it does not answer as it did before yes"
 paused unhealthy 0; says_page 8080 "500 No" "Error"; is "check: nor for an app that is broken anyway" "$(tried) $([ "$(cat "$T/took")" -le 8 ] && echo yes)" "it does not answer as it did before yes"
-paused unhealthy 0 20; later 9 'says_page 8080 "500 No" "Error"'; is "check: the app breaks while it is waited for: that is known at once" "$(tried) $([ "$(cat "$T/took")" -ge 8 ] && [ "$(cat "$T/took")" -le 13 ] && echo yes)" "it does not answer as it did before yes"; wait "$late"
+paused unhealthy 0 20; later 9 'says_page 8080 "500 No" "Error"'; is "check: the app breaks while it is waited for: a second look is enough" "$(tried) $([ "$(cat "$T/took")" -ge 8 ] && [ "$(cat "$T/took")" -le 13 ] && echo yes)" "it does not answer as it did before yes"; wait "$late"
 paused unhealthy 0 20; later 9 'rm "$W/8080"'; is "check: or it is silent then" "$(tried) $([ "$(cat "$T/took")" -le 13 ] && echo yes)" "it does not answer as it did before yes"; wait "$late"
+# One look in which a page is missing or odd is no fault, in a wait of many looks. SECOND_LOOK later it is one.
+for i in 'rm "$W/8080"' 'says_page 8080 "500 No" "Error"'; do
+  paused unhealthy 0 12; healed 15; soon=$late; later 8.5 "$i; sleep 1.5; says_page 8080 '200 OK' 'Thing 1.2.4'"
+  is "check: one odd look while it is waited for is no fault: $i" "$(SECOND_LOOK=5; tried)" yes; wait "$late" "$soon"
+done
+paused unhealthy 0 3; later 7 'rm "$W/8080"; sleep 2.5; says_page 8080 "200 OK" "Thing 1.2.4"'; healed 8; is "check: nor is one at the very end of the wait" "$(SECOND_LOOK=5; tried)" yes; wait "$late"
+paused unhealthy 0 30; later 8 'rm "$W/8080"'; is "check: for SECOND_LOOK, and then it goes back" "$(SECOND_LOOK=5; tried) $([ "$(cat "$T/took")" -ge 12 ] && [ "$(cat "$T/took")" -le 17 ] && echo yes)" "it does not answer as it did before yes"; wait "$late"
+paused unhealthy 0 30; later 8 'checks a-db unhealthy 3'; is "check: what the check itself says counts at once" "$(SECOND_LOOK=10; tried) $([ "$(cat "$T/took")" -le 12 ] && echo yes)" "it does not answer as it did before yes"; wait "$late"
+paused unhealthy 0 30; later 8 'rm "$W/8080"; sleep 1.5; touch "$D/silent"; sleep 6; says_page 8080 "200 OK" "Thing 1.2.4"; rm "$D/silent"; healed 0'; is "check: looks that could not be made count for nothing" "$(SECOND_LOOK=3; tried)" yes; wait "$late"
 paused unhealthy 0 20; later 9 "change 'map(.State.StartedAt = \"2026-12-31T04:40:00Z\")'"; is "check: or it is started again" "$(tried) $([ "$(cat "$T/took")" -le 13 ] && echo yes)" "$FELL yes"; wait "$late"
 paused unhealthy 0 20; later 9 "change '(.[] | select(.Id == \"id-a-web\")).State.Status = \"exited\"'"; is "check: or it stops" "$(tried) $([ "$(cat "$T/took")" -le 13 ] && echo yes)" "$FELL yes"; wait "$late"
 paused unhealthy 0 12; later 1 'says_page 8080 "500 No" "Error"'; healed 11; soon=$late; sleep 1.5; later 1 'says_page 8080 "200 OK" "Thing 1.2.4"'; is "check: a fault at the start that goes away takes nothing from its time" "$(tried)" yes; wait "$late" "$soon"
