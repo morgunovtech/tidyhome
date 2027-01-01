@@ -55,7 +55,7 @@ registry_image() { # IMAGE[:TAG] -> REG_HOST REG_NAME REG_TAG, read the way Dock
   if [[ "$image" == */* ]] && [[ "$host" == *[.:]* || "$host" == localhost ]]; then image="${image#*/}"; else host=docker.io; fi
   case "$host" in
     docker.io|index.docker.io) host=registry-1.docker.io; [[ "$image" == */* ]] || image="library/$image" ;;
-    ghcr.io|lscr.io|quay.io) ;;
+    registry-1.docker.io|ghcr.io|lscr.io|quay.io) ;;
     *) [[ "$host" =~ ^127\.0\.0\.1:[0-9]{1,5}$ ]] ||   # the test bench
          { registry_gave_up 0 "$ELSEWHERE"; return 1; } ;;
   esac

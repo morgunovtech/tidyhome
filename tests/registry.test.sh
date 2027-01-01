@@ -304,6 +304,7 @@ is "the agent is a plain one" "$(grep -vc 'agent=tidyhome accept' "$T/asked")" 0
 is "https and nothing else, no settings of a user, no redirects" "$(grep -vcE '^-q .*--proto =https --proto-redir =https .*-m [0-9]+ ' "$T/called") $(grep -cE '(^| )(-k|--insecure|-L|--location)( |$)' "$T/called")" "0 0"
 is "the token is not in the list of processes, but it is sent" "$(grep -c SECRET "$T/called") $(grep -c 'auth=Bearer SECRET.library_nextcloud' "$T/asked")" "0 1"
 for i in docker.io/nextcloud index.docker.io/library/nextcloud docker.io/library/nextcloud:29.0.1; do get "$i" "$i" "1.2.3 latest"; is "the same place" "$(grep -c '/v2/library/nextcloud/tags' "$T/asked")" 2; done
+get "the registry of Docker Hub by its own name" registry-1.docker.io/library/nextcloud "1.2.3 latest"; is "the same place too" "$(grep -c '/v2/library/nextcloud/tags' "$T/asked")" 2
 get "a name with a publisher" some-one/an_app.x "1.2.3 latest"
 get "ghcr.io" ghcr.io/a/b/c "1.2.3 latest"; is "it asks itself for the token" "$(hosts)" "https://ghcr.io"
 get "lscr.io" lscr.io/linuxserver/x "1.2.3 latest"; is "its tokens come from ghcr.io" "$(hosts)" "https://ghcr.io https://lscr.io"
