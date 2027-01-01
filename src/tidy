@@ -395,6 +395,7 @@ read_skips() { # [quiet]: without a line in the journal, for who only looks
     [ -d "$d" ] && [ ! -L "$d" ] && { [ -e "$d/tidyhome.json" ] || [ -L "$d/tidyhome.json" ]; } || continue
     text="" list=()
     [ -L "$d/tidyhome.json" ] || [ ! -f "$d/tidyhome.json" ] || text="$(timeout 5 head -c 65537 "$d/tidyhome.json" 2>/dev/null | tr -d '\0')"
+    # shellcheck disable=SC2030  # only there bytes are counted and not letters
     if [ -n "$text" ] && [ "$(LC_ALL=C; echo ${#text})" -le 65536 ] &&
       text="$(jq -r 'if type == "object" and ((.skip // []) | type) == "array" then "read", ((.skip // [])[] | strings | select(contains("\n") | not)) else error("no") end' <<<"$text" 2>/dev/null)"; then
       mapfile -t list <<<"$text"
@@ -617,6 +618,7 @@ NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)
 CLEANING=(cat cut df du find grep head jq readlink realpath sed sort stat tail timeout tr awk)   # what the clean-up judges with. wc and gzip only prove a copy there, and it is not made without them
 UNABLE=""   # one of them does not work, or see UNREAD: then no app is updated in this night, or no other one, and this says why
 does() { # PROGRAM: it does what it is asked
+  # shellcheck disable=SC2031  # the one in a subshell above is meant to be gone here
   local -x LC_ALL=C   # the programs must hear it too, or "stat" speaks the language of the server
   local self="${BASH_SOURCE[0]}"
   case "$1" in
