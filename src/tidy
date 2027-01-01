@@ -36,7 +36,7 @@ STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps
 LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
 STAMP="${TIDYHOME_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-tidy.timer}"
 BUS="${TIDYHOME_BUS:-/run/casaos/message-bus.url}"  # where ZimaOS says at which port it takes its own notices
-RELEASED=1798675200                               # 2026-12-31 00:00 UTC, the day of the release: a clock that shows less is wrong
+RELEASED=1798761600                               # 2027-01-01 00:00 UTC, the day of the release: a clock that shows less is wrong
 AGAIN="sudo /etc/tidyhome/tidyhome tidy" ME="/etc/tidyhome/tidyhome tidy"
 
 # What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it
@@ -614,10 +614,11 @@ cut_off() { # 0: an update was, and something of it is still to be done
 # much of that would look like a word about an app. So each is asked one small thing first whose answer is known.
 WAY_BACK=(cat cmp cp cut df du find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
 NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)
-CLEANING=(cat cut df du find grep head jq readlink realpath sort stat tail timeout tr awk)   # what the clean-up judges with. wc and gzip only prove a copy there, and it is not made without them
+CLEANING=(cat cut df du find grep head jq readlink realpath sed sort stat tail timeout tr awk)   # what the clean-up judges with. wc and gzip only prove a copy there, and it is not made without them
 UNABLE=""   # one of them does not work, or see UNREAD: then no app is updated in this night, or no other one, and this says why
 does() { # PROGRAM: it does what it is asked
-  local LC_ALL=C self="${BASH_SOURCE[0]}"
+  local -x LC_ALL=C   # the programs must hear it too, or "stat" speaks the language of the server
+  local self="${BASH_SOURCE[0]}"
   case "$1" in
     awk) [ "$(awk -F '\t' -v n="b" '$1 == n { sub(/^x+/, "", $2); print $2 + 1 }' <<<$'a\tx1\nb\txx41')" = 42 ] ;;
     cat) [ "$(cat <<<one)" = one ] ;;

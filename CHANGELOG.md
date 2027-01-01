@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 — 2027-01-02
+## 1.4.0 — 2027-01-01
 
 **TidyHome now updates your apps by itself.** At night it looks for new versions, and this is on after the update. The first app is updated a day after the first night of 1.4.0 at the earliest.
 

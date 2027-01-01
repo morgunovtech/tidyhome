@@ -1106,7 +1106,9 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
       # While a check is waited for, many looks are taken, and one page that is slow or odd in a single one is no fault yet: it must be so
       # still SECOND_LOOK later. What has stopped is known at once, and so is the word of a health check itself.
       elif [ -z "$due" ] || [ "$WHY" = "$FELL" ] || [[ $'\n'"$now"$'\n' =~ $sick ]]; then no_more_time; open=""
-      elif [ -z "$odd" ]; then odd="$(ticks)" open=1
+      elif [ -z "$odd" ]; then
+        odd="$(ticks)" open=1
+        [ "$UNTIL" -ge $((odd + SECOND_LOOK + 10)) ] || UNTIL=$((odd + SECOND_LOOK + 10))   # a slow page needs its seconds in the second look too
       elif [ $(($(ticks) - odd)) -ge "$SECOND_LOOK" ]; then no_more_time; open=""; fi
     else
       WHY="${now#*$'\t'}"
