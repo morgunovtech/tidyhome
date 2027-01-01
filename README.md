@@ -157,7 +157,7 @@ Neither works while a night is at work. A night that a power cut or `tidy off` h
 - One that keeps data in a Docker volume or in the container itself, or uses a folder in `/DATA/AppData` together with another app.
 - One with a database in a large or shared folder outside `/DATA/AppData`.
 - One whose image is from another registry, was built by you, or is fixed by its digest (`@sha256:…`).
-- One whose image has a tag that moves, such as `latest`, if another app, even a stopped one, uses the same tag of that image: the other app would get the new version too, untried, when it is made anew. With a full version, such as `1.2.3`, both are updated.
+- One whose image has a tag that moves, such as `latest`, if another app, even a stopped one, uses the same tag of that image: the other app would get the new version too, untried, when it is made anew. If the `docker-compose.yml` of another app cannot be read, that is not known, and it is left alone too. With a full version, such as `1.2.3`, both are updated.
 - One that shows nothing on its copy by which one could tell that it works. That can happen if it needs a device or the internet.
 - One whose main part shows nothing but a page on a port by chance, another one at each start.
 - One with so many small files that the last part of the copy takes more than 2 minutes.

@@ -170,6 +170,18 @@ app other '{"x":{"image":"a/web:latest"}}'; : >"$D/silent"; is "one tag: Docker 
 is "one tag: jq says nothing: not known" "$(jq() { :; }; shared)" "2 $UNCLEAR"
 app other '{"x":{"image":"b/db:latest"}}'; is "one tag: only of a companion that does not move" "$(move_on)" yes
 for i in a/web:nightly ghcr.io/a/web:latest a/web2; do app other '{"x":{"image":"'"$i"'"}}'; is "one tag: another one, $i" "$(move_on)" yes; done
+# Taken down with "docker compose down": its file is there, and no container. Its next start takes what the tag stands for then.
+down() { jq --arg i "id-$1-" 'map(select(.Id | startswith($i) | not))' "$D/container.json" >"$T/c" && cp "$T/c" "$D/container.json"; }
+app other '{"y":{"image":"b/more:1"},"x":{"image":"index.docker.io/a/web"}}'; down other
+is "one tag: the other one was taken down and has only its file" "$(shared) | $(move_on)" "0 $SHARED | stays: $SHARED"
+is "one tag: it is asked with the file of the other one, and that of the app stays the one that was read" "$(read_spec m; shares_tag m a/web:latest; echo "${SPEC##*/}")" m.json
+app other '{"x":{"image":"a/web:nightly"}}'; down other; is "one tag: it has only its file, and another tag in it" "$(shared) $(move_on)" "1 yes"
+untold="whether another app uses the same tag of its image cannot be told: the docker-compose.yml of other cannot be read"
+rm "$APPS/other/spec.json"; echo "# broken" >>"$APPS/other/docker-compose.yml"
+is "one tag: the file of another app cannot be read: not known, and whose it is" "$(shared) | $(move_on)" "2 $untold | stays: $untold"
+app third '{"x":{"image":"a/web"}}'; down third; is "one tag: and a third one has it: that is known" "$(shared)" "0 $SHARED"; rm -r "$APPS/third"
+app m '{"web":{"image":"a/web:1.2.3"}}'; is "one tag: a broken file of another app stops none with a fixed one" "$(move_on)" yes
+rm "$APPS/other/docker-compose.yml"; app m '{"web":{"image":"a/web:latest"}}'; is "one tag: a folder without that file is no app" "$(move_on)" yes
 app m '{"web":{"image":"a/web:1.2.3"}}'; app other '{"x":{"image":"a/web:1.2.3"}}'
 is "one tag: a fixed one does not move" "$(shared a/web:1.2.3) $(move_on)" "1 yes"
 app m '{"web":{"image":"a/web"},"cron":{"image":"a/web"}}'; app other '{"x":{"image":"c/none:1"}}'

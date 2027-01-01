@@ -86,8 +86,8 @@ by_compose() { # SECONDS APP ARGUMENTS…: the one way Compose is called for an 
 compose() { by_compose "$1" "$2" -f "$APPS/$2/docker-compose.yml" "${@:3}"; }   # the same for its own file. "-f": no compose.yaml or docker-compose.override.yml beside it is read
 named() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 SHARED="another app or container uses the same tag of its image"
-shares_tag() { # APP IMAGES, one in a line: is one of them a tag that is fetched anew, and has a container of another folder that name too, be it a stopped
-  # one? An update moves the tag, and the other one would get the new version unasked. 1: no; 2: that is not known, and WHY says why
+shares_tag() { # APP IMAGES, one in a line: is one of them a tag that is fetched anew, and has another folder that name too, in a container, be it a stopped
+  # one, or only in its file? An update moves the tag, and the other one would get the new version unasked. 1: no; 2: that is not known, and WHY says why
   local said name tag wanted="" all
   WHY="$UNCLEAR"
   said="$(jq -rn --arg i "$2" "$WORDS"'$i | split("\n")[] | . as $n | image | $n + "\t" + .tag' 2>/dev/null)" && [ -n "$2" ] && [ "$(cut -f1 <<<"$said")" = "$2" ] || return 2
@@ -96,7 +96,21 @@ shares_tag() { # APP IMAGES, one in a line: is one of them a tag that is fetched
   WHY="$SILENT"; all="$(described container)" || return 2
   WHY="$SHARED"; is_true --arg dir "$APPS/$1" --arg trial "$TRIAL" --arg i "$wanted" "$WORDS"'($i | split("\n") | map(image)) as $wanted
     | any(.[]; labelled("project.working_dir") != $dir and labelled("project") != $trial and ((.Config.Image // "") | . != "" and (image as $has | any($wanted[]; . == $has))))' <<<"$all" && return
-  case $? in 1) WHY=""; return 1 ;; *) WHY="$UNCLEAR"; return 2 ;; esac
+  [ $? = 1 ] || { WHY="$UNCLEAR"; return 2; }
+  in_a_file "$1" "$wanted"
+}
+in_a_file() { # APP IMAGES: the same of the files, for an app that was taken down has no container and gets its image with its next start
+  local dir rc unseen=""
+  for dir in "$APPS"/*/; do
+    dir="${dir%/}" rc=0
+    [ "$dir" != "$APPS/$1" ] && { [ -e "$dir/docker-compose.yml" ] || [ -L "$dir/docker-compose.yml" ]; } || continue
+    # In a shell of its own: SPEC and WHY stay those of APP.
+    ( read_spec "${dir##*/}" || exit 2; is_true --arg i "$2" "$WORDS"'($i | split("\n") | map(image)) as $wanted
+      | any(.services[].image // empty; said | image as $has | any($wanted[]; . == $has))' <"$SPEC" ) || rc=$?
+    case $rc in 0) WHY="$SHARED"; return 0 ;; 1) ;; *) unseen=" of another app"; ! named "${dir##*/}" || unseen=" of ${dir##*/}" ;; esac
+  done
+  WHY=""; [ -n "$unseen" ] || return 1
+  WHY="whether another app uses the same tag of its image cannot be told: the docker-compose.yml$unseen cannot be read"; return 2
 }
 read_spec() { # APP -> SPEC, the file with its compose as JSON. Read once, and again only when a file of the app or its values have changed
   local dir="$APPS/$1" is
