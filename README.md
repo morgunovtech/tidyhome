@@ -281,7 +281,7 @@ Either way, reload the page of your server, the first time with Ctrl+Shift+R. Th
 | `… tidyhome tidy back APP` | an app back to the version before its last update, with its data of then; what was written since is set aside. It asks first |
 | `… tidyhome tidy off` / `… tidyhome tidy on` | the whole night off / on: the app updates and the clean-up |
 | `… tidyhome figures` | the figures the page gets, as JSON |
-| `… tidyhome uninstall` | takes everything away |
+| `… tidyhome uninstall` | takes everything away. If `/DATA` is not there it refuses, for an update may be unfinished; `uninstall --data-is-lost` goes on, only for a disk that is lost for good |
 
 To update, do the same again, for the module with `zpkg install --force`. TidyHome does not update itself, only your apps. Your layout and settings stay. If you change from one way to the other, the installer says first who brings the updates from then on (for the module: in `journalctl -u tidyhome-module`).
 

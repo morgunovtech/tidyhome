@@ -250,8 +250,12 @@ $G check >/tmp/gs-on; t "check: an app is down, exit code 1, and not its name" t
 t "an app is down: \"on\" has nothing to complain about" $G on
 rmdir /var/lib/casaos/apps/an-app
 mount -t tmpfs tmpfs /DATA   # as if its disk had not come
-t "uninstall, and /DATA is not there: refused" not $G uninstall
+systemctl stop $F9; t "uninstall, and /DATA is not there: refused" not $G uninstall
+t "and who was to finish an update had nothing to do: it is not started" not systemctl is-active $F9
+systemctl start $F9; sleep 2; t "it waits for that disk" systemctl is-active $F9; was="$(systemctl show -p MainPID $F9)"
+t "uninstall, and /DATA is not there: refused again" not $G uninstall
 cp /tmp/gs-out /tmp/gs-on; t "uninstall, and /DATA is not there: says why, and the way out" bash -c "grep -q '^Nothing was removed' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
+sleep 2; t "a refused uninstall: it waits for that disk again" test "$(systemctl is-active $F9) $(systemctl show -p MainPID $F9)" != "active $was" -a "$(systemctl is-active $F9)" = active
 t "uninstall, and /DATA is not there: everything stays" test -f $G -a -f $DIR/tidy; t "uninstall, and /DATA is not there: the night service is on again" systemctl is-active $N.timer
 t "uninstall, and /DATA is lost" $G uninstall --data-is-lost; t "uninstall, and /DATA is lost: nothing is left" empty
 umount /DATA; bash install.sh --yes >/dev/null 2>&1

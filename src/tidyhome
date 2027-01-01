@@ -12,6 +12,7 @@
 #   tidyhome figures     the figures the page would get now, as JSON
 #   tidyhome tidy        the night service, a program of its own beside this one: tidyhome tidy run|--dry-run|on|off|status|try|back
 #   tidyhome uninstall   takes everything away: both services, the files, the saved layouts. What updates have kept of the data of apps stays
+#                        uninstall --data-is-lost: also without /DATA, when that disk is lost for good
 # For the service only: lay, live, bare.
 set -u
 VERSION=1.4.0
@@ -790,15 +791,18 @@ off() {
   bare || { echo "Could not take the page away; a restart of the server does." >&2; return 1; }
   echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
 }
-night_back() { [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer; }   # nothing was removed, so the nights go on
+night_back() { # nothing was removed, so the nights go on, and so does who was to finish an update and waits for the disk or for Docker perhaps
+  [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer
+  [ "$finish" != active ] || systemctl start tidyhome-finish.service
+}
 uninstall() { # [--data-is-lost]
-  local rc=0 night screen fetched="" copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  local rc=0 night finish screen fetched="" copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
   trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
   # Only stopped, until nothing of an update is left: whatever ends this program before that, even a power cut, the next start of the server
   # finds both services switched on as they were, finishes the update, and this command can be given again.
-  night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)"
+  night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)" finish="$(systemctl is-active tidyhome-finish.service 2>/dev/null)"
   trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 130' INT; trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 143' TERM
   systemctl stop tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
   systemctl stop tidyhome-finish.service 2>/dev/null   # an older version had none
