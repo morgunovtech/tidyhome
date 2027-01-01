@@ -1932,7 +1932,7 @@ is "status: what a way back has set aside, as long as it is there" "$(says "^  W
 # --- a dry run
 anew; for i in off nodata down week late; do app "$i" </dev/null; done; printf 'UPDATE_SKIP=b\n' >"$H/settings.conf"
 hour 'read_clock; DRY=0; record down down "$CLOCK" 0 x; since_when untried week "$CLOCK"; since_when updated late "$CLOCK"' >/dev/null
-cut_up; app fine </dev/null; at $((2 * DAY)); was="$(files_of "$S")"; mkdir "$T/lock-apps"; : >"$T/lock-apps/of a night"
+cut_up; app fine </dev/null; : >"$T/enabled"; at $((2 * DAY)); was="$(files_of "$S")"; mkdir "$T/lock-apps"; : >"$T/lock-apps/of a night"
 is "dry run: no registry, nothing is finished" "$(hour tidy_dry) $(called)" "0 "
 for i in "a|is left alone: its last update is not finished yet" "b|is left alone: UPDATE_SKIP" "off|is left alone: it is switched off" "nodata|is left alone: its data are not in folders" \
   "down|is left alone: it is down" "week|is left alone: it could not be tried" "late|is left alone: less than a week"; do
@@ -1944,7 +1944,8 @@ rm -r "$T/lock-apps"; rm "$S/updates-since"; hour tidy_dry >/dev/null; is "dry r
 echo UPDATE=0 >"$H/settings.conf"; hour tidy_dry >/dev/null; is "dry run: UPDATE=0" "$(says '^No app would be updated') $(says '^  fine')" "1 0"
 # Whatever keeps a whole night from updating is told, and no app is promised anything.
 echo TIDY=0 >"$H/settings.conf"; hour tidy_dry >/dev/null; is "dry run: TIDY=0" "$(says '^No app would be updated: switched off in settings.conf (TIDY)\.$') $(says '^  fine')" "1 0"
-rm "$H/settings.conf"; : >"$H/from-module"; hour tidy_dry >/dev/null; is "dry run: the module was removed" "$(says '^No app would be updated: the module of TidyHome was removed\.$') $(says '^  fine')" "1 0"; rm "$H/from-module"
+rm "$H/settings.conf" "$T/enabled"; hour tidy_dry >/dev/null; : >"$T/enabled"; is "dry run: the night service is off" "$(says '^No app would be updated: the night service is off\.$') $(says '^  fine')" "1 0"
+: >"$H/from-module"; hour tidy_dry >/dev/null; is "dry run: the module was removed" "$(says '^No app would be updated: the module of TidyHome was removed\.$') $(says '^  fine')" "1 0"; rm "$H/from-module"
 mkdir -p "$T/ill"; printf '#!/bin/sh\nexit 1\n' >"$T/ill/rsync"; chmod +x "$T/ill/rsync"; ( PATH="$T/ill:$PATH"; hour tidy_dry >/dev/null ); rm -r "$T/ill"
 is "dry run: rsync is broken" "$(says '^No app would be updated: the program rsync is missing or does not work as it must\.$') $(says '^  fine')" "1 0"
 mv "$R/DATA" "$R/DATA.off"; hour tidy_dry >/dev/null; mv "$R/DATA.off" "$R/DATA"

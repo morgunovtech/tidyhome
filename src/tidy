@@ -958,6 +958,7 @@ dry_updates() { # asks no registry: whether there is a new version only the nigh
   [ "$TIDY" = 1 ] || { echo "No app would be updated: switched off in settings.conf (TIDY)."; return 0; }
   ! orphan || { echo "No app would be updated: the module of TidyHome was removed."; return 0; }
   [ "$UPDATE" = 1 ] || { echo "No app would be updated: switched off in settings.conf (UPDATE)."; return 0; }
+  [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" = enabled ] || { echo "No app would be updated: the night service is off."; return 0; }
   able "${NEEDED[@]}" && data_there || { echo "No app would be updated: $WHY."; return 0; }
   # A desk of its own: without the lock a night may be at work, and that one is not to be touched.
   local LOCK="$LOCK-dry-$$"
