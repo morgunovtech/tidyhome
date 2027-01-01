@@ -17,7 +17,10 @@ var GS = (function () {
     done = 0,
     line = Promise.resolve(),
     held = null,
-    waiting = [];
+    waiting = [],
+    /* The ticks saved a moment ago. */
+    fresh = [],
+    later;
   function place(p) {
     var lat = p && Number(p.lat),
       lon = p && Number(p.lon);
@@ -255,6 +258,34 @@ var GS = (function () {
       return out;
     };
   }
+  /* ZimaOS keeps the profile as it was sent last, whole, and offers no way to write only if nobody else has: of two windows that save at the same moment the later one wipes out the other's tick, and that app would be updated. So a moment later it is looked whether the ticks of this window are there, and what is gone is laid over the rest once more. */
+  function look() {
+    var n = done;
+    raw()
+      .then(function (s) {
+        if (n !== done || waiting.length) {
+          lookSoon();
+          return;
+        }
+        var mine = fresh;
+        fresh = [];
+        function again(s) {
+          var all = mine.reduce(lay, s);
+          return { skip: all.skip, unskipped: all.unskipped };
+        }
+        if (JSON.stringify(clean(lay(s, again))) !== JSON.stringify(clean(s))) {
+          return Z.save(again, true, true);
+        }
+      })
+      .catch(function () {
+        /* Not kept for later: by then another window may have changed its mind. */
+        fresh = [];
+      });
+  }
+  function lookSoon() {
+    clearTimeout(later);
+    later = setTimeout(look, 2000);
+  }
   var Z = {
     now: kept() || first(),
     native: NATIVE,
@@ -326,8 +357,8 @@ var GS = (function () {
         });
     },
     /* Seen at once, saved one after another. Each change is laid over what the profile holds at that moment: another device may have changed the rest. What was not saved goes back, and is not sent later. */
-    /* A change that is a function gets what the profile holds and says what to change: so a list grows by one app, and is not written over with the one that this window knows. "bare": only the change is added, so that the usual layout is not written down for a person who has set nothing and never gets a later one. */
-    save: function (change, bare) {
+    /* A change that is a function gets what the profile holds and says what to change: so a list grows by one app, and is not written over with the one that this window knows. "bare": only the change is added, so that the usual layout is not written down for a person who has set nothing and never gets a later one. "once": it is not looked after any more. */
+    save: function (change, bare, once) {
       waiting.push(change);
       show();
       line = line
@@ -339,6 +370,10 @@ var GS = (function () {
           return call(JSON.stringify(bare ? s : clean(s))).then(
             function () {
               held = clean(s);
+              if (bare && !once && typeof change === "function") {
+                fresh.push(change);
+                lookSoon();
+              }
             },
             function (e) {
               /* It may be saved, and only the answer was lost: the profile is read once more. A change that would change nothing there is saved. */
@@ -2465,7 +2500,11 @@ var GS = (function () {
           });
           GS.nobackup = d.backup === null;
           /* {update: 1} alone: updates are on, and no news for two days. */
+          var was = JSON.stringify(GS.tidy);
           GS.tidy = d.tidy && !d.tidy.state ? null : d.tidy;
+          if (JSON.stringify(GS.tidy) !== was) {
+            GS.news();
+          }
           if (!d.disks.some(added)) {
             GS.absent.push("disks");
           }
@@ -3789,12 +3828,13 @@ var GS = (function () {
     p.append(a, " · unofficial, not made by IceWhale · ", own);
     return p;
   }
-  /* The choices of another window come with the answer to one's own. */
-  GS.listen(function () {
+  /* The choices of another window come with the answer to one's own, what the server says of an app with the figures. */
+  GS.news = function () {
     rows.forEach(function (say) {
       say();
     });
-  });
+  };
+  GS.listen(GS.news);
   /* "at": the section that is wanted; "seen" is called when it is there. */
   GS.open = function (at, seen) {
     if (win) {

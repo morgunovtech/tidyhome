@@ -1022,6 +1022,38 @@ const windows = async () => {
   ok(!a.errors.length && !b.errors.length, "two windows: no errors of ours", [...a.errors, ...b.errors]);
   a.close(), b.close(), s.stop();
 };
+// Two windows save at the same moment: both have read the profile before either writes, and the one that writes last knows nothing of the other.
+// ZimaOS keeps what it was sent last, whole. "late": the answer to the first comes only after the second has written; "refused": the second is.
+const HOLD = `(() => { const ask = fetch; window.held = 0; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u) || o?.method !== "POST") return ask(u, o); posts++; if (posts > 1) return ask(u, o); held = 1; await new Promise((r) => (window.go = r)); if (window.refuse) return new Response("{}", { status: 500 }); const r = await ask(u, o); await new Promise((f) => setTimeout(f, window.slow || 0)); return r; }; })()`;
+const atOnce = async (how) => {
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), a = await ready(s), b = await ready(s), what = `two windows at the same moment${how ? `, ${how}` : ""}`;
+  const kept = (is) => b.until(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join() === "${is}")`, 8000);
+  await openUpdates(a), await openUpdates(b);
+  for (const t of [a, b]) await t.js(HOLD);
+  await a.js(`window.slow = ${how === "late" ? 1000 : 0}`), await b.js(`window.refuse = ${how === "refused"}`);
+  await Promise.all([tick(a, "Photos"), tick(b, "Music")]);
+  ok((await a.until("held")) && (await b.until("held")), `${what}: both have read, none has written`);
+  await a.js("go()"), await kept("demo3");
+  await b.js("go()");
+  ok(await kept(how === "refused" ? "demo3" : "demo3,demo5"), `${what}: no tick is lost`, await b.js(PROFILE));
+  await wait(3000);
+  ok((await a.js("posts")) <= 2 && (await b.js("posts")) === 1, `${what}: it is put right once`, [await a.js("posts"), await b.js("posts")]);
+  await says(b, what, how === "refused" ? "" : SAVED, how === "refused" ? "Not saved: updates of Music. Set it again." : "");
+  ok(!a.errors.length && !b.errors.length, `${what}: no errors of ours`, [...a.errors, ...b.errors]);
+  a.close(), b.close(), s.stop();
+};
+// The settings are open while the server tells something new of an app.
+const newsOfAnApp = async () => {
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING, skipped: ["demo3"], reasons: { demo3: "UPDATE_SKIP in the settings leaves it out" } } }) }), t = await ready(s);
+  await t.js(`(() => { const ask = fetch; window.fetch = async (u, o) => { const r = await ask(u, o); if (!window.free || !/tidyhome-now$/.test(u)) return r; const d = await r.json(); Object.assign(d.data.tidy, { skipped: [], reasons: {} }); return new Response(JSON.stringify(d)); }; })()`);
+  await openUpdates(t);
+  ok((await t.js(ROWOF("Photos"))).startsWith("true|true|UPDATE_SKIP"), "left out by the settings on the server: the box is shut", await t.js(ROWOF("Photos")));
+  await t.js(`window.free = true, ${ROW("Music")}.querySelector("input").focus()`);
+  ok(await t.until(`${ROWOF("Photos")} === "false|false|"`, 6000), "the server leaves it out no more: the open window shows it", await t.js(ROWOF("Photos")));
+  ok(await t.js(`${ROW("Music")}.contains(document.activeElement)`), "and the focus stays on the box");
+  ok(!t.errors.length, "news of an app: no errors of ours", t.errors);
+  t.close(), s.stop();
+};
 // The server refuses some of the changes: they go back and are named until they are set again, and nothing is sent later.
 const SAVED = "Saved for every device", MINE = "true|false|You left it out of the updates.";
 // The boxes of a section by their words; the sizes, too.
@@ -1578,7 +1610,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
   news: () => [news(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],
