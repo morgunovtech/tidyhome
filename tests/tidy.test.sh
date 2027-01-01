@@ -1619,7 +1619,7 @@ torn_page() { mkdir -p "$T/profiles/1"; echo '{"skip":["b"' >"$T/profiles/1/tidy
 anew; torn_page; is "a profile that cannot be read: no app is updated, and the clean-up goes on" "$(did) $(of state)" "rest all clean unused []  unknown"
 is "and the reason names it" "$(cat "$S/why")" "the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew, so no app was updated"
 mkdir -p "$T/lock-apps"; : >"$T/lock-apps/of a night"
-hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: the saved settings of the home screen')" 1
+: >"$T/enabled"; hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: the saved settings of the home screen')" 1
 is "and the folder of a night at work stays" "$(ls "$T/lock-apps") $(ls -d "$T"/lock-dry-* 2>/dev/null)" "of a night "; rm -r "$T/lock-apps"
 rm -r "$T/profiles"; at $((2 * DAY)); is "it is whole again: they are updated" "$(did) $(of state)" "rest all a b c clean unused []  ok"
 anew; { declare -f torn_page; echo 'torn_page; still_wanted c && note moved; return 1'; } >"$T/does.c"

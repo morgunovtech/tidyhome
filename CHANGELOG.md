@@ -12,6 +12,15 @@
 
 Also on the home screen: a disk whose last self-test failed is called failing, though its SMART status still says that all is well.
 
+**Updates of apps**
+
+- To leave an app alone, or to switch the updates off, counts now also while the app is being copied for its update.
+- An app that runs on after an update that was cut off, but does not work any more, is told as down, and not as "not finished".
+- An update does not go on if another part of the app, such as its database, got another image after the trial.
+- With the home screen open in two windows, the later of two choices about an app counts, and a choice that was lost is no longer drawn as saved.
+- `tidy --dry-run` promises no updates when the night service is off.
+- Clearer words when Docker does not answer, when the `docker-compose.yml` of an app cannot be read, and when you have changed an app in the middle of its update.
+
 ## 1.4.0 — 2027-01-01
 
 **TidyHome now updates your apps by itself.** At night it looks for new versions, and this is on after the update. The first app is updated a day after the first night of 1.4.0 at the earliest.
