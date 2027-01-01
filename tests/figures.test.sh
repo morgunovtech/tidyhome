@@ -280,7 +280,7 @@ for i in {1..400}; do mkdir "$T/root/var/lib/casaos/apps/an-app-with-a-long-name
 writes ok >"$T/many"; is "four hundred apps that are not updated: still read, still JSON" "$(json "$(asked)") $([ "$(grep -o an-app "$T/many" | wc -l)" -gt 200 ] && echo many)" "1 many"
 printf '%s\n' $'a b\tx' $'"x\ty' $'good\ta "b" \\c' $'bad\xff\tx' $'../x\ty' >"$T/state/reasons"
 is "reasons: only plain names of folders" "$(tells 60 ok | grep -o '"reasons".*')" '"reasons":{"good":"a \"b\" \\c"}}'
-rm -rf "$T/state"/{apps,reasons,night} "$T/root"
+rm -rf "${T:?}/state"/{apps,reasons,night} "${T:?}/root"
 for i in '"update":2,"first":0' '"update":1' '"first":0' '"update":1,"first":007' '"update":1,"first":0,"x":1'; do is "not the line of 1.4.0: $i" "$(tells 60 ok "" "30,$i")" null; done
 is "the line of 1.4.0" "$(tells 60 ok "" '30,"update":1,"first":1798700000' | sed 's/.*"days"/"days"/')" '"days":30,"update":1,"first":1798700000,"left":[],"why":""}'
 rm -f "$T/state/status.json"

@@ -443,7 +443,7 @@ X
     cd /var/lib/casaos/apps/pair && DOCKER_CONFIG=/run/x docker compose up -d --quiet-pull 2>/dev/null; sleep 4'
   is "which images" "$(night m 'next_images pair $IMAGE:1.1.0; next_images pair "a b"')" $'app\t127.0.0.1:5000/probe:1.1.0\nwhy\tthis is not the name of an image'
   LATER=12 night m 'LARGE=1; finish_rest; said take pair $T; cut -f2- $T/folders; said rehearse pair "" $T; finish_rest' >"$T/m" &
-  for _ in {1..300}; do in_it m docker inspect "$one" 2>/dev/null | grep -q '"Running": true' && break; sleep 0.1; done
+  for _ in {1..300}; do grep -q '"Running": true' < <(in_it m docker inspect "$one" 2>/dev/null) && break; sleep 0.1; done
   is "the other service was ready first" "$(in_it m docker inspect -f '{{.State.Health.Status}}' tidyhome-try-db-1)" healthy
   is "no rights, devices, ports" "$(in_it m sh -c "docker inspect -f '{{.HostConfig.Privileged}} {{.HostConfig.CapAdd}} {{len .HostConfig.Devices}} {{.HostConfig.PortBindings}}' $one tidyhome-try-db-1 | uniq")" "false [] 0 map[]"
   is "its folders" "$(in_it m sh -c "docker inspect -f '{{range .Mounts}}{{.Source}} {{.Destination}} {{.RW}}{{println}}{{end}}' $one | grep . | sort")" \
@@ -463,7 +463,7 @@ group_wall() { # what the rehearsal can reach, and when there is none
   in_it w app_at 1.0.0; app="$(same_app w)"
   in_it w python3 -m http.server --bind :: -d /tmp 22 >/dev/null 2>&1 &
   LATER=15 night w 'said passes probe' >"$T/w" &
-  for _ in {1..200}; do in_it w docker inspect tidyhome-try-probe-1 2>/dev/null | grep -q '"Running": true' && break; sleep 0.1; done
+  for _ in {1..200}; do grep -q '"Running": true' < <(in_it w docker inspect tidyhome-try-probe-1 2>/dev/null) && break; sleep 0.1; done
   at="$(in_it w docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' tidyhome-try_default)"
   real="$(in_it w docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' probe)"
   is "from an app like any other: the internet, the server, a port of everybody, another app" "$(in_it w docker exec probe sh -c "$reach" _ 1.1.1.1/443 "${real%.*}.1/22" "${real%.*}.1/8080" "$real/8080" | xargs)" "yes yes yes yes"

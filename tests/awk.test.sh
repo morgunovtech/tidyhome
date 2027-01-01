@@ -165,6 +165,7 @@ is "what is not so is told" "$(said holds "it is switched off" false '[]' web)" 
 is "without jq nobody says that it is switched off" "$(without jq holds "it is switched off" true '[]' web)" "1 $UNCLEAR"
 is "without jq nobody says that it runs otherwise than its file" "$(own_boxes() { echo '[{"Image": "sha256:old"}]'; }; without jq faithful web)" "1 $UNCLEAR"
 is "its disk is the same without tr" "$(without tr disk_of /; PATH="$T/no-tr:$WAS"; disk_of /)" "0"$'\n'"$(disk_of /)"
+# shellcheck disable=SC2032  # disk_of calls it by its name, and not through timeout
 is "its name has no blank and no line" "$(stat() { echo "ext2/ext3-1a b"; }; disk_of /)" "ext2-ext3-1a-b"
 home() { # COMMAND: at_home, with this as "disk_of"
   ( mounts() { :; }; lies() { REAL="$1"; }; eval "disk_of() { $1; }"; printf '1\tcopy\t%s\n' "$T/root/DATA" >"$KEPT/folders"; printf '1\td\text4-1\n' >"$KEPT/places"; mkdir -p "$KEPT/data/1"; said at_home )

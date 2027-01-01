@@ -175,7 +175,7 @@ unused() { # APP [IMAGES]: what was fetched for APP and is not of IMAGES goes, a
       if [ ! -d "$APPS/$app" ] || { [ "$app" = "$1" ] && gone "$name"; }; then unset "lines[i]"; fi
       continue
     fi
-    if [ "$app" = "$1" ]; then ! cut -f2 <<<"${2:-}" | grep -qxF -- "$name" || continue
+    if [ "$app" = "$1" ]; then ! grep -qxF -- "$name" < <(cut -f2 <<<"${2:-}") || continue
     elif [ -d "$APPS/$app" ] && [ "$how" != back ]; then continue
     elif [ -n "${ASKED[$app $name]:-}" ]; then continue; fi   # once a night is enough
     ASKED[$app $name]=1

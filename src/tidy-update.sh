@@ -198,7 +198,7 @@ end_copying() { # the program that "heard" has started, by its number in the fil
   local pid _
   pid="$(cat "$DESK/.busy" 2>/dev/null)" && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
   for _ in {1..50}; do
-    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qF "$DESK/.rc" || return 0
+    grep -qF "$DESK/.rc" < <(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") 2>/dev/null || return 0
     kill "$pid" 2>/dev/null; sleep 0.2 9>&-
   done
 }
