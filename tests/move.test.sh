@@ -232,6 +232,10 @@ X
   is "its owner and rights too" "$(in_it f stat -c '%u:%g %a' /var/lib/casaos/apps/probe/docker-compose.yml) $(in_it f python3 -c 'import os; print(os.getxattr("/var/lib/casaos/apps/probe/docker-compose.yml", "user.note").decode())')" "1000:1001 640 kept"
   is "both services are new" "$(in_it f docker inspect -f '{{.Config.Image}}' probe second | xargs)" "127.0.0.1:5000/probe:1.1.0 127.0.0.1:5000/probe:1.1.0"
   is "the notes of ZimaOS too" "$(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -h image: package/* relocated/* | sort -u | xargs')" "image: 127.0.0.1:5000/probe:1.1.0"
+  is "what the panel writes into them meanwhile stays" "$(night f 'desk; finish_rest; read_kept probe; ask_panel() { :; }; before swapped
+    swapped() { real_swapped "$@"; [ -e /run/once ] || { : >/run/once; echo "# mine" >>"$APPS/probe/.zimaapp/package/docker-compose.override.yml"; }; }; panel probe back') $(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -hE "image:|mine" package/* relocated/* | xargs; sed -i "/mine/d" package/*; tail -n 1 /DATA/journal')" \
+    " image: 127.0.0.1:5000/probe:1.1.0 # mine image: 127.0.0.1:5000/probe:1.0.0"$'\n'"probe: the note of ZimaOS about its version could not be corrected"
+  is "and is corrected the next time" "$(night f 'desk; finish_rest; read_kept probe; ask_panel() { :; }; panel probe') $(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -h image: package/* relocated/* | sort -u | xargs')" " image: 127.0.0.1:5000/probe:1.1.0"
   is "its panel did not answer: that is not forgotten" "$(in_it f cat /etc/tidyhome/state/panel-stale)" 1
   docker exec -d "$(box f)" python3 /run/panel.py; sleep 1
   is "the next night asks it" "$(night f night) $(in_it f cat /run/asked) $(in_it f ls /etc/tidyhome/state | grep -c panel)" "yes /v2/app_management/zimaapp/v2app/images/drift/list {} 0"
@@ -487,7 +491,7 @@ proof_case() {
 }
 
 # What a person does while an update or a way back is at work, and what is not of the app
-group_meanwhile() { side_by_side meanwhile_case away edited back-edited edited-late foreign beside older closed limit slow fell set-back again renamed renamed-late silent-up policies both panel; }
+group_meanwhile() { side_by_side meanwhile_case away edited packing back-edited edited-late foreign beside older closed limit slow fell set-back again renamed renamed-late silent-up policies both panel; }
 meanwhile_case() {
   local n="$1" old was apps=/var/lib/casaos/apps file=/var/lib/casaos/apps/probe/docker-compose.yml
   installed "$n" || { is "$n: a machine" no yes; return; }

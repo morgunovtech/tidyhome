@@ -1025,8 +1025,9 @@ panel() { # APP [back], after read_kept
   [ -n "$images" ] || return 0
   for file in "$APPS/$1/.zimaapp/package/docker-compose.override.yml" "$APPS/$1/.zimaapp/relocated/docker-compose.yml"; do
     [ -f "$file" ] && [ "$(realpath -e -- "$file" 2>/dev/null)" = "$(realpath -e -- "$APPS")${file#"$APPS"}" ] || continue
-    swapped "$file" "$images" any >"$DESK/.panel.yml" && ! cmp -s "$file" "$DESK/.panel.yml" || continue
-    if put "$file" "$DESK/.panel.yml"; then changed=1; else journal "$1: the note of ZimaOS about its version could not be corrected"; fi
+    # Written by the panel too: what it writes meanwhile stays.
+    cp -- "$file" "$DESK/.panel.was" 2>/dev/null && swapped "$DESK/.panel.was" "$images" any >"$DESK/.panel.yml" && ! cmp -s "$DESK/.panel.was" "$DESK/.panel.yml" || continue
+    if put "$file" "$DESK/.panel.yml" "$DESK/.panel.was"; then changed=1; else journal "$1: the note of ZimaOS about its version could not be corrected"; fi
   done
   [ $changed = 0 ] || { keep panel-stale 1; ask_panel; }
 }
