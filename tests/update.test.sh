@@ -275,6 +275,7 @@ night() { # NAME COMMAND…: Bash in the machine with all of the night service; 
     said() { if "$@"; then echo yes; else echo "$?: $WHY"; fi; }; T=$COPIES/try; new() { next_images probe "$IMAGE:$1"; }; IMAGE=127.0.0.1:5000/probe
     '"$2"
 }
+on_screen() { in_it "$1" bash -c '. /etc/tidyhome/tidyhome; last_night; grep -o "\"moving\":[^,]*" <<<"$night" || echo nothing'; }   # NAME: which app the screen calls updated now
 nothing_left() { # NAME: no rehearsal, no wall, no copy, no password, nothing paused
   in_it "$1" sh -c 'docker ps -aq --filter label=com.docker.compose.project=tidyhome-try; docker network ls -q --filter name=tidyhome-try; docker ps -q --filter status=paused
     docker volume ls -q; iptables -S | grep tidyhome; ip6tables -S | grep tidyhome; ls -d /DATA/.tidyhome/* /run/tidyhome-tidy.lock-apps/.try.json /etc/tidyhome/state/frozen 2>/dev/null; true' | grep . || echo nothing
@@ -342,12 +343,13 @@ os.setxattr("nothing", "system.posix_acl_access", struct.pack("<I", 2) + e(1, 6,
     in_it c rm -f /run/paused
     night c 'PATH=/opt/bin:$PATH; echo $$ >/run/night; take probe $T' >/dev/null 2>&1 &
     for _ in {1..100}; do in_it c test -e /run/paused && break; sleep 0.1; done
-    is "$i: it is paused just now" "$(in_it c docker inspect -f '{{.State.Status}}' probe)" paused
+    is "$i: it is paused just now, and the screen knows" "$(in_it c docker inspect -f '{{.State.Status}}' probe) $(on_screen c)" 'paused "moving":"probe"'
     if [ "$i" = ALL ]; then
       all_get c KILL; is "ALL: it stays paused" "$(in_it c docker inspect -f '{{.State.Status}}' probe)" paused
       is "until the next start" "$(night c 'said finish_rest 60')" yes
     else in_it c sh -c "kill -$i \$(cat /run/night)"; for _ in {1..80}; do [ "$(nothing_left c)" != nothing ] || break; sleep 0.1; done; fi
     is "$i: the app goes on, half a copy is gone" "$(same_app c) $(in_it c version_now) $(nothing_left c)" "$app 1.0.0 nothing"
+    is "$i: and the screen names it no more" "$(on_screen c | grep -c probe) $(in_it c cat /etc/tidyhome/state/status.json 2>/dev/null | grep -c '"moving":"')" "0 0"
   done
   # A mark of the pause that is damaged: cut in the middle of a number, zeros, nothing at all. It must not go while something is paused.
   for i in 'head -c 30 /run/mark' 'head -c 80 /dev/zero' true 'cat /run/mark; head -c 30 /run/mark'; do
@@ -356,14 +358,14 @@ os.setxattr("nothing", "system.posix_acl_access", struct.pack("<I", 2) + e(1, 6,
     case "$i" in *';'*) was="yes, and the note is gone" ;; *) was="1: an app may still be paused, but which one cannot be told any more" ;; esac
     is "a damaged note of what is paused: $i" "$(night c 'said finish_rest | cut -d. -f1; [ -e "$(state frozen)" ] || echo ", and the note is gone"' | paste -sd '' -)" "$was"
     in_it c docker unpause probe >/dev/null 2>&1
-    is "and once nothing is paused it goes, and the journal says so" "$(night c 'said finish_rest; ls $STATE; echo x >"$(state frozen)"; journal() { echo "$1"; }; finish_rest')" "yes"$'\n'"What was paused for a copy could not be read any more, but nothing on this server is paused now"
+    is "and once nothing is paused it goes, and the journal says so" "$(night c 'said finish_rest; ls $STATE/frozen 2>/dev/null; echo x >"$(state frozen)"; journal() { echo "$1"; }; finish_rest')" "yes"$'\n'"What was paused for a copy could not be read any more, but nothing on this server is paused now"
   done
   # A shared folder can have a hundred thousand folders: this copy ends too when somebody says so, and when it does not listen.
   in_it c sh -c 'printf "%s\n" "#!/bin/sh" "trap \"\" TERM" "sleep 30" >/opt/bin/rsync; chmod +x /opt/bin/rsync; mkdir -p /run/films /run/lines'
   is "the outline can be broken off" "$(night c 'PATH=/opt/bin:$PATH LOOK=20; desk; a=$SECONDS; ( sleep 1; kill -KILL "$(cat "$DESK/.busy")" ) & outline /run/films /run/lines; [ $((SECONDS - a)) -lt 5 ] && echo yes')" yes
   is "and ends in time" "$(night c 'PATH=/opt/bin:$PATH LOOK=1; desk; a=$SECONDS; outline /run/films /run/lines; [ $((SECONDS - a)) -lt 12 ] && echo yes')" yes
   in_it c rm /opt/bin/rsync
-  is "a container that is gone holds nobody up" "$(night c 'keep frozen "$(printf %064d 7)"; said finish_rest; ls $STATE')" yes
+  is "a container that is gone holds nobody up" "$(night c 'keep frozen "$(printf %064d 7)"; said finish_rest; ls $STATE/frozen 2>/dev/null')" yes
   is "a stopped app is not copied" "$(in_it c docker stop -t 0 probe >/dev/null; night c 'said take probe $T')" "1: it is switched off"
   is "its data are as they were" "$(in_it c data_sum)" "$sum"
   gone c
@@ -788,7 +790,7 @@ print("%.0f" % (sum(l["size"] for l in json.load(u.urlopen(u.Request("http://127
   is "not known yet: the week has begun" "$(new 0 'MOVES=2;' | tail -n 1; new 1)" $'1: whether its new version works is not known yet | failed whether its new version works is not known yet\n'"$w"
   forget i
   is "neither works" "$(new 0 'MOVES=3 SAID="";' | tail -n 1; new 1)" $'1: it does not work, and the version before does not either | down it did not come back after an update\n1: it is down after an update | down it did not come back after an update'
-  is "while it is moved the screen knows" "$(forget i; new 0 'before move; move() { grep -o "\"moving\":[^,]*" $STATE/status.json; real_move "$@"; };' | sed -n 2p; in_it i grep -o '"moving":[^,]*' /etc/tidyhome/state/status.json)" $'"moving":"probe"\n"moving":null'
+  is "while it is moved the screen knows" "$(forget i; new 0 'before move; move() { grep -o "\"moving\":[^,]*" $STATE/status.json; real_move "$@"; };' | sed -n 2p; in_it i cat /etc/tidyhome/state/status.json 2>/dev/null || echo "no night has ever been: no status")" $'"moving":"probe"\nno night has ever been: no status'
   forget i
   is "the old one came back" "$(new 0 'MOVES=1 SAID="it does not answer as it did before";' | tail -n 1)" "1: it does not answer as it did before | failed it does not answer as it did before"
   is "its image is gone, and no week begins" "$(images_of i); $(new 1)" "1.0.0; 1: a newer version did not work here | failed a newer version did not work here"

@@ -720,7 +720,7 @@ still_works() { # APP SINCE, see the head of this file
   all="$WHY"; journal "$1: after its update: $WHY"
   rm -f "${KEPT:?}/halted" "${KEPT:?}/set-aside" && mark back "$EPOCHSECONDS bad" && unmark good || { looked_again "$1"; return; }
   WHY="$all" rc=0
-  returns "$1" || rc=$?
+  while_moving "$1" returns "$1" || rc=$?
   case $rc in 2) unsure "$1" "$WHY" ;; 3) fallen "$1" "$WHY" ;; esac
   return $rc
 }
@@ -902,7 +902,7 @@ finish_all() { # [SECONDS]
     [ -d "$dir" ] && [ ! -L "$dir" ] && named "$app" || continue
     # One that is on its way back stands still. It waits for nothing but a Docker that answers.
     if late && { [ ! -e "$dir/good" ] || [ -e "$dir/back" ]; } && { ! on_its_way "$app" || ! dock 30 version >/dev/null; }; then journal "$app: its last update is not finished: the time for it was over"; rc=1; continue; fi
-    finish "$app" || rc=1
+    if unfinished "$app"; then while_moving "$app" finish "$app" || rc=1; else finish "$app" || rc=1; fi
   done
   late || ask_panel
   return $rc
@@ -1036,7 +1036,7 @@ back_app() { # APP [--yes]
   fi
   echo "This takes some minutes."
   ASIDE=""
-  if [ $half = 1 ]; then come_back "$1" still || rc=$?; else back "$1" || rc=$?; fi
+  if [ $half = 1 ]; then while_moving "$1" come_back "$1" still || rc=$?; else while_moving "$1" back "$1" || rc=$?; fi
   case $rc in
     0) echo "$1 works again with $old.${ASIDE:+ What was written since is in $ASIDE.}"; journal "$1: went back to $old by hand"; app_done "$1"; return 0 ;;
     2) echo "It is not known yet whether it works: $WHY. The next night looks again."; unsure "$1" "$WHY" ;;

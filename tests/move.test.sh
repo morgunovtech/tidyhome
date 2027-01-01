@@ -28,6 +28,10 @@ answers() { local _; for _ in {1..80}; do [ "$(in_it "$1" page_code)" != 200 ] |
 given_to() { in_it "$1" docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' probe | grep -E "^(PUID|PGID|TZ)=" | sort | paste -sd " " -; }   # NAME
 has() { in_it "$1" docker pull -q "127.0.0.1:5000/probe:$2" >/dev/null; }   # NAME VERSION: it is on the server
 how_it_is() { in_it "$1" sh -c 'docker inspect -f "{{.Id}} {{.State.StartedAt}} {{.HostConfig.RestartPolicy.Name}}" $(docker ps -aq --no-trunc | sort); cksum /var/lib/casaos/apps/*/docker-compose.yml; ls -R /DATA/.tidyhome | cksum'; }   # NAME
+knew() { # NAME: what the screen knew since it was asked last: "yes" if it named the app at every step, else those at which it did not. And that it names none now
+  in_it "$1" sh -c 'if [ -e /run/told ]; then grep -v " \"moving\":\"probe\"$" /run/told || echo yes; else echo "no step"; fi | xargs; rm -f /run/told
+    ! grep -qs "\"moving\":\"" /etc/tidyhome/state/status.json || echo "and still does"' | xargs
+}
 policy() { in_it "$1" docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "${2:-probe}"; }
 with_side() { # NAME: a part that stays, beside the one that moves. Its image has a name of its own
   in_it "$1" bash -c 'docker pull -q 127.0.0.1:5000/probe:1.1.0 && docker tag 127.0.0.1:5000/probe:1.1.0 side:1 && cd /var/lib/casaos/apps/probe &&
@@ -62,6 +66,8 @@ cut_case() { # STEP VERSION OUTCOME [SECOND STEP]: OUTCOME is old or new
   case "$n" in halted|half-back|copied-back) is "$n: after the power cut nothing of it runs" "$(in_it "$n" docker inspect -f '{{.State.Running}}' probe)" false ;; esac
   [ -z "${4:-}" ] || stop_at "$n" "$4" night
   is "$n: the night ends it" "$(night "$n" night)" yes
+  # Before a night has ever been: there is no status yet, as after a power cut it may be an old one. At the others nothing of the app is changed any more.
+  case "${4:-$n}" in half|copied|good|buried) ;; *) is "$n: meanwhile the screen knew, and now it is over" "$(knew "$n")" yes ;; esac
   if [ "$3" = old ]; then
     is "$n: the old version works" "$(in_it "$n" version_now)" 1.0.0
     is "$n: with its data to the last byte" "$(in_it "$n" data_sum)" "$old"
@@ -574,9 +580,10 @@ meanwhile_case() {
     fell) # it falls after "works" has called it good
       is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
       is "$n: it has not fallen" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now)" "yes 1.1.0"
-      in_it "$n" sh -c 'echo later >/DATA/AppData/probe/data/files/later; kill -9 $(docker inspect -f "{{.State.Pid}}" probe)'; answers "$n"; was="$(how_it_is "$n")"
+      in_it "$n" sh -c 'echo later >/DATA/AppData/probe/data/files/later; kill -9 $(docker inspect -f "{{.State.Pid}}" probe); rm -f /run/told'; answers "$n"; was="$(how_it_is "$n")"
       is "$n: an update of another night is not judged" "$(night "$n" 'said still_works probe $(($(date +%s) + 1)); said still_works probe') $([ "$(how_it_is "$n")" = "$was" ] && echo same)" $'4: it was not called good in this night\n4: it was not called good in this night same'
       is "$n: now it has, and the old one is back" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "1: one of its containers has stopped or was started again 1.0.0 $old"
+      is "$n: meanwhile the screen knew, and now it is over" "$(knew "$n")" yes
       is "$n: it is refused" "$(night "$n" 'refused probe 1.1.0 && echo yes') $(night "$n" marks_left) $(night "$n" 'said still_works probe 0')" "yes none 4: it was not called good in this night" ;;
     again) # what "still_works" makes of a person, of silence, and of no way back
       is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
@@ -748,11 +755,12 @@ group_person() {
   is "nothing was" "$(in_it u version_now) $(night u marks_left) $(night u 'refusals probe')" "1.1.0 probe:good,started "
   is "no is no" "$(docker exec -i "$(box u)" script -qec "bash /bench/moves.sh 'back_app probe'" /dev/null <<<n | tr -d '\r' | tail -n 1 | sed 's/.*N\] //') $(in_it u version_now)" "Nothing was changed. 1.1.0"
   stop_at u copied-back 'back_app probe --yes'
-  is "cut off in the middle: the night ends it" "$(night u night) $(in_it u version_now) $(in_it u data_sum)" "yes 1.0.0 $old"
+  is "cut off in the middle: the night ends it" "$(night u night) $(in_it u version_now) $(in_it u data_sum) $(knew u)" "yes 1.0.0 $old yes"
   is "never offered again, but the next one is" "$(night u 'days 400 refusals probe | grep -v sha256') $(night u 'refused probe 2.0.0 && echo yes || echo no')" "1.1.0 no"
   is "again" "$(night u move_to 1.1.0)" yes
-  in_it u sh -c 'echo later >/DATA/AppData/probe/data/files/later'
+  in_it u sh -c 'echo later >/DATA/AppData/probe/data/files/later; rm -f /run/told'
   said="$(night u 'back_app probe --yes; echo $?')"
+  is "at every step of it the screen knew, and now it is over" "$(knew u)" yes
   like "a person goes back" "$said" "probe works again with 1.0.0. What was written since is in /DATA/.tidyhome/aside/probe/"
   is "it is so" "$(in_it u version_now) $(in_it u data_sum) $(night u marks_left)" "1.0.0 $old none"
   is "and what was written since is there" "$(in_it u bash -c "cat $(sed -n 's/.*What was written since is in \(.*\)\.$/\1/p' <<<"$said")/data/1/files/later")" later

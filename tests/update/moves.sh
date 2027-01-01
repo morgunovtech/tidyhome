@@ -16,6 +16,7 @@ at_step() {
   [ "$1" != up ] || { echo new >"$DATA/files/new"; echo changed >"$DATA/files/of a person/with a space"; rm -f "$DATA/files/nothing"
     touch -r "$DATA/files/large" /run/time; printf y | dd of="$DATA/files/large" conv=notrunc status=none; touch -r /run/time "$DATA/files/large"; }   # neither its size nor its time tells
   echo "$1" >>/run/steps
+  ( . /etc/tidyhome/tidyhome; last_night; echo "$1 $(grep -o '"moving":[^,]*' <<<"${night:-}")" ) >>/run/told   # what the screen knows at this moment
   [ "${TIDYHOME_CUT:-}" != "$1" ] || cut_here "$1"
 }
 case "${TIDYHOME_CUT:-}" in

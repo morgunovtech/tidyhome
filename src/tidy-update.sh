@@ -100,6 +100,8 @@ let_go() {
   [ -z "$BUSY" ] || wait   # until nothing writes to the copy any more
   [ -z "$HALF" ] || wipe "$HALF"
   BUSY="" HALF=""
+  # Nobody changes the app any more. Not in a shell beside the program: that one goes on.
+  [ -z "$CHANGING" ] || [ "$BASHPID" != $$ ] || app_moving
   # Who still has something to do goes on doing it without us, see "watch".
   [ -n "$TRYING" ] || [ -e "$(state frozen)" ] || unwatch
 }
@@ -123,9 +125,13 @@ read_mark() { # the file "frozen", the numbers of what we have paused and then t
   [ $whole = 0 ] && [ "${#PAUSED[@]}" != 0 ]
 }
 thaw() { # what we have paused goes on. The file "frozen" in the state names it, so this works in the next night too. 1: something is still paused
-  local id ids=() all i rest app="" whole=0 PAUSED PAUSED_APP
+  local whole=0 PAUSED PAUSED_APP
   [ -e "$(state frozen)" ] || return 0
   read_mark || whole=1
+  if named "$PAUSED_APP"; then while_moving "$PAUSED_APP" woken_up; else woken_up; fi
+}
+woken_up() { # the work of "thaw", with what that has read
+  local id ids=() all i rest app=""
   ids=(${PAUSED[@]+"${PAUSED[@]}"}) app="$PAUSED_APP"
   for i in 1 2 3 4 5; do
     [ "${#ids[@]}" != 0 ] && ! late || break
@@ -139,12 +145,12 @@ thaw() { # what we have paused goes on. The file "frozen" in the state names it,
     ids=(${rest[@]+"${rest[@]}"})
     [ "${#ids[@]}" = 0 ] || sleep "$(left "$i")"
   done
-  if [ $whole = 1 ]; then   # only Docker can still tell whether something is paused. The mark stays as it is until nothing is
+  if [ "$whole" = 1 ]; then   # only Docker can still tell whether something is paused. The mark stays as it is until nothing is
     all="$(dock "$(left 20)" ps -q --no-trunc --filter status=paused)" && [ -z "$all" ] || { WHY="$BAD_MARK"; return 1; }
     journal "What was paused for a copy could not be read any more, but nothing on this server is paused now"
     ids=()
   fi
-  [ "${#ids[@]}" != 0 ] || { rm -f "$(state frozen)"; return; }
+  [ "${#ids[@]}" != 0 ] || { rm -f "$(state frozen)"; return 0; }
   keep frozen "$(printf '%s\n' "${ids[@]}" ${app:+"$app"})"
   WHY="it is paused, and Docker does not let it go on"; return 1
 }
@@ -259,7 +265,13 @@ copied() { # LIST FOLDER END SINCE [still|OPTION]: one pass over all of it, up t
   return $rc
 }
 how_they_are() { dock 30 inspect -f '{{.Id}} {{.State.Status}} {{.State.StartedAt}}' "$@"; }   # CONTAINERS
-take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were asked for just now. 1: there is no copy, and the app runs as before
+take() { # the app is paused in the middle of it: as "taken", and the screen knows
+  local was="$CHANGING" rc=0
+  taken "$@" || rc=$?
+  [ "$was" = "$CHANGING" ] || app_moving "$was"
+  return $rc
+}
+taken() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were asked for just now. 1: there is no copy, and the app runs as before
   local list ids=() were n kind from size files big need=0 count=0 large=0 have=0 room began now booted how since="" rc again=() copy=0 end=$(($(ticks) + COPYING))
   runs "$1" && copies_ready "$2" || return 1
   WHY="its data cannot be copied whole here"
@@ -309,6 +321,7 @@ take() { # APP FOLDER [FOLDERS]: FOLDERS are the lines of data_of, if they were 
   done
   [ ${#again[@]} = 0 ] || [ $copy = 0 ] || { torn "$2"; return 1; }   # not every byte was compared
   if [ $copy = 1 ]; then
+    [ "$CHANGING" = "$1" ] || app_moving "$1"   # before the pause, for it takes a moment
     # Paused and not stopped: a stopped container stays off after a power cut. The copy is then one of a single moment, as after such a cut.
     runs "$1" && now="$(own_boxes "$1" | jq -r '.[].Id' 2>/dev/null)" && [ -n "$now" ] && mapfile -t ids <<<"$now" && were="$(how_they_are "${ids[@]}")" || { torn "$2"; return 1; }
     WHY="it could not be written down which containers are paused"

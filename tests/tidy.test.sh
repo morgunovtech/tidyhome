@@ -1474,6 +1474,21 @@ echo $$ >"$S/pid"; mkdir -p "$T/noproc/$$"; echo "9000.1 1" >"$T/noproc/uptime"
 sed -i "s/^{\"at\":[0-9]*/{\"at\":$((base - 9999))/" "$S/status.json"; night eval 'PROC="$T/noproc"; tidy_status' >/dev/null; is "status: the server started anew since: nothing is being updated" "$(grep -c '^Being updated now' "$T/said")" 0
 sed -i "s/^{\"at\":[0-9]*/{\"at\":$base/" "$S/status.json"; night eval 'PROC="$T/noproc"; tidy_status' >/dev/null; is "status: which one it is" "$(grep -c '^Being updated now: two$' "$T/said")" 1
 night app_moving >/dev/null; is "no more: the night is as it was" "$(lists) $(of at)" "[\"ok\",null,[],[],[\"one\"]] $base"
+# Whoever stops, moves or starts an app says so, and it is over with every way out.
+seen() { night eval 'note() { jq -c "[.state, .moving]" "$STATE/status.json" 2>/dev/null >>"$T/seen" || echo none >>"$T/seen"; }; work() { note; return 3; }; '"$1" >"$T/rc"; echo "$(cat "$T/rc") $(xargs <"$T/seen")"; rm -f "$T/seen"; }
+is "an app is being changed: the screen knows, WHY and the answer stay, and then it is over" "$(seen 'WHY=mine; while_moving two work; rc=$?; note; echo "$WHY" >>"$T/seen"; (exit $rc)')" '3 [busy,two] [ok,null] mine'
+is "a part of it ends, or the list is written: the whole goes on" "$(seen 'all() { while_moving two work; note; write_status again; note; while_moving one work; note; }; while_moving two all; note')" "0 [busy,two] [busy,two] [busy,two] [busy,one] [busy,two] [ok,null]"
+is "in a night: after it the night is at work" "$(seen 'NIGHT=1; while_moving two work; note')" "0 [busy,two] [busy,null]"
+night write_status off >/dev/null; is "switched off: what was cut off is finished all the same, and then it is off again" "$(seen 'while_moving two work; note')" "0 [busy,two] [off,null]"
+night write_status ok >/dev/null; mkdir "$S/status.json.new"; is "it cannot be written: the work is done all the same" "$(seen 'while_moving two work')" "3 [ok,null]"; rmdir "$S/status.json.new"
+mv "$S/apps" "$T/apps.was"; mkdir "$S/apps"; is "the list of the apps cannot be read: the screen knows, and it is over" "$(seen 'while_moving two work; note')" "0 [busy,two] [ok,null]"; rmdir "$S/apps"; mv "$T/apps.was" "$S/apps"
+was="$(cat "$S/apps")"; rm -f "$S"/{night,status.json}; : >"$S/apps"; is "no night has ever been: the screen knows, and then there is no status again" "$(seen 'while_moving two work; note')" "0 [busy,two] none"
+at $((-5 * DAY)); night write_status ok >/dev/null; at 0; night eval 'while_moving two eval "cp \"\$STATE/status.json\" \"\$T/then\""' >/dev/null; is "the last night was long ago: the word is of now, or it would count for nothing" "$(grep -o '"at":[0-9]*' "$T/then") $(of at)" "\"at\":$base $((base - 5 * DAY))"
+echo "$was" >"$S/apps"; night write_status ok >/dev/null
+for sign in "TERM 143" "INT 130"; do
+  is "told to stop by ${sign% *}: it is over" "$(env --default-signal=INT bash -c '. "$1/tidy"; tidy_settings; begin_work; clear_desk() { :; }; stop() { cp "$STATE/status.json" "$T/then"; kill -'"${sign% *}"' $$; sleep 1; }; while_moving two stop' _ "$H" >/dev/null 2>&1; echo $?) $(grep -o '"moving":[^,]*' "$T/then") $(lists)" "${sign#* } \"moving\":\"two\" [\"ok\",null,[],[],[\"one\"]]"
+done
+night app_moving two >/dev/null; night tidy_rest >/dev/null; is "after a KILL: what the unit does then takes the name away" "$(lists)" '["ok",null,[],[],["one"]]'
 for i in ../one 'a b' 'a"b' ''; do night app_skipped "$i" x >/dev/null; done; is "a name that is no folder of an app is not written down" "$(cut -f1 "$S/apps")" one
 fresh; docks; app one </dev/null; night app_down one >/dev/null; is "down before the first night" "$(lists)" '["down",null,["one"],[],[]]'
 

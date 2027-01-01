@@ -401,7 +401,7 @@ attempt() { # APP
     4) since_when updated "$1" "$was"; wipe "$COPIES/try"; fails "$1" ;;
     *) WHY="${WHY:-whether its new version works is not known yet}"; fails "$1" ;;
   esac
-  list="$WHY"; app_moving; WHY="$list"
+  app_moving
   [ $rc = 0 ]
 }
 turned_down() { # APP: its new version does not work here

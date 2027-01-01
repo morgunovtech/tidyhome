@@ -120,7 +120,7 @@ keep() { # NAME TEXT: whole or not at all. Without -p: a program that was remove
   # The text is given, or comes from a file on stdin. Never from a pipe: of a program that was killed there only half would be kept,
   # and nobody would know. When memory runs out, just these programs are killed first.
   [ -d "$STATE" ] || mkdir -m 700 "$STATE" 2>/dev/null || return 1
-  ( umask 077; if [ $# = 1 ]; then cat; else printf %s "${2:+$2$'\n'}"; fi >"$(state "$1").new" ) 2>/dev/null && mv -f "$(state "$1").new" "$(state "$1")" && return
+  ( umask 077; if [ $# = 1 ]; then cat; else printf %s "${2:+$2$'\n'}"; fi >"$(state "$1").new" ) 2>/dev/null && mv -f "$(state "$1").new" "$(state "$1")" && return 0   # with the 0: in a trap a bare "return" gives the code of what ran before it
   rm -f "$(state "$1").new" 2>/dev/null   # half a text would only take the room that is missing
   return 1
 }
@@ -137,20 +137,19 @@ last_word() {
   elif [ -n "$(told at)" ]; then echo "$(told at) $(told state)"; fi   # of a version before 1.4.0
 }
 NIGHT=0   # 1: this program is a night, and has not come to its end
-write_status() { # ok|off|unknown: how the night went; "unknown blind": and the list of the apps cannot be read. busy [APP]: a night is at work, and that app is being updated now. again: the night is as it was, the apps are not
+CHANGING=""   # the app that is being stopped, moved or started right now, whoever does it: see app_moving
+write_status() { # ok|off|unknown: how the night went; "unknown blind", "again blind": and the list of the apps cannot be read. busy: a night is at work. again: the night is as it was, the apps are not
+  # As long as an app is being changed it says "busy" and which one, whatever the word is.
   # "last_night" of src/tidyhome lets only this very line pass to the screen, and reads the files "reasons" and "pid": who changes
   # their form changes it there as well.
   local at word="$1" moving=null freed since first line kind name was said down="" stale="" skipped="" why="" room=6000 RECORDS=()
   at="$(now)"
   case "$word" in
     ok|off|unknown) keep night "$at $word" || return 1 ;;
-    busy)
-      [ -z "${2:-}" ] || { named "$2" && moving="\"$2\""; } || return 1
-      keep pid $$ || return 1 ;;   # by its number the screen sees that it was cut off
     again) if [ "$NIGHT" = 1 ]; then word=busy; else
       read -r at word < <(last_word)
       # The word of a version before 1.4.0 stands in status.json alone, and that is written over now.
-      [ -e "$STATE/night" ] || [[ "$word" != @(ok|off|unknown) ]] || keep night "$at $word" || return 1; fi ;;
+      if [[ "$word" != @(ok|off|unknown) ]]; then word=""; elif [ ! -e "$STATE/night" ]; then keep night "$at $word" || return 1; fi; fi ;;
   esac
   [ "$word" != off ] || rm -f "${STATE:?}/left-alone" || return 1
   # Switched off TidyHome looks after nothing: what the list holds may be wrong by tomorrow, so nobody is told it.
@@ -167,11 +166,15 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind": and the 
       why+="$name"$'\t'"$said"$'\n'
     done
   done
+  # With the second of now: the one of the last night may be from before the server started, and then nobody would believe that it is at work.
+  [ -z "$CHANGING" ] || { at="$(now)" word=busy moving="\"$CHANGING\""; }
+  # By its number the screen sees that the program was cut off.
+  [ "$word" != busy ] || keep pid $$ || return 1
   case "$word" in
     ok) [ -z "$stale" ] || word=stale; [ -z "$down" ] || word=down ;;
     unknown) [ -z "$down" ] || word=down ;;
     busy|off) ;;
-    *) [ -n "$down" ] || { rm -f "${STATE:?}/status.json"; return; }; at="$(now)" word=down ;;   # no night yet, only something done by hand
+    *) [ -n "$down" ] || { rm -f "${STATE:?}/status.json"; return 0; }; at="$(now)" word=down ;;   # no night yet, only something done by hand
   esac
   freed="$(number freed)" since="$(number since)" first=0
   [ "$word" = off ] || first="$(first_update)"
@@ -240,7 +243,18 @@ is_down() { recorded "$1"; [[ "$WORD" = @(fell|down) ]]; }
 by_clock() { if [ "$CLOCK" != 0 ]; then echo "$CLOCK"; else ( read_clock; echo "$CLOCK" ); fi; }
 
 ONLY_ASKED=0   # 1: a person only wants to know something of an app. The list is for what the nights have found
-app_moving() { if [ -n "${1:-}" ]; then write_status busy "$1"; else write_status again; fi; }   # [APP]: it is being changed now; without a name: no more
+app_moving() { # [APP]: it is being changed now; without a name: no more. The screen says "Not now" to a restart meanwhile. WHY stays, and who cannot write goes on
+  local WHY="${WHY:-}" GONE=()
+  CHANGING="${1:-}"; [ -z "$CHANGING" ] || named "$CHANGING" || CHANGING=""
+  write_status again || write_status again blind || :
+}
+while_moving() { # APP COMMAND…: whatever stops, moves or starts an app runs in this. It may be part of a longer change, which goes on after it
+  local was="$CHANGING" rc=0
+  [ "$was" = "$1" ] || app_moving "$1"
+  "${@:2}" || rc=$?
+  [ "$was" = "$CHANGING" ] || app_moving "$was"
+  return $rc
+}
 app_done() { [ "$ONLY_ASKED" = 0 ] || return 0; ! is_down "$1" || app_up "$1"; record "$1" ok "$(by_clock)" 0 ""; }   # APP: it has the newest version it can have
 app_failed() { # APP SENTENCE [UNREACHED]: the update failed, with 1 because its registry was not reached
   local since cut t
@@ -915,6 +929,8 @@ tidy_rest() { # after the end of every night, however it came, by ExecStopPost i
   local WHY=""
   take_lock 20 || return 0
   finish_rest 60 || journal "Of an update that was cut off: $WHY"
+  # After a KILL nobody has taken the name of the app away.
+  ! grep -qs '"moving":"' "$(state status.json)" || app_moving
   clear_desk
 }
 

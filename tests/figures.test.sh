@@ -267,7 +267,7 @@ sed -i '/^three/d' "$T/state/apps"
 is "one that cannot be updated is no fault" "$(writes ok)" "$(wrote ok null "" "" '"one"' '"one":"its data are in a volume"')"
 # An app is being updated: as long as the program that says so is there, and the server has not started anew since.
 up="$T/uptime"; mkdir "$up"; echo "9000.12 5.0" >"$up/uptime"
-writes "busy one" >/dev/null; mkdir "$up/$(cat "$T/state/pid")"; busy='"state":"busy","moving":"one"'; cut='"state":"unknown","moving":null'
+writes busy CHANGING=one >/dev/null; mkdir "$up/$(cat "$T/state/pid")"; busy='"state":"busy","moving":"one"'; cut='"state":"unknown","moving":null'
 now_is() { PROC="$up" asked | grep -oE '"state":"[a-z]*","moving":(null|"[^"]*")'; }
 is "an app is being updated: which one" "$(now_is) $(json "$(PROC="$up" asked)")" "$busy 1"
 echo "0.50 0.1" >"$up/uptime"; sed -i "s/\"at\":[0-9]*/\"at\":$((EPOCHSECONDS - 60))/" "$T/state/status.json"
