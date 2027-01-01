@@ -309,13 +309,13 @@ The second one alone gives the stock screen back too, within about a minute, but
 
 The services, the files, the layouts saved on the server and the packed logs in `/etc/tidyhome/state` go. A night that the timer started is stopped, and `tidy off` stops it too. For one started by hand (`tidy run`) or an installation, `uninstall` waits up to a minute; if that is still at work then, it says so and removes nothing. An update of an app that was cut off is finished first, which may take many minutes; if that does not work, nothing is removed either, and it says what is left and in which folder the data are. If `/DATA` is missing or empty, whether an update was cut off cannot be seen, and nothing is removed: bring that disk back, or restart the server, and run it again. If its data are lost for good, this removes TidyHome all the same: `sudo /etc/tidyhome/tidyhome uninstall --data-is-lost`. While Docker does not answer it goes through too, unless something of an update can be seen: then it asks you to start Docker first. Broken off, it can be given again. Images that were fetched for updates stay in Docker; `sudo docker images` shows them. Copies of the data of apps from before their updates stay in `/DATA/.tidyhome`, if there are any. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it. What the night has deleted stays deleted. If Docker is gone for good and an app is still marked as paused, move `/DATA/.tidyhome` to another place and run `uninstall` again: then it goes through and says how to wake that app.
 
-**Back to 1.3.2.** It knows nothing of the app updates. So finish an update that was cut off first, or that app stays stopped. If there is none, this says nothing:
+**Back to 1.3.2.** It knows nothing of the app updates. So first switch the nights off. That also finishes an update that was cut off; else that app would stay stopped:
 
 ```bash
-sudo /etc/tidyhome/tidyhome tidy finish
+sudo /etc/tidyhome/tidyhome tidy off
 ```
 
-Then install 1.3.2, the module or with the script, as you have it now:
+Go on only if it says that the night service is off and names nothing that is unfinished or cannot be seen. Then install 1.3.2, the module or with the script, as you have it now:
 
 ```bash
 sudo zpkg install --force https://github.com/morgunovtech/tidyhome/releases/download/v1.3.2/tidyhome.raw
@@ -326,7 +326,9 @@ curl -fLO https://github.com/morgunovtech/tidyhome/releases/download/v1.3.2/inst
 sudo bash install.sh
 ```
 
-It leaves `tidyhome-finish.service` behind, which does nothing then, and its `uninstall` does not remove it. This does:
+The nights stay off until you want them again: `sudo /etc/tidyhome/tidyhome tidy on`.
+
+1.3.2 leaves `tidyhome-finish.service` behind, which does nothing then, and its `uninstall` does not remove it. This does:
 
 ```bash
 sudo systemctl disable tidyhome-finish.service
@@ -391,7 +393,7 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue. It wo
 ## Privacy
 
 - Nothing is collected and nothing is sent to the author.
-- **For the app updates** the server asks the registries of your apps for new versions, at night: `registry-1.docker.io` and `auth.docker.io`, `ghcr.io`, `lscr.io`, `quay.io`. They see the address of your server and which images it asks for, as with every download by Docker. The images are downloaded by Docker, as always. With `UPDATE=0` they are not asked.
+- **For the app updates** the server asks the registries of your apps for new versions, at night: `registry-1.docker.io` and `auth.docker.io`, `ghcr.io`, `lscr.io`, `quay.io`. They see the address of your server and which images it asks for, as with every download by Docker. The images are downloaded by Docker, as always. With `UPDATE=0` the night does not ask them; `tidy try` given by hand still does.
 - If you set `NOTIFY_URL`, that address gets the title of an app that is down after an update, and once more when it works again, and nothing else.
 - **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, and the reasons why images, logs or trash were left alone. Those reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own. Of the app updates they do name the apps: which one is being updated, which is down, which could not be updated for long, which is left alone, and why. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
 - If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
