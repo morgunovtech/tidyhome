@@ -47,12 +47,12 @@ const until = process.env.DEMO_SIGN_IN ? Date.now() + Number(process.env.DEMO_SI
 const signedIn = (token) => token === RENEWED || (token === TOKEN && Date.now() < until);
 
 const ago = (hours) => Math.floor(Date.now() / 1000 - hours * 3600);
-const disk = (kind, name, used, free, more) => ({ kind, name, used, free, silent: false, state: "", health: "ok", temp: 38, asked: more?.health === "unknown" ? 0 : ago(0), ...more });
+const disk = (kind, name, used, free, more) => ({ kind, name, used, free, silent: false, room: "", state: "", health: "ok", temp: 38, asked: more?.health === "unknown" ? 0 : ago(0), ...more });
 const backup = (more) => ({ at: ago(5), hours: 36, pct: null, stuck: null, lost: false, was: 0, ...more });
 const SETS = {
   alarm: () => ({
     disks: [
-      disk("sys", "Built-in", 93, 4e9, { temp: 0 }),
+      disk("sys", "Built-in", 93, 4e9, { room: "full", temp: 0 }),
       disk("raid", "Family", 58, 3.4e12, { state: "degraded", health: "failing" }),
       disk("disk", "Work", 23, 1.5e12, { health: "hot", temp: 61 }),
       disk("usb", "WD Elements Backup A", 82, 0.7e12, { health: "sectors" }),
@@ -153,7 +153,6 @@ const list = {
 };
 function page() {
   const js = read(`${src}/home.js`)
-    .replaceAll("@FULL@", "75,90,200")
     .replaceAll("@BUILD@", "0")
     .replaceAll("@VERSION@", read(`${src}/tidyhome`).match(/^VERSION=(.*)$/m)[1]);
   const fonts = [400, 500].flatMap((w) =>

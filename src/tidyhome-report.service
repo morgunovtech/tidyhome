@@ -1,0 +1,17 @@
+[Unit]
+Description=tidyhome: sends a report of how this server is (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+# An older TidyHome put over this one leaves this unit behind and knows no "report": then it does nothing, and that is no error.
+ConditionPathExists=/etc/tidyhome/tidy-report.sh
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /etc/tidyhome/tidy report
+# A disk that does not answer must not hold it for ever.
+TimeoutStartSec=10min
+# Told to stop, by an installation or by who takes TidyHome away: that is no error.
+SuccessExitStatus=SIGTERM
+Nice=10
+IOSchedulingClass=idle
+OOMScoreAdjust=1000
+SyslogIdentifier=tidyhome-tidy

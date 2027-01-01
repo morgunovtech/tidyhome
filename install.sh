@@ -2,6 +2,7 @@
 # Installs tidyhome on ZimaOS, or updates it. https://github.com/morgunovtech/tidyhome
 # What it does: checks that this is ZimaOS and whether its page is a known one; copies the files to /etc/tidyhome;
 # adds the service tidyhome.service for the screen and the timer tidyhome-tidy.timer for the night; starts them. tidyhome-finish.service ends an update that a power cut has broken off.
+# Two more timers do nothing until settings.conf asks for it: tidyhome-verify.timer, a full check of the disks, and tidyhome-report.timer, a report each hour.
 # Nothing of ZimaOS is changed on the disk.
 #   sudo bash install.sh             asks before it changes anything
 #   sudo bash install.sh --dry-run   says what it would do and stops
@@ -57,7 +58,8 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-health.sh tidy-verify.sh tidy-copy.sh tidy-report.sh home.js home.css fonts \
+  tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service tidyhome-verify.service tidyhome-verify.timer tidyhome-report.service tidyhome-report.timer; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
@@ -108,6 +110,7 @@ say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DI
 say "   A service starts with the server: tidyhome.service"
 say "   A second one updates your apps and tidies up at night, apart from the screen: tidyhome-tidy.timer"
 say "   A third one ends, at a start of the server, what a power cut has broken off: tidyhome-finish.service"
+say "   Two timers more do nothing until you ask for it in settings.conf: a full check of the disks twice a month, tidyhome-verify.timer, and a report each hour, tidyhome-report.timer"
 [ -n "$why" ] || say "   Your home screen is shown through TidyHome. Your apps and their order stay."
 say "   Updates: $updates"
 say ""
@@ -166,7 +169,7 @@ unwritten() { stop "the new files could not be written to $NEW; perhaps the disk
 trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
 { rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
-  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-{clean,registry,apps,update,move,choose}.sh "$SRC"/tidyhome-{tidy.service,tidy.timer,finish.service} "$NEW/"; } 2>/dev/null || unwritten
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-*.sh "$SRC"/tidyhome-{tidy,verify,report}.{service,timer} "$SRC/tidyhome-finish.service" "$NEW/"; } 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
 { chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten

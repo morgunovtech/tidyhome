@@ -1,0 +1,12 @@
+[Unit]
+Description=tidyhome: twice a month a full check of the disks, if settings.conf asks for it (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+
+[Timer]
+# On the 8th the files on btrfs, on the 22nd the arrays: see tidy-verify.sh. Without VERIFY=1 in settings.conf nothing happens.
+OnCalendar=*-*-08,22 02:00:00
+# A server that was off at that hour makes up for it at its next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

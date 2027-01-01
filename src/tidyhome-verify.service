@@ -1,0 +1,20 @@
+[Unit]
+Description=tidyhome: reads the disks and compares them with their checksums and copies (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+# An older TidyHome put over this one leaves this unit behind and knows no "verify": then it does nothing, and that is no error.
+ConditionPathExists=/etc/tidyhome/tidy-verify.sh
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /etc/tidyhome/tidy verify
+# Only the program itself is told to stop: it breaks the check off in the kernel, where no signal reaches it. That it was told so is no error.
+KillMode=mixed
+TimeoutStopSec=90
+SuccessExitStatus=143 SIGTERM
+# However it ended, also by a KILL: nothing reads on in the kernel, and the check counts as none.
+ExecStopPost=-/bin/bash /etc/tidyhome/tidy verify-rest
+# Everything else on the server goes first.
+Nice=10
+IOSchedulingClass=idle
+OOMScoreAdjust=1000
+SyslogIdentifier=tidyhome-tidy

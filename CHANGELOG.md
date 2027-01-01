@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.6.0 — 2027-01-02
+
+**Three new things, each off until you ask for it in `/etc/tidyhome/settings.conf`.** Without that the update changes nothing in how your nights go.
+
+- **`VERIFY=1`: a full check of the disks, twice a month.** On the 8th btrfs reads every file and compares it with its checksum, on the 22nd an array compares its copies. It finds a file that has gone bad without a word. It takes hours, goes behind everything else, and wakes the disks it reads. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#the-full-check-of-the-disks)
+- **`SETTINGS_COPY=/media/DISK`: the settings of the server on another disk, each night.** The compose files of all apps, the databases and users of ZimaOS, what was changed in `/etc`. For the day the system disk is gone. There are passwords in it: only root can open it, and it is not encrypted. The disk is woken for it. It is no backup of your data. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#a-copy-of-the-settings-on-another-disk)
+- **`REPORT_URL=`: an hourly report to the Telegram bot [TofsDevOps](https://github.com/morgunovtech/TofsDevOps)**, if you run it. It also tells you when the server itself is silent. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#a-report-to-tofsdevops)
+
+And one without asking: if [zima-nut](https://github.com/morgunovtech/zima-nut) looks after your UPS, TidyHome passes on when its battery runs down much faster than it did.
+
+The home screen is as it was.
+
+**Also**
+
+- The address of a TofsDevOps job in `NOTIFY_URL` is refused: the bot would have taken a message about a broken disk for "all is well".
+- `tidy health --json` has four new kinds: `scrub`, `check`, `copy` and `ups`. It calls the built-in disk "The built-in disk" and no longer "The built-in disk disk mmcblk0".
+- The panel of the widget Tidy says that the night looks at the disks too.
+- Two timers are new in `/etc/systemd/system`, `tidyhome-verify.timer` and `tidyhome-report.timer`. They start nothing until you ask for it. An older version put over this one leaves them behind: [how to remove them](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#remove).
+
+## 1.5.0 — 2027-01-01
+
+**TidyHome now tells you when a disk is not well, without anybody looking at the screen.** Each night it looks at the arrays, the disks, their room, btrfs and the Time Machine copies of your Macs. This is on after the update.
+
+- **What it tells:** a disk of an array is missing, a disk fails its own test or has places that cannot be read, a disk is almost full or can only be read, btrfs has counted errors, a disk inside the server is gone, the last Time Machine copy of a Mac is older than 7 days. [The whole list](https://github.com/morgunovtech/tidyhome#the-health-of-the-disks).
+- **How:** in a notice of ZimaOS, and in a message to `NOTIFY_URL` if you have set one. Once, and once more when it is over.
+- **At any time:** `sudo /etc/tidyhome/tidyhome tidy health`, with `--json` [for another program](https://github.com/morgunovtech/tidyhome/blob/main/docs/HEALTH.md).
+- **To switch it off:** the line `HEALTH=0` in `/etc/tidyhome/settings.conf`.
+- It wakes no sleeping disk and changes nothing on any.
+
+Also on the home screen: a disk whose last self-test failed is called failing, though its SMART status still says that all is well.
+
+**Updates of apps**
+
+- To leave an app alone, or to switch the updates off, counts now also while the app is being copied for its update.
+- An app that runs on after an update that was cut off, but does not work any more, is told as down, and not as "not finished".
+- An update does not go on if another part of the app, such as its database, got another image after the trial.
+- With the home screen open in two windows, the later of two choices about an app counts, and a choice that was lost is no longer drawn as saved.
+- `tidy --dry-run` promises no updates when the night service is off.
+- Clearer words when Docker does not answer, when the `docker-compose.yml` of an app cannot be read, and when you have changed an app in the middle of its update.
+
 ## 1.4.0 — 2027-01-01
 
 **TidyHome now updates your apps by itself.** At night it looks for new versions, and this is on after the update. The first app is updated a day after the first night of 1.4.0 at the earliest.
@@ -39,7 +79,7 @@ It notices a version that is wholly broken. It does not notice one in which a si
 - If a program that updates lean on is missing or does not do what it must, for example after an update of ZimaOS, no app is updated that night, and the widget names the program.
 - A new service, `tidyhome-finish.service`, finishes after each start of the server what a power cut has broken off.
 - `uninstall` leaves the copies in `/DATA/.tidyhome`. Delete that folder yourself when you do not need it any more.
-- Going back to 1.3.2: first `sudo /etc/tidyhome/tidyhome tidy off`, and go on only when it says that the nights are off and nothing is left unfinished, or an app whose update was cut off stays stopped. 1.3.2 leaves the new service behind, which does nothing then, and forgets which apps were left out on the home screen. How to remove it: [Remove](https://github.com/morgunovtech/tidyhome#remove).
+- Going back to 1.3.2: first `sudo /etc/tidyhome/tidyhome tidy off`, and go on only when it says "The night service is off." and names no update that is unfinished or cannot be seen, or an app whose update was cut off stays stopped. 1.3.2 leaves the new service behind, which does nothing then, and forgets which apps were left out on the home screen. How to remove it: [Remove](https://github.com/morgunovtech/tidyhome#remove).
 
 ## 1.3.2 — 2026-12-31
 

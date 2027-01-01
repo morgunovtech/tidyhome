@@ -9,9 +9,11 @@ cd "$(dirname "$0")/.."
 version="$(bash src/tidyhome version)"
 [ -z "${1:-}" ] || [ "$1" = "v$version" ] || { echo "the tag is $1, the code says $version" >&2; exit 1; }
 grep -q "^## $version — 20" CHANGELOG.md || { echo "CHANGELOG.md has no dated entry for $version" >&2; exit 1; }
-# The folder src goes in whole. The installer refuses to work without one of its files: so none may be missing here.
-# shellcheck disable=SC2013  # words, for the names have no blanks
-for f in $(sed -n 's/^for f in \(tidyhome .*\); do \[ -e.*/\1/p' install.sh); do [ -e "src/$f" ] || { echo "src/$f is missing" >&2; exit 1; }; done
+# The folder src goes in whole. The installer refuses to work without one of its files: so none may be missing here, nor one in its list, which may
+# stand on more than one line. Both ways: a list that is not found here would else pass for one without a fault.
+files=" $(sed -n '/^for f in tidyhome /,/; do /p' install.sh | tr -d '\\\n' | sed 's/^for f in //; s/; do .*//') "
+for f in $files; do [ -e "src/$f" ] || { echo "src/$f is missing" >&2; exit 1; }; done
+for f in src/*; do [[ "$files" = *" ${f#src/} "* ]] || { echo "install.sh does not ask for $f" >&2; exit 1; }; done
 rm -rf dist; mkdir dist
 tar -czf dist/tidyhome.tar.gz -C src .
 sum="$(sha256sum dist/tidyhome.tar.gz | cut -d' ' -f1)"

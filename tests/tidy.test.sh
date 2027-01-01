@@ -14,9 +14,9 @@ T="$(mktemp -d)" || exit 1
 mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; chattr -Rf -i "$T" 2>/dev/null; rm -rf "$T"' EXIT
 H="$T/home" S="$T/home/state" DAY=86400
 mkdir -p "$T/bin" "$T/units" "$T/module" "$T/proc" "$H"; echo "5000.1 1" >"$T/proc/uptime"
-cp src/tidyhome src/tidy src/tidy-*.sh src/tidyhome-tidy.service src/tidyhome-tidy.timer "$H/"
+cp src/tidyhome src/tidy src/tidy-*.sh src/tidyhome-*.service src/tidyhome-*.timer "$H/"
 R="$T/root" D="$T/docker.has"; mkdir -p "$R/DATA/AppData"   # a night without /DATA is no good one
-export TIDYHOME_REST=0 TIDYHOME_BUS="$T/bus.url" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
+export TIDYHOME_REST=0 TIDYHOME_BUS="$T/bus.url" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_VERIFY_STAMP="$T/verify.stamp" TIDYHOME_VERIFY_LOCK="$T/verify.lock" TIDYHOME_VERIFY_PACE=0 TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
 # Docker: at first it only answers or does not; for the cleaners it has images and containers in two files.
 cat >"$T/bin/docker" <<'X'
 #!/bin/bash
@@ -220,7 +220,7 @@ is "only root can read the state" "$(stat -c %a "$S" "$S"/* | sort -u | xargs)" 
 is "nothing half written is left" "$(find "$S" -name '*.new')" ""
 is "a control character in a name does not reach the terminal" "$(grep -c $'\a' "$T/said")" 0
 if command -v jq >/dev/null; then
-  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first"
+  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first health"
   is "status.json: three lists" "$(jq -c '[.down,.stale,.skipped]' "$S/status.json")" "[[],[],[]]"
 else echo "skip  the form of status.json: it needs jq"; fi
 at "$DAY"
@@ -368,7 +368,7 @@ is "on: starts with the server" "$(ls "$T/enabled")" "$T/enabled"
 rm "$H/settings.conf"; : >"$T/stamp"
 is "off" "$(night tidy_off)" 0
 is "off: told to the screen" "$(of state)" off
-is "off: only the night service was spoken to" "$(grep -vcE '^(disable --now|stop|is-enabled) tidyhome-tidy\.(timer|service)( tidyhome-finish\.service)?$' "$T/systemctl.asked")" 0
+is "off: only the night service was spoken to" "$(grep -vcE '^(disable --now|stop|is-enabled)( tidyhome-(tidy|finish|verify|report)\.(timer|service))+$' "$T/systemctl.asked")" 0
 is "off: the missed nights are not made up for later" "$(ls "$T/stamp" 2>/dev/null)" ""
 is "off: said in words, with the way back" "$(line | grep -c 'switched off. Back: sudo /etc/tidyhome/tidyhome tidy on')" 1
 night tidy_on >/dev/null; is "on again: the word off is gone" "$(ls "$S/status.json" 2>/dev/null)" ""
@@ -992,7 +992,7 @@ steps="clean_images clean_builds clean_logs clean_trash"
 whole; rm -r "${T:?}/root/var/lib/casaos/apps"; nights 0 27; at $((30 * DAY))
 is "no folder of the apps: the night ends without an error" "$(night tidy_run)" 0
 is "no folder of the apps: images stay, build cache and trash go" "$(of state) $(left) $(says 'build cache') $(in_trash /DATA)" "ok $all 1 "
-is "status.json: no other shape for it" "$(jq -c '[keys_unsorted, .skipped]' "$S/status.json")" '[["at","state","moving","down","stale","skipped","freed","since","days","update","first"],[]]'
+is "status.json: no other shape for it" "$(jq -c '[keys_unsorted, .skipped]' "$S/status.json")" '[["at","state","moving","down","stale","skipped","freed","since","days","update","first","health"],[]]'
 is "one reason: a line of its own" "$(line)" "on, the last night (less than an hour ago) went well.
 $apps"
 is "the status shows it" "$(night tidy_status) $(says "^$apps\$")" "0 1"
@@ -1281,10 +1281,8 @@ for i in ftp://a.example/x file:///etc/passwd a.example/x 'https://me:word@a.exa
 done
 }
 
-# What the apps are told to be, a server of the test for NOTIFY_URL and for the notices of ZimaOS, and what of it is seen where.
-group_told() {
-need_jq "what became of the apps" || return 0
-command -v python3 >/dev/null || { echo "skip  what became of the apps: it needs python3"; return 0; }
+# A server of the test for NOTIFY_URL and for the notices of ZimaOS, and what of it is seen where.
+with_server() {
 real="$(PATH="${PATH#*:}"; command -v curl)"
 cat >"$T/server.py" <<'X'
 import http.server, json, os, sys
@@ -1329,6 +1327,12 @@ bus() { echo "http://127.0.0.1:$port" >"$T/bus.url"; }
 heard() { cat "$T/heard" 2>/dev/null; rm -f "$T/heard"; }
 word() { heard | sed -n 's/^POST \/topic //p'; }
 cards() { curl -s "http://127.0.0.1:$port/v2/message_bus/ysk" | jq -r '.data[].content.bodyIconWithText.description'; rm -f "$T/heard"; }
+}
+# What the apps are told to be, a server of the test for NOTIFY_URL and for the notices of ZimaOS, and what of it is seen where.
+group_told() {
+need_jq "what became of the apps" || return 0
+command -v python3 >/dev/null || { echo "skip  what became of the apps: it needs python3"; return 0; }
+with_server || return 1
 one_of() { awk -F'\t' -v n="$1" '$1 == n { print $2, $5 }' "$S/apps" | sed 's/ $//'; }
 lists() { jq -c '[.state, .moving, .down, .stale, .skipped]' "$S/status.json"; }
 titled() { app "$1" </dev/null; jq -n --argjson t "$2" '{name: "x", services: {a: {}}, "x-casaos": {title: $t}}' >"$R/var/lib/casaos/apps/$1/spec.json"; }
@@ -1615,7 +1619,7 @@ torn_page() { mkdir -p "$T/profiles/1"; echo '{"skip":["b"' >"$T/profiles/1/tidy
 anew; torn_page; is "a profile that cannot be read: no app is updated, and the clean-up goes on" "$(did) $(of state)" "rest all clean unused []  unknown"
 is "and the reason names it" "$(cat "$S/why")" "the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew, so no app was updated"
 mkdir -p "$T/lock-apps"; : >"$T/lock-apps/of a night"
-hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: the saved settings of the home screen')" 1
+: >"$T/enabled"; hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: the saved settings of the home screen')" 1
 is "and the folder of a night at work stays" "$(ls "$T/lock-apps") $(ls -d "$T"/lock-dry-* 2>/dev/null)" "of a night "; rm -r "$T/lock-apps"
 rm -r "$T/profiles"; at $((2 * DAY)); is "it is whole again: they are updated" "$(did) $(of state)" "rest all a b c clean unused []  ok"
 anew; { declare -f torn_page; echo 'torn_page; still_wanted c && note moved; return 1'; } >"$T/does.c"
@@ -1932,7 +1936,7 @@ is "status: what a way back has set aside, as long as it is there" "$(says "^  W
 # --- a dry run
 anew; for i in off nodata down week late; do app "$i" </dev/null; done; printf 'UPDATE_SKIP=b\n' >"$H/settings.conf"
 hour 'read_clock; DRY=0; record down down "$CLOCK" 0 x; since_when untried week "$CLOCK"; since_when updated late "$CLOCK"' >/dev/null
-cut_up; app fine </dev/null; at $((2 * DAY)); was="$(files_of "$S")"; mkdir "$T/lock-apps"; : >"$T/lock-apps/of a night"
+cut_up; app fine </dev/null; : >"$T/enabled"; at $((2 * DAY)); was="$(files_of "$S")"; mkdir "$T/lock-apps"; : >"$T/lock-apps/of a night"
 is "dry run: no registry, nothing is finished" "$(hour tidy_dry) $(called)" "0 "
 for i in "a|is left alone: its last update is not finished yet" "b|is left alone: UPDATE_SKIP" "off|is left alone: it is switched off" "nodata|is left alone: its data are not in folders" \
   "down|is left alone: it is down" "week|is left alone: it could not be tried" "late|is left alone: less than a week"; do
@@ -1944,7 +1948,8 @@ rm -r "$T/lock-apps"; rm "$S/updates-since"; hour tidy_dry >/dev/null; is "dry r
 echo UPDATE=0 >"$H/settings.conf"; hour tidy_dry >/dev/null; is "dry run: UPDATE=0" "$(says '^No app would be updated') $(says '^  fine')" "1 0"
 # Whatever keeps a whole night from updating is told, and no app is promised anything.
 echo TIDY=0 >"$H/settings.conf"; hour tidy_dry >/dev/null; is "dry run: TIDY=0" "$(says '^No app would be updated: switched off in settings.conf (TIDY)\.$') $(says '^  fine')" "1 0"
-rm "$H/settings.conf"; : >"$H/from-module"; hour tidy_dry >/dev/null; is "dry run: the module was removed" "$(says '^No app would be updated: the module of TidyHome was removed\.$') $(says '^  fine')" "1 0"; rm "$H/from-module"
+rm "$H/settings.conf" "$T/enabled"; hour tidy_dry >/dev/null; : >"$T/enabled"; is "dry run: the night service is off" "$(says '^No app would be updated: the night service is off\.$') $(says '^  fine')" "1 0"
+: >"$H/from-module"; hour tidy_dry >/dev/null; is "dry run: the module was removed" "$(says '^No app would be updated: the module of TidyHome was removed\.$') $(says '^  fine')" "1 0"; rm "$H/from-module"
 mkdir -p "$T/ill"; printf '#!/bin/sh\nexit 1\n' >"$T/ill/rsync"; chmod +x "$T/ill/rsync"; ( PATH="$T/ill:$PATH"; hour tidy_dry >/dev/null ); rm -r "$T/ill"
 is "dry run: rsync is broken" "$(says '^No app would be updated: the program rsync is missing or does not work as it must\.$') $(says '^  fine')" "1 0"
 mv "$R/DATA" "$R/DATA.off"; hour tidy_dry >/dev/null; mv "$R/DATA.off" "$R/DATA"
@@ -1952,8 +1957,511 @@ is "dry run: /DATA is not there" "$(says '^No app would be updated: the folder /
 hour tidy_dry >/dev/null; is "dry run: with all that in order it has its turn" "$(says '^No app') $(says '^  fine: a new version would be looked for$')" "0 1"
 }
 
+# How the disks are: what is found on a made-up server.
+health_server() { # two disks as an array with btrfs, one inside, one on USB
+  rm -rf "${T:?}/sys" "$T/health.run" "$T/smb" "$T/smart" "${R:?}/media"; docks
+  mkdir -p "$T"/sys/block/{sda,sdb,sdc,sdd}/{device,queue} "$T/sys/block/md0/md" "$T/sys/class/block/md0/slaves" "$T/smart" "$T/smb" "$R/media/TM" "$R/dev/disk/by-uuid"
+  for d in sda sdb sdc sdd; do echo "naa.$d" >"$T/sys/block/$d/device/wwid"; echo 1000 >"$T/sys/block/$d/size"; echo 1 >"$T/sys/block/$d/queue/rotational"; mkdir -p "$T/sys/class/block/$d"; smart "$d"; done
+  ln -s "$T/sys/block/sda" "$T/sys/class/block/md0/slaves/sda"; ln -s "$T/sys/block/sdb" "$T/sys/class/block/md0/slaves/sdb"
+  echo uuid-of-md0 >"$T/sys/block/md0/md/uuid"; md 0 idle
+  mkdir -p "$T"/sys/fs/btrfs/u1/{devices/md0,devinfo/1}; btrfs 0
+  printf '%s\n' '/dev/sdd /DATA ext4 rw 0 0' '/dev/md0 /media/Family btrfs rw 0 0' '/dev/sdc /media/Work ext4 rw 0 0' '/dev/sdu /media/Stick vfat rw 0 0' >"$T/proc/mounts"
+  : >"$T/stat.full"; : >"$T/stat.silent"
+}
+md() { echo "$1" >"$T/sys/block/md0/md/degraded"; echo "$2" >"$T/sys/block/md0/md/sync_action"; echo "${3:-clean}" >"$T/sys/block/md0/md/array_state"; echo 1.2 >"$T/sys/block/md0/md/metadata_version"; }
+btrfs() { printf '%s\n' "write_errs $1" "read_errs 0" "flush_errs 0" "corruption_errs 0" "generation_errs 0" >"$T/sys/fs/btrfs/u1/devinfo/1/error_stats"; }
+smart() { # DISK [MORE JSON]
+  jq -n --argjson m "${2:-null}" '{smart_status: {passed: true}, temperature: {current: 38}, power_on_time: {hours: 500}} + $m' >"$T/smart/$1"
+}
+health_tools() {
+  printf '%s\n' '#!/bin/bash' 'd="${*: -1}"; echo "${d##*/}" >>"$T/smart.asked"; cat "$T/smart/${d##*/}"' >"$T/bin/smartctl"
+  printf '%s\n' '#!/bin/bash' '[ ! -e "$T/lsblk.silent" ] || exit 1' '[[ "$*" != *-nPo* ]] || echo "NAME=\"sdu\" PKNAME=\"\" TRAN=\"usb\" MOUNTPOINT=\"/media/Stick\""' >"$T/bin/lsblk"
+  # How full a place is: 100 blocks of 10 GB, half of them free.
+  printf '%s\n' '#!/bin/bash' 'p="${*: -1}"' 'if [ "$1" != -f ]; then exec '"$(command -v stat)"' "$@"; fi' 'if grep -qxF "$p" "$T/stat.silent"; then exit 1; fi' \
+    'f="$(sed -n "s|^$p ||p" "$T/stat.full")"; echo "100 ${f:-50} 10000000000"' >"$T/bin/stat"
+  chmod +x "$T"/bin/*
+  export T TIDYHOME_SMB="$T/smb" TIDYHOME_HEALTH_RUN="$T/health.run" TIDYHOME_RUN="$T/run" TIDYHOME_WARM=0
+}
+asleep_now() { echo '{"smartctl":{"messages":[{"string":"Device is in STANDBY mode"}]}}' >"$T/smart/$1"; }
+looked() { night tidy_health >/dev/null; grep -vE '^  ok ' "$T/said" | sed 's/^ *//'; }   # what is not well
+json() { night tidy_health --json >/dev/null; jq -c "$1" "$T/said"; }
+mac() { # NAME DAYS-AGO|none|broken [DAYS SINCE IT WROTE]
+  local b="$R/media/TM/$1.sparsebundle"; mkdir -p "$b/bands"
+  case "$2" in
+    none) rm -f "$b"/*.plist ;;
+    broken) echo 'bplist00 nothing to read' >"$b/com.apple.TimeMachine.SnapshotHistory.plist" ;;
+    *) { echo '<plist version="1.0"><dict><key>Snapshots</key><array>'
+         for d in $(($2 + 20)) "$2"; do printf '<dict>\n\t<key>com.apple.backupd.SnapshotCompletionDate</key>\n\t<date>%s</date>\n</dict>\n' "$(date -u -d "@$((TIDYHOME_NOW - d * DAY - 60))" +%FT%TZ)"; done
+         echo '</array></dict></plist>'; } >"$b/com.apple.TimeMachine.SnapshotHistory.plist" ;;
+  esac
+  touch -d "@$((TIDYHOME_NOW - ${3:-0} * DAY - 60))" "$b/bands"
+}
+shares() { # as ZimaOS writes them: a file for each user, the same folder in both
+  printf '[global]\ninclude = /etc/samba/casa.%%U.conf\n' >"$T/smb/smb.conf"
+  for d in anna ben; do printf '[Family]\npath = /media/Family\n\n[Copies]\n; a word\npath = /media/TM\r\nfruit:time machine = Yes\n[Old]\npath = /media/none\nfruit:time machine = yes\navailable = no\n' >"$T/smb/casa.$d.conf"; done
+}
+group_health_looks() {
+need_jq "how the disks are" || return 0
+steps="one"; health_tools; at 0
+health_server
+is "a sound server: nothing" "$(night tidy_health)$(looked)" 0
+is "a server without an array, btrfs or Time Machine" "$(rm -r "$T"/sys/block/md0 "$T"/sys/fs; sed -i /md0/d "$T/proc/mounts"; night tidy_health)$(looked)" 0
+health_server
+is "the JSON of a sound server" "$(json '[.version != "", .at, (.items | map(.kind) | sort | unique), (.items | map(.state) | unique), .unknown]')" "[true,$base,[\"array\",\"disk\",\"files\"],[\"ok\"],[]]"
+md 1 idle; is "a disk is missing" "$(looked)" "!   Family: a disk of the array is missing, so there is no spare copy now"
+is "and the answer is 1, but not of the JSON" "$(night tidy_health) $(night tidy_health --json)" "1 0"
+is "in the JSON" "$(json '.items[] | select(.kind == "array") | [.id, .name, .state, .words, .missing, .disks]')" '["md0","Family","bad",["degraded"],1,["sda","sdb"]]'
+md 1 recover; echo "50 / 200" >"$T/sys/block/md0/md/sync_completed"
+is "a spare copy is being made" "$(json '.items[] | select(.kind == "array") | [.state, .words, .job, .done]')" '["warn",["rebuild"],"rebuild",25]'
+md 0 check; echo none >"$T/sys/block/md0/md/sync_completed"; is "a check is no fault" "$(json '.items[] | select(.kind == "array") | [.state, .job, .done]')" '["ok","check",null]'
+md "" ""; is "an array that gives no answer is not called whole" "$(looked)" "?   Family: the array gives no answer"
+md 0 idle inactive; rm "$T/sys/block/md0/md/degraded"; sed -i /md0/d "$T/proc/mounts"; is "it did not start" "$(looked)" "!   RAID: the array did not start"
+md 0 idle; is "it is there and nobody has opened it" "$(looked)" "!   RAID: the array is there, but ZimaOS does not have it open"
+mkdir -p "$T/sys/block/md0/holders/dm-0"; is "something else lies on it" "$(looked)" ""
+health_server; btrfs 3; is "errors of btrfs" "$(looked)" "!   Family: btrfs has counted 3 errors on it"
+btrfs x; is "a count that cannot be read" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
+rm -r "$T/sys/fs/btrfs"; is "no count at all is unknown too" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
+health_server
+echo "/media/Work 2" >"$T/stat.full"; is "almost full" "$(looked)" "!   Work is almost full: 20.0 GB left"
+echo "/media/Work 12" >"$T/stat.full"; is "it fills up" "$(looked)" "!   Work is filling up: 120.0 GB left"
+echo "/media/Work 21" >"$T/stat.full"; is "79 %, and 210 GB are free" "$(looked)" ""
+printf '%s\n' FULL_CRIT=70 FULL_FREE=500 >"$H/settings.conf"; is "other limits in the settings count here too" "$(looked)" "!   Work is almost full: 210.0 GB left"
+printf '%s\n' FULL_WARN=95 FULL_CRIT=99 >"$H/settings.conf"; echo "/media/Work 8" >"$T/stat.full"; is "and wider ones" "$(looked)" ""
+printf '%s\n' FULL_WARN=abc FULL_CRIT=0 >"$H/settings.conf"; is "a number that is none does not" "$(looked)" "!   Work is almost full: 80.0 GB left"; rm "$H/settings.conf"; : >"$T/stat.full"
+echo /media/Work >"$T/stat.silent"; is "a disk that does not answer" "$(looked)" "!   Work does not answer. Look at its cable and its power"
+is "a disk inside: bad" "$(json '.items[] | select(.id == "sdc" and .kind == "files") | [.state, .used]')" '["bad",null]'
+echo /media/Stick >"$T/stat.silent"; is "a USB disk: a warning" "$(json '.items[] | select(.id == "sdu") | .state')" '"warn"'; : >"$T/stat.silent"
+for w in ro emergency_ro; do sed -i "s|ext4 [^ ]*|ext4 rw,$w|" "$T/proc/mounts"; done   # the newer word comes after "rw"
+is "only to be read, in the word of a newer ext4" "$(looked | sort)" "!   The built-in disk can only be read now: nothing can be written to it
+!   Work can only be read now: nothing can be written to it"
+health_server; sed -i 's/vfat rw/vfat ro/' "$T/proc/mounts"; is "a stick that the system has shut" "$(looked)" "!   Stick can only be read now: nothing can be written to it"
+mkdir -p "$T/sys/class/block/sdu"; echo 1 >"$T/sys/class/block/sdu/ro"; is "a stick with its switch on is meant so" "$(looked)" ""; rm -r "$T/sys/class/block/sdu"
+health_server; sed -i 's|/media/Stick vfat rw|/media/Stick iso9660 ro|' "$T/proc/mounts"; is "a CD is made so" "$(looked)" ""
+health_server
+smart sda '{"smart_status":{"passed":false}}'; is "a disk that fails" "$(looked)" "!   Family, disk sda: it fails its own test. Copy what you cannot lose, then replace it"
+smart sda '{"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}},{"id":197,"raw":{"value":2}},{"id":198,"raw":{"value":1}}]}}'
+is "sectors" "$(looked)" "!   Family, disk sda: some places on it cannot be read. Plan to replace it"
+is "its figures" "$(json '.items[] | select(.id == "sda") | [.words, .temp, .hours, .moved, .unread, .test]')" '[["sectors"],38,500,7,3,"none"]'
+smart sda '{"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}}]}}'; is "moved sectors alone are no fault" "$(looked)" ""
+log_of() { jq -cn '{ata_smart_self_test_log: {standard: {table: ($ARGS.positional | map({status: {value: tonumber}}))}}}' --args "$@"; }
+smart sdd '{"smart_status":{"passed":false}}'; is "the disk of the system is called so once" "$(looked | cut -d: -f1) $(json '.items[] | select(.kind == "disk" and .id == "sdd") | .name')" '!   The built-in disk, sdd "The built-in disk sdd"'; smart sdd
+smart sda "$(log_of 112 0)"; is "its own test has failed" "$(looked)" "!   Family, disk sda: it fails its own test. Copy what you cannot lose, then replace it"
+smart sda "$(log_of 16 112)"; is "a test that was broken off does not hide that" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[["failing"],"failed"]'
+smart sda "$(log_of 0 112)"; is "a later good one does" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[[],"ok"]'
+smart sda "$(log_of 16 0)"; is "broken off" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[[],"aborted"]'
+smart sda '{"ata_smart_data":{"self_test":{"status":{"value":249}}}}'; is "one is running" "$(json '.items[] | select(.id == "sda") | .test')" '"running"'
+smart sda '{"nvme_self_test_log":{"table":[{"self_test_result":{"value":7}}]}}'; is "the failed test of an NVMe" "$(json '.items[] | select(.id == "sda") | .test')" '"failed"'
+smart sda '{"temperature":{"current":56}}'; is "hot" "$(looked)" "!   Family, disk sda: it is hot, 56 °C"
+health_server; asleep_now sdc; is "asleep and never asked: not known" "$(looked)" "?   Work, disk sdc: it does not tell how it is, or it sleeps and is not woken"
+smart sdc; looked >/dev/null; asleep_now sdc; is "asleep: what it said last" "$(looked)" ""
+echo naa.other >"$T/sys/block/sdc/device/wwid"; is "another disk with the same letter, asleep: not what the one before it said" "$(looked)" "?   Work, disk sdc: it does not tell how it is, or it sleeps and is not woken"
+echo 0 >"$T/sys/block/sdc/size"; rm -r "$T/health.run"; is "a reader without a card" "$(looked)" ""
+
+# --- Time Machine
+health_server; shares; mac Air 2; mac Pro 8; mac Old 31; mac New none 1; mac Left none 9; mac Odd broken
+is "the Macs" "$(looked | sort)" "!   Left: no Time Machine copy of it was ever finished
+!   Old: its last Time Machine copy is 31 days old
+!   Pro: its last Time Machine copy is 8 days old
+?   Odd: when its last Time Machine copy was finished cannot be seen"
+is "once each, though two users have the folder" "$(json '[.items[] | select(.kind == "mac") | [.name, .state, .words[0], .share]] | sort')" \
+  '[["Air","ok",null,"Copies"],["Left","warn","late","Copies"],["New","ok","first","Copies"],["Odd","unknown",null,"Copies"],["Old","bad","old","Copies"],["Pro","warn","late","Copies"]]'
+rm -r "$R/media/TM"/{Pro,Old,New,Left,Odd}.sparsebundle
+mac Air -2; is "a copy from the future is not believed" "$(looked)" "?   Air: when its last Time Machine copy was finished cannot be seen"
+mac Air 2; printf '%s\n' '/dev/sdc /media/TM ext4 rw 0 0' >>"$T/proc/mounts"; sed -i '/Work/d' "$T/proc/mounts"; looked >/dev/null
+asleep_now sdc; rm -r "$R/media/TM/Air.sparsebundle"; is "the disk sleeps: what was seen last" "$(json '[.items[] | select(.kind == "mac") | .name], .unknown')" '["Air"]
+[]'
+rm -r "$T/health.run"; is "it sleeps and nothing was seen yet" "$(json '.unknown')" '["macs"]'
+# Its disk sleeps each night. SYSFS counts what was written to it.
+wrote() { echo "1 0 8 0 5 0 $1 0 0 0 0" >"$T/sys/class/block/sdc/stat"; }
+later() { TIDYHOME_NOW=$((TIDYHOME_NOW + $1 * DAY)); }
+state_of() { json '[.items[] | select(.kind == "mac") | .state, .words[0]]'; }
+smart sdc; mac Air 2; wrote 100; looked >/dev/null; asleep_now sdc; was=$TIDYHOME_NOW; later 8
+is "nobody has written to it since: the copy is as old as it looks" "$(state_of)" '["warn","late"]'
+wrote 900; is "somebody has: it may be a new copy" "$(state_of)" '["unknown",null]'
+rm "$T/sys/class/block/sdc/stat"; is "that cannot be told: not known either" "$(state_of)" '["unknown",null]'; TIDYHOME_NOW=$was
+printf '#!/bin/bash\n[[ "$*" != *media/TM* ]] || echo "$*" >>"%s/looked-for"\nexec /usr/bin/readlink "$@"\n' "$T" >"$T/bin/readlink"; chmod +x "$T/bin/readlink"; looked >/dev/null
+is "the folder is not looked for while its disk sleeps" "$(cat "$T/looked-for" 2>/dev/null)" ""; smart sdc; looked >/dev/null
+is "and is when it does not" "$([ -s "$T/looked-for" ] && echo yes)" yes; rm "$T/bin/readlink"; rm -r "$R/media/TM"/*
+smart sdc; rmdir "$R/media/TM"; is "the folder is gone" "$(json '.unknown')" '["macs"]'
+rm "$T"/smb/*; is "no Samba at all" "$(json '.unknown')" '[]'
+echo 'HEALTH=0' >"$H/settings.conf"; is "who asks is answered, whatever the settings say about the nights" "$(night tidy_health)" 0; rm "$H/settings.conf"
+health_server; rm "$T/proc/mounts"; is "what is mounted cannot be seen" "$(json '[.unknown, (.items | map(.kind) | unique)]')" '[["files"],["disk"]]'
+}
+
+# And what is told of it, and when.
+group_health() {
+need_jq "what is told of the disks" || return 0
+command -v python3 >/dev/null || { echo "skip  what is told of the disks: it needs python3"; return 0; }
+with_server || return 1
+steps="one"; health_tools; bus
+start() { health_server; rm -f "$T/refuse" "$T/forget"; curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard" "$T/journal"
+  echo "NOTIFY_URL=http://127.0.0.1:$port/topic" >"$H/settings.conf"; day=0; at 0; }
+sleeps() { day=$((day + 1)); at $((day * DAY)); night tidy_run >/dev/null; }   # a night
+told_of() { echo "$(word)|$(cards)"; }
+start; sleeps; is "a sound server: nobody is told anything" "$(told_of) $(of state)" "| ok"
+is "in the status" "$(: >"$T/enabled"; cp "$H/tidyhome-tidy.timer" "$T/units/"; night health_line >/dev/null; cat "$T/said")" "Health of the disks: nothing wrong (less than an hour ago)."
+md 1 idle; sleeps; w="Family: a disk of the array is missing, so there is no spare copy now"; is "a disk is missing" "$(told_of)" "$w|$w"
+is "the night itself went well" "$(of state)" ok
+is "check: no name" "$(night health_line >/dev/null; cat "$T/said")" "Health of the disks: 1 thing is not well (less than an hour ago). Which: sudo /etc/tidyhome/tidyhome tidy health"
+is "status: which" "$(night tidy_status >/dev/null; says "^  $w\$")" 1
+sleeps; is "told once" "$(told_of)" "|$w"
+md 1 recover; sleeps; is "one question is enough to see that the notice is still there" "$(sed '/^POST/q' "$T/heard" | grep -c '^GET /v2/message_bus/ysk ')" 1
+is "its spare copy is being made: only the notice changes" "$(told_of)" "|Family: the array is making its spare copy again"
+md "" ""; sleeps; is "no answer ends nothing" "$(told_of)" "|Family: the array is making its spare copy again"
+md 0 idle; sleeps; is "it is whole again" "$(told_of)" "Family: the array is whole again|"
+sleeps; is "that too is told once" "$(told_of)" "|"
+md 1 recover; sleeps; is "a spare copy being made is no fault by itself" "$(told_of)" "|"; md 0 idle; sleeps
+md 1 idle; sleeps; is "the next time it is told anew" "$(told_of)" "$w|$w"
+
+# What ZimaOS shows by itself
+start; curl -s -o /dev/null -d '{"card:body": "{\"id\": \"long-notice:disk:damage:x\", \"content\": {\"bodyIconWithText\": {\"description\": \"Disk damage.\"}}}"}' "http://127.0.0.1:$port/v2/message_bus/event/ysk/ysk:card:upsert"; rm -f "$T/heard"
+md 1 idle; sleeps; is "ZimaOS has a notice of its own, which names no disk: ours is there too" "$(told_of)" "$w|Disk damage.
+$w"
+echo "/media/Work 2" >"$T/stat.full"; sleeps; is "but one about other things" "$(told_of)" "Work is almost full: 20.0 GB left|Disk damage.
+$w
+Work is almost full: 20.0 GB left"
+curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/long-notice:"
+
+# A notice that somebody has closed
+start; btrfs 3; sleeps; w="Family: btrfs has counted 3 errors on it"; is "errors of btrfs" "$(told_of)" "$w|$w"
+curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard"
+btrfs 4; sleeps; is "closed by a person: it stays away for one error more" "$(told_of)" "|"
+btrfs 5; sleeps; is "nor for two" "$(told_of)" "|"
+btrfs 6; sleeps; w="Family: btrfs has counted 6 errors on it"; is "twice as many since the word: told again" "$(told_of)" "$w|$w"
+
+# Worse, and around a limit
+start; smart sda '{"temperature":{"current":56}}'; sleeps; is "hot" "$(told_of)" "Family, disk sda: it is hot, 56 °C|Family, disk sda: it is hot, 56 °C"
+smart sda; sleeps; is "no more" "$(told_of)" "Family, disk sda: it is well again|"
+smart sda '{"temperature":{"current":57}}'; sleeps; is "hot again the next night: a notice, and no message" "$(told_of)" "|Family, disk sda: it is hot, 57 °C"
+smart sda '{"smart_status":{"passed":false}}'; sleeps; w="Family, disk sda: it fails its own test. Copy what you cannot lose, then replace it"; is "worse: told" "$(told_of)" "$w|$w"
+start; echo "/media/Work 12" >"$T/stat.full"; sleeps; is "a disk that fills up: the screen shows it, nobody is told" "$(told_of)" "|"
+echo "/media/Work 2" >"$T/stat.full"; sleeps; is "almost full: told" "$(told_of)" "Work is almost full: 20.0 GB left|Work is almost full: 20.0 GB left"
+echo "/media/Work 12" >"$T/stat.full"; sleeps; is "a little better is not well yet" "$(told_of)" "|Work is filling up: 120.0 GB left"
+: >"$T/stat.full"; sleeps; is "room again" "$(told_of)" "Work has room again|"
+for i in 1 2 3 4 5 6 7; do sleeps; done; echo "/media/Work 2" >"$T/stat.full"; sleeps; is "full again after a calm week: told" "$(word)" "Work is almost full: 20.0 GB left"
+
+# What is gone
+start; sleeps; sed -i /Work/d "$T/proc/mounts"; sleeps; is "a disk inside is gone" "$(told_of)" "Work is not there any more|Work is not there any more"
+echo '/dev/sdc /media/Work ext4 rw 0 0' >>"$T/proc/mounts"; sleeps; is "and back" "$(told_of)" "Work is there again|"
+sed -i /Stick/d "$T/proc/mounts"; sleeps; is "a USB disk may go" "$(told_of)" "|"
+sed -i /Work/d "$T/proc/mounts"; sleeps; word >/dev/null; for ((i = 0; i < 31; i++)); do sleeps; done; is "after a month nobody waits for it: no notice, no word" "$(told_of)" "|"
+# Two disks that nobody has named are both called "Disk".
+start; mkdir -p "$T"/sys/block/sde/{device,queue} "$T/sys/class/block/sde"; echo naa.sde >"$T/sys/block/sde/device/wwid"; echo 1000 >"$T/sys/block/sde/size"; smart sde
+sed -i 's|/media/Work|/media/sdc|' "$T/proc/mounts"; echo '/dev/sde /media/sde ext4 rw 0 0' >>"$T/proc/mounts"; sleeps
+sed -i /sdc/d "$T/proc/mounts"; sleeps; is "one of two with the same name is gone" "$(told_of)" "Disk is not there any more|Disk is not there any more"
+start; sleeps; sed -i 's|/dev/sdc|/dev/sdz|' "$T/proc/mounts"; sleeps; is "made anew, with its name from before: it is not missed" "$(told_of)" "|"
+start; sleeps; mv "$T/sys/block/md0" "$T/md0.off"; sed -i /md0/d "$T/proc/mounts"; sleeps; is "the whole array is gone" "$(word)" "Family: the array is not there any more"; mv "$T/md0.off" "$T/sys/block/md0"
+start; : >"$T/lsblk.silent"; sleeps; rm "$T/lsblk.silent"; sed -i /Stick/d "$T/proc/mounts"; sleeps; is "it was not known which disks are on USB: none of them is missed" "$(told_of)" "|"
+
+# A message that does not go out
+start; : >"$T/refuse"; md 1 idle; sleeps; w="Family: a disk of the array is missing, so there is no spare copy now"; rm "$T/refuse" "$T/heard"; sleeps; is "told the next night" "$(word)" "$w"
+start; : >"$T/refuse"; md 1 idle; sleeps; md 0 idle; rm "$T/refuse" "$T/heard"; sleeps; is "over before anybody heard of it: not a word" "$(told_of)" "|"
+start; : >"$T/refuse"; md 1 idle; btrfs 2; sleeps; is "the address does not answer: asked twice, and not for the second word" "$(grep -c ' /topic ' "$T/heard")" 2
+for i in 1 2 3 4 5 6; do sleeps; done; rm "$T/refuse" "$T/heard"; sleeps; is "after seven nights no more" "$(word)" ""
+md 0 idle; btrfs 0; sleeps; is "and no word that it is over, for nobody heard of it" "$(word)" ""
+start; rm "$T/bus.url"; md 1 idle; sleeps; is "ZimaOS takes no notices: the message goes, and the night ends well" "$(word) $(of state)" "$w ok"; bus
+sleeps; is "they take them again: the notice comes, without a second message" "$(told_of)" "|$w"
+curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; sleeps; is "closed by a person after that: it stays away" "$(told_of)" "|"
+
+start; rm "$T/bus.url"; md 1 idle; sleeps; word >/dev/null; bus; md 1 recover; sleeps; w="Family: the array is making its spare copy again"
+is "a notice that was never shown comes the next night, though the word is another one and no worse" "$(told_of)" "|$w"
+rm "$T/bus.url"; md 1 idle; sleeps; bus; sleeps; is "ZimaOS was silent in the night of another word: the notice follows a night later" "$(told_of)" "|Family: a disk of the array is missing, so there is no spare copy now"
+rm "$T/bus.url"; md 1 recover; sleeps; bus; curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; sleeps; is "but not one that a person has closed" "$(told_of)" "|"
+start; md 1 idle; night eval 'eval "real_$(declare -f keep)"; keep() { [ "$1" != health-cards ] && real_keep "$@"; }; tidy_run' >/dev/null
+is "the list of notices cannot be written: they are put all the same" "$(cards)" "Family: a disk of the array is missing, so there is no spare copy now"; word >/dev/null
+
+# Off
+start; md 1 idle; sleeps; echo HEALTH=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "HEALTH=0: the notice is taken away, not a word" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"
+is "and said so" "$(night health_line >/dev/null; cat "$T/said")" "Health of the disks: not looked at, settings.conf says so (HEALTH)."
+start; md 1 idle; sleeps; echo TIDY=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "TIDY=0: the same" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"
+start; md 1 idle; sleeps; rm -f "$T/heard"; night tidy_off >/dev/null; is "tidy off: the same" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"
+
+# It never ends the night
+start; rm "$T/proc/mounts"; sleeps; is "nothing could be seen: the night goes on" "$(of state)" ok
+is "and nobody is told that a disk is gone" "$(told_of)" "|"
+is "it says how much is not known" "$(: >"$T/enabled"; night health_line >/dev/null; grep -c 'could not be looked at' "$T/said")" 1
+}
+
 # The longest first, so that they begin first.
-ALL="many_files told finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
+# --- the full check of the disks. The made-up kernel works on while the script sleeps.
+verify_tools() {
+  health_tools
+  printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$T/btrfs.asked"; cat "$T/sys/block/md0/md/sync_action" >>"$T/btrfs.array"' \
+    '[ "$2" = start ] || exit 0' '[ ! -e "$T/scrub.hangs" ] || exec '"$(command -v sleep)"' 60' 'cat "$T/scrub.says"; exit "$(cat "$T/scrub.rc")"' >"$T/bin/btrfs"
+  printf '%s\n' '#!/bin/bash' 'cat "$T/kernel.says"' >"$T/bin/journalctl"
+  printf '%s\n' '#!/bin/bash' '[ ! -e "$T/tick" ] || . "$T/tick"' 'exec '"$(command -v sleep)"' "$@"' >"$T/bin/sleep"
+  printf '%s\n' '#!/bin/bash' 'echo "${*:4}" >>"$T/journal"' >"$T/bin/logger"
+  chmod +x "$T"/bin/*
+}
+scrub() { # RC "ERROR SUMMARY" [CORRECTED UNCORRECTABLE [STATUS]]: what btrfs says, as btrfs-progs 6.6 writes it
+  echo "$1" >"$T/scrub.rc"
+  { printf 'Starting scrub on devid 1\nscrub done for 83873208-0000\nScrub started:    Fri Jan  1 23:37:15 2027\nStatus:           %s\nDuration:         0:00:00\nError summary:    %s\n' "${5:-finished}" "$2"
+    [ -z "${3:-}" ] || printf '  Corrected:      %s\n  Uncorrectable:  %s\n  Unverified:     0\n' "$3" "$4"; } >"$T/scrub.says"
+}
+array_check() { # MISMATCHES [WORD]: the next check of the array ends so
+  printf '%s\n' "s='$T/sys/block/md0/md'" '[ "$(cat "$s/sync_action")" != check ] || { echo '"$1"' >"$s/mismatch_cnt"; echo idle >"$s/sync_action"; echo "md: md0: data-check '"${2:-done}"'." >>"$T/kernel.says"; }' >"$T/tick"
+}
+verify_server() { health_server; rm -f "${T:?}"/{btrfs.asked,btrfs.array,journal,scrub.hangs,tick,verify.lock}; : >"$T/kernel.says"; echo VERIFY=1 >"$H/settings.conf"; scrub 0 "no errors found"; array_check 0; }
+on_day() { TIDYHOME_NOW="$(date -d "$1 02:10" +%s)"; export TIDYHOME_NOW; }
+full() { night tidy_verify; }
+here() { if [ -e "$1" ]; then echo 1; else echo 0; fi; }
+faults() { looked | sed 's/^[!?]* *//'; }   # without the marks
+asked_btrfs() { { tr '\n' ';' <"$T/btrfs.asked"; } 2>/dev/null; rm -f "${T:?}/btrfs.asked"; }
+lasts() { json '[.items[] | select(.kind == "scrub" or .kind == "check") | [.kind, .id, .state, (.words | join(" ")), .found, .running]] | map(map(tostring) | join(","))'; }
+checks() { night tidy_health >/dev/null; grep -E 'full check' "$T/said" | sed 's/^ *//'; }
+group_verify() {
+need_jq "the full check of the disks" || return 0
+steps="one"; verify_tools; slow="$(PATH="${PATH#*:}"; command -v sleep)"
+verify_server; on_day 2027-02-08; : >"$H/settings.conf"; is "nobody has asked for it: nothing is done, and nothing said" "$(full)$(asked_btrfs)$(lasts)$(checks)" "0[]"
+echo VERIFY=yes >"$H/settings.conf"; is "only 1 is a yes" "$(full)$(asked_btrfs)$(lasts)" "0[]"
+printf 'VERIFY=1\nHEALTH=0\n' >"$H/settings.conf"; is "without HEALTH nobody would be told: nothing is done" "$(full)$(asked_btrfs)" "0"
+printf 'VERIFY=1\nTIDY=0\n' >"$H/settings.conf"; is "nor with TIDY=0" "$(full)$(asked_btrfs)" "0"
+
+verify_server; on_day 2027-02-05; is "asked for, and never done: not called well" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,unknown,,null,false"]'
+is "and in words" "$(checks)" "?   Family: the copies in the array had no full check yet
+?   Family: its files had no full check yet"
+on_day 2027-02-08; is "on the 8th: the files, and only those of btrfs" "$(full) $(asked_btrfs) $(cat "$T/sys/block/md0/md/sync_action")" "0 scrub start -B -c3 /media/Family; idle"
+is "how it was" "$(lasts) $(cat "$T/journal")" '["check,md0,unknown,,null,false","scrub,md0,ok,,0,false"] Family: the full check ended, and nothing is wrong'
+on_day 2027-02-22; is "on the 22nd: the array" "$(full) $(asked_btrfs) $(grep -c data-check "$T/kernel.says")" "0  1"
+is "both are well" "$(lasts) $(checks)" '["check,md0,ok,,0,false","scrub,md0,ok,,0,false"] ok  Family: its last full check found the copies the same, less than a day ago
+ok  Family: its last full check found all files well, 14 days ago'
+on_day 2027-03-03; : >"$T/kernel.says"; is "the 22nd was missed, the server was off: the array, and not the files" "$(full) $(asked_btrfs) $(grep -c data-check "$T/kernel.says")" "0  1"
+is "nothing of it is left at work" "$(here "$S/verify-now") $(here "$T/health.run/scrub")" "0 0"
+
+# What it finds
+verify_server; on_day 2027-02-08; scrub 3 csum=5 0 5; full >/dev/null; is "errors that stay" "$(lasts) $(faults | grep 'full check')" '["check,md0,unknown,,null,false","scrub,md0,bad,damaged,5,false"] Family: the copies in the array had no full check yet
+Family: the full check found 5 errors in its files that btrfs could not put right. Which files: sudo journalctl -k | grep -i checksum'
+verify_server; on_day 2027-02-08; scrub 0 "csum=4 verify=1" 5 0; full >/dev/null; is "errors that btrfs has put right" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,warn,mended,5,false"]'
+verify_server; on_day 2027-02-08; scrub 0 "csum=5" 4 0; full >/dev/null; is "not all of them: then it is not said" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,bad,damaged,5,false"]'
+verify_server; on_day 2027-02-08; scrub 0 "something new"; full >/dev/null; is "words nobody knows are no good ones" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,warn,unfinished,null,false"]'
+verify_server; on_day 2027-02-08; scrub 1 "no errors found" "" "" aborted; full >/dev/null; is "broken off, and no errors up to there: it proves nothing" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,warn,unfinished,null,false"]'
+verify_server; on_day 2027-02-08; scrub 1 "no errors found"; full >/dev/null; is "it ends with an error: not well, whatever it says" "$(lasts | grep -c unfinished)" 1
+verify_server; on_day 2027-02-08; printf 'ERROR: scrubbing /media/Family failed for device id 1: ret=-1, errno=125 (Operation canceled)\n' >"$T/scrub.says"; echo 1 >"$T/scrub.rc"; full >/dev/null
+is "why, in the journal" "$(head -n 1 "$T/journal")" "Family: the full check did not come to its end, btrfs: ERROR: scrubbing /media/Family failed for device id 1: ret=-1, errno=125 (Operation canceled)"
+on_day 2027-02-22; scrub 0 "no errors found"; is "what did not end is tried again on the other day too" "$(full) $(asked_btrfs)" "0 scrub start -B -c3 /media/Family;scrub start -B -c3 /media/Family;"
+verify_server; on_day 2027-02-22; array_check 128; full >/dev/null; is "copies that are not the same" "$(lasts) $(faults | grep sector)" '["check,md0,bad,differ,128,false","scrub,md0,unknown,,null,false"] Family: the copies in the array are not the same in 128 sectors. Which of them is right the array cannot tell'
+verify_server; on_day 2027-02-22; array_check 0 interrupted; full >/dev/null; is "somebody broke the check of the array off" "$(lasts)" '["check,md0,warn,unfinished,null,false","scrub,md0,unknown,,null,false"]'
+verify_server; on_day 2027-02-22; echo 'echo idle >"$T/sys/block/md0/md/sync_action"; echo 0 >"$T/sys/block/md0/md/mismatch_cnt"' >"$T/tick"; full >/dev/null; is "the kernel does not say how it ended" "$(lasts)" '["check,md0,warn,unfinished,null,false","scrub,md0,unknown,,null,false"]'
+verify_server; on_day 2027-02-22; md 1 idle; full >/dev/null; is "with a disk missing there is nothing to compare" "$(lasts) $(cat "$T/sys/block/md0/md/sync_action")" '["check,md0,warn,unfinished,null,false","scrub,md0,unknown,,null,false"] idle'
+verify_server; on_day 2027-02-08; md 1 recover; rm -f "${T:?}/ticks"
+# Once, and not at each tick from then on: it would be written anew while "btrfs" reads it, and be empty for that moment
+echo 'echo x >>"$T/ticks"; [ "$(wc -l <"$T/ticks")" != 3 ] || { echo idle >"$T/sys/block/md0/md/sync_action"; echo 0 >"$T/sys/block/md0/md/degraded"; }' >"$T/tick"; full >/dev/null
+is "a spare copy is being made: the check waits for it" "$(cat "$T/btrfs.array") $(lasts)" 'idle ["check,md0,unknown,,null,false","scrub,md0,ok,,0,false"]'
+
+# The kernel begins where a check that was broken off has left sync_min, and what lies before it is not read: made up here as the real one was seen to do it
+half_way() { printf '%s\n' "s='$T/sys/block/md0/md'" '[ "$(cat "$s/sync_action")" != check ] || { if [ "$(cat "$s/sync_min") $(cat "$s/sync_max")" = "0 max" ]; then echo 128; else echo 0; fi >"$s/mismatch_cnt"; echo idle >"$s/sync_action"; echo "md: md0: data-check done." >>"$T/kernel.says"; }' >"$T/tick"; }
+verify_server; on_day 2027-02-22; half_way; echo 307200 >"$T/sys/block/md0/md/sync_min"; echo 400000 >"$T/sys/block/md0/md/sync_max"; full >/dev/null
+is "one before was broken off half way: this one begins at the start" "$(lasts)" '["check,md0,bad,differ,128,false","scrub,md0,unknown,,null,false"]'
+verify_server; on_day 2027-02-22; mkdir "$T/sys/block/md0/md/sync_min"; full >/dev/null; is "where it begins cannot be set: then it proves nothing, and is not begun" "$(lasts) $(grep -c data-check "$T/kernel.says") $(grep -c 'begin at its start' "$T/journal")" '["check,md0,warn,unfinished,null,false","scrub,md0,unknown,,null,false"] 0 1'
+
+# What was found stays until a whole check says otherwise
+verify_server; on_day 2027-02-08; scrub 3 csum=5 0 5; full >/dev/null; on_day 2027-02-22; scrub 1 "no errors found" "" "" aborted; full >/dev/null
+is "damaged, and the next one is broken off: still damaged" "$(lasts)" '["check,md0,ok,,0,false","scrub,md0,bad,damaged unfinished,5,false"]'
+is "in words" "$(faults | grep 'full check found')" "Family: the full check found 5 errors in its files that btrfs could not put right. A newer check did not come to its end. Which files: sudo journalctl -k | grep -i checksum"
+is "when it was found stays too" "$(json '.items[] | select(.kind == "scrub") | .last')" "$(date -d '2027-02-08 02:10' +%s)"
+on_day 2027-03-08; : >"$T/scrub.hangs"; scrub 0 "no errors found"; rm -f "${T:?}/scrub.hangs"; full >/dev/null; is "a whole one finds nothing: now it is well" "$(lasts)" '["check,md0,ok,,0,false","scrub,md0,ok,,0,false"]'
+verify_server; on_day 2027-02-22; array_check 128; full >/dev/null; k="$(cut -f1 "$S/verify")"; printf '%s\tcheck\tmd0\t\n' "$k" >"$S/verify-now"; is "a power cut in the next one: the copies still differ" "$(lasts | cut -d, -f1-5)" '["check,md0,bad,differ unfinished,128'
+night tidy_verify_rest >/dev/null; is "and after it is tidied up" "$(lasts | cut -d, -f1-5) $(cut -f4 "$S/verify")" '["check,md0,bad,differ unfinished,128 differ'
+now="$(date -d '2027-02-22 02:10' +%s)"; printf '%s\t%s\t%s\t%s\t%s%s\n' 0000000000000001 scrub $((now - 200 * DAY)) damaged 5 $'\t'$((now - 14 * DAY)) 0000000000000002 scrub $((now - 200 * DAY)) damaged 5 "" >"$S/verify"
+night keep_verified 0000000000000003 scrub ok 0 >/dev/null; is "a disk that is still tried is not forgotten" "$(cut -f1,4 "$S/verify" | tr '\t\n' ' ;')" "0000000000000003 ok;0000000000000001 damaged;"
+
+# Cut off
+verify_server; on_day 2027-02-08; full >/dev/null; on_day 2027-02-22; full >/dev/null; on_day 2027-03-08; echo check >"$T/sys/block/md0/md/sync_action"; : >"$T/tick"; : >"$T/waits"; echo ': >"$T/waiting"' >"$T/tick"; rm -f "${T:?}"/{waiting,btrfs.asked}
+( . "$H/tidy"; able() { :; }; tidy_settings; tidy_verify ) >/dev/null 2>&1 & w=$!
+for ((i = 0; i < 100; i++)); do [ ! -e "$T/waiting" ] || break; "$slow" 0.1; done
+kill -TERM "$w"; wait "$w"; is "told to stop while it waits for the check of somebody else: that one goes on, and the word of the last one stays" "$? $(cat "$T/sys/block/md0/md/sync_action") $(here "$T/btrfs.asked") $(lasts)" '143 check 0 ["check,md0,ok,,0,false","scrub,md0,ok,,0,false"]'
+verify_server; on_day 2027-02-08; : >"$T/scrub.hangs"
+( . "$H/tidy"; able() { :; }; tidy_settings; tidy_verify ) >/dev/null 2>&1 & w=$!
+for ((i = 0; i < 100; i++)); do [ ! -s "$T/btrfs.asked" ] || break; "$slow" 0.1; done
+is "at work: it says so, and not that it is well" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,unknown,,null,true"]'
+is "a second one does nothing" "$(full) $(grep -c 'still at work' "$T/journal") $(grep -c start "$T/btrfs.asked")" "0 1 1"
+kill -TERM "$w"; wait "$w"; is "told to stop: the kernel is told too" "$? $(tail -n 1 "$T/btrfs.asked")" "143 scrub cancel /media/Family"
+is "and the check counts as none" "$(lasts) $(here "$S/verify-now")" '["check,md0,unknown,,null,false","scrub,md0,warn,unfinished,null,false"] 0'
+verify_server; on_day 2027-02-08; full >/dev/null; k="$(cut -f1 "$S/verify")"; printf '%s\tscrub\tmd0\t/media/Family\n' "$k" >"$S/verify-now"
+is "a power cut: the good word of the one before does not stay" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,warn,unfinished,null,false"]'
+is "the unit tidies up after it" "$(night tidy_verify_rest) $(cut -f4 "$S/verify") $(here "$S/verify-now")" "0 unfinished 0"
+printf 'x\tcheck\tmd0\t\n' >"$S/verify-now"; echo check >"$T/sys/block/md0/md/sync_action"; echo 307200 >"$T/sys/block/md0/md/sync_min"; night tidy_verify_rest >/dev/null; is "what is left of the check of an array is ended, and the next one of anybody begins at the start" "$(cat "$T/sys/block/md0/md/sync_action" "$T/sys/block/md0/md/sync_min" | xargs)" "idle 0"
+printf 'x\tcheck\tmd0\t\n' >"$S/verify-now"; md 1 recover; night tidy_verify_rest >/dev/null; is "a rebuild never is" "$(cat "$T/sys/block/md0/md/sync_action")" recover
+printf 'x\tcheck\t../../x\t\n' >"$S/verify-now"; is "nonsense in that file" "$(night tidy_verify_rest) $(here "$S/verify-now")" "0 0"
+
+# Left out
+verify_server; on_day 2027-02-05; night verify_since >/dev/null; on_day 2027-03-10; is "never done in the first month: nobody knows" "$(lasts | grep -c overdue)" 0
+on_day 2027-03-25; is "never done, and both days have gone by" "$(lasts) $(faults | grep ever)" '["check,md0,warn,overdue,null,false","scrub,md0,warn,overdue,null,false"] Family: no full check of it was ever finished
+Family: no full check of it was ever finished'
+on_day 2027-02-08; full >/dev/null; on_day 2027-03-25; is "the last one is old" "$(faults | grep 'days old')" "Family: its last full check is 45 days old"
+echo VERIFY=0 >"$H/settings.conf"; night verify_since >/dev/null; is "nobody wants it any more: nothing is said of it" "$(lasts) $(here "$S/verify-since")" "[] 0"
+verify_server; on_day 2027-04-08; full >/dev/null; on_day 2027-02-08; is "done in the future: the clock was wrong" "$(lasts | grep -o 'scrub[^"]*')" "scrub,md0,unknown,,null,false"
+printf 'x\n\t\t\t\n%s\tscrub\tx\tok\t0\n' "$(cut -f1 "$S/verify")" >"$S/verify.1"; mv "$S/verify.1" "$S/verify"; is "nonsense in the file: nobody knows" "$(lasts | grep -o 'scrub[^"]*') $(full)" "scrub,md0,unknown,,null,false 0"
+# Two disks with btrfs, one after the other
+verify_server; sed -i 's|/media/Work ext4|/media/Work btrfs|' "$T/proc/mounts"; on_day 2027-02-08; is "each disk with btrfs in its turn" "$(full) $(asked_btrfs)" "0 scrub start -B -c3 /media/Family;scrub start -B -c3 /media/Work;"
+: >"$T/enabled"; cp "$H/tidyhome-tidy.timer" "$T/units/"; is "in the status" "$(night verify_line >/dev/null; cat "$T/said")" "The full check of the disks: its timer does not run. Try: sudo /etc/tidyhome/tidyhome tidy on"
+printf 'VERIFY=1\nHEALTH=0\n' >"$H/settings.conf"; is "in the status: HEALTH=0" "$(night verify_line >/dev/null; says HEALTH=0)" 1
+}
+
+# --- the copy of the settings
+as_root() { # a made-up "stat" that calls the one who runs the test root, and what is named in $T/stat.foreign somebody else's. $T/no-rights: a disk that keeps none
+  printf '%s\n' '#!/bin/bash' 'p="${*: -1}"' 'if [ "$1" = -f ]; then if [[ "$*" = *%b* ]]; then echo "100 50 10000000000"; exit; fi; exec '"$(command -v stat)"' "$@"; fi' \
+    'said="$('"$(PATH="${PATH#*:}"; command -v stat)"' "$@")" || exit 1' '[[ "$*" = *"%u %a %F"* ]] || { printf "%s\n" "$said"; exit; }' 'who=0; ! grep -qxF "$p" "$T/stat.foreign" 2>/dev/null || who=1000' 'said="$who ${said#* }"' \
+    '[ ! -e "$T/no-rights" ] || [[ "$p" != */.tidyhome ]] || said="0 755 directory"' 'printf "%s\n" "$said"' >"$T/bin/stat"; chmod +x "$T/bin/stat"; }
+copy_server() {
+  health_server; as_root; chmod 755 "$T" "$T/root"; rm -f "${T:?}"/{no-rights,stat.foreign,journal,heard}
+  mkdir -p "$R"/media/{Family,Stick,Work,Cloud} "$R"/mnt/overlay/upper_etc/{samba,tidyhome/state,tidyhome.old} "$R"/var/lib/casaos/{db,conf,appstore/big}
+  echo 'hash-of-a-password' | tee "$R/mnt/overlay/upper_etc/shadow" "$R/mnt/overlay/upper_etc/shadow-" >"$R/mnt/overlay/upper_etc/gshadow"; echo 'share' >"$R/mnt/overlay/upper_etc/samba/smb.conf"
+  echo old >"$R/mnt/overlay/upper_etc/tidyhome.old/x"; echo 'very-secret' >"$R/var/lib/casaos/conf/rclone.conf"; chmod 600 "$R/var/lib/casaos/conf/rclone.conf"; echo picture >"$R/var/lib/casaos/appstore/big/x"
+  printf 'services: {a: {image: x, environment: [PASSWORD=very-secret]}}\n' | app one; printf 'services: {b: {image: y}}\n' | app two
+  sqlite3 "$R/var/lib/casaos/db/user.db" "pragma journal_mode=wal; create table u(n); insert into u values('anna');" >/dev/null; chmod 640 "$R/var/lib/casaos/db/user.db"
+  echo 'not one of SQLite' >"$R/var/lib/casaos/db/odd.db"; echo 'SETTINGS_COPY=/media/Family' >"$H/settings.conf"; printf 'gdrive: /media/Cloud fuse.rclone rw 0 0\n' >>"$T/proc/mounts"
+}
+copies() { night copy_settings; }
+copied_to() { echo "$R/media/Family/.tidyhome/settings"; }
+copy_says() { json '.items[] | select(.kind == "copy") | [.state, (.words | join(" ")), .last > 0]'; }
+not_copied() { night eval 'copy_settings || echo "$WHY"' >/dev/null; cat "$T/said"; }
+rsync_bad() { # LINE: how the made-up rsync behaves
+  mkdir -p "$T/ill"; printf '#!/bin/bash\n%s\n' "$1" >"$T/ill/rsync"; chmod +x "$T/ill/rsync"; ( PATH="$T/ill:$PATH"; not_copied ); rm -f "${T:?}/ill/rsync"; }
+group_copy() {
+need_jq "the copy of the settings" || return 0
+command -v sqlite3 >/dev/null && command -v rsync >/dev/null || { echo "skip  the copy of the settings: it needs sqlite3 and rsync"; return 0; }
+steps="one"; health_tools; at 0
+printf '%s\n' '#!/bin/bash' 'echo "${*:4}" >>"$T/journal"' >"$T/bin/logger"; chmod +x "$T/bin/logger"
+copy_server; : >"$H/settings.conf"; is "nobody has asked for it: nothing is copied, and nothing said" "$(copies) $(find "$R/media" -name .tidyhome) $(copy_says)" "0  "
+copy_server; is "asked for, and not made yet: nobody knows" "$(copy_says)" '["unknown","",false]'
+is "it is made" "$(copies) $(cat "$T/said")" "0 "
+c="$(copied_to)"; is "what is in it" "$(cd "$c" && find . -type f | sort | xargs)" "./SHA256SUMS ./casaos/apps/one/docker-compose.yml ./casaos/apps/two/docker-compose.yml ./casaos/conf/rclone.conf ./casaos/db/odd.db ./casaos/db/user.db ./copied ./etc/samba/smb.conf ./system.txt"
+is "the database is whole" "$(sqlite3 -readonly "$c/casaos/db/user.db" 'pragma integrity_check; select n from u' | xargs) $(stat -c %a "$c/casaos/db/user.db")" "ok anna 640"
+is "the sums are right" "$(cd "$c" && sha256sum -c --quiet SHA256SUMS && wc -l <SHA256SUMS | xargs)" 8
+is "nobody else can look in" "$(stat -c '%a' "$R/media/Family/.tidyhome" "$c" "$c/casaos/conf/rclone.conf" | xargs)" "700 700 600"
+is "when" "$(cat "$c/copied") $(copy_says) $(night tidy_health >/dev/null; grep 'copy of the' "$T/said")" "$TIDYHOME_NOW [\"ok\",\"\",true]   ok  The copy of the settings: less than a day old"
+echo later >"$R/mnt/overlay/upper_etc/new"; mv "$R/mnt/overlay/upper_etc/samba/smb.conf" "$T/smb.conf.off"; at "$DAY"; copies >/dev/null; is "the next one: as it is now, and only that" "$(ls "$c/etc" | xargs) $(here "$c/etc/samba/smb.conf") $(ls -A "$R/media/Family/.tidyhome")" "new samba tidyhome 0 settings"
+is "no secret is ever said" "$(night tidy_status >/dev/null; cat "$T/said" "$T/journal" "$S"/* 2>/dev/null | grep -cE 'secret|hash-of')" 0
+
+# What keeps it from being made, and then the one before stays
+was="$(cat "$c/copied")"; at $((2 * DAY)); is "rsync ends with an error" "$(rsync_bad 'exit 23')" "/etc could not be copied as a whole"
+is "the one before stays, and it is told" "$(cat "$c/copied") $(copy_says) $(faults)" "$was [\"warn\",\"uncopied\",true] The copy of the settings could not be made, the last one is 1 day old. Why: sudo /etc/tidyhome/tidyhome tidy status"
+is "why, in the status" "$(night copy_line >/dev/null; cat "$T/said")" "The settings of this server were copied 24 h ago to /media/Family/.tidyhome/settings
+The last copy of the settings could not be made: /etc could not be copied as a whole"
+at $((9 * DAY)); is "for a week" "$(copy_says) $(faults)" '["bad","outdated",true] The copy of the settings is 8 days old. Why: sudo /etc/tidyhome/tidyhome tidy status'
+is "and half a copy is not left there" "$(ls -A "${c%/*}")" settings
+# The disk goes wrong at the very step. An empty reason would pass for a good copy.
+for i in "mv|settings.new*settings|the new copy could not take the place of the one before" "mkdir|settings.new|the folder for it could not be made"; do
+  IFS='|' read -r tool on why <<<"$i"; mkdir -p "$T/ill"; printf '#!/bin/bash\n[[ "$*" != *%s ]] || exit 1\nexec %s "$@"\n' "$on" "$(command -v "$tool")" >"$T/ill/$tool"; chmod +x "$T/ill/$tool"
+  is "$tool fails: why, and it is no good one" "$( (PATH="$T/ill:$PATH"; not_copied)) $(copy_says | cut -c1-18) $(cat "$c/copied")" "$why [\"bad\",\"outdated\", $was"; rm -f "${T:?}/ill/$tool"
+done
+is "a failure without a reason is told as one" "$(night eval 'copy_made() { WHY=""; return 1; }; copy_settings' >/dev/null; cut -f3 "$S/copy")" "it did not come to its end"
+is "an app is missing in it" "$(rsync_bad "exec $(command -v rsync) --exclude=two \"\$@\"")" "the compose file of an app is missing in it"
+mv "$c" "${c%/*}/settings.old"; is "a power cut between the two names: the one before is found again" "$(rsync_bad 'exit 1' >/dev/null; cat "$c/copied")" "$was"
+copies >/dev/null; is "and a good one ends it" "$(copy_says)" '["ok","",true]'
+mv "$R/var/lib/casaos/db" "$T/db.off"; is "the folder of ZimaOS is elsewhere" "$(not_copied)" "the settings of ZimaOS are not where they were in ZimaOS 1.8"; mv "$T/db.off" "$R/var/lib/casaos/db"
+mv "$R/var/lib/casaos/apps" "$T/apps.off"; is "the folder of the apps is gone: the copy that has them stays" "$(not_copied) $(ls "$c/casaos/apps" | xargs)" "the folder of the apps is gone, and the copy before has it one two"; mv "$T/apps.off" "$R/var/lib/casaos/apps"
+printf 'SQLite format 3\0broken' >"$R/var/lib/casaos/db/bad.db"; is "a database that is broken" "$(not_copied)" "a database of ZimaOS could not be copied: dbbad.db"; rm -f "${R:?}/var/lib/casaos/db/bad.db"
+printf '%s\n' '#!/bin/bash' 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 9 9 1000 99%% /x\n"' >"$T/bin/df"; chmod +x "$T/bin/df"; is "the disk is almost full" "$(not_copied)" "there is not enough free room there"; rm -f "${T:?}/bin/df"
+
+# Where it may lie
+copy_server; echo 'SETTINGS_COPY=/media/Gone' >"$H/settings.conf"; is "no such folder" "$(not_copied)" "/media/Gone is not there"
+is "said the same night, though there was never one" "$(faults)" "The copy of the settings could not be made, and there is none yet. Why: sudo /etc/tidyhome/tidyhome tidy status"
+mkdir "$R/media/Off"; echo 'SETTINGS_COPY=/media/Off' >"$H/settings.conf"; is "its disk is not there, only the empty folder" "$(not_copied) $(ls -A "$R/media/Off")" "/media/Off is on no disk that is open now "
+echo 'SETTINGS_COPY=/media/Cloud' >"$H/settings.conf"; is "a cloud" "$(not_copied) $(ls -A "$R/media/Cloud")" "/media/Cloud is on no disk that is open now "
+echo '/dev/sdd /media/Same ext4 rw 0 0' >>"$T/proc/mounts"; mkdir "$R/media/Same"; echo 'SETTINGS_COPY=/media/Same' >"$H/settings.conf"; is "the system disk itself" "$(not_copied) $(ls -A "$R/media/Same")" "/media/Same is on the same disk as /DATA "
+echo '/dev/sdc /media/Shut ext4 ro 0 0' >>"$T/proc/mounts"; mkdir "$R/media/Shut"; echo 'SETTINGS_COPY=/media/Shut' >"$H/settings.conf"; is "nothing can be written there" "$(not_copied) $(ls -A "$R/media/Shut")" "nothing can be written to /media/Shut "
+echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; : >"$T/no-rights"; is "a disk that keeps no rights of files: refused, and nothing is left there" "$(not_copied) $(ls -A "$R/media/Work")" "the disk of /media/Work keeps no rights of files: everybody could read the passwords in it "; rm -f "${T:?}/no-rights"
+mkdir "$R/media/Work/.tidyhome"; chmod 755 "$R/media/Work/.tidyhome"; : >"$R/media/Work/.tidyhome/mine"; is "a folder of somebody else has that name: it is left alone" "$(not_copied) $(ls -A "$R/media/Work/.tidyhome")" "/media/Work/.tidyhome is not a folder of root alone mine"
+mv "$R/media/Work/.tidyhome" "$T/not-ours"; ln -s "$T" "$R/media/Work/.tidyhome"; is "a link is not followed" "$(not_copied) $(ls -d "$T"/settings* 2>/dev/null)" "/media/Work/.tidyhome is not a folder of root alone "; rm -f "${R:?}/media/Work/.tidyhome"
+mkdir "$R/media/Work/Anna's disk"; echo "SETTINGS_COPY=/media/Work/Anna's disk" >"$H/settings.conf"; is "a folder with an apostrophe and a blank" "$(copies) $(sqlite3 -readonly "$R/media/Work/Anna's disk/.tidyhome/settings/casaos/db/user.db" 'select n from u')" "0 anna"
+mkdir "$R/media/Work/deep"; echo 'SETTINGS_COPY = /media/Work/deep/ ' >"$H/settings.conf"; is "a folder on the disk, with a / at its end" "$(copies) $(ls -A "$R/media/Work/deep/.tidyhome")" "0 settings"
+copy_server; copies >/dev/null; echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; is "another disk is named now: what was told of the first does not count" "$(copy_says)" '["unknown","",false]'
+for i in media/Family /DATA/x /media /media/ /media/../etc "/media/a/../b" /media//x; do echo "SETTINGS_COPY=$i" >"$H/settings.conf"; is "not a folder on a disk: $i" "$(not_copied) $(copy_says)" 'SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK ["warn","uncopied",false]'; done
+is "and in the status" "$(night copy_line >/dev/null; head -n 1 "$T/said")" "SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK: the settings are not copied."
+copy_server; rm -r "${R:?}/var/lib/casaos/apps"; is "a server on which no app was ever installed" "$(copies) $(ls "$(copied_to)/casaos" | xargs) $(copy_says)" '0 conf db ["ok","",true]'
+# A copy that settings.conf does not name any more: there are passwords in it, so it is not forgotten
+places() { night copies_at >/dev/null; tr '\t\n' ' ;' <"$T/said"; }
+old_ones() { night copy_line >/dev/null; grep -o 'earlier copy.* with' "$T/said" | sed 's/.* in //; s/, with//' | xargs; }
+copy_server; copies >/dev/null; is "the one of now is no earlier one" "$(places) $(old_ones)" "here /media/Family/.tidyhome/settings; "
+echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; copies >/dev/null; copies >/dev/null; is "another disk is named: both are known, each once" "$(places) $(old_ones)" "here /media/Family/.tidyhome/settings;here /media/Work/.tidyhome/settings; /media/Family/.tidyhome/settings"
+: >"$H/settings.conf"; copies >/dev/null; is "switched off: both are named" "$(places) $(old_ones)" "here /media/Family/.tidyhome/settings;here /media/Work/.tidyhome/settings; /media/Family/.tidyhome/settings /media/Work/.tidyhome/settings"
+mv "$R/media/Work/.tidyhome" "$T/off.1"; sed -i '/ \/media\/Work /d' "$T/proc/mounts"; is "its disk is unplugged: it may be there" "$(places)" "here /media/Family/.tidyhome/settings;away /media/Work/.tidyhome/settings;"
+for i in new old; do mkdir "$R/media/Family/.tidyhome/settings.$i"; is "beside a whole one lies settings.$i: the folder above is named" "$(places | cut -d';' -f1)" "here /media/Family/.tidyhome"; rmdir "$R/media/Family/.tidyhome/settings.$i"; done
+mv "$R/media/Family/.tidyhome/settings" "$R/media/Family/.tidyhome/settings.new"; is "half a copy has passwords in it too" "$(places | cut -d';' -f1)" "here /media/Family/.tidyhome"
+rm -r "${R:?}/media/Family/.tidyhome"; is "deleted by hand, and the disk is there: nothing more of it" "$(places)" "away /media/Work/.tidyhome/settings;"; rm -r "${T:?}/off.1"
+copy_server; echo HEALTH=0 >>"$H/settings.conf"; copies >/dev/null; is "HEALTH=0: the status says that nobody will be told" "$(night copy_line >/dev/null; says HEALTH=0)" 1
+# By hand, and in the night
+copy_server; is "by hand" "$(night tidy_copy) $(head -n 1 "$T/said")" "0 8 files with the settings of this server were copied to /media/Family/.tidyhome/settings"
+echo 'SETTINGS_COPY=/media/Gone' >"$H/settings.conf"; is "by hand: not made" "$(night tidy_copy) $(cat "$T/said")" "1 Not copied: /media/Gone is not there."
+: >"$H/settings.conf"; is "by hand: nowhere to" "$(night tidy_copy) $(says 'names no disk')" "1 1"
+copy_server; night tidy_run >/dev/null; is "a night makes it, and looks at it" "$(cat "$(copied_to)/copied") $(copy_says)" "$TIDYHOME_NOW [\"ok\",\"\",true]"
+}
+
+# --- the battery of a UPS, as zima-nut judges it
+group_battery() {
+need_jq "the battery of a UPS" || return 0
+steps="one"; health_tools; at 0; health_server; as_root; chmod 755 "$T" "$T/root"
+u="$R/DATA/AppData/zima-nut"; mkdir -p "$u" "$R/etc"; chmod 1777 "$R/DATA/AppData"; chmod 755 "$u" "$R/DATA" "$R/etc" "$R"
+ups() { rm -f "${T:?}/ran"; printf '%s\n' "$1" >"$u/upssched-cmd.sh"; chmod 755 "$u/upssched-cmd.sh"; }
+battery() { json '.items[] | select(.kind == "ups") | [.state, (.words | join(" ")), .times, .since]'; }
+ups ': >"$T/ran"; echo "2.1 1798177667"'
+is "no UPS service here: nothing is said, and nothing run" "$(battery)$(ls "$T/ran" 2>/dev/null)" ""
+printf 'PIPEFN /run/x\nCMDSCRIPT /DATA/AppData/zima-nut/upssched-cmd.sh\n' >"$R/etc/upssched.conf"; echo 'X=1' >"$u/settings.env"
+is "it ages" "$(battery) $(faults)" "[\"warn\",\"aging\",2.1,1798177667] UPS: its battery runs down 2.1 times as fast as in the power cut of $(date -d @1798177667 +%F). Plan to replace it"
+ups '[ "$1" = battery ]'; is "zima-nut says nothing: nothing is claimed" "$(battery)" ""
+ups 'exit 1'; is "it fails: nobody knows" "$(battery) $(night tidy_health >/dev/null; grep UPS "$T/said")" '["unknown","",null,null]   ?   UPS: how its battery ages could not be asked'
+ups 'echo "2.1 1798177667; rm x"'; is "words nobody knows" "$(battery)" '["unknown","",null,null]'
+bad_one='["unknown","",null,null]'
+ups ': >"$T/ran"; echo "2.1 1798177667"'; chmod 757 "$u/upssched-cmd.sh"; is "everybody can write to it: it is not run" "$(battery) $(ls "$T/ran" 2>/dev/null)" "$bad_one "; chmod 755 "$u/upssched-cmd.sh"
+chmod 775 "$u"; is "another group can put one in its place: not run" "$(battery) $(ls "$T/ran" 2>/dev/null)" "$bad_one "; chmod 755 "$u"
+chmod 777 "$R/DATA/AppData"; is "the folder above is open to all: not run" "$(battery) $(ls "$T/ran" 2>/dev/null)" "$bad_one "; chmod 1777 "$R/DATA/AppData"
+for i in "$u/upssched-cmd.sh" "$u" "$u/settings.env"; do echo "$i" >"$T/stat.foreign"; is "${i##*/} is somebody else's: not run" "$(battery) $(ls "$T/ran" 2>/dev/null)" "$bad_one "; done; : >"$T/stat.foreign"
+mv "$u/upssched-cmd.sh" "$u/real"; ln -s real "$u/upssched-cmd.sh"; is "a link: not run" "$(battery) $(ls "$T/ran" 2>/dev/null)" "$bad_one "; mv -f "$u/real" "$u/upssched-cmd.sh"
+is "all in order again: it is asked" "$(battery | cut -c1-15) $(here "$T/ran")" '["warn","aging" 1'
+echo 'CMDSCRIPT /usr/sbin/upssched-cmd' >"$R/etc/upssched.conf"; is "a script of somebody else is none of our business" "$(battery)" ""
+}
+
+# --- the report
+group_report() {
+need_jq "the report" || return 0
+command -v python3 >/dev/null || { echo "skip  the report: it needs python3"; return 0; }
+with_server || return 1
+steps="one"; verify_tools; at 0; mkdir -p "$T/proc/sys/kernel"; echo homebox >"$T/proc/sys/kernel/hostname"
+job="http://127.0.0.1:$port/api/heartbeat/tok-en/homebox"
+report_server() { health_server; rm -f "${T:?}"/{refuse,journal,heard,curl.asked}; echo "REPORT_URL=$job" >"$H/settings.conf"; cp "$H/tidyhome-tidy.timer" "$T/units/"; : >"$T/enabled"; night tidy_run >/dev/null; rm -f "${T:?}/heard"; }
+sent() { night tidy_report >/dev/null; heard | sed -n 's|^POST /api/heartbeat/tok-en/homebox ||p'; }
+lines_of() { jq -r '.items[] | .name + "|" + .level + "|" + .text'; }
+report_server; r="$(sent)"
+is "its frame" "$(jq -c '[.title, .kind, .heartbeat, (.items | length)]' <<<"$r")" '["TidyHome, homebox","server",true,6]'
+is "a sound server" "$(lines_of <<<"$r" | grep -vE '^(Night|Apps)')" "Arrays|ok|Family: $(night eval 'well_part array 0' >/dev/null; cat "$T/said")
+Disks|ok|nothing wrong
+Room on the disks|ok|nothing wrong
+Files on btrfs|ok|Family: $(night eval 'well_part btrfs 0' >/dev/null; cat "$T/said")"
+is "sent as JSON, and the address is in no list of processes" "$(grep -c 'Content-Type: application/json' "$T/curl.asked") $(grep -c tok-en "$T/curl.asked")" "1 0"
+is "no number of a disk, no path" "$(grep -cE 'naa\.|uuid|/media|/DATA|/dev' <<<"$r")" 0
+md 1 idle; r="$(sent)"; is "a disk is missing: the worst first, and no heartbeat" "$(lines_of <<<"$r" | grep Arrays) $(jq .heartbeat <<<"$r")" "Arrays|critical|Family: a disk of the array is missing, so there is no spare copy now false"
+md 1 recover; r="$(sent)"; is "a spare copy is being made: only a warning" "$(lines_of <<<"$r" | grep Arrays) $(jq .heartbeat <<<"$r")" "Arrays|warning|Family: the array is making its spare copy again true"
+md "" ""; is "no answer is no good one" "$(sent | lines_of | grep Arrays | cut -d'|' -f2)" unknown; md 0 idle
+printf '/media/Work 2\n/media/Family 2\n' >"$T/stat.full"; r="$(sent)"; is "two of a kind in one line, and no line longer than the bot takes" "$(lines_of <<<"$r" | grep -cE '^Room.*critical.*(Family.*Work|Work.*Family)') $(jq '[.items[].text | length] | max <= 120' <<<"$r")" "1 true"
+report_server; echo "services: {a: {image: x}}" | app one; night app_down one >/dev/null; rm -f "${T:?}/heard"; r="$(sent)"; is "an app is down" "$(lines_of <<<"$r" | grep Apps) $(jq .heartbeat <<<"$r")" "Apps|critical|down after an update: one false"
+report_server; echo "services: {a: {image: x}}" | app one; night app_failed one "it failed" >/dev/null; is "an update failed once: that is no news" "$(sent | lines_of | grep Apps | cut -d'|' -f2)" ok
+at $((15 * DAY)); night grow_stale >/dev/null; is "one that was not updated for two weeks: a warning" "$(sent | lines_of | grep Apps) $(sent | jq .heartbeat)" "Apps|warning|not updated for a long time: one true"
+echo UPDATE=0 >>"$H/settings.conf"; is "without updates nobody waits for one" "$(sent | lines_of | grep Apps | cut -d'|' -f2)" ok; at 0
+report_server; echo VERIFY=1 >>"$H/settings.conf"; is "never checked as a whole" "$(sent | lines_of | grep -E '^(Arrays|Files)' | cut -d'|' -f2 | xargs)" "unknown unknown"
+report_server; echo HEALTH=0 >>"$H/settings.conf"; is "HEALTH=0: nothing of the disks" "$(sent | jq -r '[.items[].name] | join(",")')" "Night service,Apps"
+report_server; printf 'HEALTH=0\nSETTINGS_COPY=/media/Gone\n' >>"$H/settings.conf"; night copy_settings >/dev/null; is "HEALTH=0, and the settings cannot be copied: the report says so" "$(sent | lines_of | grep -vE '^(Night|Apps)')" "Copy of the settings|warning|The copy of the settings could not be made, and there is none yet. Why: sudo /etc/tidyhome/tidyhome tidy status"
+# With the real /proc, for there it is seen whether a program is still at work
+report_server; echo HEALTH=0 >>"$H/settings.conf"; TIDYHOME_PROC=/proc night eval 'keep night "$(now) unknown"; keep why "it is still at work or was cut off"; write_status busy; report_made' >/dev/null; is "a night is at work: no fault" "$(lines_of <"$T/said" | grep Night)" "Night service|ok|at work now"
+echo "999999999 1 x" >"$S/pid"; TIDYHOME_PROC=/proc night report_made >/dev/null; is "it was cut off: a warning" "$(lines_of <"$T/said" | grep -c 'Night service|warning|on, the last night.*did not come to its end')" 1
+report_server; printf 'services: {a: {image: x, environment: [PASSWORD=very-secret]}}\n' | app one; night app_down one >/dev/null; mkdir -p "$T/lock-apps"; : >"$T/lock-apps/of a night"
+night eval 'clear_desk() { ls "$LOCK-apps" >>"$T/desk"; rm -rf "${LOCK:?}-apps"; }; tidy_report' >/dev/null; is "the desk with the passwords of an app goes at the end, and that of a night at work stays" "$(grep -c '^one.json$' "$T/desk") $(ls -d "$T"/lock-report-* 2>/dev/null) $(here "$T/lock-apps/of a night")" "1  1"; rm -r "${T:?}/lock-apps"
+at $((4 * DAY)); report_server; at $((8 * DAY)); is "no night came for days" "$(sent | lines_of | grep Night)" "Night service|warning|no night came for 4 days"; at 0
+# How it went
+report_server; sent >/dev/null; is "in the status: how it went, and not the address" "$(night report_line >/dev/null; cat "$T/said")" "Each hour a report goes to http://127.0.0.1:$port, the last one less than an hour ago"
+: >"$T/refuse"; is "refused: three times tried, no fault of the service, and told" "$(night tidy_report) $(heard | grep -c heartbeat) $(cat "$T/journal") $(night report_line >/dev/null; says 'did not go out: the answer was 503')" "0 3 The report to REPORT_URL did not go out: the answer was 503 1"
+is "the address is not in the journal, nor in the state" "$(cat "$T/journal" "$S"/* "$T/health.run"/* 2>/dev/null | grep -c tok-en)" 0
+report_server; is "only to look at: nothing goes out" "$(night tidy_report --show) $(jq -r .kind "$T/said") $(heard)" "0 server "
+: >"$H/settings.conf"; is "nobody has asked for it" "$(night tidy_report) $(heard)$(night report_line >/dev/null; cat "$T/said")" "0 "
+report_server; echo TIDY=0 >>"$H/settings.conf"; is "TIDY=0" "$(night tidy_report) $(heard)" "0 "
+# The two addresses must not be mistaken for each other
+report_server; echo "REPORT_URL=http://127.0.0.1:$port/topic" >"$H/settings.conf"; is "an address that is no job: no report" "$(night tidy_report) $(heard) $(night report_line >/dev/null; says 'not the address of a job of TofsDevOps')" "0  1"
+echo "NOTIFY_URL=$job" >"$H/settings.conf"; is "the address of a job for messages: nothing goes there, for it would count as good" "$(night send_word "a disk is ill") $(heard) $(night updates_told >/dev/null; says 'belongs into REPORT_URL') $(says tok-en)" "1  1 0"
+echo "NOTIFY_URL=http://127.0.0.1:$port/topic" >"$H/settings.conf"; night send_word 'with "marks" and a \ in it' >/dev/null; is "a text with marks arrives as it is" "$(word)" 'with "marks" and a \ in it'
+}
+
+ALL="many_files told health verify copy battery report health_looks finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
 # A group that is not in the list would never run, and one without its function would check nothing.
 there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
 [ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }

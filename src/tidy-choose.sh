@@ -400,6 +400,7 @@ attempt() { # APP
     1) since_when updated "$1" "$was"; turned_down "$1" ;;
     3) app_down "$1"; WHY="${WHY:-it does not work, and the version before does not either}" ;;
     4) since_when updated "$1" "$was"; wipe "$COPIES/try"; fails "$1" ;;
+    5) since_when updated "$1" "$was"; wipe "$COPIES/try"; [ -z "${LEFT_OUT["${1,,}"]:-}" ] || app_skipped "$1" "$WHY" ;;
     *) WHY="${WHY:-whether its new version works is not known yet}"; fails "$1" ;;
   esac
   app_moving

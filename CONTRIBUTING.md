@@ -4,7 +4,7 @@ Thank you for looking. TidyHome has one maintainer with little time, so these ru
 
 ## What TidyHome is
 
-The home screen of ZimaOS, familiar, but more informative, easier to arrange and less cluttered. It is not a dashboard builder.
+A ZimaOS server that looks after itself: apps updated with a way back, leftovers cleared, a word when a disk is not well, and the familiar home screen that shows it. It is not a dashboard builder.
 
 | Fits | Does not fit |
 |---|---|
@@ -26,12 +26,12 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 ## What a change must keep
 
 1. **The stock screen comes back** when the service stops, breaks or is removed, to the byte.
-2. **No file of ZimaOS's own system is written**, no port is opened, nothing is sent anywhere but the questions to the registries of the apps, and the message the owner has asked for (`NOTIFY_URL`). An update of an app writes only what belongs to that app.
-3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking, but for the one run at night. No sleeping disk is woken.
+2. **No file of ZimaOS's own system is written**, no port is opened, nothing is sent anywhere but the questions to the registries of the apps, and the message and the report the owner has asked for (`NOTIFY_URL`, `REPORT_URL`). An update of an app writes only what belongs to that app.
+3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking, but for the one run at night and, if the owner has asked for them, the hourly report and the full check of the disks twice a month. Only that check and the copy of the settings, which the owner has to ask for too, wake a sleeping disk.
 4. **What a server does not have is not offered.** What could not be checked is grey, never green.
 5. **Colour only when something must be done.**
 6. **No dependencies**: Bash and the tools ZimaOS ships, plain JavaScript and CSS.
-7. **What could not be checked is not deleted.** What the night deletes stands in the README, and a dry run shows it. The clean-up deletes no containers, no volumes, nothing of `/DATA/AppData`. Every new thing that goes needs a test of what must stay beside it.
+7. **What could not be checked is not deleted.** What the night deletes stands in docs/GUIDE.md, and a dry run shows it. The clean-up deletes no containers, no volumes, nothing of `/DATA/AppData`. Every new thing that goes needs a test of what must stay beside it.
 8. **No app is changed without a way back.** First a whole copy of its data and a trial on it, then the change. What cannot be copied is left alone. A new step needs a test that pulls the plug after it.
 9. **Nothing hidden**: no minified code, no downloads at run time but the images of the owner's own apps, no text from the server put into the page as HTML.
 

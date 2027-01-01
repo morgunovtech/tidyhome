@@ -12,10 +12,15 @@ hosts="$(grep -oE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhom
 # The night service asks registries of images which version there is, and nobody else. Who is asked stands in one line of one
 # file, and that file speaks in one place, by https; 127.0.0.1 is the test bench. The service of the screen asks nobody at all.
 rest=(); for i in src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer; do [ "$i" = $asks ] || rest+=("$i"); done
-# One line more goes out: the word to the address a person wrote into NOTIFY_URL. "send_word" of src/tidy sends it, nothing else does.
+# One line more goes out: a word or a report to an address that a person wrote into settings.conf, NOTIFY_URL or REPORT_URL. "post_out" of src/tidy
+# sends it, nothing else does, and it is called in two places.
 # shellcheck disable=SC2016  # the words of the files
-word="$(sed -n '/^send_word() {/,/^}/p' src/tidy | grep -E '\bcurl\b' | grep -vE '^ *#')"
-[ "$(grep -c . <<<"$word")" = 1 ] && grep -qF 'curl -q -s -g --proto =http,https -m 10 -o /dev/null -w '"'%{http_code}'"' -A tidyhome -H "Content-Type: text/plain; charset=utf-8" -K - 2>/dev/null)"' <<<"$word" || no "the word to NOTIFY_URL is not sent the way agreed on"
+word="$(sed -n '/^post_out() {/,/^}/p' src/tidy | grep -E '\bcurl\b' | grep -vE '^ *#')"
+# shellcheck disable=SC2016  # the line as it is written there
+[ "$(grep -c . <<<"$word")" = 1 ] && grep -qF 'curl -q -s -g --proto =http,https -m 10 -o /dev/null -w '"'%{http_code}'"' -A tidyhome -H "Content-Type: $2" -K - 2>/dev/null)"' <<<"$word" || no "a word or a report is not sent the way agreed on"
+# shellcheck disable=SC2016  # the words of the files
+[ "$(grep -hE '\bpost_out\b' "${rest[@]}" | grep -vE '^ *#|^post_out\(\)' | grep -oE 'post_out "\$[A-Z_]+"' | sort | xargs)" = 'post_out $NOTIFY_URL post_out $REPORT_URL' ] &&
+  [ "$(grep -hE '\bpost_out\b' "${rest[@]}" | grep -cvE '^ *#|^post_out\(\)')" = 2 ] || no "something is sent to another address than NOTIFY_URL and REPORT_URL"
 # And one asks the apps themselves. Its address comes from Docker, so the guard before it belongs to it: nothing but 127.0.0.1 and containers.
 ask="$(sed -n '/^ask_app() {/,/^}/p' src/tidy-apps.sh | grep -vE '^ *#' | sed '1d;$d')"
 # shellcheck disable=SC2016  # the words of the files
@@ -29,6 +34,7 @@ grep -qxF 'private() { [[ "$1" =~ ^(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|19
 ! grep -hvxF 'NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)' "${rest[@]}" | grep -nE '\b(curl|wget)\b|/dev/(tcp|udp)/' | grep -vE '^[0-9]+: *#' | sed 's/  *# .*//' | grep -v '127\.0\.0\.1' | grep -vF -- "$word" | grep -vF -- "${ask##*$'\n'}" || no "a service asks somebody outside this server"
 ! grep -nE '(^|[^|])\| *keep\b|\bkeep [a-z.-]+ *< *<\(' "${rest[@]}" $asks | grep -vE '^[^:]+:[0-9]+: *#' || no "a state file is written from a pipe: half of it would do if the program is killed"
 ! grep -nE '\$\{?NOTIFY_URL' "${rest[@]}" | grep -vE '^src/tidy:' || no "NOTIFY_URL is read outside src/tidy"
+! grep -nE '\$\{?REPORT_URL' "${rest[@]}" | grep -vE '^src/tidy(-report\.sh)?:' || no "REPORT_URL is read outside src/tidy and src/tidy-report.sh"
 [ "$(grep -E '^ *REGISTRIES\+?=' $asks)" = 'REGISTRIES="registry-1.docker.io auth.docker.io ghcr.io lscr.io quay.io"' ] || no "the list of registries is not the one agreed on"
 ! grep -nE 'REGISTRIES' "${rest[@]}" || no "the list of registries is touched outside its own file"
 hosts="$(grep -vE '^ *#' $asks | grep -oE '\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(io|com|org|net|dev|tech|app|sh|me)\b' | sort -u | grep -vxE '((registry-1|auth|index)\.)?docker\.io|(ghcr|lscr|quay)\.io')"
@@ -49,5 +55,11 @@ absent="$(grep -v '^#' tests/update/not-on-zimaos | tr -s ' ' '\n' | grep -vxE '
 ! grep -nE "(^|[|;&(){]|\b(then|do|else|exec|env|nice|ionice|timeout|heard|sudo)\b)[^|;&(){#\"']* *(${absent%|})( |\$|\))" "${scripts[@]}" | grep -vE '^[^:]+:[0-9]+: *#' || no "a program that ZimaOS has not"
 # Its jq is built without regular expressions, and these words of jq end with an error there. In awk sub, gsub, match and split take a comma, in jq a semicolon.
 ! grep -nE '\b(test|capture|scan|splits)\("|\b(sub|gsub|match|split|test|capture|scan|splits)\("([^"\\]|\\.)*" *;|\bmatch\("([^"\\]|\\.)*" *\)' "${scripts[@]}" || no "a word of jq that needs regular expressions, which the jq of ZimaOS has not"
+# Every file that the night reads is looked for before an install, and copied by it.
+for i in src/tidy-*.sh; do
+  grep -qF "/${i#src/}\"" src/tidy && grep '^for f in tidyhome ' install.sh | grep -qF " ${i#src/} " || no "$i: src/tidy does not read it, or install.sh does not ask whether it is there"
+done
+# shellcheck disable=SC2016  # the words of the file
+grep -F 'cp -R "$SRC/tidyhome"' install.sh | grep -qF '"$SRC"/tidy-*.sh' || no "install.sh does not copy all files of the night"
 [ $bad = 0 ] && echo "ok    the rules"
 exit $bad

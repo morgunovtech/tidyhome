@@ -893,10 +893,11 @@ group_night() { # whole nights, by the command that the unit starts: the update 
   is "the mark is lost, the app was restarted: it was not updated tonight and does not go back" "$(tidy n 4 run | grep -c '^  probe: ') $(in_it n version_now) $(in_it n ls /DATA/.tidyhome) $(in_it n data_sum)" "1 1.1.0 kept $app"
 
   # The plug is pulled when the new version has just been started. After the start of the server nobody waits for the night, whatever the settings say.
-  in_it p docker pull -q 127.0.0.1:5000/probe:1.1.0 >/dev/null; in_it p sh -c 'echo TIDY=0 >/etc/tidyhome/settings.conf'
+  in_it p docker pull -q 127.0.0.1:5000/probe:1.1.0 >/dev/null
   in_it p env TIDYHOME_CUT=up bash /bench/moves.sh move_to 1.1.0 >/dev/null 2>&1 &
   for _ in {1..300}; do in_it p test -e /run/cut && break; sleep 0.2; done
   is "the change was cut" "$(in_it p cat /run/cut)" up
+  in_it p sh -c 'echo TIDY=0 >/etc/tidyhome/settings.conf; sync'   # not before: it would have stopped the change itself
   power_cut p
   is "at the start of the server it is finished" "$(tidy p 0 finish >/dev/null; echo $?) $(in_it p version_now) $(in_it p ls /DATA/.tidyhome/kept/probe | grep -c '^good$') $(rest_of p)" "0 1.1.0 1 nothing"
   is "and after that there is nothing to do" "$(tidy p 0 finish; echo $?)" 0
