@@ -638,6 +638,13 @@ group_words() { # what is written into the journal and the state
   installed w || return 1
   has w 1.1.0
   in_it w sh -c "sed -i 's|^    command: .*|    entrypoint: [/bin/app-that-is-not-there, --token=S3CRET-EP]|' /var/lib/casaos/apps/probe/docker-compose.yml"
+  is "a rehearsal of it does not start" "$(night w 'finish_rest; take probe $TRY; said rehearse probe "" $TRY; finish_rest' | tail -n 1)" "1: it does not start"
+  x="$(in_it w cat /DATA/journal)"; like "a rehearsal: what Compose said is in the journal" "$x" "a rehearsal: Compose "
+  is "a rehearsal: but nothing of what the app was called with" "$(grep -cE 'S3CRET|not-there' <<<"$x")" 0
+  in_it w sh -c 'rm /DATA/journal; mkdir -p /opt/fake; printf "#!/bin/sh\necho \"Error: bad EnvSecret66 here\" >&2; exit 1\n" >/opt/fake/docker; chmod +x /opt/fake/docker'
+  night w 'desk; echo "{\"services\": {\"probe\": {\"environment\": {\"TOKEN\": \"EnvSecret66\"}}}}" >"$DESK/.try.json"; PATH="/opt/fake:$PATH"; trial 9 up -d'
+  is "a rehearsal: nor a value from its settings" "$(in_it w cat /DATA/journal)" "a rehearsal: Compose could not start it."
+  in_it w rm /DATA/journal
   night w 'copies_ready; read_spec probe; MOVING=(probe); KEPT=/run/kept; mkdir -p $KEPT; printf "probe\tno\tx\tprobe\n" >$KEPT/boxes; up probe'
   x="$(in_it w cat /DATA/journal)"
   like "it says that it could not be started" "$x" "docker logs probe"

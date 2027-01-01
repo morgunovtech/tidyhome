@@ -397,35 +397,13 @@ never_ran() { # after "stands": it is proved that the new version has never run.
   [ -z "$(these new ran)" ] && is_yes "$(awk -F '\t' 'FILENAME == ARGV[1] { moves[$1]; next } FILENAME == ARGV[2] { if ($1 in moves) want[$3]; next } { delete want[$1] }
     END { for (id in want) bad = 1; print (bad ? "no" : "yes") }' "$KEPT/images" "$KEPT/boxes" - <<<"$STAND")"
 }
-# Docker and Compose quote the command of an app when it cannot be started, and there may be a password in it. So only what comes before the
-# first quoted word is written down, and nothing of a line that has eight characters in a row from a value of the settings: a password may stand
-# in an address, a list or an argument with blanks. Both are made plain in the same way before, a blank for each byte that is not ASCII.
-# The address of its icon and a value that is only the name of the app are no secrets, and they stand in most lines of an ordinary app. Of a
-# line that is not written down a few known causes are told in our own words.
-VALUES='def plain: [explode[] | if . < 32 or . == 127 then 32 elif . < 127 then . elif . < 2048 then (32, 32) elif . < 65536 then (32, 32, 32) else (32, 32, 32, 32) end] | implode;
-  [(.services[] | .environment, .command, .entrypoint, (.labels | if type == "object" then del(.icon) else . end), .logging.options, .healthcheck.test), (.volumes // {} | .[] | .driver_opts?), (.configs // {} | .[] | .content?)
-    | .. | select(. != null and type != "object" and type != "array") | tostring | (., said) | plain | select(length >= 8 and (ascii_downcase | . != $app and . != $name))] | unique[]'
-spoken() { # APP FILE [SERVICE]: the last line of FILE, for the journal
-  local line stop where name values all cause=""
-  line="$(tail -n 1 "$2" | LC_ALL=C tr -c ' -~' ' ' | sed 's/ *$//')"
-  line="${line:0:2000}" all="${line,,}"
-  case "$all" in
-    *"no space left on device"*) cause="there is no room left on the disk" ;;
-    *"port is already allocated"*|*"address already in use"*) cause="its port is taken" ;;
-    *"no such image"*) cause="its image is not on this server" ;;
-    *"no such device"*|*"error gathering device information"*) cause="a device it needs is not there" ;;
-    *"network "*" not found"*|*"no such network"*|*"network "*"could not be found"*) cause="a network it needs is not there" ;;
-    *" name "*"already in use"*) cause="another container has its name" ;;
-    *"bind source path does not exist"*) cause="a folder it needs is not there" ;;
-    *"permission denied"*) cause="a permission is missing" ;;
-  esac
+spoken() { # APP FILE [SERVICE]: what Compose said, for the journal, and where a person finds more
+  local where name
   name="$(awk -F '\t' -v s="${3:-${MOVING[0]}}" '$1 == s { print $4; exit }' "$KEPT/boxes")"
   where="See: docker logs $name"
-  [[ "$line" != *"port is already allocated"* ]] || where="If no other app has this port, Docker itself holds it after a power cut: then a restart of the server helps"
-  read_spec "$1" && values="$(jq -r --arg app "${1,,}" --arg name "${name,,}" "$WORDS$VALUES" "$SPEC" 2>/dev/null)" && printf '%s\n' "$line" "$values" |
-    LC_ALL=C awk 'NR == 1 { line = $0; next } { all = all "\n" $0 } END { for (i = 1; i + 7 <= length(line); i++) if (index(all, substr(line, i, 8))) exit 1 }' || line=""
-  for stop in "exec:" "unable to start" '"' "'" '`'; do line="${line%%"$stop"*}"; done
-  if [ -n "${line// /}" ]; then echo "Compose said: ${line:0:150} … $where"; else echo "Compose could not start it${cause:+: $cause}. $where"; fi
+  ! grep -q "port is already allocated" "$2" || where="If no other app has this port, Docker itself holds it after a power cut: then a restart of the server helps"
+  read_spec "$1"   # without it SPEC is empty, and nothing is quoted
+  echo "$(cleaned "$SPEC" "$2" "$1" "$name") $where"
 }
 up() { # APP [SERVICE…]: the services that move, or these, are made anew where the file says something else, and started. The others are not touched
   local rc=0 all=("${@:2}")

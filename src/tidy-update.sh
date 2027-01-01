@@ -496,7 +496,7 @@ trial() { # SECONDS ARGUMENTS…: Compose for the rehearsal, as "compose" of src
   docker="$(type -P docker)" || return 1
   ( cd "$DESK" && exec timeout "$1" env -i DOCKER_CONFIG="$DESK/docker" "$docker" compose -p "$TRIAL" -f "$DESK/.try.json" "${@:2}" </dev/null >/dev/null 2>"$DESK/.try.said" ) || rc=$?
   [ $rc != 0 ] || return 0
-  journal "a rehearsal: $(grep . "$DESK/.try.said" | tail -1 | LC_ALL=C tr -c '\n -~' '?')"
+  journal "a rehearsal: $(cleaned "$DESK/.try.json" "$DESK/.try.said")"
   [ $rc != 124 ] || { WHY="Docker took too long to start it"; return 2; }
   return 1
 }

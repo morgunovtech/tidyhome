@@ -136,6 +136,33 @@ WORDS='def said: split("$$") | join("$");
     | (.[-1] | split(":")) as $l
     | {repo: (.[:-1] + [$l[0]] | join("/")), tag: ($l[1] // (if $a[1] then "" else "latest" end)), digest: ($a[1] // "")}
     | .by = (.repo | split("/") | if .[0] == "docker.io" and .[1] == "library" then join("/") else .[:2] | join("/") end);'
+# Docker and Compose quote the command of an app when it cannot be started, and there may be a password in it. So only what comes before the
+# first quoted word is written down, and nothing of a line that has eight characters in a row from a value of the settings: a password may stand
+# in an address, a list or an argument with blanks. Both are made plain in the same way before, a blank for each byte that is not ASCII.
+# The address of its icon and a value that is only the name of the app are no secrets, and they stand in most lines of an ordinary app. Of a
+# line that is not written down a few known causes are told in our own words.
+VALUES='def plain: [explode[] | if . < 32 or . == 127 then 32 elif . < 127 then . elif . < 2048 then (32, 32) elif . < 65536 then (32, 32, 32) else (32, 32, 32, 32) end] | implode;
+  [(.services[] | .environment, .command, .entrypoint, (.labels | if type == "object" then del(.icon) else . end), .logging.options, .healthcheck.test), (.volumes // {} | .[] | .driver_opts?), (.configs // {} | .[] | .content?)
+    | .. | select(. != null and type != "object" and type != "array") | tostring | (., said) | plain | select(length >= 8 and (ascii_downcase | . != $app and . != $name))] | unique[]'
+cleaned() { # SPEC FILE [APP] [NAME of its container]: the last line of FILE, for the journal
+  local line stop values all cause="" app="${3:-}" name="${4:-}"
+  line="$(LC_ALL=C tr -c '\n -~' ' ' <"$2" | sed 's/ *$//; /^$/d' | tail -n 1)"
+  line="${line:0:2000}" all="${line,,}"
+  case "$all" in
+    *"no space left on device"*) cause="there is no room left on the disk" ;;
+    *"port is already allocated"*|*"address already in use"*) cause="its port is taken" ;;
+    *"no such image"*) cause="its image is not on this server" ;;
+    *"no such device"*|*"error gathering device information"*) cause="a device it needs is not there" ;;
+    *"network "*" not found"*|*"no such network"*|*"network "*"could not be found"*) cause="a network it needs is not there" ;;
+    *" name "*"already in use"*) cause="another container has its name" ;;
+    *"bind source path does not exist"*) cause="a folder it needs is not there" ;;
+    *"permission denied"*) cause="a permission is missing" ;;
+  esac
+  values="$(jq -r --arg app "${app,,}" --arg name "${name,,}" "$WORDS$VALUES" "$1" 2>/dev/null)" && printf '%s\n' "$line" "$values" |
+    LC_ALL=C awk 'NR == 1 { line = $0; next } { all = all "\n" $0 } END { for (i = 1; i + 7 <= length(line); i++) if (index(all, substr(line, i, 8))) exit 1 }' || line=""
+  for stop in "exec:" "unable to start" '"' "'" '`'; do line="${line%%"$stop"*}"; done
+  if [ -n "${line// /}" ]; then echo "Compose said: ${line:0:150} …"; else echo "Compose could not start it${cause:+: $cause}."; fi
+}
 
 main_of() { # APP -> its main service
   local first
