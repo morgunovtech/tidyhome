@@ -2,7 +2,7 @@
 # A night in the machine, for tests/move.test.sh: bash /bench/moves.sh COMMAND [ARGUMENTS…]. The command is a function of the night service or of this file.
 # TIDYHOME_CUT names a step of src/tidy-move.sh. There everything stops and /run/cut says so, and the test pulls the plug. Five places
 # lie between two steps: half (the copy), created, torn and bare (Compose has made the new container; has stopped the old one; has taken it away), half-back.
-# shellcheck disable=SC1090,SC1091,SC2005,SC2034,SC2046,SC2153,SC2329  # what is sourced lies in the machine; the night service calls these functions
+# shellcheck disable=SC1090,SC1091,SC2034,SC2153,SC2329  # what is sourced lies in the machine; the night service calls these functions
 export TIDYHOME_PATIENCE="${TIDYHOME_PATIENCE:-12}" TIDYHOME_SECOND_LOOK="${TIDYHOME_SECOND_LOOK:-2}"
 . /etc/tidyhome/tidy
 exec 9>"$LOCK"
@@ -45,7 +45,9 @@ move_to() { # VERSION: the move alone, as if the rehearsal had gone well
 update_to() { finish_rest; passes probe "$(new "$1")" || { echo "rehearsal: $WHY"; return; }; said move probe "$(new "$1")"; }   # VERSION: the whole way
 night() { finish_rest; said finish_all; }
 tonight() { # NUMBER: the whole night of the app so many days later, nothing in it a stand-in: "0: what became of it | its line in the list"
-  finish_rest; days "$1" update_app probe; echo "$?: $WHY | $(echo $(cut -f2,5 "$(state apps)" 2>/dev/null))"
+  finish_rest; days "$1" update_app probe; set -- "$?"
+  # shellcheck disable=SC2046,SC2005  # without quotes on purpose: the tab between the two words becomes a blank, and no line is an empty word
+  echo "$1: $WHY | $(echo $(cut -f2,5 "$(state apps)" 2>/dev/null))"
 }
 days() { export TIDYHOME_NOW=$(($(date +%s) + $1 * 86400)); mkdir -p "$STATE"; read_clock; CLOCK=$TIDYHOME_NOW NOW=$TIDYHOME_NOW COUNTED=1; "${@:2}"; }   # NUMBER COMMAND…: so many days later
 marks_left() { # each copy that is kept, with its marks
