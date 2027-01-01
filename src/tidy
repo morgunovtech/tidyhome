@@ -399,8 +399,9 @@ read_skips() { # [quiet]: without a line in the journal, for who only looks
       text="$(jq -r 'if type == "object" and ((.skip // []) | type) == "array" then "read", ((.skip // [])[] | strings | select(contains("\n") | not)) else error("no") end' <<<"$text" 2>/dev/null)"; then
       mapfile -t list <<<"$text"
     else
-      UNREAD="a profile of the home screen could not be read, and which apps its user has left out is not known"
-      $say "A${UNREAD#a}"
+      # No name and no number of that user: this goes to the journal and to the screen that all of them see.
+      UNREAD="the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew"
+      $say "T${UNREAD#t}. If that does not help, look for a damaged tidyhome.json in the folders of $PROFILES: without that file the home screen has its usual layout, and no app is left out there"
     fi
     for name in ${list[@]+"${list[@]:1}"}; do ! named "$name" || [ ! -d "$APPS/$name" ] || LEFT_OUT["${name,,}"]="$BY_SCREEN"; done
   done

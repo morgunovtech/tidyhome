@@ -1256,7 +1256,7 @@ is "left out on the home screen, by whichever user" "$(who '') $(cat "$T/journal
 is "both: the settings have the first word" "$(who UPDATE_SKIP=one)" "one:UPDATE_SKIP Big:it 0"
 printf '%s' '{"skip":["gone","../two","",null,7,["two"],{"two":1},"two\ntwo","$(touch $T/ran)","my_app"]}' | page 1; rm "$P/12/tidyhome.json"
 is "from a profile only names of apps that are here" "$(who '') $(cat "$T/journal")$(ls "$T/ran" 2>/dev/null)" "my_app:it 0 "
-unread() { is "a profile that cannot be read: the others count, and the journal tells: $1" "$(who '') $(grep -c 'profile of the home screen could not be read' "$T/journal")" "two:it 0 1"; }
+unread() { is "a profile that cannot be read: the others count, and the journal tells: $1" "$(who '') $(grep -c 'The saved settings of the home screen .* cannot be read for one user.* changes something in them.* tidyhome.json in the folders of' "$T/journal")$(grep -c 'profiles/1' "$T/journal")" "two:it 0 10"; }
 echo '{"skip":["two"]}' | page 2
 for i in '{"skip":["one"]' '' '["one"]' '{"skip":"one"}' '{"skip":{"one":1}}' '{"skip":["one"]}{'; do printf %s "$i" | page 1; unread "$i"; done
 { printf '{"skip":["one"],"x":"'; head -c 65536 /dev/zero | tr '\0' x; printf '"}'; } | page 1; unread "too long"
@@ -1586,10 +1586,10 @@ echo "5000.1 1" >"$T/proc/uptime"
 # --- a profile of the home screen that is there and cannot be read: its user may have left out any app
 torn_page() { mkdir -p "$T/profiles/1"; echo '{"skip":["b"' >"$T/profiles/1/tidyhome.json"; }
 anew; torn_page; is "a profile that cannot be read: no app is updated, and the clean-up goes on" "$(did) $(of state)" "rest all clean unused []  unknown"
-is "and the reason names it" "$(cat "$S/why")" "a profile of the home screen could not be read, and which apps its user has left out is not known, so no app was updated"
-hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: a profile of the home screen could not be read')" 1
+is "and the reason names it" "$(cat "$S/why")" "the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew, so no app was updated"
+hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: the saved settings of the home screen')" 1
 rm -r "$T/profiles"; at $((2 * DAY)); is "it is whole again: they are updated" "$(did) $(of state)" "rest all a b c clean unused []  ok"
-anew; { declare -f torn_page; echo 'torn_page; WHY="it was looked at"'; } >"$T/does.a"; is "it breaks in the middle of the night: no other app" "$(did) $(cat "$S/why")" "rest all a clean unused []  a profile of the home screen could not be read, and which apps its user has left out is not known, so from then on no app was updated"
+anew; { declare -f torn_page; echo 'torn_page; WHY="it was looked at"'; } >"$T/does.a"; is "it breaks in the middle of the night: no other app" "$(did) $(cat "$S/why")" "rest all a clean unused []  the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew, so from then on no app was updated"
 rm -r "$T/profiles"
 
 # --- switches: what was cut off is finished whatever they say
