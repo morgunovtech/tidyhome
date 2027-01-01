@@ -248,7 +248,7 @@ made_of() { # CONTAINERS -> the same, each with the settings of the image it was
     then .[1] as $i | .[0] | to_entries | map(.value + {Made: ($i[.key].Config // {})}) else error("another number") end' <<<"$1$images" 2>/dev/null || return 2
 }
 # Is one container as the file says? $v is its service there. Compose writes a command and an entrypoint as a list, whatever the
-# file has; an empty command means the one of the image. A variable without a value is one the container must not have.
+# file has; an empty command means the one of the image, or none if the file has an entrypoint. A variable without a value is one the container must not have.
 # Ports: a random one or a range does not say which port is the right one, so it is passed over.
 # Image: of "name:tag@digest" ZimaOS leaves the digest out. Such a service never moves ("movers"), so it is not made anew from that line.
 SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) end;
@@ -261,9 +261,10 @@ SAME='def pair: if .value == null then .key else .key + "=" + (.value | said) en
   def same_ports($v): [$v.ports[]? | select(known | not) | port] as $open
     | ([$v.ports[]? | [port, (.host_ip | anywhere), "\(.published)"] | select(.[0] as $p | any($open[]; . == $p) | not)] | unique)
       == ([.HostConfig.PortBindings // {} | to_entries[] | .key as $p | select(any($open[]; . == $p) | not) | .value[]? | [$p, (.HostIp | anywhere), .HostPort // ""]] | unique);
-  def same_start($v): (($v.command // []) == [] or (.Config.Cmd // []) == ($v.command | map(said)))
-    and ($v.entrypoint == null or (.Config.Entrypoint // []) == ($v.entrypoint | map(said)))
-    and (($v.user // "") == "" or .Config.User == ($v.user | said)) and (.HostConfig.Privileged == true) == ($v.privileged == true);
+  def same_start($v): ($v.command // [] | map(said)) as $command | ($v.entrypoint // [] | map(said)) as $entry
+    | (.Config.Cmd // []) == (if $command != [] or $entry != [] then $command else .Made.Cmd // [] end)
+    and (.Config.Entrypoint // []) == (if $v.entrypoint != null then $entry else .Made.Entrypoint // [] end)
+    and (.Config.User // "") == (if ($v.user // "") != "" then $v.user | said else .Made.User // "" end) and (.HostConfig.Privileged == true) == ($v.privileged == true);
   def same_folders($v): ([.Mounts[]? | select(.Type == "bind") | [(.Source | clean), (.Destination | clean), .RW]] | unique)
     == ([$v.volumes[]? | select(.type == "bind") | [(.source | said | clean), (.target | said | clean), (.read_only != true)]] | unique);
   def same_image($v): (.Config.Image | image) as $has | ($v.image | said | image) as $want | $has == $want or ($has.digest == "" and $has == ($want | .digest = ""));
@@ -1117,7 +1118,7 @@ settled_answer() { # APP PLACE [KNOWN]: of an app that works, for a page "starti
       fi
     fi
     if [ "$(ticks)" -ge "$end" ]; then
-      [ -z "$held" ] || [ -z "$(speaker "$held")" ] || { printf '%s\n' "$held"; return 0; }
+      [ $rc != 0 ] || [ -z "$held" ] || [ -z "$(speaker "$held")" ] || { printf '%s\n' "$held"; return 0; }
       cannot "$why"; [ $rc != 2 ] && [ "$why" != "$UNCHECKED" ] || return 2; return 1
     fi
     if [ -n "$last" ]; then sleep "$SECOND_LOOK"; else nap_short; fi

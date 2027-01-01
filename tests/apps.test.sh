@@ -77,7 +77,7 @@ boxes() { # NAME: its containers anew, as Docker makes them from the spec, each 
     | {Id: ("id-" + $n + "-" + .key), Name: ("/" + $s.name + "-" + .key), Image: "sha256:made", State: {Running: true, Status: "running", Pid: $p},
        GraphDriver: {Name: "overlay2", Data: {UpperDir: "\($t)/layer/\($p)"}},
        Config: {Image: $v.image, Env: ([$v.environment // {} | to_entries[] | if .value == null then .key else .key + "=" + (.value | said) end] + ["PATH=/bin", "OPENAI_API_KEY=sk-xxxxxx"]),
-         Cmd: (if ($v.command // []) == [] then ["its own"] else $v.command | map(said) end), Entrypoint: ($v.entrypoint | if . then map(said) else . end), User: ($v.user // "0"),
+         Cmd: (if ($v.command // []) != [] then $v.command | map(said) elif ($v.entrypoint // []) != [] then null else ["its own"] end), Entrypoint: ($v.entrypoint | if . then map(said) else . end), User: ($v.user // ""),
          Labels: {"com.docker.compose.project": $s.name, "com.docker.compose.service": .key, "com.docker.compose.project.working_dir": $at,
            "com.docker.compose.project.config_files": ($at + "/docker-compose.yml")}},
        HostConfig: {NetworkMode: ($v.network_mode // ($s.name + "_default")), Privileged: ($v.privileged == true),
@@ -331,6 +331,19 @@ change '.[0].HostConfig.PortBindings["90/tcp"][0].HostPort = "32768" | .[0].Host
 is "faithful: a random port and a range are passed over, all addresses are one" "$(says faithful a)" yes
 app a '{"web":{"image":"maker/thing:1.2.3","command":[],"entrypoint":[]}}'; change '.[0].Config.Entrypoint = null'
 is "faithful: an empty command is the one of the image" "$(says faithful a)" yes
+differs "a command the file does not have" '.[0].Config.Cmd = ["other"]'
+differs "an entrypoint the file does not have" '.[0].Config.Entrypoint = ["/other"]'
+differs "a user the file does not have" '.[0].Config.User = "1000"'
+cp "$D/image.json" "$T/image.was"; jq '.[0].Config += {Entrypoint: ["/init"], User: "abc"}' "$T/image.was" >"$D/image.json"
+app a '{"web":{"image":"maker/thing:1.2.3"}}'; change '.[0].Config += {Entrypoint: ["/init"], User: "abc"}'
+is "faithful: what the file does not say is as the image has it" "$(says faithful a)" yes
+differs "without the entrypoint of its image" '.[0].Config.Entrypoint = null'
+differs "without the user of its image" '.[0].Config.User = ""'
+app a '{"web":{"image":"maker/thing:1.2.3","entrypoint":["/run"],"user":"0"}}'
+is "faithful: with an entrypoint in the file the command of the image does not count" "$(says faithful a)" yes
+differs "the command of the image all the same" '.[0].Config.Cmd = ["its own"]'
+mv "$T/image.was" "$D/image.json"
+app a '{"web":{"image":"maker/thing:1.2.3","command":[],"entrypoint":[]}}'
 differs "it is privileged now" '.[0].HostConfig.Privileged = true'
 alone
 
@@ -890,6 +903,7 @@ part "$two" db; is "settled: the app has nothing to show, its database is sound"
 part "$two" db 8080; later 2.5 "says_page 8080 \"200 OK\" \"Thing\""; is "settled: the app needs longer than its database" "$(settled)" "health db healthy;health web none;page web 8080 http 200 = =thing;"; wait "$late"
 part "$two" db; listens a-db 8081; says_page 8081 "200 OK" "Tables"; is "settled: the page of a program beside it" "$(settled)" "why $NO_PROOF;"
 part "$pair" worker; timed settled_answer a here >"$T/said"; is "settled: another part of the app speaks for it, but only at the end" "$(grep -c '^box' "$T/said") $([ $took -ge 5 ] && echo yes)" "2 yes"
+later 2.5 "touch '$D/silent'"; is "settled: but not if Docker is silent at the end" "$(settled_answer a here; echo $?)" $'why\tDocker does not answer\n2'; wait "$late"; rm "$D/silent"
 known="$(cat "$T/said")"; timed settled_answer a here "$known" >"$T/said"; is "settled: which is known from the rehearsal" "$(grep '^health' "$T/said" | xargs) $([ $took -le 3 ] && echo yes)" "health web none health worker healthy yes"
 part "$pair" worker 8080; says_page 8080 "500 No" "Thing"; is "settled: but not for an app with an error" "$(settled)" "why $NO_PROOF;"
 part "$pair" worker; listens a-worker 8081; health a-worker none; says_page 8081 "200 OK" "Work"; is "settled: with its page too" "$(settled)" "health web none;health worker none;page worker 8081 http 200 = =work;"
