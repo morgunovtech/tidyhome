@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.6.0 — 2027-01-02
+
+**Three new things, each off until you ask for it in `/etc/tidyhome/settings.conf`.** Without that the update changes nothing in how your nights go.
+
+- **`VERIFY=1`: a full check of the disks, twice a month.** On the 8th btrfs reads every file and compares it with its checksum, on the 22nd an array compares its copies. It finds a file that has gone bad without a word. It takes hours, goes behind everything else, and wakes the disks it reads. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#the-full-check-of-the-disks)
+- **`SETTINGS_COPY=/media/DISK`: the settings of the server on another disk, each night.** The compose files of all apps, the databases and users of ZimaOS, what was changed in `/etc`. For the day the system disk is gone. There are passwords in it: only root can open it, and it is not encrypted. The disk is woken for it. It is no backup of your data. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#a-copy-of-the-settings-on-another-disk)
+- **`REPORT_URL=`: an hourly report to the Telegram bot [TofsDevOps](https://github.com/morgunovtech/TofsDevOps)**, if you run it. It also tells you when the server itself is silent. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#a-report-to-tofsdevops)
+
+And one without asking: if [zima-nut](https://github.com/morgunovtech/zima-nut) looks after your UPS, TidyHome passes on when its battery runs down much faster than it did.
+
+The home screen is as it was.
+
+**Also**
+
+- The address of a TofsDevOps job in `NOTIFY_URL` is refused: the bot would have taken a message about a broken disk for "all is well".
+- `tidy health --json` has four new kinds: `scrub`, `check`, `copy` and `ups`. It calls the built-in disk "The built-in disk" and no longer "The built-in disk disk mmcblk0".
+- The panel of the widget Tidy says that the night looks at the disks too.
+- Two timers are new in `/etc/systemd/system`, `tidyhome-verify.timer` and `tidyhome-report.timer`. They start nothing until you ask for it. An older version put over this one leaves them behind: [how to remove them](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#remove).
+
 ## 1.5.0 — 2027-01-01
 
 **TidyHome now tells you when a disk is not well, without anybody looking at the screen.** Each night it looks at the arrays, the disks, their room, btrfs and the Time Machine copies of your Macs. This is on after the update.

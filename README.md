@@ -15,6 +15,8 @@ Your ZimaOS server updates its own apps, clears up after them, and tells you whe
 | Look for new versions of your apps, update them, and hope | Updates them at night. A version that does not work on a copy of your data never reaches your app |
 | Notice a missing disk of the RAID weeks later | Looks at your disks each night and tells you: in ZimaOS and, if you like, on your phone |
 | Wonder whether the Mac still makes its backups | Tells you when the last Time Machine copy of a Mac on this server is older than 7 days |
+| Find a photo that cannot be opened any more, years later | If you ask for it, reads every file on your btrfs disks once a month and compares the copies in your arrays |
+| Lose the system disk, and with it how every app was set up | If you ask for it, copies the settings of the server and its apps to another disk each night |
 | Find out why the built-in storage is full again | Removes old Docker images, build cache, huge logs and old network trash |
 | Open three pages before you restart the server | Says "Safe to restart", or what is in the way |
 
@@ -39,6 +41,8 @@ An array without one of its disks, a disk that fails its own test or cannot be r
 It wakes no sleeping disk. What it could not look at it calls unknown, never fine.
 
 ![A server in trouble: the home screen names an almost full disk, an array with a disk to replace and a backup that is too old, and messages say the same in whole sentences, for example "Family: a disk of the array is missing, so there is no spare copy now"](docs/images/told.webp)
+
+Three more things begin only when you ask for them in the settings: a [full check of the disks](docs/GUIDE.md#the-full-check-of-the-disks) twice a month, a [copy of the server's settings](docs/GUIDE.md#a-copy-of-the-settings-on-another-disk) on another disk each night, and an [hourly report](docs/GUIDE.md#a-report-to-tofsdevops) to the Telegram bot TofsDevOps, which also notices when the server itself is silent.
 
 [Everything it looks at, and when it tells you](docs/GUIDE.md#the-health-of-the-disks)
 
@@ -102,11 +106,12 @@ All begin with `sudo /etc/tidyhome/tidyhome`. You need none of them for it to wo
 | `tidy` | how the last night went, and which apps are not updated and why |
 | `tidy --dry-run` | what the next night would look at and delete; changes nothing |
 | `tidy health` | how the disks and the Time Machine copies are now |
+| `tidy copy` | a copy of the server's settings now, if you have named a disk for it |
 | `tidy back APP` | an app back to the version before, with its data of then |
 | `tidy off` / `tidy on` | the whole night off / on |
 
 <a name="optional-backup-limits"></a>
-**Settings** are in `/etc/tidyhome/settings.conf`: `UPDATE=0` switches off only the app updates, `HEALTH=0` only the look at the disks, `NOTIFY_URL=` sends messages to your phone, for example through ntfy. [How to show your own backup](docs/GUIDE.md#optional-backup-limits) · [All settings](settings.example.conf)
+**Settings** are in `/etc/tidyhome/settings.conf`: `UPDATE=0` switches off only the app updates, `HEALTH=0` only the look at the disks, `NOTIFY_URL=` sends messages to your phone, for example through ntfy. `VERIFY=1` turns the full check of the disks on, `SETTINGS_COPY=/media/DISK` the copy of the settings. [How to show your own backup](docs/GUIDE.md#optional-backup-limits) · [All settings](settings.example.conf)
 
 ## Remove
 
@@ -118,7 +123,7 @@ If it came as a module, then also `sudo zpkg remove tidyhome`. The stock screen 
 
 ## Privacy
 
-Nothing is collected and nothing is sent to the author. At night the server asks the registries of your apps for new versions. If you set `NOTIFY_URL`, that address gets the messages. If you choose a city, your browser asks open-meteo.com for the weather. [In detail](docs/GUIDE.md#privacy)
+Nothing is collected and nothing is sent to the author. At night the server asks the registries of your apps for new versions. If you set `NOTIFY_URL` or `REPORT_URL`, that address gets the messages or the report. If you choose a city, your browser asks open-meteo.com for the weather. [In detail](docs/GUIDE.md#privacy)
 
 ## More
 

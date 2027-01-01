@@ -16,7 +16,7 @@ left() {
   grep tidyhome /proc/self/mountinfo
 }
 clean() { [ -z "$(left)" ]; }
-clean_but_night() { ! left | grep -v 'tidyhome-\(tidy\|finish\)\.[a-z]*$\|^/run/tidyhome-health$'; }   # what is left is shown. That folder is memory: gone with the next start
+clean_but_night() { ! left | grep -v 'tidyhome-\(tidy\|finish\|verify\|report\)\.[a-z]*$\|^/run/tidyhome-health$'; }   # what is left is shown. That folder is memory: gone with the next start
 within() { # $1 seconds, $2 what, the rest: what must become true
   local s=$1 what="$2" t0=$SECONDS; shift 2
   while [ $((SECONDS - t0)) -lt "$s" ]; do if "$@"; then ok 0 "$what (after $((SECONDS - t0)) s)"; return; fi; sleep 1; done
@@ -202,6 +202,69 @@ ills() { $G tidy health --json | jq -c "[.items[] | select(.kind == \"$1\" and .
 is_so() { [ "$(ills "$1" "$2")" = "$3" ]; }
 card_says() { bell bus GET /ysk | jq -r '.data[]? | select(.id | startswith("tidyhome:health:")) | .content.bodyIconWithText.description'; }
 zimaos_says() { echo "the notices of ZimaOS itself: $(bell bus GET /ysk | jq -c '[.data[]? | select(.id | startswith("tidyhome:") | not) | [.id, .content.bodyIconWithText.description, .content.titleText]]' | head -c 900)" | says; }
+# The two full checks of a month, by their own unit, on the array above: what is sound, what is damaged, and one that is broken off. Then the copy of the settings on it, and the report.
+V=tidyhome-verify
+on_the() { # DAY of a month: the unit believes that it is the last one of these
+  local at; at="$(date -d "$(date +%Y-%m)-$1 02:10" +%s)"; [ "$at" -le $EPOCHSECONDS ] || at="$(date -d "$(date -d "$(date +%Y-%m)-01 -1 day" +%Y-%m)-$1 02:10" +%s)"
+  mkdir -p /run/systemd/system/$V.service.d; printf '[Service]\nEnvironment=TIDYHOME_NOW=%s\n' "$at" >/run/systemd/system/$V.service.d/day.conf; systemctl daemon-reload
+}
+verified() { # DAY KIND WANTED WHAT
+  local t0=$SECONDS rc
+  on_the "$1"; timeout 150 systemctl start $V.service; rc=$?
+  [ $rc = 0 ] && is_so "$2" Pair "$3"; ok $? "$4: $(ills "$2" Pair), exit code $rc, $((SECONDS - t0)) s"
+  [ "$bad" = 0 ] || journalctl --no-pager -o cat -n 6 -u $V | says
+}
+harm() { # DISK…: the same 4 KB of rubbish every 10 MB, past the file system
+  local i d; head -c 4096 /dev/urandom >/run/rubbish
+  for d; do for ((i = 60; i < 300; i += 10)); do dd if=/run/rubbish of="$d" bs=4096 seek=$((i * 256)) oflag=direct conv=notrunc status=none; done; done
+}
+# shellcheck disable=SC2329  # "within" calls it
+beyond() { local n=""; read -r n _ <"$2"; [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt "$1" ]; }   # SECTORS FILE: so many are read
+whole() { # ARRAY DISK DISK, open at /media/Pair
+  local md="/sys/block/${1##*/}/md" c=/media/Pair/.tidyhome/settings out
+  printf 'VERIFY=1\nSETTINGS_COPY=/media/Pair\nREPORT_URL=%s/api/heartbeat/very-secret/vm\n' "$FROM" >>/etc/tidyhome/settings.conf
+  systemctl -q is-active $V.timer && systemctl -q is-active tidyhome-report.timer; ok $? "the timers of the full check and of the report are on: $(systemctl show -p NextElapseUSecRealtime --value $V.timer)"
+  head -c 250M /dev/urandom >/media/Pair/film; sync
+  is_so scrub Pair '["unknown"]' && is_so check Pair '["unknown"]'; ok $? "no full check yet: it is not said that all is well"
+  verified 08 scrub '["ok"]' "the 8th: every file is read"
+  is_so check Pair '["unknown"]'; ok $? "and the array is not compared that day"
+  verified 22 check '["ok"]' "the 22nd: the copies are compared"
+  harm "$2"; verified 22 check '["bad","differ"]' "one copy is changed past the array"
+  harm "$3"; verified 08 scrub '["bad","damaged"]' "both copies are changed past btrfs"
+  card_says | says
+  # Broken off behind all that is damaged. The kernel remembers how far it came: a check that began there would find nothing.
+  echo 40000 >"$md/sync_speed_min"; echo 40000 >"$md/sync_speed_max"; on_the 22; systemctl start --no-block $V.service
+  within 60 "a check has read what is damaged, and is still at work" beyond 819200 "$md/sync_completed"
+  timeout 100 systemctl stop $V.service; [ "$(ills check Pair)" = '["bad","differ","unfinished"]' ]; ok $? "broken off there: what was found before stays: $(ills check Pair), sync_min $(cat "$md/sync_min")"
+  echo system >"$md/sync_speed_min"; echo system >"$md/sync_speed_max"
+  echo 1638400 >"$md/sync_min"; verified 22 check '["bad","differ"]' "the next one begins at the start all the same"
+  # Put right again
+  rm /media/Pair/film; sync; echo repair >"$md/sync_action"; within 60 "the array is put right" grep -qx idle "$md/sync_action"
+  btrfs scrub start -B /media/Pair 2>&1 | says; btrfs device stats -z /media/Pair >/dev/null
+  head -c 250M /dev/urandom >/media/Pair/film; sync
+  verified 08 scrub '["ok"]' "put right: the files"; verified 22 check '["ok"]' "put right: the array"
+  # Broken off in the middle
+  says <"$md/sync_speed_max"; echo 1000 >"$md/sync_speed_min"; echo 1000 >"$md/sync_speed_max"; on_the 22; systemctl start --no-block $V.service
+  within 30 "a slow one is at work" grep -qx check "$md/sync_action"
+  [ "$($G tidy health --json | jq -c '[.items[] | select(.kind == "check") | .running]')" = '[true]' ]; ok $? "and it says so"
+  timeout 100 systemctl stop $V.service; [ "$(cat "$md/sync_action") $(ills check Pair) $(systemctl is-failed $V.service)" = 'idle ["warn","unfinished"] inactive' ]
+  ok $? "told to stop: the kernel stops too, and it counts as none: $(cat "$md/sync_action") $(ills check Pair) $(systemctl is-failed $V.service)"
+  echo system >"$md/sync_speed_min"; echo system >"$md/sync_speed_max"
+  verified 08 check '["ok"]' "it is made up for on the other day"
+  rm /media/Pair/film; sync
+
+  $G tidy copy 2>&1 | says
+  [ -s $c/SHA256SUMS ] && (cd $c && sha256sum -c --quiet SHA256SUMS) 2>&1 | says; (cd $c && sha256sum -c --status SHA256SUMS); ok $? "the copy of the settings is whole: $(wc -l <$c/SHA256SUMS) files, $(du -sk $c | cut -f1) KB"
+  out=0; for d in "$c"/casaos/db/*.db; do [ "$(sqlite3 -readonly "$d" 'pragma integrity_check')" = ok ] || { echo "$d" | says; out=1; }; done; ok $out "its databases can be opened"
+  [ "$(stat -c '%a %u' /media/Pair/.tidyhome)" = "700 0" ] && [ ! -e $c/etc/shadow ]; ok $? "nobody else can look in, and the passwords of the accounts are not there"
+  is_so copy "The copy of the settings" '["ok"]'; ok $? "and it is said that it is there: $(ills copy "The copy of the settings")"
+
+  out="$($G tidy report --show)"; says <<<"$out"
+  jq -e '.kind == "server" and (.items | length > 4 and length <= 16 and all(.[]; (.text | length) <= 120 and (.level | IN("ok", "warning", "critical", "unknown"))))' <<<"$out" >/dev/null; ok $? "the report, as TofsDevOps takes it"
+  systemctl start tidyhome-report.service; ok $? "sent where nobody takes it: no fault of the unit"
+  out="$($G tidy status)"; says <<<"$out"; grep -q 'did not go out: the answer was 501' <<<"$out" && ! grep -q very-secret <<<"$out"; ok $? "but it is told, and without the address"
+  rm -r /run/systemd/system/$V.service.d; systemctl daemon-reload; cp $S/settings /etc/tidyhome/settings.conf
+}
 ill() {
   local a b c d md=/dev/md77 out
   for d in /sys/block/sd*; do case "$(smartctl -i -j "/dev/${d##*/}" | jq -r .serial_number)" in extra1) a=/dev/${d##*/} ;; extra2) b=/dev/${d##*/} ;; extra3) c=/dev/${d##*/} ;; esac; done
@@ -214,6 +277,7 @@ ill() {
   jq -e '.items[] | select(.kind == "files" and .name == "Pair") | .type == "btrfs" and .errors == 0 and .state == "ok"' <<<"$out" >/dev/null; ok $? "the errors that btrfs counts can be read, and there are none"
   jq -e '[.items[] | select(.kind == "disk")] | length >= 4 and all(.[]; .state == "ok" or .state == "unknown")' <<<"$out" >/dev/null; ok $? "every disk is asked"
   jq -e '.unknown == []' <<<"$out" >/dev/null; ok $? "nothing is left unseen"
+  whole $md "$a" "$b"
   mdadm $md --fail "$b" 2>&1 | says
   within 10 "a disk of the array has failed" is_so array Pair '["bad","degraded"]'
   echo 1 >"/sys/fs/ext4/${c##*/}/trigger_fs_error"; sleep 1; grep ' /media/Single ' /proc/mounts | says
@@ -287,6 +351,11 @@ z install --force $FROM/last/tidyhome.raw; ok $? "the way back: zpkg install --f
 within 130 "$last is on" version "$last"
 layout; ok $? "the layout of the user outlived all of it"
 idle "$last" "after the way back to $last"
+if [ ! -e /etc/tidyhome/tidy-verify.sh ]; then
+  systemctl start $V.service tidyhome-report.service
+  [ "$(systemctl show -p ConditionResult --value $V.service)$(systemctl show -p ConditionResult --value tidyhome-report.service)" = nono ]
+  ok $? "the units of the full check and of the report, which $last does not know, find nothing to start"
+fi
 $G uninstall; z remove tidyhome; ok $? "uninstall of $last, then zpkg remove"
 within 20 "ZimaOS's own page to the byte" native
 within 5 "nothing is left, except units of the night service that $last does not know" clean_but_night
@@ -294,7 +363,7 @@ idle "$last" "after the uninstall of $last"
 z install $FROM/tidyhome.raw; ok $? "zpkg install of this version, to take it away by its own means"
 within 130 "$this is on" version "$this"
 within 10 "its night service too" night_on
-bell card_up $T "An app"; [ "$(cards)" -ge 1 ]; ok $? "a notice, for the uninstall to take away"
+lost=0; within 60 "a notice, for the uninstall to take away" kept "$(bell card_id $T)"; echo "notices that ZimaOS had not kept after it was asked three times: $lost" | says
 $G uninstall; port="$(sed -n 's|^http://127.0.0.1:||p' /run/casaos/message-bus.url)"; sleep 1
 bells="$(curl -s -m 5 "http://127.0.0.1:$port/v2/message_bus/ysk")"; grep -q '"data"' <<<"$bells" && ! grep -q tidyhome: <<<"$bells"; ok $? "the uninstall leaves no notice of ours"
 z remove tidyhome; ok $? "uninstall, then zpkg remove"

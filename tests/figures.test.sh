@@ -262,13 +262,14 @@ writes() { # WORDS OF write_status, then anything to do before it
   TIDYHOME_ROOT="$T/root" bash -c '. src/tidy; EPOCHSECONDS=$2 TRASH_DAYS=90; eval "$3"; write_status $1' _ "$1" "$EPOCHSECONDS" "${2:-}" >/dev/null 2>&1
   asked | sed 's/"at":[0-9]*,//'
 }
-wrote() { echo "{\"state\":\"$1\",\"moving\":$2,\"down\":[$3],\"stale\":[$4],\"skipped\":[$5],\"freed\":0,\"since\":0,\"days\":90,\"update\":${7:-1},\"first\":0,\"left\":[],\"why\":\"\"${6:+,\"reasons\":{$6\}}}"; }
+wrote() { echo "{\"state\":\"$1\",\"moving\":$2,\"down\":[$3],\"stale\":[$4],\"skipped\":[$5],\"freed\":0,\"since\":0,\"days\":90,\"update\":${7:-1},\"first\":0,\"health\":${8:-1},\"left\":[],\"why\":\"\"${6:+,\"reasons\":{$6\}}}"; }
 for i in ok off unknown; do is "as src/tidy writes it: $i" "$(writes $i)" "$(wrote $i null "" "" "")"; done
 printf 'one\tskipped\t5\t0\tits data are in a volume\nthree\tstale\t5\t0\tit "says" no\ntwo\tdown\t5\t0\tit did not come back\nfour\tok\t5\t0\t\ngone\tdown\t5\t0\tx\n' >"$T/state/apps"
 why='"two":"it did not come back","three":"it \"says\" no","one":"its data are in a volume"'
 is "what became of the apps, and why: down comes first" "$(writes ok)" "$(wrote down null '"two"' '"three"' '"one"' "$why")"
 is "one that is down is said, however the night went" "$(writes unknown | cut -c1-45) $(json "$(asked)")" '{"state":"down","moving":null,"down":["two"], 1'
 is "switched off: nothing is looked after, so nobody is called down" "$(writes off)" "$(wrote off null "" "" "")"
+is "HEALTH=0: it is said" "$(writes off 'HEALTH=0')" "$(wrote off null "" "" "" "" 1 0)"
 is "UPDATE=0: only what is down" "$(writes ok 'UPDATE=0')" "$(wrote down null '"two"' "" "" '"two":"it did not come back"' 0)"
 sed -i '/^two/d' "$T/state/apps"
 is "one is behind" "$(writes ok | cut -c1-16) $(writes unknown | cut -c1-18)" '{"state":"stale" {"state":"unknown"'
@@ -314,6 +315,8 @@ is "reasons: only plain names of folders" "$(tells 60 ok | grep -o '"reasons".*'
 rm -rf "${T:?}/state"/{apps,reasons,night} "${T:?}/root"
 for i in '"update":2,"first":0' '"update":1' '"first":0' '"update":1,"first":007' '"update":1,"first":0,"x":1'; do is "not the line of 1.4.0: $i" "$(tells 60 ok "" "30,$i")" null; done
 is "the line of 1.4.0" "$(tells 60 ok "" '30,"update":1,"first":1798700000' | sed 's/.*"days"/"days"/')" '"days":30,"update":1,"first":1798700000,"left":[],"why":""}'
+for i in '"health":2' '"health":' '"x":1' '"health":1,"health":1'; do is "not the line of 1.6.0: $i" "$(tells 60 ok "" "30,\"update\":1,\"first\":0,$i")" null; done
+for i in 0 1; do is "the line of 1.6.0, it looks at the disks: $i" "$(tells 60 ok "" "30,\"update\":1,\"first\":0,\"health\":$i" | sed 's/.*"first"/"first"/')" "\"first\":0,\"health\":$i,\"left\":[],\"why\":\"\"}"; done
 rm -f "$T/state/status.json"
 
 # Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.

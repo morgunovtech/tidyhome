@@ -57,6 +57,11 @@ $G check >/tmp/gs-on; t "check: how it was installed, and that nobody looks" tes
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "the night service starts with the server" systemctl is-enabled $N.timer
 t "and waits for the night" systemctl is-active $N.timer
+more="tidyhome-verify.timer tidyhome-report.timer"   # the full check of the disks and the report
+# shellcheck disable=SC2086  # two words
+t "two more timers are there, and wait" test "$(systemctl is-enabled $more | xargs) $(systemctl is-active $more | xargs)" = "enabled enabled active active"
+t "nobody has asked for what they start: it does nothing, and that is no error" systemctl start tidyhome-verify.service tidyhome-report.service
+t "and nothing of it is remembered" test "$(ls $S/verify* $S/copy /run/tidyhome-health/reported 2>/dev/null)" = ""
 t "if memory runs out, the night is stopped first, and the screen like any other" test "$(systemctl show -p OOMScoreAdjust --value $N.service) $(systemctl show -p OOMScoreAdjust --value tidyhome.service)" = "1000 0"
 t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service
@@ -72,7 +77,7 @@ gone_soon() { local _; for _ in {1..80}; do [ -e "$1" ] || return 0; sleep 0.25;
 # Its work is done a moment before the unit has ended, and to start one that still runs does nothing.
 ended() { local _; for _ in {1..120}; do case "$(systemctl is-active "$1")" in active|activating|deactivating) ;; *) return 0 ;; esac; sleep 0.25; done; return 1; }
 # It has looked for the disk and asks again in a minute: the "sleep" it has started is there. Active alone it is from the first moment on.
-waits() { local _; for _ in {1..120}; do ! pgrep -P "$(systemctl show -p MainPID --value "$1")" -x sleep >/dev/null 2>&1 || return 0; sleep 0.25; done; return 1; }
+waits() { local _; for _ in {1..120}; do ! pgrep -P "$(systemctl show -p MainPID --value "$1")" -x "${2:-sleep}" >/dev/null 2>&1 || return 0; sleep 0.25; done; return 1; }
 t "systemd understands the units" systemd-analyze verify /etc/systemd/system/$N.service /etc/systemd/system/$F9
 t "what a power cut breaks off is ended at a start of the server" systemctl is-enabled $F9
 echo x >$S/frozen; systemctl start $F9; t "it ends it" gone_soon $S/frozen
@@ -82,9 +87,12 @@ mv /etc/tidyhome/tidy-move.sh /tmp/gs-move; systemctl start $F9; ended $F9
 t "an older version does not start it, and that is no failure either" test "$(systemctl show -p ConditionResult --value $F9) $(systemctl show -p ActiveState --value $F9)" = "no inactive"
 mv /tmp/gs-move /etc/tidyhome/tidy-move.sh
 was="$(cat $S/status.json)"; echo x >$S/frozen
-( flock 8; sleep 4 ) 8>$LOCK & sleep 1
-systemctl start --no-block $N.service; sleep 1; systemctl kill -s KILL $N.service
+# It is killed while it waits for the lock: too early "systemctl kill" finds no process, and says nothing.
+( flock 8; : >/tmp/gs-held; for _ in {1..120}; do [ -e /tmp/gs-held ] || exit; sleep 0.25; done ) 8>$LOCK & for _ in {1..80}; do [ ! -e /tmp/gs-held ] || break; sleep 0.25; done
+systemctl start --no-block $N.service; t "a night waits for the one before it" waits $N.service flock; systemctl kill -s KILL $N.service; rm -f /tmp/gs-held
 t "a night that was killed: what it has left goes right after it" gone_soon $S/frozen
+# For a moment the screen hears that this app is at work: the word is looked at when the service has come to its end.
+t "the service comes to its end" ended $N.service
 t "and the word of the last night stays" test "$(cat $S/status.json)" = "$was"
 systemctl reset-failed $N.service
 limits() { systemctl show -p "$1" --value "$N.service" "$F9" | xargs; }
@@ -265,7 +273,11 @@ t "uninstall, and /DATA is not there: everything stays" test -f $G -a -f $DIR/ti
 t "uninstall, and /DATA is lost" $G uninstall --data-is-lost; t "uninstall, and /DATA is lost: nothing is left" empty
 umount /DATA; bash install.sh --yes >/dev/null 2>&1
 t "uninstall with a word it does not know: refused" not $G uninstall --all; t "and nothing is gone" $G check
-t "uninstall, from another copy" bash src/tidyhome uninstall
+[ -d $S ] || mkdir -m 700 $S; mkdir -p /media/Kept/.tidyhome/settings; printf '/media/Kept\n/media/Unplugged\n' >$S/copy-places
+t "uninstall, from another copy" bash src/tidyhome uninstall; cp /tmp/gs-out /tmp/gs-on
+t "uninstall names the copy of the settings that stays" grep -q 'stays in /media/Kept/.tidyhome/settings. There are passwords' /tmp/gs-on
+t "and one on a disk that is not connected" grep -q 'may still lie on a disk that is not connected now, in /media/Unplugged/.tidyhome/settings' /tmp/gs-on
+t "it has not deleted it" rmdir /media/Kept/.tidyhome/settings /media/Kept/.tidyhome /media/Kept
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" empty
 # An unknown page from the start: all is there, only the screen waits.

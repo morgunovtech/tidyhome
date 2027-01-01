@@ -15,7 +15,7 @@
 #                        uninstall --data-is-lost: also without /DATA, when that disk is lost for good
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.5.0
+VERSION=1.6.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
@@ -416,8 +416,8 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   s="${s%$'\n'}"
   name='"([^"\\[:cntrl:]]|\\(["\\/bfnrt]|u[0-9a-fA-F]{4}))*"' num='(0|[1-9][0-9]{0,15})'
   names="\[($name(,$name)*)?\]"
-  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3})(,\"update\":[01],\"first\":$num)?)?\}$"
-  # Without "days" it is of a version before 1.3.2, without "update" of one before 1.4.0: after an update the last night is still told.
+  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3})(,\"update\":[01],\"first\":$num(,\"health\":[01])?)?)?\}$"
+  # Without "days" it is of a version before 1.3.2, without "update" of one before 1.4.0, without "health" of one before 1.6.0: after an update the last night is still told.
   [[ "$s" =~ $line ]] || return 0
   state="${BASH_REMATCH[2]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
   whole "$s" || s="${s//[^ -~]/?}"   # the night matters more than the letters of a name
@@ -855,11 +855,11 @@ off() {
   echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
 }
 night_back() { # nothing was removed, so the nights go on, and so does who was to finish an update and waits for the disk or for Docker perhaps
-  [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer
+  [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer tidyhome-verify.timer tidyhome-report.timer
   [ "$finish" != active ] || systemctl start tidyhome-finish.service
 }
 uninstall() { # [--data-is-lost]
-  local rc=0 night finish screen fetched="" copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  local rc=0 night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
   trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
@@ -867,7 +867,8 @@ uninstall() { # [--data-is-lost]
   # finds both services switched on as they were, finishes the update, and this command can be given again.
   night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)" finish="$(systemctl is-active tidyhome-finish.service 2>/dev/null)"
   trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 130' INT; trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 143' TERM
-  systemctl stop tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
+  systemctl stop tidyhome-tidy.timer tidyhome-verify.timer tidyhome-report.timer 2>/dev/null
+  systemctl stop tidyhome-tidy.service tidyhome-verify.service tidyhome-report.service 2>/dev/null   # a full check of the disks is broken off by this
   systemctl stop tidyhome-finish.service 2>/dev/null   # an older version had none
   { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
@@ -884,11 +885,13 @@ uninstall() { # [--data-is-lost]
   bare || {
     [ "$screen" != enabled ] || systemctl enable --quiet "$UNIT"
     night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
-  systemctl disable tidyhome-tidy.timer 2>/dev/null; systemctl disable tidyhome-finish.service 2>/dev/null
+  for rc in tidyhome-tidy.timer tidyhome-verify.timer tidyhome-report.timer tidyhome-finish.service; do systemctl disable "$rc" 2>/dev/null; done
   [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" no-cards 2>/dev/null   # our notices on ZimaOS's own screen
-  rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.{service,timer} /etc/systemd/system/tidyhome-finish.service
-  rm -f /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
+  [ ! -f "$HERE/tidy" ] || settings="$(bash "$HERE/tidy" copy-at 2>/dev/null)"
+  rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-{tidy,verify,report}.{service,timer} /etc/systemd/system/tidyhome-finish.service
+  rm -f /var/lib/systemd/timers/stamp-tidyhome-{tidy,verify,report}.timer
   systemctl daemon-reload
+  systemctl reset-failed tidyhome-{tidy,verify,report,finish}.service 2>/dev/null   # of what is gone systemd would show a failure for good
   # The saved layouts (the link went with "bare"): one small file in the ZimaOS profile of each user.
   rm -f /var/lib/casaos/*/tidyhome.json
   [ ! -s /etc/tidyhome/state/fetched ] || fetched=1
@@ -896,9 +899,15 @@ uninstall() { # [--data-is-lost]
   rm -rf /etc/tidyhome.new /etc/tidyhome.old; rm -f /etc/tidyhome/tidy
   find /etc/tidyhome -mindepth 1 -maxdepth 1 ! -name tidyhome -exec rm -rf {} + 2>/dev/null
   rm -rf /etc/tidyhome
-  rm -rf /run/tidyhome-tidy.lock /run/tidyhome-health
+  rm -rf /run/tidyhome-tidy.lock /run/tidyhome-tidy.lock-* /run/tidyhome-verify.lock /run/tidyhome-health
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
   [ ! -e "$copies" ] || echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."
+  while IFS=$'\t' read -r where at; do
+    case "$where" in
+      here) echo "The copy of the settings of this server stays in $at. There are passwords and keys in it. When you do not need it any more, delete it yourself." ;;
+      away) echo "A copy of the settings of this server, with passwords and keys in it, may still lie on a disk that is not connected now, in $at" ;;
+    esac
+  done <<<"$settings"
   [ -z "$fetched" ] || echo "Images that were fetched for updates stay in Docker, for apps may need them. To see all images: sudo docker images"
   [ ! -d "$MODULE" ] || echo "The module it came in is still there. To remove it too: sudo zpkg remove tidyhome"
 }

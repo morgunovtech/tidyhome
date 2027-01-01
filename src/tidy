@@ -33,6 +33,13 @@ set -u
 # How the disks are, and who is told of it. It changes nothing on them.
 # shellcheck source=src/tidy-health.sh
 . "$HERE/tidy-health.sh"
+# What a person has to ask for in settings.conf: the full check of the disks, a copy of the settings on another disk, a report each hour.
+# shellcheck source=src/tidy-verify.sh
+. "$HERE/tidy-verify.sh"
+# shellcheck source=src/tidy-copy.sh
+. "$HERE/tidy-copy.sh"
+# shellcheck source=src/tidy-report.sh
+. "$HERE/tidy-report.sh"
 
 TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer TIDY_FINISH=tidyhome-finish.service
 UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these five: another place only for a test
@@ -40,7 +47,9 @@ STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps
 LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
 STAMP="${TIDYHOME_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-tidy.timer}"
 BUS="${TIDYHOME_BUS:-/run/casaos/message-bus.url}"  # where ZimaOS says at which port it takes its own notices
-RELEASED=1798761600                               # 2027-01-01 00:00 UTC, the day of the release: a clock that shows less is wrong
+# 2027-01-01 00:00 UTC, the day of 1.4.0: a clock that shows less is wrong. Not to be moved with each release: what was seen before this day is
+# forgotten, so the images and the files in the trash would begin their days of waiting anew every time.
+RELEASED=1798761600
 AGAIN="sudo /etc/tidyhome/tidyhome tidy" ME="/etc/tidyhome/tidyhome tidy"
 
 # What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it
@@ -53,7 +62,8 @@ DRY=0
 
 # --- settings: the same file and the same way as in tidyhome, read and never run
 # shellcheck disable=SC2034  # TRASH_DAYS and TRASH_SKIP are for a step
-by_default() { FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" HEALTH=1 NOTIFY_URL="" NOTIFY_WRONG=0; }
+by_default() { FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" HEALTH=1 NOTIFY_URL="" NOTIFY_WRONG=0 NOTIFY_JOB=0
+  VERIFY=0 SETTINGS_COPY="" COPY_WRONG=0 REPORT_URL="" REPORT_WRONG=0; }
 by_default
 # shellcheck disable=SC2034
 tidy_settings() { # [again]: for a night, which lasts for hours: what a person has written meanwhile counts. But what it says may protect an app or a
@@ -82,8 +92,17 @@ tidy_settings() { # [again]: for a night, which lasts for hours: what a person h
       FULL_FREE) [[ ! "$v" =~ ^[1-9][0-9]{0,5}$ ]] || FULL_FREE=$v ;;
       UPDATE_SKIP) UPDATE_SKIP="${UPDATE_SKIP:+$UPDATE_SKIP,}$v" ;;
       NOTIFY_URL)
-        NOTIFY_URL="${v//[[:space:]]/}" NOTIFY_WRONG=0
+        NOTIFY_URL="${v//[[:space:]]/}" NOTIFY_WRONG=0 NOTIFY_JOB=0
+        # The address of a job of TofsDevOps belongs into REPORT_URL: there any plain text means "all is well", a message about a fault too.
+        [[ "$NOTIFY_URL" != */api/heartbeat/* ]] || NOTIFY_URL="" NOTIFY_WRONG=1 NOTIFY_JOB=1
         [ -z "$NOTIFY_URL" ] || web_address "$NOTIFY_URL" || NOTIFY_URL="" NOTIFY_WRONG=1 ;;
+      REPORT_URL)
+        REPORT_URL="${v//[[:space:]]/}" REPORT_WRONG=0
+        [ -z "$REPORT_URL" ] || { web_address "$REPORT_URL" && [[ "$REPORT_URL" = */api/heartbeat/?*/?* ]]; } || REPORT_URL="" REPORT_WRONG=1 ;;
+      VERIFY) [ "$v" = 1 ] && VERIFY=1 || VERIFY=0 ;;
+      SETTINGS_COPY)
+        v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]/]}"}"; SETTINGS_COPY="$v" COPY_WRONG=0
+        [ -z "$v" ] || [[ "$v/" = /media/[!/]* && "$v/" != *//* && "$v/" != */./* && "$v/" != */../* && "$v" != *[[:cntrl:]\\]* ]] || SETTINGS_COPY="" COPY_WRONG=1 ;;
       TIDY_AT) [[ ! "$v" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || TIDY_AT=$v ;;
     esac
   done <<<"$CONF"
@@ -189,8 +208,8 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
   freed="$(number freed)" since="$(number since)" first=0
   [ "$word" = off ] || first="$(first_update)"
   keep reasons "${why%$'\n'}" &&
-    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s}\n' \
-      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first")" && keep status.json "$line"
+    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s,"health":%s}\n' \
+      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first" "$HEALTH")" && keep status.json "$line"
 }
 # What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
 # "last_night" of src/tidyhome reads it for the page, and the file "why" too: who changes their form changes it there as well.
@@ -484,17 +503,22 @@ title_of() { # APP -> the name that stands under its picture
   quote "${title%%$'\n'*}" "$1"
 }
 send_word() { # TEXT [TRIES] -> NOTIFY_URL, if there is one. 1: it did not go out. The address goes in on stdin: the list of processes is open to everybody on the server
-  local try code tries="${2:-2}"
   [ -n "$NOTIFY_URL" ] || return "$NOTIFY_WRONG"
-  for ((try = 1; try <= tries; try++)); do
+  post_out "$NOTIFY_URL" "text/plain; charset=utf-8" "$1" "${2:-2}" || { journal "A message to NOTIFY_URL did not go out"; return 1; }
+}
+SENT=""   # the last answer
+post_out() { # ADDRESS TYPE TEXT TRIES: the one place where something is sent. 1: it did not go out. ADDRESS is one of the two that a person has written into settings.conf
+  local try text="$3"
+  # Between the quotation marks of curl these two need a mark of their own.
+  text="${text//\\/\\\\}"; text="${text//\"/\\\"}"
+  for ((try = 1; try <= $4; try++)); do
     # Only 2xx is sent: an address that sends on to another one is not followed, and has not taken the text.
     # "data-raw": of a text that begins with @ curl would else send the file of that name.
-    code="$(printf 'url = "%s"\ndata-raw = "%s"\n' "$NOTIFY_URL" "$1" |
-      curl -q -s -g --proto =http,https -m 10 -o /dev/null -w '%{http_code}' -A tidyhome -H "Content-Type: text/plain; charset=utf-8" -K - 2>/dev/null)"
-    [[ "$code" != 2[0-9][0-9] ]] || return 0
-    [ "$try" = "$tries" ] || sleep "${TIDYHOME_PAUSE:-3}"
+    SENT="$(printf 'url = "%s"\ndata-raw = "%s"\n' "$1" "$text" |
+      curl -q -s -g --proto =http,https -m 10 -o /dev/null -w '%{http_code}' -A tidyhome -H "Content-Type: $2" -K - 2>/dev/null)"
+    [[ "$SENT" != 2[0-9][0-9] ]] || return 0
+    [ "$try" = "$4" ] || sleep "${TIDYHOME_PAUSE:-3}"
   done
-  journal "A message to NOTIFY_URL did not go out"
   return 1
 }
 # ZimaOS's own notices: a card on its home screen, with a button to close it. Its interface is not a promised one, so whatever goes wrong here
@@ -523,7 +547,11 @@ card_put() { # ID TEXT. ZimaOS says yes before it has kept the card, and may los
   return 1
 }
 # shellcheck disable=SC2016  # a variable of jq
-card_there() { bus GET /ysk | is_true --arg i "$1" 'any(.data[]?; .id == $i)'; }   # ID
+card_there() { # ID. 1: it is not among them; 2: ZimaOS did not tell which notices it shows
+  local said
+  said="$(bus GET /ysk)" || return 2
+  is_true --arg i "$1" 'any(.data[]?; .id == $i)' <<<"$said"
+}
 card_away() { bus DELETE "/ysk/$(card_id "$1")" >/dev/null || journal "ZimaOS did not take a notice away"; }   # APP
 cards_away() { bus DELETE /ysk/tidyhome: >/dev/null; }   # all of ours: for "uninstall"
 
@@ -855,6 +883,7 @@ tidy_run() {
   if orphan; then echo "The module of TidyHome was removed: nothing$more was done."; nothing_done; return; fi
   # Without updates too: who waits for a word about an app that is down gets it, and it may work again.
   tell_down; look_at_down
+  copy_settings   # before an update changes the compose file of an app. How it went is told with the health
   health_night   # before the updates: they may last for hours
   the_night; rc=$?
   send_owed
@@ -1010,6 +1039,12 @@ tidy_on() {
   read -r _ word < <(last_word)
   # Not if somebody has the lock: the first night may have begun with the timer, and what the screen reads is written by who is at work.
   [ "$word" != off ] || [ "$TIDY" != 1 ] || ! take_lock 0 || { rm -f "${STATE:?}"/{status.json,night,why}; write_status again; }
+  # The night does without these two.
+  for word in "$VERIFY_TIMER" "$REPORT_TIMER"; do
+    install -m 644 "$HERE/$word" "$UNITS/$word" && install -m 644 "$HERE/${word%.timer}.service" "$UNITS/${word%.timer}.service" &&
+      systemctl daemon-reload && systemctl enable --quiet "$word" && systemctl restart "$word" ||
+      echo "systemd did not take $word: $([ "$word" = "$VERIFY_TIMER" ] && echo "no full check of the disks begins by itself" || echo "no report goes out")." >&2
+  done
   echo "The night service is on: every night within half an hour after $TIDY_AT."
   [ "$TIDY" = 1 ] || echo "But settings.conf says TIDY=0: it will do nothing."
 }
@@ -1017,12 +1052,13 @@ tidy_on() {
 tidy_off() {
   local WHY=""
   systemctl disable --now "$TIDY_TIMER" 2>/dev/null
-  systemctl stop "$TIDY_SERVICE" "$TIDY_FINISH" 2>/dev/null
+  systemctl disable --now "$VERIFY_TIMER" "$REPORT_TIMER" 2>/dev/null
+  systemctl stop "$TIDY_SERVICE" "$TIDY_FINISH" "$VERIFY_SERVICE" "$REPORT_SERVICE" 2>/dev/null
   [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" != enabled ] || { echo "systemd did not switch the timer off." >&2; return 1; }
   take_lock "${TIDYHOME_WAIT:-60}" || {
     echo "The timer is off, no other night begins. But a night is still at work, or an installation, or somebody tries an app or takes one back. In a minute, once more: $AGAIN off" >&2; return 1; }
   # Without this mark systemd does not make up for the missed night at the moment of "on".
-  rm -f "${STAMP:?}"
+  rm -f "${STAMP:?}" "${VERIFY_STAMP:?}"
   write_status off; health_off
   # A night that was stopped in the middle of a change leaves the app standing still, and no other night will come.
   put_right_aloud || { echo "The night service is off, but an update is not finished. The next start of the server tries it again, or now: $AGAIN finish" >&2; return 1; }
@@ -1184,6 +1220,7 @@ updates_told() { # sentences for "check" about the updates of apps, one a line, 
   fi
   [ ${#SKIP_UNKNOWN[@]} = 0 ] || echo "UPDATE_SKIP in settings.conf: $(many ${#SKIP_UNKNOWN[@]} "name is" "names are") no app here. An app is named there as its folder in ZimaOS is."
   [ "$NOTIFY_WRONG" = 0 ] || echo "NOTIFY_URL in settings.conf is not an address TidyHome can use: no message goes out."
+  [ "$NOTIFY_JOB" = 0 ] || echo "It is the address of a job of TofsDevOps, and that belongs into REPORT_URL: a message sent there would count as \"all is well\"."
   [ $down = 0 ]
 }
 tidy_status() { # 1: an app is down
@@ -1194,6 +1231,7 @@ tidy_status() { # 1: an app is down
   [ -z "$next" ] || echo "The next night: $next"
   updates_told || down=1
   health_line
+  verify_line; copy_line; report_line
   name="$(sed -n 's/^.*"state":"busy","moving":"\([^"]*\)".*$/\1/p' "$(state status.json)" 2>/dev/null)"
   [ -z "$name" ] || ! at_work $(($(now) - $(told at) + 0)) || echo "Being updated now: $name"
   RECORDS=(); ! on_duty || read_records
@@ -1221,7 +1259,7 @@ tidy_status() { # 1: an app is down
   return $down
 }
 
-usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|health [--json]|finish|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
+usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|health [--json]|copy|report --show|finish|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings
@@ -1234,6 +1272,9 @@ case "${1:-status}" in
   health-line) health_line ;;
   no-cards) cards_away ;;   # for "tidyhome uninstall"
   --dry-run) root "$1"; tidy_dry ;;
+  verify|report|copy) [ $# = 1 ] || { [ $# = 2 ] && [ "$*" = "report --show" ]; } || usage; root "$@"; [ "$1" = copy ] || [ $# = 2 ] || to_unit; "tidy_$1" "${@:2}" ;;
+  verify-rest) root "$1"; to_unit; verify_works || { { exec 7>"$VERIFY_LOCK"; } 2>/dev/null && flock -n 7 && tidy_verify_rest; } ;;   # for its unit
+  copy-at) copies_at ;;   # for "tidyhome uninstall"
   finish|rest) root "$1"; to_unit; "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
   health) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --json ]; } || usage; NO_ROOT=2 root "$@"; tidy_health "${2:-}" ;;

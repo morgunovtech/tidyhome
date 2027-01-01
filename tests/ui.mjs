@@ -755,6 +755,9 @@ const SKIPPED = { demo10: "its data lies in a Docker volume", demo4: "it was lef
 const UPDATING = { update: 1, first: 0, days: 30 };
 const UPDATES = [
   ["the apps are updated", {}, /^Tidy$/, "ok", /^$/, /At night it keeps your apps up to date, each at most once a week, then clears old Docker images[\s\S]*Which apps it leaves as they are, and why: settings, the tile Home screen\./],
+  ["it looks at the disks too", { health: 1 }, /^Tidy$/, "ok", /^$/, /then clears old Docker images[\s\S]*Before that it looks at the disks and at the Time Machine copies\. What it sees: sudo \/etc\/tidyhome\/tidyhome tidy health/],
+  ["it does not look at the disks", { health: 0 }, /^Tidy$/, "ok", /^$/, /^(?![\s\S]*the disks)[\s\S]*then clears old Docker images/],
+  ["a version that does not say so", {}, /^Tidy$/, "ok", /^$/, /^(?![\s\S]*the disks)[\s\S]*then clears old Docker images/],
   ["apps that cannot be updated", { skipped: Object.keys(SKIPPED), reasons: SKIPPED }, /^Tidy$/, "ok", /^$/, /Which apps it leaves as they are/],
   ["the first updates come tonight", { first: ago(-20 * 3600) }, /^Tidy$/, "ok", /^$/, /Apps will update themselves from tonight\./],
   ["the first updates come a night later", { first: ago(-30 * 3600) }, /^Tidy$/, "ok", /^$/, /Apps will update themselves from tomorrow night\./],

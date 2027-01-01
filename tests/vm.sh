@@ -26,7 +26,7 @@ curl -fsSL --proto '=https' -o "$W/web/last/tidyhome.raw" https://github.com/mor
 machine_web
 
 machine_disk 24G tests/vm-inside.sh
-truncate -s 400M "$W/extra.1" "$W/extra.2" "$W/extra.3"   # for an array and a disk of their own, which the test breaks
+truncate -s 1G "$W/extra.1" "$W/extra.2" "$W/extra.3"   # for an array and a disk of their own, which the test breaks
 machine_on 6G "$W/serial"
 tail -f -n +1 --pid=$vm "$W/serial" | tr -d '\r' &
 { until grep -aq '^READY FOR A BROWSER' "$W/serial"; do sleep 1; done
