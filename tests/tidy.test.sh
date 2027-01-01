@@ -279,7 +279,7 @@ is "before the cut: a good night" "$was $(line | grep -c 'went well')" "ok 4079 
 severed() { cp "$S/status.json" "$T/midway"; read -r _ _ _ p _ <"/proc/$BASHPID/stat"; kill -9 "$p"; }   # the shell of the night itself
 steps="one severed two"
 is "cut off: really cut off" "$(night tidy_run 2>/dev/null) $(called)" "137 one 0 "
-is "cut off: not a good night" "$(of state) $(of moving) $([ "$(cat "$S/pid")" -gt 1 ] && echo pid)" "busy null pid"
+is "cut off: not a good night" "$(of state) $(of moving) $([ "$(cut -d" " -f1 "$S/pid")" -gt 1 ] && echo pid)" "busy null pid"
 sed -i "s/^{\"at\":[0-9]*/{\"at\":$EPOCHSECONDS/" "$S/status.json"; night eval 'last_night; echo "$night"' >/dev/null; cp "$T/midway" "$S/status.json"
 is "cut off: so the screen is told that it is not known" "$(grep -o '"state":"[a-z]*"' "$T/said")" '"state":"unknown"'
 is "cut off: what the earlier nights freed stays" "$(of freed) $(of since)" "4079 $base"
@@ -1469,8 +1469,8 @@ rm "$H/settings.conf"; at $((90 * DAY)); night tidy_run >/dev/null; tries 91 92;
 # --- one that cannot be updated, one that is being updated
 begin; night app_failed one x >/dev/null; night app_skipped one $'its data\tare in\na volume' >/dev/null; night tidy_run >/dev/null
 is "it cannot be updated: no fault, and why" "$(lists) $(cat "$S/reasons")" '["ok",null,[],[],["one"]] one	its data are in a volume'
-night app_moving two >/dev/null; is "one is being updated" "$(lists) $([ "$(cat "$S/pid")" -gt 1 ] && echo pid)" '["busy","two",[],[],["one"]] pid'
-echo $$ >"$S/pid"; mkdir -p "$T/noproc/$$"; echo "9000.1 1" >"$T/noproc/uptime"
+night app_moving two >/dev/null; is "one is being updated" "$(lists) $([ "$(cut -d" " -f1 "$S/pid")" -gt 1 ] && echo pid)" '["busy","two",[],[],["one"]] pid'
+echo $$ >"$S/pid"; mkdir -p "$T/noproc/$$"; echo "9000.1 1" >"$T/noproc/uptime"   # the number alone, as an earlier build wrote it: there the age counts
 sed -i "s/^{\"at\":[0-9]*/{\"at\":$((base - 9999))/" "$S/status.json"; night eval 'PROC="$T/noproc"; tidy_status' >/dev/null; is "status: the server started anew since: nothing is being updated" "$(grep -c '^Being updated now' "$T/said")" 0
 sed -i "s/^{\"at\":[0-9]*/{\"at\":$base/" "$S/status.json"; night eval 'PROC="$T/noproc"; tidy_status' >/dev/null; is "status: which one it is" "$(grep -c '^Being updated now: two$' "$T/said")" 1
 night app_moving >/dev/null; is "no more: the night is as it was" "$(lists) $(of at)" "[\"ok\",null,[],[],[\"one\"]] $base"
@@ -1488,6 +1488,8 @@ echo "$was" >"$S/apps"; night write_status ok >/dev/null
 for sign in "TERM 143" "INT 130"; do
   is "told to stop by ${sign% *}: it is over" "$(env --default-signal=INT bash -c '. "$1/tidy"; tidy_settings; begin_work; clear_desk() { :; }; stop() { cp "$STATE/status.json" "$T/then"; kill -'"${sign% *}"' $$; sleep 1; }; while_moving two stop' _ "$H" >/dev/null 2>&1; echo $?) $(grep -o '"moving":[^,]*' "$T/then") $(lists)" "${sign#* } \"moving\":\"two\" [\"ok\",null,[],[],[\"one\"]]"
 done
+# In a shell beside it, as the watcher of src/tidy-update.sh is one.
+: >"$T/go"; is "who watches for a program that was killed says it is at work itself" "$(TIDYHOME_PROC=/proc bash -c '. "$1/tidy"; tidy_settings; begin_work; clear_desk() { :; }; ( while [ -e "$T/go" ]; do sleep 0.1; done; while_moving two eval "last_night; echo \"\$night\" >\"\$T/then\"" ) </dev/null >/dev/null 2>&1 & kill -KILL $$' _ "$H" >/dev/null 2>&1; sleep 1; rm "$T/go"; sleep 2; grep -o '"moving":[^,]*' "$T/then") $(lists)" '"moving":"two" ["ok",null,[],[],["one"]]'
 night app_moving two >/dev/null; night tidy_rest >/dev/null; is "after a KILL: what the unit does then takes the name away" "$(lists)" '["ok",null,[],[],["one"]]'
 for i in ../one 'a b' 'a"b' ''; do night app_skipped "$i" x >/dev/null; done; is "a name that is no folder of an app is not written down" "$(cut -f1 "$S/apps")" one
 fresh; docks; app one </dev/null; night app_down one >/dev/null; is "down before the first night" "$(lists)" '["down",null,["one"],[],[]]'
@@ -1716,7 +1718,7 @@ rm -r "$S"; hour >/dev/null; is "no day of grace is counted by it" "$(ls "$S/upd
 anew; echo 'WHY="it is refused"; return 1' >"$T/does.c"; is "a refused app is no reason to leave out the clean-up" "$(did) $(of state) $(ls "$S/why" 2>/dev/null)" "rest all a b c clean unused []  ok "
 
 # --- what the screen sees meanwhile
-anew; peek='cp "$S/status.json" "$T/peek"; jq -c "[.state, .moving]" "$T/peek" >>"$T/peeks"; [ "$(cat "$S/pid")" = $$ ] && echo pid >>"$T/peeks"'
+anew; peek='cp "$S/status.json" "$T/peek"; jq -c "[.state, .moving]" "$T/peek" >>"$T/peeks"; [ "$(cut -d" " -f1 "$S/pid")" = $$ ] && echo pid >>"$T/peeks"'
 for i in all.does does.b; do echo "$peek" >"$T/$i"; done; rm -f "$T/peeks"; echo "app_moving b; $peek; app_moving; $peek" >"$T/does.b"; hour >/dev/null
 is "from its start to its end the night is at work" "$(xargs <"$T/peeks") $(of state)" "[busy,null] pid [busy,b] pid [busy,null] pid ok"
 

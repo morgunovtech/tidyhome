@@ -25,7 +25,7 @@ It notices a version that is wholly broken. It does not notice one in which a si
 
 - The widget Tidy says which app is being updated, which one could not be updated for long, and, in red, which one is down after an update. An app that is down also gets a notice of ZimaOS.
 - The settings have a list of the apps, to leave out single ones, with the reason why an app is not updated.
-- "Safe to restart" says "Not now" while an app is being updated, is paused for a copy or goes back to its version before.
+- "Safe to restart" says "Not now" while an app is being updated, is paused for a copy or goes back to its version before, also when the clock of the server is set right meanwhile. After a night that did not end well, or two days without one, it says that the app updates are not checked.
 - Every user who is signed in to ZimaOS can see this, with the names of the apps.
 - Before the first updates a message says that they are coming.
 

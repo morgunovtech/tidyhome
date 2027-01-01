@@ -142,7 +142,7 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
   # As long as an app is being changed it says "busy" and which one, whatever the word is.
   # "last_night" of src/tidyhome lets only this very line pass to the screen, and reads the files "reasons" and "pid": who changes
   # their form changes it there as well.
-  local at word="$1" moving=null freed since first line kind name was said down="" stale="" skipped="" why="" room=6000 RECORDS=()
+  local at word="$1" moving=null who="" freed since first line kind name was said down="" stale="" skipped="" why="" room=6000 RECORDS=()
   at="$(now)"
   case "$word" in
     ok|off|unknown) keep night "$at $word" || return 1 ;;
@@ -168,8 +168,8 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
   done
   # With the second of now: the one of the last night may be from before the server started, and then nobody would believe that it is at work.
   [ -z "$CHANGING" ] || { at="$(now)" word=busy moving="\"$CHANGING\""; }
-  # By its number the screen sees that the program was cut off.
-  [ "$word" != busy ] || keep pid $$ || return 1
+  # By it the screen sees that the program was cut off. The one that watches for us works on when we were killed.
+  [ "$word" != busy ] || { who_is $$ || who_is "$BASHPID"; keep pid "${who:-$$}"; } || return 1
   case "$word" in
     ok) [ -z "$stale" ] || word=stale; [ -z "$down" ] || word=down ;;
     unknown) [ -z "$down" ] || word=down ;;

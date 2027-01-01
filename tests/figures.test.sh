@@ -265,17 +265,38 @@ sed -i '/^two/d' "$T/state/apps"
 is "one is behind" "$(writes ok | cut -c1-16) $(writes unknown | cut -c1-18)" '{"state":"stale" {"state":"unknown"'
 sed -i '/^three/d' "$T/state/apps"
 is "one that cannot be updated is no fault" "$(writes ok)" "$(wrote ok null "" "" '"one"' '"one":"its data are in a volume"')"
-# An app is being updated: as long as the program that says so is there, and the server has not started anew since.
-up="$T/uptime"; mkdir "$up"; echo "9000.12 5.0" >"$up/uptime"
-writes busy CHANGING=one >/dev/null; mkdir "$up/$(cat "$T/state/pid")"; busy='"state":"busy","moving":"one"'; cut='"state":"unknown","moving":null'
-now_is() { PROC="$up" asked | grep -oE '"state":"[a-z]*","moving":(null|"[^"]*")'; }
+# An app is being updated: as long as the program that says so is there. "pid" says which one: its number, when it began, and after which start
+# of the server. The clock has no say in it: after a power cut it is often set right in the middle of the work.
+up="$T/uptime"; mkdir -p "$up/sys/kernel/random" "$up/77"; echo one-start >"$up/sys/kernel/random/boot_id"; echo "60.12 5.0" >"$up/uptime"
+program() { echo "77 ($1) ${2:-S} 1 77 77 0 -1 4194560 900 0 0 0 1 2 0 0 20 0 1 0 ${3:-4000} 9000000 900 18446744073709551615" >"$up/77/stat"; }   # NAME [STATE [TICKS]]
+program tidy; busy='"state":"busy","moving":"one"'; cut='"state":"unknown","moving":null'
+now_is() { PROC="$up" asked | grep -oE '"state":"[a-z]*","moving":(null|"[^"]*")|^null$|^\{"update":1\}$'; }
+aged() { sed -i "s/\"at\":[0-9]*/\"at\":$((EPOCHSECONDS - $1))/" "$T/state/status.json"; }
+writes busy CHANGING=one >/dev/null; is "the writer says which program it is" "$(sed -E 's/^[1-9][0-9]* [0-9]+ [0-9a-f-]{36}$/all three/' "$T/state/pid")" "all three"
+echo "77 4000 one-start" >"$T/state/pid"
 is "an app is being updated: which one" "$(now_is) $(json "$(PROC="$up" asked)")" "$busy 1"
-echo "0.50 0.1" >"$up/uptime"; sed -i "s/\"at\":[0-9]*/\"at\":$((EPOCHSECONDS - 60))/" "$T/state/status.json"
-is "the server started anew in the middle of it: nobody is at work" "$(now_is) $(json "$(PROC="$up" asked)")" "$cut 1"
-echo "9000.12 5.0" >"$up/uptime"; is "it is not that long ago" "$(now_is)" "$busy"
-rmdir "$up/$(cat "$T/state/pid")"; is "the program was ended in the middle of it: nobody is at work" "$(now_is)" "$cut"
-rm "$T/state/pid"; is "nobody knows which program it was" "$(now_is)" "$cut"
+for i in 300 31536000 -31536000; do aged $i; is "the clock was set right by $i seconds meanwhile: it is still at work" "$(now_is)" "$busy"; done
+aged 60
+for i in 'a b' 'a) S 1 (b' '(x)' $'a\n) Z 1'; do program "$i"; is "the name of a program may be anything: $(printf %q "$i")" "$(now_is)" "$busy"; done
+program tidy S 4001; is "another program has its number by now" "$(now_is)" "$cut"
+program tidy Z; is "it was ended, and nobody has fetched it yet" "$(now_is)" "$cut"
+program tidy; echo another-start >"$up/sys/kernel/random/boot_id"; is "the server started anew, and another one began at the same moment of it" "$(now_is) $(json "$(PROC="$up" asked)")" "$cut 1"
+echo one-start >"$up/sys/kernel/random/boot_id"; : >"$up/77/stat"; is "nothing can be read of it" "$(now_is)" "$cut"
+rm "$up/77/stat"; is "the program was ended in the middle of it: nobody is at work" "$(now_is)" "$cut"
+aged 200000; is "and that was more than two days ago: no news, but updates are on" "$(now_is)" '{"update":1}'
+program tidy; rm "$up/sys/kernel/random/boot_id"; aged 60; is "which start it was cannot be seen now" "$(now_is)" "$cut"
+echo "77 4000" >"$T/state/pid"; is "nor could it be then" "$(now_is)" "$busy"
+# An earlier build of 1.4.0 wrote the number alone: there the age counts.
+echo 77 >"$T/state/pid"; is "the number alone, and as old as the server allows" "$(now_is)" "$busy"
+aged 61; is "the number alone: the server started anew since" "$(now_is) $(json "$(PROC="$up" asked)")" "$cut 1"
+echo "900000.12 5.0" >"$up/uptime"; aged 172000; is "the number alone: it is not that long ago" "$(now_is)" "$busy"
+aged 173000; is "the number alone: two days are too long" "$(now_is)" '{"update":1}'
+aged 60; rm -r "$up/77"; is "the number alone: it has ended" "$(now_is)" "$cut"
+rm "$T/state/pid"; is "no such file, as 1.3.2 left it: nobody knows which program it was" "$(now_is)" "$cut"
 rm -r "$up"
+for i in ok unknown stale down; do is "three days ago and updates are on, so the page knows that it does not know: $i" "$(tells 259200 $i "" '30,"update":1,"first":0')" '{"update":1}'; done
+is "three days ago, and updates are off" "$(tells 259200 ok "" '30,"update":0,"first":0')" null
+is "three days ago, and all is off" "$(short "$(tells 259200 off "" '30,"update":1,"first":0')" | cut -c1-21)" '{"at":N,"state":"off"'
 # More apps than any server has: the line stays one that is read, and what is in it is whole.
 for i in {1..400}; do mkdir "$T/root/var/lib/casaos/apps/an-app-with-a-long-name-$i"; printf 'an-app-with-a-long-name-%s\tskipped\t5\t0\tits "data" are in a volume\n' "$i"; done >"$T/state/apps"
 writes ok >"$T/many"; is "four hundred apps that are not updated: still read, still JSON" "$(json "$(asked)") $([ "$(grep -o an-app "$T/many" | wc -l)" -gt 200 ] && echo many)" "1 many"

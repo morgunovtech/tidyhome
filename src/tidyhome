@@ -383,12 +383,12 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   state="${BASH_REMATCH[2]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
   whole "$s" || s="${s//[^ -~]/?}"   # the night matters more than the letters of a name
   # Switched off stays so, however long ago. Any other word is about one night: after two days without a new one, or if it
-  # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now.
-  [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || return 0
-  # An app is being updated, says who has ended since, or was cut off with the server: then nobody is at work, and it would stay so for days.
-  if [ "$state" = busy ]; then
-    at_work $age ||
-      { state=unknown; s="${s%%,\"state\"*},\"state\":\"unknown\",\"moving\":null,\"down\"${s#*,\"down\"}"; }
+  # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now. That updates are on is still told: then the page
+  # says that it does not know of any. Who is at work is at work whatever the clock says: it may be set right in the middle of it.
+  if [ "$state" != busy ] || ! at_work $age; then
+    [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || { [[ "$s" != *',"update":1,"first":'* ]] || night='{"update":1}'; return 0; }
+    # An app is being updated, says who has ended since, or was cut off with the server: then nobody is at work, and it would stay so for days.
+    [ "$state" != busy ] || { state=unknown; s="${s%%,\"state\"*},\"state\":\"unknown\",\"moving\":null,\"down\"${s#*,\"down\"}"; }
   fi
   while [ $k -lt 8 ] && { IFS=$'\t' read -r kind text || [ -n "$kind" ]; }; do
     case "$kind" in images|logs|trash) [ -n "$text" ] || continue ;; *) continue ;; esac
@@ -404,10 +404,23 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   sentence; why="$text"
   night="${s%\}},\"left\":[$left],\"why\":\"$why\"${reasons:+,\"reasons\":{$reasons\}}}"
 }
-at_work() { # AGE of a word "busy", in seconds: is the program that wrote it still there? Its number alone is no proof after a restart
-  local pid="" up=""
-  { read -r pid <"$STATE/pid"; read -r up _ <"$PROC/uptime"; } 2>/dev/null
-  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ -d "$PROC/$pid" ] && [[ "$up" =~ ^([0-9]{1,10})\. ]] && [ "$1" -le "${BASH_REMATCH[1]}" ]
+at_work() { # AGE of a word "busy", in seconds: is the program that wrote it still there? Its number alone is no proof, another one may have it by now.
+  # The file "pid": NUMBER TICKS BOOT, see "who_is". The age counts only if there is nothing but the number (an earlier build of 1.4.0, or
+  # /proc did not tell more): then the word is no older than the server is up, and no older than two days. 1.3.2 wrote no such file.
+  local pid="" was="" up="" who=""
+  { read -r pid was <"$STATE/pid"; } 2>/dev/null
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [ -n "$was" ]; then who_is "$pid" && [ "$who" = "$pid $was" ]; return; fi
+  { read -r up _ <"$PROC/uptime"; } 2>/dev/null
+  [ -d "$PROC/$pid" ] && [[ "$up" =~ ^([0-9]{1,10})\. ]] && [ "$1" -le "${BASH_REMATCH[1]}" ] && [ "$1" -le 172800 ] && [ "$1" -ge -3600 ]
+}
+who_is() { # PID -> "who": its number, when it began in ticks since the start of the server, and which start that was. 1: it has ended, or cannot be seen
+  local s="" boot=""
+  who=""
+  { IFS= read -r -d '' s <"$PROC/$1/stat"; } 2>/dev/null
+  { read -r boot <"$PROC/sys/kernel/random/boot_id"; } 2>/dev/null
+  # Its name stands in brackets and may have blanks and brackets of its own: counted from the last one. Z and X: it has ended, and only waits to be fetched.
+  [[ "${s##*) }" =~ ^[^ZXx]\ ([-0-9]+\ ){18}([0-9]+)\  ]] && who="$1 ${BASH_REMATCH[2]}${boot:+ $boot}"
 }
 whole() { # is every letter of it whole UTF-8? What is not is the same list as in "quote"; no program is started here either
   local LC_ALL=C s="$1" t=$'\x80'-$'\xBF'
