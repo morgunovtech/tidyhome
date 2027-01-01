@@ -275,15 +275,25 @@ var GS = (function () {
         var mine = fresh;
         fresh = [];
         function again(s) {
-          var all = mine
-            .filter(young)
-            .map(function (x) {
-              return x.change;
-            })
-            .reduce(lay, s);
+          var want = {},
+            seen = {};
+          /* On an empty profile a change says by itself which app it ticks or takes off; of several the last one counts. */
+          mine.filter(young).forEach(function (x) {
+            var mark = clean(lay({}, x.change));
+            Object.keys(x.back).forEach(function (id) {
+              seen[id] = Math.max(own(seen, id) ? seen[id] : 0, x.back[id]);
+            });
+            Object.keys(mark.unskipped).forEach(function (id) {
+              delete want[id];
+            });
+            mark.skip.forEach(function (id) {
+              want[id] = own(seen, id) ? seen[id] : 0;
+            });
+          });
           /* Only what leaves an app alone is laid again, so the worst a late look can do is to leave an app alone: a lost "update it" waits until somebody ticks again. */
-          var gone = all.skip.filter(function (id) {
-            return s.skip.indexOf(id) < 0;
+          /* Who takes a tick off notes when. A note newer than any this window had seen when it ticked means that somebody did so since, and then it stays off; a profile that was only written over has none, or an old one. So no clock of a device is asked. */
+          var gone = Object.keys(want).filter(function (id) {
+            return s.skip.indexOf(id) < 0 && !(s.unskipped[id] > want[id]);
           });
           gone.forEach(function (id) {
             delete s.unskipped[id];
@@ -387,7 +397,7 @@ var GS = (function () {
           if (once && JSON.stringify(clean(s)) === JSON.stringify(held)) {
             return; /* too late, or it is there: nothing to repair, and what was read may be old by now */
           }
-          var tick = { change: change, at: Date.now(), who: localStorage.getItem("access_token") };
+          var tick = { change: change, back: held.unskipped, at: Date.now(), who: localStorage.getItem("access_token") };
           return call(JSON.stringify(bare ? s : clean(s))).then(
             function () {
               held = clean(s);

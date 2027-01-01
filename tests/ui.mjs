@@ -1025,67 +1025,90 @@ const windows = async () => {
 // Two windows save at the same moment: both have read the profile before either writes, and the one that writes last knows nothing of the other.
 // ZimaOS keeps what it was sent last, whole. "late": the answer to the first comes only after the second has written; "refused": the second is.
 const HOLD = `(() => { const ask = fetch; window.held = 0; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u) || o?.method !== "POST") return ask(u, o); posts++; if (posts > 1) return ask(u, o); held = 1; await new Promise((r) => (window.go = r)); if (window.refuse) return new Response("{}", { status: 500 }); const r = await ask(u, o); await new Promise((f) => setTimeout(f, window.slow || 0)); return r; }; })()`;
+// The second look comes when the case says so, not two seconds later: else a slow computer would be late for it, or a fast one early. The clock
+// of the page stands still, so that no tick grows too old meanwhile. HELD goes into the page before the first click, LOOK lets the look run.
+const HELD = `(() => { const go = setTimeout, now = Date.now(); window.setTimeout = (f, ms, ...x) => (ms === 2000 ? ((window.look = f), 0) : go(f, ms, ...x)); Date.now = () => now; })()`;
+const LOOK = `(() => { const f = window.look; window.look = null; f?.(); return !!f; })()`;
+const looks = async (t, what) => (ok((await t.until("window.look", 6000)) && (await t.js(LOOK)), `${what}: the second look comes`), await wait(1500));
 const atOnce = async (how) => {
   const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), a = await ready(s), b = await ready(s), what = `two windows at the same moment${how ? `, ${how}` : ""}`;
   const kept = (is) => b.until(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join() === "${is}")`, 8000);
   await openUpdates(a), await openUpdates(b);
-  for (const t of [a, b]) await t.js(HOLD);
+  for (const t of [a, b]) await t.js(HELD), await t.js(HOLD);
   await a.js(`window.slow = ${how === "late" ? 1000 : 0}`), await b.js(`window.refuse = ${how === "refused"}`);
   await Promise.all([tick(a, "Photos"), tick(b, "Music")]);
   ok((await a.until("held")) && (await b.until("held")), `${what}: both have read, none has written`);
   await a.js("go()"), await kept("demo3");
   await b.js("go()");
+  for (const t of [a, b]) await t.until(`!/Saving/.test(${STATUS})`);
+  await looks(a, what);
+  if (how !== "refused") await looks(b, what);
   ok(await kept(how === "refused" ? "demo3" : "demo3,demo5"), `${what}: no tick is lost`, await b.js(PROFILE));
-  await wait(3000);
   ok((await a.js("posts")) <= 2 && (await b.js("posts")) === 1, `${what}: it is put right once`, [await a.js("posts"), await b.js("posts")]);
   await says(b, what, how === "refused" ? "" : SAVED, how === "refused" ? "Not saved: updates of Music. Set it again." : "");
   ok(!a.errors.length && !b.errors.length, `${what}: no errors of ours`, [...a.errors, ...b.errors]);
   a.close(), b.close(), s.stop();
 };
-// The second look is for that moment only. "asleep": the page stands still right after the tick, as on a locked phone, and meanwhile the other
-// window has the last word. "login": somebody else has signed in meanwhile. In both the profile stays as it was written last.
+// The second look is for that moment only. "asleep": the page stood still right after the tick, as on a locked phone, and the look comes late;
+// "set back": the clock was. "login": somebody else has signed in meanwhile. In all of them the profile stays as it was written last.
 // The tick is one that the look would lay again: "do not update".
+const LATER = (ms) => `(() => { const now = Date.now() + ${ms}; Date.now = () => now; })()`;
 const notNow = async (how) => {
   const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), first = { v: 1, told: true, toldUpdates: true }, a = await ready(s, first), b = await ready(s, first);
   const skips = () => b.js(`${PROFILE}.then((d) => (d.skip || []).join())`), what = `a second look that is not wanted, ${how}`;
   await openUpdates(a);
+  await a.js(HELD);
   await tick(a, "Photos");
-  ok((await a.until(`${STATUS} === "${SAVED}"`, 3000)) && (await skips()) === "demo3", `${what}: the first choice is saved`, await a.js(STATUS));
-  if (how === "asleep") await a.c("Debugger.enable"), await a.c("Debugger.pause");
-  else await a.js(`localStorage.setItem("access_token", localStorage.getItem("access_token") + " ")`);
+  ok((await a.until(`${STATUS} === "${SAVED}"`, 6000)) && (await skips()) === "demo3", `${what}: the first choice is saved`, await a.js(STATUS));
   await putProfile(b, first);
-  if (how === "asleep") await wait(6000), await a.c("Debugger.resume"), await a.c("Debugger.disable");
-  await wait(4000);
+  await a.js({ asleep: LATER(6000), "set back": LATER(-1000), login: `localStorage.setItem("access_token", localStorage.getItem("access_token") + " ")` }[how]);
+  await looks(a, what);
   ok((await skips()) === "", `${what}: the later choice stays`, await skips());
   ok(!a.errors.length, `${what}: no errors of ours`, a.errors);
   a.close(), b.close(), s.stop();
 };
-// The second look lays only "do not update" again. One window takes an app off the list, the other puts it back and closes: it stays on the list.
+// What another window has chosen since then stays, whether it ticked or emptied the box; what was only written over comes back.
 const leftAlone = async () => {
-  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), first = { v: 1, told: true, toldUpdates: true, skip: ["demo3"] }, a = await ready(s, first), b = await ready(s, first);
-  const skips = () => a.js(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join())`), is = (x) => a.until(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join() === "${x}")`, 1500);
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), first = { v: 1, told: true, toldUpdates: true, skip: ["demo3"], unskipped: { demo5: 1000, demo12: 1000 } }, a = await ready(s, first), b = await ready(s, first);
+  const skips = () => a.js(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join())`), is = (x) => a.until(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join() === "${x}")`, 6000);
+  const again = async () => (await a.reload(), await a.until(DRAWN), await openUpdates(a), await a.js(HELD)), what = (x) => `a later choice, ${x}`;
   await openUpdates(a), await openUpdates(b);
+  await a.js(HELD), await b.js(HELD);
   await tick(a, "Photos");
-  ok(await is(""), "a later \"do not update\": the first window has taken the app off", await skips());
+  ok(await is(""), what("the first window has taken the app off"), await skips());
   // Its box still shows the tick, so it takes two clicks.
   await tick(b, "Photos", "Photos");
-  ok(await is("demo3"), "a later \"do not update\": the second window has put it back", await skips());
+  ok(await is("demo3"), what("the second window has put it back"), await skips());
+  await looks(a, what("put back"));
+  ok((await skips()) === "demo3", what("put back: the second look leaves it"), await skips());
+  // The other way round: this window ticks, the other one empties the box. Once without a note of an earlier time, once with one.
+  for (const [name, id] of [["Notes", "demo8"], ["Music", "demo5"]]) {
+    await tick(a, name);
+    ok(await is(`demo3,${id}`), what(`${name} is ticked`), await skips());
+    // Its box does not show the tick yet.
+    await tick(b, name, name);
+    ok(await is("demo3") && (await a.js(`${PROFILE}.then((d) => d.unskipped.${id} > 1000)`)), what(`${name} is taken off by the other window, and when`), await a.js(PROFILE));
+    await looks(a, what(`${name} taken off`));
+    ok((await skips()) === "demo3", what(`${name} taken off: the second look does not put it back`), await skips());
+  }
   b.close();
-  await wait(4000);
-  ok((await skips()) === "demo3", "a later \"do not update\": the second look of the first window leaves it", await skips());
   // Several at once, and another window wipes out all of it: only "do not update" comes back.
-  await a.reload(), await a.until(DRAWN), await openUpdates(a);
+  await putProfile(a, first), await again();
   await tick(a, "Photos", "Music", "Notes");
   ok(await is("demo5,demo8"), "several choices at once are saved", await skips());
-  await putProfile(a, { ...first, unskipped: { demo5: 1000, demo12: 1000 } });
-  ok(await a.until(`${PROFILE}.then((d) => d.skip.slice().sort().join() === "demo3,demo5,demo8")`, 5000), "wiped out: every \"do not update\" comes back, and no app is taken off the list", await skips());
+  await a.until(`!/Saving/.test(${STATUS})`);
+  await putProfile(a, first);
+  await looks(a, "wiped out");
+  ok(await is("demo3,demo5,demo8"), "wiped out: every \"do not update\" comes back, and no app is taken off the list", await skips());
   ok(await a.js(`${PROFILE}.then((d) => Object.keys(d.unskipped).join() === "demo12")`), "what came back is not noted as taken off any more", await a.js(PROFILE));
-  // On and off again in one window: the earlier of the two is not laid again.
-  await a.reload(), await a.until(DRAWN), await openUpdates(a);
-  await tick(a, "Git", "Git");
-  await wait(4000);
-  ok((await skips()) === "demo3,demo5,demo8", "ticked and emptied in one window: it stays empty", await skips());
-  ok(!a.errors.length && !b.errors.length, "a later \"do not update\": no errors of ours", [...a.errors, ...b.errors]);
+  // On and off again in one window: the earlier of the two is not laid again, not even if the answer to the later one was lost.
+  for (const turns of [[1, 1], [1, -1]]) {
+    await again(), await a.js(TURNS);
+    await answered(a, `ticked and emptied, ${turns}`, turns, () => tick(a, "Git", "Git"));
+    await looks(a, `ticked and emptied, ${turns}`);
+    ok((await skips()) === "demo3,demo5,demo8", `ticked and emptied in one window, ${turns}: it stays empty`, await skips());
+  }
+  ok(!a.errors.length && !b.errors.length, "a later choice: no errors of ours", [...a.errors, ...b.errors]);
   a.close(), s.stop();
 };
 // The settings are open while the server tells something new of an app.
@@ -1660,7 +1683,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("login"), leftAlone(), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("set back"), notNow("login"), leftAlone(), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
   news: () => [news(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],
