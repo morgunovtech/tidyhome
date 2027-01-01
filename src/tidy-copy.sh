@@ -71,8 +71,9 @@ copies_at() { # where a copy may still lie, a line "here" or "away" and the fold
   while IFS= read -r place; do
     [[ "$place" = /media/?* && "$place/" != */../* ]] || continue
     at="$place/.tidyhome"
-    if [ -e "$ROOT$at/settings" ]; then printf 'here\t%s\n' "$at/settings"
-    elif [ -e "$ROOT$at/settings.new" ] || [ -e "$ROOT$at/settings.old" ]; then printf 'here\t%s\n' "$at"
+    # Half a copy, or the one before, may lie beside a whole one when a night was cut off: then it is the folder above that has to go.
+    if [ -e "$ROOT$at/settings.new" ] || [ -e "$ROOT$at/settings.old" ]; then printf 'here\t%s\n' "$at"
+    elif [ -e "$ROOT$at/settings" ]; then printf 'here\t%s\n' "$at/settings"
     else
       place="$(place_of "$place")"
       [[ "$place" = /media/* && "${DEVICE[$place]:-}" = /dev/* ]] || printf 'away\t%s\n' "$at/settings"   # else the disk is there, and somebody has deleted it
