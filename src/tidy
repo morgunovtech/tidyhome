@@ -954,7 +954,11 @@ why_not() { # APP: a night would not look for a new version of it, and WHY says 
 }
 dry_updates() { # asks no registry: whether there is a new version only the night finds out
   local WHY="" app since list=()
+  # All for which a night updates none, in its order
+  [ "$TIDY" = 1 ] || { echo "No app would be updated: switched off in settings.conf (TIDY)."; return 0; }
+  ! orphan || { echo "No app would be updated: the module of TidyHome was removed."; return 0; }
   [ "$UPDATE" = 1 ] || { echo "No app would be updated: switched off in settings.conf (UPDATE)."; return 0; }
+  able "${NEEDED[@]}" && data_there || { echo "No app would be updated: $WHY."; return 0; }
   # A desk of its own: without the lock a night may be at work, and that one is not to be touched.
   local LOCK="$LOCK-dry-$$"
   trap clear_desk EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM

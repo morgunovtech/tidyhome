@@ -1942,6 +1942,14 @@ is "dry run: and one that has its turn" "$(says '^  fine: a new version would be
 is "dry run: nothing is written, and the folder of a night at work stays" "$([ "$(files_of "$S")" = "$was" ] && echo same) $(ls "$T/lock-apps") $(ls -d "$T"/lock-dry-* 2>/dev/null)" "same of a night "
 rm -r "$T/lock-apps"; rm "$S/updates-since"; hour tidy_dry >/dev/null; is "dry run: the day before the first" "$(says 'begin a day after the first night') $(ls "$S/updates-since" 2>/dev/null)" "1 "
 echo UPDATE=0 >"$H/settings.conf"; hour tidy_dry >/dev/null; is "dry run: UPDATE=0" "$(says '^No app would be updated') $(says '^  fine')" "1 0"
+# Whatever keeps a whole night from updating is told, and no app is promised anything.
+echo TIDY=0 >"$H/settings.conf"; hour tidy_dry >/dev/null; is "dry run: TIDY=0" "$(says '^No app would be updated: switched off in settings.conf (TIDY)\.$') $(says '^  fine')" "1 0"
+rm "$H/settings.conf"; : >"$H/from-module"; hour tidy_dry >/dev/null; is "dry run: the module was removed" "$(says '^No app would be updated: the module of TidyHome was removed\.$') $(says '^  fine')" "1 0"; rm "$H/from-module"
+mkdir -p "$T/ill"; printf '#!/bin/sh\nexit 1\n' >"$T/ill/rsync"; chmod +x "$T/ill/rsync"; ( PATH="$T/ill:$PATH"; hour tidy_dry >/dev/null ); rm -r "$T/ill"
+is "dry run: rsync is broken" "$(says '^No app would be updated: the program rsync is missing or does not work as it must\.$') $(says '^  fine')" "1 0"
+mv "$R/DATA" "$R/DATA.off"; hour tidy_dry >/dev/null; mv "$R/DATA.off" "$R/DATA"
+is "dry run: /DATA is not there" "$(says '^No app would be updated: the folder /DATA is not there, or nothing is in it\.$') $(says '^  fine')" "1 0"
+hour tidy_dry >/dev/null; is "dry run: with all that in order it has its turn" "$(says '^No app') $(says '^  fine: a new version would be looked for$')" "0 1"
 }
 
 # The longest first, so that they begin first.
