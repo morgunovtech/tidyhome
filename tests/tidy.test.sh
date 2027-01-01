@@ -1776,7 +1776,7 @@ X
 hour() { night eval '. "$T/pieces"; '"$*"; }
 did() { hour "$@" >/dev/null; called; }
 files_of() { ( cd "$1" 2>/dev/null && find . -type f ! -name pid -exec sha256sum {} + | LC_ALL=C sort ); }
-anew() { rm -rf "${S:?}" "$COPIED" "$T"/*.does "$T"/{rest.fails,journal,docker.silent} "$H/settings.conf"; docks; for i in a b; do app "$i" </dev/null; done; at "$DAY"; mkdir -p "$S"; echo "$base" >"$S/updates-since"; echo "$((base + DAY)) 0 0 0" >"$S/clock"; night write_status ok >/dev/null; }
+anew() { rm -rf "${S:?}" "$COPIED" "$T"/*.does "$T"/{rest.fails,journal,docker.silent} "$H/settings.conf"; mkdir -p "$R/DATA/AppData"; docks; for i in a b; do app "$i" </dev/null; done; at "$DAY"; mkdir -p "$S"; echo "$base" >"$S/updates-since"; echo "$((base + DAY)) 0 0 0" >"$S/clock"; night write_status ok >/dev/null; }
 cut_up() { mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; }
 steps=clean_one
 
@@ -1840,7 +1840,8 @@ is "back: broken off, and the nights are off: none is promised" "$(by_hand tidy_
 : >"$T/enabled"; is "back: broken off, and they are on" "$(by_hand tidy_back a) $(says 'in the middle\. The next night or the next start of the server finishes it, or now')" "130 1"; rm -f "$T/enabled"
 
 # --- off, and before everything is removed
-anew; is "off: nothing was cut off" "$(hour tidy_off) $(called) $(of state)" "0  off"
+anew; is "off: nothing was cut off" "$(hour tidy_off) $(called) $(of state) $(says 'cannot be seen')" "0  off 0"
+anew; mv "$R/DATA" "$R/DATA.off"; is "off: the disk with /DATA is not there: off, and that nobody can see what was cut off" "$(hour tidy_off) $(of state) $(says '^The night service is off') $(says '^But whether an update .* cannot be seen: the folder /DATA is not there.* tidy finish$')" "0 off 1 1"; mv "$R/DATA.off" "$R/DATA"
 anew; cut_up; echo ': >"$COPIES/kept/a/good"; app_done a' >"$T/all.does"
 is "off: what was cut off is finished, and it says so first" "$(hour tidy_off) $(called) $(of state) $(grep -n 'may take many minutes' "$T/said" | cut -d: -f1)" "0 rest 180 all  off 1"
 is "off: of one that nobody spoke of, that it is finished" "$(says '^  a: its last update is finished$')" 1
@@ -1850,7 +1851,7 @@ anew; cut_up; echo 'rm -r "$COPIES/kept/a"; journal "a: its last update was cut 
 is "off: TidyHome itself has put it right: not a word of a hand, nor of data that are nowhere" "$(hour tidy_off) $(says '^  a: ') $(says '^  a: its last update was cut off, and the version before is there$') $(says 'by hand') $(says aside)" "0 1 1 0 0"
 anew; flock "$T/lock" sleep 3 & sleep 0.5; is "off: somebody is at work: the timer is off already, and it says so" "$(TIDYHOME_WAIT=1 hour tidy_off) $(says '^The timer is off.*once more: .* tidy off$')" "1 1"; wait
 anew; cut_up; is "off: it cannot be finished: off all the same, and where the data are" "$(hour tidy_off) $(of state) $(says "$COPIED/kept/a$")" "1 off 1"
-leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave ); }
+leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave "$@" ); }
 is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a$") $(says 'move the folder named above')" "1 1 1"
 anew; echo - >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'An app may still be paused, but which one cannot be told any more\..*sudo docker unpause NAME\.') $(says 'folder named above')" "1 1 0"
 anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"; mkdir -p "$COPIED/try"
@@ -1863,7 +1864,18 @@ paused() { anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"
 paused; mkdir -p "$COPIED/try"; is "leave: paused, and Docker is silent: the folder is there, so nothing goes, and it says what to do" "$(leave) $(says "gone for good: move $COPIED to another place, then run this again")" "1 1"
 mv "$COPIED" "$T/moved-away"; is "leave: it was moved away as told: it goes, and how to wake that app" "$(leave) $(says "^  Docker does not answer, and $COPIED is not there any more: TidyHome goes without finishing") $(says '^  a may still be paused.*sudo docker unpause 000000000000\.') $(ls "$T/moved-away")" "0 1 1 try"; rm -r "$T/moved-away"
 paused; rm -rf "$COPIED"; ln -s "$T/nowhere" "$COPIED"; is "leave: a link stands there: not moved away" "$(leave)" 1; rm "$COPIED"
-paused; rm -rf "$COPIED"; mv "$R/DATA" "$R/DATA.off"; is "leave: the disk with it is not there: that is not moved away" "$(leave)" 1; mv "$R/DATA.off" "$R/DATA"
+paused; rm -rf "$COPIED"; mv "$R/DATA" "$R/DATA.off"; is "leave: the disk with it is not there: that is not moved away" "$(leave)" 2
+is "leave: the disk is lost for good, and a person says so: it goes, and how to wake that app" "$(leave --data-is-lost) $(says '^  a may still be paused')" "0 1"; mv "$R/DATA.off" "$R/DATA"
+# Without the disk nobody can see whether an update was cut off.
+for sign in gone empty; do
+  anew; rm -rf "$COPIED"; mv "$R/DATA" "$R/DATA.off"; [ "$sign" = gone ] || mkdir "$R/DATA"
+  is "leave: /DATA is $sign: nothing may go, why, and the way out" "$(leave) $(called) $(says '^  Whether an update of an app was cut off cannot be seen: the folder /DATA is not there, or nothing is in it\.') $(says 'lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost$')" "2  1 1"
+  is "leave: /DATA is $sign, and a person says that it is lost" "$(leave --data-is-lost) $(says 'cannot be seen')" "0 0"
+  : >"$T/docker.silent"; is "leave: /DATA is $sign and lost, and Docker with it" "$(leave --data-is-lost)" 0
+  rm -rf "${R:?}/DATA"; mv "$R/DATA.off" "$R/DATA"
+done
+anew; cut_up; is "leave: /DATA is there: that it is lost is not believed" "$(leave --data-is-lost) $(says "$COPIED/kept/a$")" "1 1"
+anew; rm -rf "$COPIED"; is "leave: /DATA is there and holds no copies: it goes as ever" "$(leave) $(called) $(cat "$T/said")" "0 rest 180 all  "
 paused; rm -rf "$COPIED"; mkdir -p "$T/sys/class/net/tidyhome-try0"; is "leave: the wall of a rehearsal stands: a restart first" "$(leave) $(says 'restart the server, then run this again')" "1 1"; rm -r "$T/sys/class/net/tidyhome-try0"
 paused; rm -rf "$COPIED"; rm "$T/docker.silent"; is "leave: Docker answers: then that app is woken first" "$(leave)" 1
 # A server whose Docker is broken must be able to get rid of TidyHome.

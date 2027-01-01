@@ -20,6 +20,8 @@ left() { # what must not be there after "uninstall"
 }
 # shellcheck disable=SC2329
 empty() { local l; l="$(left)"; [ -z "$l" ] || { echo "$l"; return 1; }; }   # it says what is there
+# Every server has this folder; without it nobody can tell whether an update was cut off.
+had_data=1; [ -n "$(ls -A /DATA 2>/dev/null)" ] || { had_data=0; mkdir -p /DATA/AppData; }
 before="$(sum)" bench="$(left)"   # the bench puts one saved layout there
 
 cp /etc/os-release /tmp/os-real
@@ -249,6 +251,15 @@ mkdir /var/lib/casaos/apps/an-app; printf 'an-app\tdown\t5\t0\tit did not come b
 $G check >/tmp/gs-on; t "check: an app is down, exit code 1, and not its name" test "$?$(grep -c '^1 app is down after an update' /tmp/gs-on)$(grep -c an-app /tmp/gs-on)" = 110
 t "an app is down: \"on\" has nothing to complain about" $G on
 rmdir /var/lib/casaos/apps/an-app
+if [ $had_data = 0 ]; then
+  mv /DATA /DATA.off
+  t "uninstall, and /DATA is not there: refused" not $G uninstall
+  cp /tmp/gs-out /tmp/gs-on; t "uninstall, and /DATA is not there: says why, and the way out" bash -c "grep -q '^Nothing was removed' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
+  t "uninstall, and /DATA is not there: everything stays" test -f $G -a -f $DIR/tidy; t "uninstall, and /DATA is not there: the night service is on again" systemctl is-active $N.timer
+  t "uninstall, and /DATA is lost" $G uninstall --data-is-lost; t "uninstall, and /DATA is lost: nothing is left" empty
+  mv /DATA.off /DATA; bash install.sh --yes >/dev/null 2>&1
+fi
+t "uninstall with a word it does not know: refused" not $G uninstall --all; t "and nothing is gone" $G check
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" empty
@@ -442,5 +453,6 @@ t "uninstall names the module that stays" bash -c "$G uninstall | grep -q 'zpkg 
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: nothing is left" empty
 rm -r $M /run/systemd/system/tidyhome-module.service; systemctl daemon-reload
+[ $had_data = 1 ] || rmdir /DATA/AppData /DATA
 umount /etc/os-release; rm -f /tmp/gs-out /tmp/gs-on /tmp/gs-cp /tmp/other.html /tmp/home.js /tmp/os-real
 exit $bad

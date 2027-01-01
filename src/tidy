@@ -972,6 +972,7 @@ tidy_on() {
 }
 
 tidy_off() {
+  local WHY=""
   systemctl disable --now "$TIDY_TIMER" 2>/dev/null
   systemctl stop "$TIDY_SERVICE" "$TIDY_FINISH" 2>/dev/null
   [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" != enabled ] || { echo "systemd did not switch the timer off." >&2; return 1; }
@@ -983,6 +984,7 @@ tidy_off() {
   # A night that was stopped in the middle of a change leaves the app standing still, and no other night will come.
   put_right_aloud || { echo "The night service is off, but an update is not finished. The next start of the server tries it again, or now: $AGAIN finish" >&2; return 1; }
   echo "The night service is off. The home screen stays as it is. Back: $AGAIN on"
+  data_there || echo "But whether an update of an app was cut off cannot be seen: $WHY. When it is back, the next start of the server looks, or this: $AGAIN finish"
 }
 
 without_docker() { # for who wants to remove TidyHome. A server whose Docker is gone must be able to get rid of it, and what that leaves behind is said
@@ -990,12 +992,17 @@ without_docker() { # for who wants to remove TidyHome. A server whose Docker is 
   [ ! -e "$COPIES" ] || echo "  If Docker is gone for good: move $COPIES to another place, then run this again. Do not delete it: the newest data of an app may lie only there, and an app that an update has stopped stays stopped until Docker is back." >&2
 }
 gone_for_good() { # Docker is silent, an app is still marked as paused, and a person has moved the copies away, as "without_docker" says: then nothing is
-  # left to do here. Not if /DATA itself is missing, for then the copies are only out of sight
-  [ -e "$(state frozen)" ] && [ ! -e "$COPIES" ] && [ ! -L "$COPIES" ] && data_there && ! wall_left && ! docker_answers
+  # left to do here. "tidy_leave" has asked before whether /DATA itself is only out of sight
+  [ -e "$(state frozen)" ] && [ ! -e "$COPIES" ] && [ ! -L "$COPIES" ] && ! wall_left && ! docker_answers
 }
-tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands it on. 1: something of an update is left, and nothing may be removed
+tidy_leave() { # [--data-is-lost], for "uninstall", which holds the lock as its number 9 and hands it on. 1: something of an update is left, and nothing may
+  # be removed; 2: that cannot be seen, for the disk with /DATA is not there, and nobody has said that it will not come back
   local dir WHY=""
   [ "/proc/self/fd/9" -ef "$LOCK" ] && flock -n 9 || { echo "This is a part of: sudo /etc/tidyhome/tidyhome uninstall" >&2; return 1; }
+  data_there || [ "${1:-}" = --data-is-lost ] || {
+    echo "  Whether an update of an app was cut off cannot be seen: $WHY. Bring that disk back, or restart the server, then run this again." >&2
+    echo "  If its data are lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost" >&2
+    return 2; }
   if gone_for_good; then
     echo "  Docker does not answer, and $COPIES is not there any more: TidyHome goes without finishing that update."
     echo "  $(still_paused)"
@@ -1179,7 +1186,7 @@ case "${1:-status}" in
   --dry-run) root "$1"; tidy_dry ;;
   finish|rest) root "$1"; to_unit; "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
-  leave) root "$1"; tidy_leave ;;   # for "tidyhome uninstall"
+  leave) root "$1"; tidy_leave "${2:-}" ;;   # for "tidyhome uninstall"
   try) [ $# = 2 ] || [ $# = 3 ] || usage; NO_ROOT=2 root "$@"; tidy_try "${@:2}" ;;
   back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; NO_ROOT=2 root "$@"; tidy_back "${@:2}" ;;
   *) usage ;;
