@@ -95,6 +95,7 @@ bash install.sh --dry-run 2>&1 | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/g
 t "the plan names commands" test "$(grep -cE ' (tidy --dry-run|tidy off|uninstall)$' /tmp/gs-named)" = 3
 t "a dry run of a night" $G tidy --dry-run
 t "only root sees the state" test "$(stat -c '%a %u' $S $S/status.json | xargs)" = "700 0 600 0"
+t "every file of the night is there: it says how the disks are" bash -c "$DIR/tidyhome tidy health --json 2>&1 | jq -e '.at > 0 and (.items | type) == \"array\"'"
 echo 7 >$S/mark; chmod 600 $S/mark
 t "files belong to root" test -z "$(find $DIR ! -user root -o -perm -002 ! -type l)"
 sleep 1
