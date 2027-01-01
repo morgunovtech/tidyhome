@@ -26,12 +26,13 @@ curl -fsSL --proto '=https' -o "$W/web/last/tidyhome.raw" https://github.com/mor
 machine_web
 
 machine_disk 24G tests/vm-inside.sh
+truncate -s 400M "$W/extra.1" "$W/extra.2" "$W/extra.3"   # for an array and a disk of their own, which the test breaks
 machine_on 6G "$W/serial"
 tail -f -n +1 --pid=$vm "$W/serial" | tr -d '\r' &
 { until grep -aq '^READY FOR A BROWSER' "$W/serial"; do sleep 1; done
   timeout 240 node tests/vm-page.mjs http://127.0.0.1:8088 "$W/web" && touch "$W/page.good"; touch "$W/web/page.done"; } &
-for _ in $(seq 660); do kill -0 $vm 2>/dev/null || break; sleep 1; done
-! kill $vm 2>/dev/null || echo "FAIL  the machine did not end by itself in 11 minutes"
+for _ in $(seq 720); do kill -0 $vm 2>/dev/null || break; sleep 1; done
+! kill $vm 2>/dev/null || echo "FAIL  the machine did not end by itself in 12 minutes"
 wait $vm || true; sleep 1
 [[ -f "$W/page.good" ]] || { echo "FAIL  the page in the browser, see above"; exit 1; }
 ! grep -aq '^FAIL' "$W/serial" && grep -aq '^THE END: 0' "$W/serial"

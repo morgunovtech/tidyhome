@@ -15,7 +15,7 @@
 #                        uninstall --data-is-lost: also without /DATA, when that disk is lost for good
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.4.0
+VERSION=1.5.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
@@ -96,7 +96,7 @@ fonts() { # IBM Plex Sans goes inside the page: there is no folder of ZimaOS to 
 addition() { # what is added to the page
   local js n
   js="$(cat "$HERE/home.js")" && [ -n "$js" ] && [ -s "$HERE/home.css" ] || return 1
-  js="${js//@FULL@/"$FULL_WARN,$FULL_CRIT,$FULL_FREE"}" js="${js//@VERSION@/"$VERSION"}"
+  js="${js//@VERSION@/"$VERSION"}"
   # The number by which an open page learns that the server has another one.
   read -r n _ < <({ printf '%s' "$js"; cat "$HERE/home.css"; } | cksum)
   printf '%s\n' "$MARK"; fonts; cat "$HERE/home.css"
@@ -180,13 +180,31 @@ members() { # the physical disks under a block device: of an array all of them, 
     real="$(readlink -f "$SYS/class/block/$d")"; real="${real%/*}"; echo "${real##*/}"
   else echo "$d"; fi
 }
-examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000".
-  # A sleeping disk is not woken: its last answer stays, with its time.
-  local path d out line old new="" hot asked file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first
+# Of its own tests the newest one that came to its end counts: one that was broken off says nothing of the disk. A failed one is as bad as the word of
+# the disk about itself. "running" and "aborted" are told of the newest. The numbers of the results are those of ATA and NVMe.
+# shellcheck disable=SC2016  # variables of jq
+ASK_DISK='(.temperature.current // 0) as $t
+  | ([.ata_smart_self_test_log.standard.table[]?.status.value | . / 16 | floor | if . == 0 then "ok" elif . <= 2 then "aborted" elif . <= 8 then "failed" elif . == 15 then "running" else "unknown" end]
+    + [.nvme_self_test_log.table[]?.self_test_result.value | if . == 0 then "ok" elif . >= 5 and . <= 7 then "failed" else "aborted" end]) as $tests
+  | ([$tests[] | select(. == "ok" or . == "failed")][0] // "none") as $ended
+  | (if ((.ata_smart_data.self_test.status.value // 0) / 16 | floor) == 15 or (.nvme_self_test_log.current_self_test_operation.value // 0) > 0 then "running"
+     elif $ended == "failed" then "failed" else $tests[0] // "none" end) as $test
+  | def raw($ids): [.ata_smart_attributes.table[]? | select(.id as $i | $ids | index($i)) | .raw.value] | add // 0;
+  (if .smart_status.passed == false or (.smart_status.passed and $ended == "failed") then "failing"
+   elif .smart_status.passed == null then "unknown"
+   elif raw([197, 198]) > 0 then "sectors"
+   elif (.nvme_smart_health_information_log.percentage_used // 0) >= 100 then "worn"
+   elif $t >= $hot then "hot" else "ok" end) + " \($t) \(.power_on_time.hours // 0) \(raw([5])) \(raw([197, 198])) \($test)"'
+examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000", and behind that for src/tidy-health.sh
+  # the hours it has run, the sectors it has moved elsewhere, those it cannot read, its own test, and a sum that tells the disk from another one.
+  # A sleeping disk is not woken: its last answer stays, with its time. Not that of a disk that had the same letter before.
+  local path d out line old new="" hot asked more who file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first
   for path in "$SYS"/block/{sd,nvme,mmcblk}*; do
     [ -e "$path" ] || continue
-    d="${path##*/}"; old="$(grep "^$d " "$RUN/health" 2>/dev/null)"
-    asked="${old##* }"; [[ "$asked" =~ ^[0-9]+$ ]] || asked=0
+    d="${path##*/}"; who="$(cat "$path/device/wwid" "$path/wwid" "$path/device/cid" "$path/diskseq" "$path/size" 2>/dev/null | cksum | cut -d' ' -f1)"
+    # A line of four fields is of 1.4.0 and before, until the server restarts.
+    old="$(grep -E "^$d (.* $who|[^ ]+ [^ ]+ [^ ]+)\$" "$RUN/health" 2>/dev/null)"
+    read -r _ _ _ asked more <<<"$old"; [ -z "$old" ] || [ -n "$more" ] || old+=" 0 0 0 none $who"; [[ "$asked" =~ ^[0-9]+$ ]] || asked=0
     case "$d" in
       *boot[0-9]|*rpmb) continue ;;
       mmcblk*) # eMMC has no SMART: a step of 10 % of its life at a time, 0x0b is past the end
@@ -197,21 +215,16 @@ examine() { # what each disk says of itself and when it said so, into $RUN/healt
           out=$((out > hot ? out : hot))
           [ "$out" = 0 ] || { asked=$EPOCHSECONDS; [ "$out" -ge 11 ] && line=worn || line=ok; }
         fi
-        new+="$d $line 0 $asked"$'\n'; continue ;;
+        new+="$d $line 0 $asked 0 0 0 none $who"$'\n'; continue ;;
     esac
     hot=70; [ "$(cat "$path/queue/rotational" 2>/dev/null)" != 1 ] || hot=55
-    out="$(timeout 20 smartctl -n standby -H -A -j "/dev/$d" 2>/dev/null)"
-    line="$(jq -r --argjson hot "$hot" '
-      (.temperature.current // 0) as $t |
-      (if .smart_status.passed == false then "failing"
-       elif .smart_status.passed == null then "unknown"
-       elif any(.ata_smart_attributes.table[]?; (.id == 197 or .id == 198) and .raw.value > 0) then "sectors"
-       elif (.nvme_smart_health_information_log.percentage_used // 0) >= 100 then "worn"
-       elif $t >= $hot then "hot" else "ok" end) + " \($t)"' <<<"$out" 2>/dev/null)"
-    [[ "$line" =~ ^[a-z]+\ [0-9]+$ ]] || line="unknown 0"
-    if [[ "$out" = *STANDBY* || "$out" = *SLEEP* ]] && [ -n "$old" ]; then line="${old#* }" line="${line% *}"
-    elif [[ "$line" != unknown* ]]; then asked=$EPOCHSECONDS; fi
-    new+="$d $line $asked"$'\n'
+    out="$(timeout 20 smartctl -n standby -H -A -c -l selftest -j "/dev/$d" 2>/dev/null)"
+    line="$(jq -r --argjson hot "$hot" "$ASK_DISK" <<<"$out" 2>/dev/null)"
+    [[ "$line" =~ ^[a-z]+(\ [0-9]+){4}\ [a-z]+$ ]] || line="unknown 0 0 0 0 none"
+    if [[ "$out" = *STANDBY* || "$out" = *SLEEP* ]] && [ -n "$old" ]; then new+="$old"$'\n'; continue; fi
+    [[ "$line" = unknown* ]] || asked=$EPOCHSECONDS
+    read -r line hot more <<<"$line"
+    new+="$d $line $hot $asked $more $who"$'\n'
   done
   printf '%s' "$new" >"$file" && mv "$file" "$RUN/health"
 }
@@ -235,6 +248,14 @@ array() { # ok, degraded, rebuild or unknown (no answer); nothing if it is not a
   [ -n "$lost" ] || { if [ -e "$md/degraded" ] || unstarted "$md"; then echo unknown; fi; return; }
   case "$sync" in recover|resync|reshape) echo rebuild ;; *) [ "$lost" = 0 ] && echo ok || echo degraded ;; esac
 }
+fullness() { # USED in per cent, FREE in bytes -> full, filling or nothing. The one rule for the page and for the night
+  # 82 % of a large disk may leave 700 GB: with that much free it is one step calmer.
+  local tight=0
+  [[ "$1" != null ]] || return 0
+  [ "$2" -ge "${FULL_FREE}000000000" ] || tight=1
+  if [ "$1" -ge "$FULL_CRIT" ]; then [ $tight = 1 ] && echo full || echo filling
+  elif [ $tight = 1 ] && [ "$1" -ge "$FULL_WARN" ]; then echo filling; fi
+}
 disk() { # device, folder, kind, name
   local all free bs used=null room=0 silent=true word="" temp=0 asked=0 list
   # A disk that does not answer (a cable, a sleeping box) must not hold the rest.
@@ -243,12 +264,14 @@ disk() { # device, folder, kind, name
   fi
   mapfile -t list < <(members "$1")
   read -r word temp asked < <(health "${list[@]}")
-  printf '{"kind":"%s","name":"%s","used":%s,"free":%d,"silent":%s,"state":"%s","health":"%s","temp":%d,"asked":%d}' \
-    "$3" "$(quote "$4" Disk)" "$used" "$room" "$silent" "$(array "$1")" "$word" "${temp:-0}" "${asked:-0}"
+  printf '{"kind":"%s","name":"%s","used":%s,"free":%d,"silent":%s,"room":"%s","state":"%s","health":"%s","temp":%d,"asked":%d}' \
+    "$3" "$(quote "$4" Disk)" "$used" "$room" "$silent" "$(fullness $used $room)" "$(array "$1")" "$word" "${temp:-0}" "${asked:-0}"
 }
-disks() { # the system's own disk and everything mounted under /media, once each; an array that is not mounted is named too
-  local dev at type _ d out="" seen=" " kind name label n=0 md
-  while read -r dev at type _; do
+storage() { # the system's own disk and everything mounted under /media, once each, a line for each: DEVICE KIND TYPE OPTIONS FOLDER NAME, parted by tabs.
+  # An array that is not mounted is named too: then TYPE, OPTIONS and FOLDER are "-". A tab in a name stands as \011 in /proc/mounts.
+  # shellcheck disable=SC2154  # who calls it has set usbs_dev
+  local dev at type opts _ d seen=" " kind name label n=0 md
+  while read -r dev at type opts _; do
     [[ "$dev" = /dev/* ]] || continue
     case "$at" in /DATA|/media/*) ;; *) continue ;; esac
     d="$(readlink -f "$dev")"; d="${d##*/}"
@@ -263,13 +286,20 @@ disks() { # the system's own disk and everything mounted under /media, once each
       # ZimaOS calls a disk without a name by its device: then its label, else what it is.
       if [ "$name" = "$d" ]; then label="$(timeout 3 lsblk -dnro LABEL "/dev/$d" 2>/dev/null)"; name="${label:-$([ $kind = usb ] && echo USB || echo Disk)}"; fi
     fi
-    out+="${out:+,}$(disk "$d" "$(plain "$at")" "$kind" "$name")"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$d" "$kind" "$type" "$opts" "$at" "$name"
   # The system first, then the arrays, then the rest.
   done < <(awk '{ print ($2 == "/DATA" ? 0 : $1 ~ /\/md/ ? 1 : 2), $0 }' "$PROC/mounts" | sort -s -n -k1,1 | cut -d' ' -f2-)
   for md in "$SYS"/block/md*; do
     [ -d "$md/md" ] && [[ "$seen" != *" ${md##*/} "* ]] && [ -n "$(array "${md##*/}")" ] || continue
-    out+="${out:+,}{\"kind\":\"raid\",\"name\":\"RAID\",\"used\":null,\"free\":0,\"silent\":false,\"state\":\"$(array "${md##*/}")\",\"health\":\"\",\"temp\":0,\"asked\":0}"
+    printf '%s\traid\t-\t-\t-\tRAID\n' "${md##*/}"
   done
+}
+disks() { # the same as JSON for the page, with how full each is and how it is
+  local d kind type at name out="" _
+  while IFS=$'\t' read -r d kind type _ at name; do
+    if [ "$type" != - ]; then out+="${out:+,}$(disk "$d" "$(plain "$at")" "$kind" "$name")"
+    else out+="${out:+,}{\"kind\":\"raid\",\"name\":\"RAID\",\"used\":null,\"free\":0,\"silent\":false,\"room\":\"\",\"state\":\"$(array "$d")\",\"health\":\"\",\"temp\":0,\"asked\":0}"; fi
+  done < <(storage)
   echo "$out"
 }
 age() { # when a file was last changed; 0: it is not there; null: no answer in time (a hung disk), or no right to look
@@ -553,17 +583,21 @@ written() { # nothing in memory waits to be written to a USB disk (a file just c
   done
 }
 macs() { # how many Macs have their Time Machine image open: while they copy, and as long as the image stays attached. null: no answer
+  local open
+  if open="$(open_images)"; then grep -c . <<<"$open"; else echo null; fi
+}
+open_images() { # the folders of those images, a line for each. 1: no answer
   local p procs list=() open="" services="$SYS/fs/cgroup/system.slice"
-  [ -d "$services" ] || { echo null; return; }
+  [ -d "$services" ] || return 1
   # A service that does not run has no such folder: nobody can copy.
-  [ -d "$services/smb.service" ] || { echo 0; return; }
-  { procs="$(<"$services/smb.service/cgroup.procs")"; } 2>/dev/null || { echo null; return; }
-  [ -n "$procs" ] || { echo 0; return; }
+  [ -d "$services/smb.service" ] || return 0
+  { procs="$(<"$services/smb.service/cgroup.procs")"; } 2>/dev/null || return 1
+  [ -n "$procs" ] || return 0
   while read -r p; do list+=("$PROC/$p/fd/"*); done <<<"$procs"
   # A program always has something open: nothing at all means that we were not let look.
   open="$(readlink "${list[@]}" 2>/dev/null)"
-  [ -n "$open" ] || { echo null; return; }
-  awk 'match($0, /\/[^\/]+\.sparsebundle\/bands\//) { m[substr($0, 1, RSTART + RLENGTH - 1)] = 1 } END { for (i in m) n++; print n + 0 }' <<<"$open"
+  [ -n "$open" ] || return 1
+  awk 'match($0, /\/[^\/]+\.(sparsebundle|backupbundle)\/bands\//) { i = substr($0, 1, RSTART + RLENGTH - 8); if (!(i in m)) print i; m[i] = 1 }' <<<"$open"
 }
 ota() { # an update of ZimaOS: idle, busy (being installed) or unknown (no answer)
   case "$(timeout 3 busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null)" in *'"idle"'*) echo idle ;; *'"'*) echo busy ;; *) echo unknown ;; esac
@@ -750,6 +784,7 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
     case "$late" in "") late="does not answer." ;; *"tidy on"|*"tidy status"|*.service) ;; *) late="$late." ;; esac
     echo "Night service: $late"
     bash "$HERE/tidy" updates 2>/dev/null || down=3
+    bash "$HERE/tidy" health-line 2>/dev/null
   fi
   the_screen; answer=$?
   [ $answer != 0 ] || answer=$down
@@ -861,7 +896,7 @@ uninstall() { # [--data-is-lost]
   rm -rf /etc/tidyhome.new /etc/tidyhome.old; rm -f /etc/tidyhome/tidy
   find /etc/tidyhome -mindepth 1 -maxdepth 1 ! -name tidyhome -exec rm -rf {} + 2>/dev/null
   rm -rf /etc/tidyhome
-  rm -f /run/tidyhome-tidy.lock
+  rm -rf /run/tidyhome-tidy.lock /run/tidyhome-health
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
   [ ! -e "$copies" ] || echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."
   [ -z "$fetched" ] || echo "Images that were fetched for updates stay in Docker, for apps may need them. To see all images: sudo docker images"

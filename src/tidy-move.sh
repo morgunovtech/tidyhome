@@ -4,7 +4,7 @@
 # lock and has called finish_rest. All of them set WHY, a sentence without names, so none may run in a subshell.
 #   move APP IMAGES       the change itself, after "passes". 0: the new version works. 1: the old one is back and works, the new one is refused
 #                         for seven days. 2: not known yet, or a person has changed it in the last moment and the old one runs on: finish_all looks again. 3: not even the old one works, the copy stays. 4: nothing
-#                         was changed
+#                         was changed. 5: nor here, for a person does not want it any more
 #   finish_all [SECONDS]  what a night that was cut off, or could not tell, has left. The first thing of every night, whatever the settings say;
 #                         it needs no network, no clock and no registry. 1: something is still not finished. SECONDS: after that nothing more is
 #                         begun with an app. What has been begun with one, in this night or in an earlier one, is carried through however long its
@@ -262,9 +262,9 @@ put() { # PATH TEXTFILE [WAS]: this text takes the place of what the file holds.
   rm -f "$1.tidyhome" 2>/dev/null; return 1
 }
 BINDS='.services | map_values([.volumes[]? | [.type, .source, .target, (.read_only == true)]])'
-only_images() { # APP FILE IMAGES, after read_spec: Compose reads the same in FILE as in the app's own, but for these: service, any image, image. 2: jq has failed
+only_images() { # APP FILE IMAGES, after read_spec: Compose reads the same in FILE as in the app's own, but for these: service, any image, image. 2: jq has failed; 3: Compose cannot read FILE
   local there
-  there="$(by_compose "$(left 60)" "$1" -f "$2" --project-directory "$APPS/$1" config --format json 2>/dev/null)" || return 1
+  there="$(by_compose "$(left 60)" "$1" -f "$2" --project-directory "$APPS/$1" config --format json 2>/dev/null)" || return 3
   is_true --arg images "$3" --slurpfile s "$SPEC" "$WORDS"' . as $new | [$images | split("\n")[] | split("\t")] as $all
     | all($all[]; . as $i | ($new.services[$i[0]].image | said) == $i[2])
       and (reduce $all[] as $i ($new; .services[$i[0]].image = $s[0].services[$i[0]].image)) == $s[0]' <<<"$there"
@@ -410,6 +410,15 @@ still_runs() { # APP, after read_kept: every container from before the update is
   local WHY
   stands "$1" && awk -F '\t' 'FILENAME == ARGV[1] { want[$3]; next } $5 == "running" { delete want[$1] } END { for (id in want) bad = 1; exit bad }' "$KEPT/boxes" - <<<"$STAND"
 }
+not_down() { # APP, after a way back that said 1: its containers from before have run all the time, and work, or nobody can tell. Then only its file waits
+  # for a person. 1: it is down. WHY stays that of the way back
+  local WHY rc=0
+  still_runs "$1" || return 1
+  # A service that a person has only written into the file has no container yet. "judged" would call that a fall, and nothing has fallen.
+  is_true --arg known "$(cut -f1 "$KEPT/boxes")" '($known | split("\n")) as $k | all(.services | keys[]; . as $n | any($k[]; . == $n))' <"$SPEC" || return 0
+  judged "$1" still || rc=$?
+  [ $rc != 1 ]
+}
 spoken() { # APP FILE [SERVICE]: what Compose said, for the journal, and where a person finds more
   local where name
   name="$(awk -F '\t' -v s="${3:-${MOVING[0]}}" '$1 == s { print $4; exit }' "$KEPT/boxes")"
@@ -544,7 +553,7 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
   done 3<<<"$2" >"$3/images" || return 1
   # What works on the copy is put in place, and nothing else. Without a rehearsal ("move" alone, in a test) there is nothing to compare.
   WHY="it was changed while its new version was tried"
-  [ ! -e "$DESK/.tried" ] || [ "$(tried_of "$(cut -f1,4,5 "$3/images")")" = "$(cat "$DESK/.tried")" ] || return 1
+  [ ! -e "$DESK/.tried" ] || [ "$(tried_of "$(cut -f1,4,5 "$3/images"; staying "$3/images" "$3/boxes" 5)")" = "$(cat "$DESK/.tried")" ] || return 1
   # Once more: the rehearsal has taken its time, and an app may have been installed meanwhile.
   rc=0; shares_tag "$1" "$(cut -f2 "$3/images")" || rc=$?
   [ $rc = 1 ] || return 1
@@ -558,10 +567,17 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
   amount "$3" >"$3/amount" || return 1
   jq -Sc "$BINDS" "$SPEC" >"$3/binds" && cat "$DESK/$1.values" >"$3/values" && echo "$FORM" >"$3/format" && alone "$1"
 }
+same_rest() { # APP, after packed: its parts that stay still run with the images that the new version was tried beside
+  local boxes now
+  WHY="its images cannot be told"
+  boxes="$(own_boxes "$1")" && now="$(jq -r "$WORDS"'.[] | [labelled("service"), "", "", "", .Image] | @tsv' <<<"$boxes" 2>/dev/null)" && [ -n "$now" ] || return 1
+  WHY="it was changed while its new version was tried"
+  [ "$(staying "$KEPT/images" <(printf '%s\n' "$now") 5 | sort)" = "$(staying "$KEPT/images" "$KEPT/boxes" 5 | sort)" ] && WHY=""
+}
 as_packed() { # APP IMAGES, after packed: Compose reads in its files what it read then, but for these images. What a person has changed meanwhile was not tried
   local SPEC="$DESK/.packed.json" rc=0
   only_images "$1" "$APPS/$1/docker-compose.yml" "$2" || rc=$?
-  case $rc in 0) WHY="" ;; 2) WHY="$UNCLEAR" ;; *) WHY="$HAND" ;; esac
+  case $rc in 0) WHY="" ;; 2) WHY="$UNCLEAR" ;; 3) WHY="its docker-compose.yml cannot be read" ;; *) WHY="$HAND" ;; esac
   return $rc
 }
 tags_to() { # 3|5: the tags that are fetched anew stand for the images in this column. 1: Docker does not do it, or a plain one stands for another image than the one that was tried
@@ -673,7 +689,9 @@ move() { # APP IMAGES
     at_step older && mv -T -- "$at" "$COPIES/kept/$1" 2>/dev/null && sync "$COPIES" "$COPIES/kept" 2>/dev/null && read_kept "$1" || { wipe "$at"; older_back "$1"; return 4; }
   at_step copied
   # Minutes may have passed since it was packed: it may have been stopped, or changed.
-  runs "$1" && as_packed "$1" "" || { why="$WHY"; drop "$1"; WHY="$why"; return 4; }
+  runs "$1" && as_packed "$1" "" && same_rest "$1" || { why="$WHY"; drop "$1"; WHY="$why"; return 4; }
+  # And a person may have said in that time that it is to be left alone.
+  still_wanted "$1" || { why="$WHY"; drop "$1"; WHY="$why"; return 5; }
   # On the disk before the file or a tag changes: without this mark the app is as it was.
   mark started "$EPOCHSECONDS-$RANDOM$RANDOM" || { drop "$1"; WHY="its copy cannot be written to"; return 4; }
   at_step started
@@ -685,7 +703,7 @@ move() { # APP IMAGES
     stands "$1" || return 2
     never_ran || rc=$?
     # A person may have changed it just now in a way that cannot be taken for the version before. Nothing of it was stopped: the next night ends it.
-    case $rc in 0) undone "$1" still || { rc=$?; [ $rc != 1 ] || ! still_runs "$1" || { rc=2 WHY="$why"; }; } ;; 1) rc=0; back "$1" cut || rc=$? ;; esac
+    case $rc in 0) undone "$1" still || { rc=$?; [ $rc != 1 ] || ! not_down "$1" || { rc=2 WHY="$why"; }; } ;; 1) rc=0; back "$1" cut || rc=$? ;; esac
     case $rc in 0) WHY="$why"; return 4 ;; 2) return 2 ;; *) return 3 ;; esac
   fi
   at_step begun
@@ -977,7 +995,9 @@ finish() { # APP: 0: nothing is left to do
     policies || { unsure "$1" "$WHY"; return 1; }
     [ ! -e "$KEPT/halted" ] || how+=" It had been stopped for that, and is not started again."
     lay_aside "$1" || { journal "$1: $WHY"; return 1; }
-    journal "$1: $HAND, in the middle of an update, and is left as it is.$how Its data from before are in $ASIDE"; return 0
+    journal "$1: $HAND, in the middle of an update, and is left as it is.$how Its data from before are in $ASIDE"
+    # Or the list would go on saying that its update is not finished.
+    app_failed "$1" "$HAND, in the middle of an update, and is left as it is. Its data from before are set aside"; return 0
   fi
   [ ! -e "$KEPT/begun" ] || began=""
   if [ -e "$KEPT/back" ]; then
@@ -1002,11 +1022,7 @@ finish() { # APP: 0: nothing is left to do
         rc=0 cut=0; refuse_new "$1"; back "$1" || rc=$? ;;
     esac
   fi
-  # The containers from before have run all the time, and work: then only its file waits for a person, and it is not down.
-  if [ $rc = 1 ] && still_runs "$1"; then
-    how="$WHY" rc=0; judged "$1" still || rc=$?
-    [ $rc = 1 ] || rc=2; WHY="$how"
-  fi
+  [ $rc != 1 ] || ! not_down "$1" || rc=2
   case $rc in
     0) how="its last update did not work, and the version before is back with its data"; [ $cut = 0 ] || how="its last update was cut off$began, and the version before is there"
       journal "$1: $how"; app_up "$1"; app_failed "$1" "$how${ASIDE:+. What was written since is set aside}"; WHY=""; return 0 ;;
@@ -1030,14 +1046,19 @@ unsure() { # APP SENTENCE: it is looked at again in the next night
 # It looks for updates by copies of its own of the file, and goes on offering what is there already if they stay as they were. It also keeps
 # its last answer, so it is told to look again, as its own button does. That installs nothing. The mark "panel-stale" is for the next night.
 panel() { # APP [back], after read_kept
-  local file images changed=0
+  local file images rc changed=0
   images="$(pairs "${2:-}")"
   [ -n "$images" ] || return 0
   for file in "$APPS/$1/.zimaapp/package/docker-compose.override.yml" "$APPS/$1/.zimaapp/relocated/docker-compose.yml"; do
     [ -f "$file" ] && [ "$(realpath -e -- "$file" 2>/dev/null)" = "$(realpath -e -- "$APPS")${file#"$APPS"}" ] || continue
-    # Written by the panel too: what it writes meanwhile stays.
-    cp -- "$file" "$DESK/.panel.was" 2>/dev/null && swapped "$DESK/.panel.was" "$images" any >"$DESK/.panel.yml" && ! cmp -s "$DESK/.panel.was" "$DESK/.panel.yml" || continue
-    if put "$file" "$DESK/.panel.yml" "$DESK/.panel.was"; then changed=1; else journal "$1: the note of ZimaOS about its version could not be corrected"; fi
+    # Written by the panel too: what it writes meanwhile stays, and is corrected in a second try.
+    for _ in 1 2; do
+      rc=0
+      cp -- "$file" "$DESK/.panel.was" 2>/dev/null && swapped "$DESK/.panel.was" "$images" any >"$DESK/.panel.yml" && ! cmp -s "$DESK/.panel.was" "$DESK/.panel.yml" || continue 2
+      put "$file" "$DESK/.panel.yml" "$DESK/.panel.was" || rc=$?
+      [ $rc = 3 ] || break
+    done
+    if [ $rc = 0 ]; then changed=1; else journal "$1: the note of ZimaOS about its version could not be corrected"; fi
   done
   [ $changed = 0 ] || { keep panel-stale 1; ask_panel; }
 }
@@ -1077,7 +1098,14 @@ back_app() { # APP [--yes]
     read -r -p "Go back? [y/N] " said
     [[ "$said" = [yY] || "$said" = [yY][eE][sS] ]] || { echo "Nothing was changed."; return 2; }
     can_go_back "$1" || return 2   # the question may have stood there for an hour
-    [ $half = 0 ] || { spoilt "$1" || rc=$?; [ $rc = 1 ] || { echo "Something has changed since the question was asked. Nothing was done: give the command once more."; return 2; }; rc=0; }
+    if [ $half = 1 ]; then
+      spoilt "$1" || rc=$?
+      case $rc in
+        0) echo "Something has changed since the question was asked. Nothing was done: give the command once more."; return 2 ;;
+        2) echo "It is not possible to go back: $WHY. Nothing was changed."; return 2 ;;
+      esac
+      rc=0
+    fi
   fi
   refuse_new "$1" always || { echo "Cannot write to $STATE: nothing was changed."; return 2; }
   if [ $half = 0 ]; then

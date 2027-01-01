@@ -41,11 +41,13 @@ E
   cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars"
 }
 # shellcheck disable=SC2034  # vm is for whoever called
-machine_on() { # MEMORY SERIAL: starts it -> vm, the number of its process. What it says goes to the file SERIAL; its page is at 127.0.0.1:8088
+machine_on() { # MEMORY SERIAL: starts it, with the disks $W/extra.* beside its own -> vm, the number of its process. What it says goes to the file SERIAL; its page is at 127.0.0.1:8088
+  local f more=() n=1
+  for f in "$W"/extra.*; do [ ! -f "$f" ] || { more+=(-drive "file=$f,format=raw,if=none,id=e$n,cache=unsafe" -device "ide-hd,drive=e$n,bus=ide.$n,serial=extra$n"); n=$((n + 1)); }; done
   : >"$2"
   qemu-system-x86_64 -enable-kvm -cpu host -smp "$(nproc)" -m "$1" -machine q35 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file="$W/vars" \
-    -drive file="$W/disk",format=raw,if=none,id=d,cache=unsafe -device ide-hd,drive=d,bus=ide.0 \
+    -drive file="$W/disk",format=raw,if=none,id=d,cache=unsafe -device ide-hd,drive=d,bus=ide.0 ${more[@]+"${more[@]}"} \
     -netdev user,id=n,hostfwd=tcp:127.0.0.1:8088-:80 -device e1000e,netdev=n -vga std -display none -monitor none -serial file:"$2" &
   vm=$!
 }

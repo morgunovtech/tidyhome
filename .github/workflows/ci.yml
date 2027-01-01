@@ -9,7 +9,7 @@ jobs:
   script:   # the long scripts, each for itself. The limit is what one takes on GitHub and half as much again
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.minutes }}
-    strategy: { fail-fast: false, matrix: { include: [{ name: apps, minutes: 30 }, { name: tidy, minutes: 10 }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ name: apps, minutes: 30 }, { name: tidy, minutes: 17 }] } }
     name: script (${{ matrix.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,7 +79,7 @@ jobs:
           unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
           mkdir from-tar && tar -xzf dist/tidyhome.tar.gz -C from-tar
           sudo unsquashfs -q -d from-module dist/tidyhome.raw
-          for f in tidyhome tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service; do   # root runs these at night
+          for f in tidyhome tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-health.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service; do   # root runs these at night
             cmp "src/$f" "from-tar/$f"; cmp "src/$f" "from-module/usr/share/tidyhome/src/$f"
           done
           test -x from-tar/tidyhome

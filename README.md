@@ -174,7 +174,7 @@ If the home screen keeps something for a user that cannot be read, no app at all
 - If one folder of an app has grown much and a later one has shrunk, the room may run short during the copy. Then the app is not updated, and as a rule is tried again after 7 days.
 - After a power cut in the very moment in which an app starts, Docker may hold its port until the server is started again. The reason then says so.
 - The label `com.docker.compose.depends_on` of an updated container is empty. TidyHome does not need it; another tool might.
-- It was tried on test machines, with made-up apps and, on a ZimaOS in a virtual machine, with four apps of its store (Vaultwarden, Jellyfin, Syncthing, Immich), and not yet on a real server.
+- It was tried on test machines, with made-up apps and, on a ZimaOS in a virtual machine, with four apps of its store (Vaultwarden, Jellyfin, Syncthing, Immich), and on one real server, where so far only the trial on a copy of the data was made, not yet an update.
 
 **Settings**, in `/etc/tidyhome/settings.conf`:
 
@@ -182,7 +182,7 @@ If the home screen keeps something for a user that cannot be read, no app at all
 |---|---|
 | `UPDATE=0` | no app is updated |
 | `UPDATE_SKIP=jellyfin,immich` | these apps are not updated: the names of their folders, separated by commas |
-| `NOTIFY_URL=https://…` | an address that takes a text by POST, such as that of ntfy. It gets the title of an app that is down after an update, and once more when it works again |
+| `NOTIFY_URL=https://…` | an address that takes a text by POST, such as that of ntfy. It gets the title of an app that is down after an update, and once more when it works again, and [what is wrong with a disk](#the-health-of-the-disks) |
 
 ## The night clean-up
 
@@ -245,6 +245,33 @@ A night counts what the file says at that hour, also when you change it meanwhil
 
 If you take a folder out of the trash at the very moment its files are being deleted, up to 100 files of it may still go. In our [measurement](docs/MEASUREMENTS.md) that moment lasted about a millisecond with small files; with large ones it is longer.
 
+## The health of the disks
+
+The home screen shows it to who looks. So that nobody has to, the night looks too, before anything else, and **tells each fault once: in a notice of ZimaOS, and in a message to `NOTIFY_URL`** if you have set one. When it is over, the notice goes and one more message comes.
+
+| What | When it is told |
+|---|---|
+| An array | a disk of it is missing, it did not start, ZimaOS does not have it open, or it is gone. That a spare copy is being made again is no fault by itself |
+| A disk | it fails its own test (SMART, or the last self-test that came to its end), has places that cannot be read, has written as much as it was made for, or is hot: 55 °C for a hard disk, 70 °C for an SSD |
+| Its room | it is almost full, by the same limits as [on the screen](#optional-backup-limits). One that only fills up is amber there, and no message comes |
+| What is on it | it can only be read, as the system makes it after an error; btrfs has counted errors |
+| Is it there | it does not answer; a disk inside the server that was there on an earlier night is gone. A USB disk may go |
+| Time Machine, in a shared folder of this server | the last finished copy of a Mac is older than 7 days. The first copy may take longer, as long as the Mac writes |
+
+It is told again only when it gets worse, or when btrfs has counted twice as many errors. ZimaOS 1.8 may show a notice of its own, "Disk damage.", beside it: that one does not say which disk.
+
+**It wakes no sleeping disk**: of such a one counts what it said last. If a disk with Time Machine copies was written to since it was looked at, and sleeps again, the age of the copies is unknown. What could not be looked at is called unknown, never well. It changes nothing on a disk.
+
+**How it is now**, in words, or as JSON for another program ([what stands in it](docs/HEALTH.md)):
+
+```bash
+sudo /etc/tidyhome/tidyhome tidy health
+```
+
+**It looks once a night**, so a disk that fails in the morning is told of the next night. Who needs it sooner calls that command more often. It is no substitute for a backup: many disks fail without a word before.
+
+`HEALTH=0` in `/etc/tidyhome/settings.conf` switches it off; so does `tidy off`, together with the rest of the night.
+
 ## Install
 
 **Before you install:** it runs as root, every user of your ZimaOS sees [its figures](#privacy), **at night it [updates your apps](#app-updates-at-night)**, and **every night it deletes** [old Docker images, build cache, large logs and old network trash](#the-night-clean-up), until you switch that off. Not for a server that is open to the internet.
@@ -276,10 +303,11 @@ Either way, reload the page of your server, the first time with Ctrl+Shift+R. Th
 | `sudo /etc/tidyhome/tidyhome check` | is it on, if not why, and what to do next |
 | `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again; neither changes what happens at night |
 | `… tidyhome tidy` | how the last night went, which apps are not updated and why, and when the next night is |
+| `… tidyhome tidy health` | how the disks, the arrays and the Time Machine copies are now; `--json` for another program |
 | `… tidyhome tidy --dry-run` | which apps the night would look at for a new version, which not and why, and what it would delete now; changes nothing |
 | `… tidyhome tidy try APP` | tries the new version of an app on a copy of its data; the app is paused for a moment and stays as it is. `try APP IMAGE` tries an image of your choice |
 | `… tidyhome tidy back APP` | an app back to the version before its last update, with its data of then; what was written since is set aside. It asks first |
-| `… tidyhome tidy off` / `… tidyhome tidy on` | the whole night off / on: the app updates and the clean-up |
+| `… tidyhome tidy off` / `… tidyhome tidy on` | the whole night off / on: the look at the disks, the app updates and the clean-up |
 | `… tidyhome figures` | the figures the page gets, as JSON |
 | `… tidyhome uninstall` | takes everything away. If `/DATA` is not there it refuses, for an update may be unfinished; `uninstall --data-is-lost` goes on, only for a disk that is lost for good |
 
@@ -394,7 +422,7 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue. It wo
 
 - Nothing is collected and nothing is sent to the author.
 - **For the app updates** the server asks the registries of your apps for new versions, at night: `registry-1.docker.io` and `auth.docker.io`, `ghcr.io`, `lscr.io`, `quay.io`. They see the address of your server and which images it asks for, as with every download by Docker. The images are downloaded by Docker, as always. With `UPDATE=0` the night does not ask them; `tidy try` given by hand still does.
-- If you set `NOTIFY_URL`, that address gets the title of an app that is down after an update, and once more when it works again, and nothing else.
+- If you set `NOTIFY_URL`, that address gets the title of an app that is down after an update, and once more when it works again; and a sentence about a disk, an array or a Time Machine copy that is not well, with the name of it as the screen shows it, and one when that is over. Nothing else: no serial number, no path, no address.
 - **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, and the reasons why images, logs or trash were left alone. Those reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own. Of the app updates they do name the apps: which one is being updated, which is down, which could not be updated for long, which is left alone, and why. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
 - If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
 
@@ -402,13 +430,14 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue. It wo
 
 The system partition of ZimaOS is read-only. At start the service of the screen makes a copy of the home page in memory, adds one style and one script to it, and lays the copy over the original with a bind mount. The figures lie in one file in memory that only root can read; a link to it in the ZimaOS profile of each user lets ZimaOS itself give them to who is signed in. Stop that service and all of it is gone. It runs as root because mounting and reading disk health need it.
 
-The night is a service of its own, started by a timer of systemd. It updates the apps as told [above](#how-a-night-goes), asks Docker what is needed, writes what it has seen to `/etc/tidyhome/state`, and deletes. It runs as root too.
+The night is a service of its own, started by a timer of systemd. It looks how the disks are, updates the apps as told [above](#how-a-night-goes), asks Docker what is needed, writes what it has seen to `/etc/tidyhome/state`, and deletes. It runs as root too.
 
 So read them before you trust them, Bash files with comments:
 
 - [`src/tidyhome`](src/tidyhome): the screen
 - [`src/tidy`](src/tidy): the night, and what you ask for by hand
 - [`src/tidy-clean.sh`](src/tidy-clean.sh): the clean-up
+- [`src/tidy-health.sh`](src/tidy-health.sh): how the disks are, and who is told
 - [`src/tidy-registry.sh`](src/tidy-registry.sh): which versions there are
 - [`src/tidy-apps.sh`](src/tidy-apps.sh): what an app is made of, and whether it works
 - [`src/tidy-choose.sh`](src/tidy-choose.sh): whether an app gets a new version, and which

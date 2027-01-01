@@ -619,6 +619,7 @@ no "Calibre without its library" "$(books '/DATA/AppData/a|/config')" "$own"
 no "Calibre that only reads its library" "$(books '/DATA/AppData/a|/config' '/media/Films/books|/calibre-library|ro')" "$own"
 rm "$R/media/Films/books/metadata.db"; big /media/Films/books
 no "Calibre with a large library that was left out" "$(books '/DATA/AppData/a|/config' '/media/Films/books|/calibre-library/')" "$own"
+# shellcheck disable=SC2032  # only the name is that of the program
 sync() { one "$@" | jq -c '.web.image = "syncthing/syncthing:2.0.1"'; }
 app a "$(sync '/DATA/AppData/a|/var/syncthing')"; is "own data: a folder above it is mounted" "$(data)" "1 copy /DATA/AppData/a;"
 no "Syncthing with a nearer folder that was left out" "$(sync '/DATA/AppData/a|/var/syncthing' '/media/Films/books|/var/syncthing/config')" "$own"

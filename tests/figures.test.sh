@@ -170,11 +170,17 @@ for i in 1 2 3; do ln -s "/media/disk/TM/anna.sparsebundle/bands/c$i" "$T/proc/7
 is "a Mac with three pieces open is one Mac" "$(PROC="$T/proc" macs)" 1
 ln -s "/media/disk/TM/ben.sparsebundle/bands/c1" "$T/proc/7/fd/4"
 is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
+ln -s "/media/disk/TM/cleo.backupbundle/bands/c1" "$T/proc/7/fd/5"
+is "the other kind of image too" "$(PROC="$T/proc" open_images | tail -n 1)" "/media/disk/TM/cleo.backupbundle"; rm "$T/proc/7/fd/5"
 mkdir "$T/here"; ln -s "$PWD"/src/* "$T/here/"
-limits() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; addition | grep -o 'FULL = "[0-9,]*"'); }
-is "the limits of a full disk reach the page" "$(limits FULL_FREE=500)" 'FULL = "75,90,500"'
-is "so they do from a file with the mark of Windows before its first line" "$(limits $'\xef\xbb\xbfFULL_FREE=500\r')" 'FULL = "75,90,500"'
-is "a limit that is not a number is not taken" "$(limits 'FULL_FREE=1e3')" 'FULL = "75,90,200"'
+limits() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; fullness 82 "$2"); }   # SETTINGS FREE
+is "82 %, and 300 GB are free: one step calmer" "$(limits "" 300000000000)" ""
+is "82 %, and 100 GB are free" "$(limits "" 100000000000)" filling
+is "the limits of a full disk count" "$(limits FULL_FREE=500 300000000000)" filling
+is "so they do from a file with the mark of Windows before its first line" "$(limits $'\xef\xbb\xbfFULL_FREE=500\r' 300000000000)" filling
+is "a limit that is not a number is not taken" "$(limits 'FULL_FREE=1e3' 300000000000)" ""
+is "almost full, and filling with much free" "$(limits FULL_CRIT=80 1000) $(limits FULL_CRIT=80 300000000000)" "full filling"
+is "a disk that does not answer is not full" "$(fullness null 0)" ""
 is "a long name comes whole" "$(quote 'WD Elements Backup A' Disk)" "WD Elements Backup A"
 # "Files moving": every disk that holds data, each once. sda1 is a plain disk, sdb a part of md0, sdc1 a USB disk.
 mkdir -p "$T/sys/class/block" "$T/sys/devices"

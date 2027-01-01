@@ -290,7 +290,7 @@ var GS = (function () {
               want[id] = own(seen, id) ? seen[id] : 0;
             });
           });
-          /* Only what leaves an app alone is laid again, so the worst a late look can do is to leave an app alone: a lost "update it" waits until somebody ticks again. */
+          /* Only what leaves an app alone is laid again, so the worst it can lay is to leave an app alone: a lost "update it" waits until somebody ticks again. It writes the whole profile like any save, and can still cross with another one. */
           /* Who takes a tick off notes when. A note newer than any this window had seen when it ticked means that somebody did so since, and then it stays off; a profile that was only written over has none, or an old one. So no clock of a device is asked. */
           var gone = Object.keys(want).filter(function (id) {
             return s.skip.indexOf(id) < 0 && !(s.unskipped[id] > want[id]);
@@ -303,6 +303,9 @@ var GS = (function () {
         if (JSON.stringify(clean(lay(s, again))) !== JSON.stringify(clean(s))) {
           return Z.save(again, true, true);
         }
+        /* Nothing to write, and what was read is drawn: a lost "update it" would stand there as saved. */
+        held = clean(s);
+        show();
       })
       .catch(function () {
         /* Not kept for later: by then another window may have changed its mind. */
@@ -850,6 +853,7 @@ var GS = (function () {
     foot = null,
     data = null,
     came = 0,
+    read = 0,
     beat = 0,
     failed = 0,
     refused = { of: "", at: 0 },
@@ -991,8 +995,7 @@ var GS = (function () {
   function line(a, b) {
     return el("gs-line", "", [el("", a), typeof b === "string" ? el("", b) : b]);
   }
-  var FULL = "@FULL@".split(",").map(Number),
-    OK = ["OK", "ok"],
+  var OK = ["OK", "ok"],
     CLEAR = ["Yes", "ok"],
     GREY = ["Not checked", "grey"],
     RANK = { ok: 0, grey: 1, warn: 2, bad: 3 };
@@ -1146,9 +1149,7 @@ var GS = (function () {
     list.forEach(function (k) {
       var id = k.kind + (count[k.kind] || ""),
         v = k.used,
-        raid = k.kind === "raid",
-        /* 82 % of a large disk may leave 700 GB: with that much free it is one step calmer. */
-        tight = k.free < FULL[2] * 1e9;
+        raid = k.kind === "raid";
       count[k.kind] = (count[k.kind] || 0) + 1;
       /* What the disk says of itself (SMART), for an array the worst of its disks. Many USB boxes do not pass it on: then nothing is claimed. */
       /* A disk that never told is not "ok", whatever stands there. */
@@ -1199,7 +1200,7 @@ var GS = (function () {
                 "",
                 "ZimaOS does not have it open, so its files cannot be reached.",
               ]
-          : v >= FULL[1] && tight
+          : k.room === "full"
             ? [
                 "Almost full",
                 "bad",
@@ -1208,7 +1209,7 @@ var GS = (function () {
                   ? "The apps live here, and they stop when it is full. Delete or move something now."
                   : "Delete or move something now.",
               ]
-            : v >= FULL[tight ? 0 : 1]
+            : k.room === "filling"
               ? ["Filling up", "warn", size(k.free) + " left", "There is time, but think of what to delete or to move."]
               : null;
       var mirror = {
@@ -2435,7 +2436,10 @@ var GS = (function () {
     }
   }
   /* For the settings: the clock of the server, and when the updates begin. */
-  GS.today = today;
+  /* A choice is dated by it. This window may have slept on old figures while another one chose: what has passed since they came is added, or the later of two choices would bear the older date. */
+  GS.today = function () {
+    return today() + (data ? Math.max(0, Date.now() - read) / 1000 : 0);
+  };
   GS.soon = function () {
     return GS.tidy ? soon(GS.tidy) : "";
   };
@@ -2525,7 +2529,8 @@ var GS = (function () {
       .then(function (d) {
         if (d && d.disks && d.net && (!data || d.t !== data.t)) {
           data = d;
-          came = Date.now() - late;
+          read = Date.now();
+          came = read - late;
           GS.absent = ["ups", "backup"].filter(function (x) {
             return !d[x];
           });
@@ -2583,7 +2588,7 @@ var GS = (function () {
     }
     /* One that could not be kept does not hold up the other. */
     var w = WORDS.filter(function (x) {
-      return (GS.now[x.key] ? x.unread : !x.asked) && x.text(t);
+      return (GS.now[x.key] ? x.unread : !x.asked || (x.again && Date.now() > x.again)) && x.text(t);
     })[0];
     if (w && w.unread && GS.now[w.key]) {
       say(w, w.text(t));
@@ -2595,6 +2600,7 @@ var GS = (function () {
       return;
     }
     w.asked = asking = true;
+    w.again = 0;
     w.unread = false;
     GS.load()
       .then(function () {
@@ -2609,7 +2615,10 @@ var GS = (function () {
           w.unread = true;
         });
       })
-      .catch(function () {})
+      .catch(function () {
+        /* A page may lie open for weeks: it is tried again, but not every second. */
+        w.again = Date.now() + 300000;
+      })
       .finally(function () {
         asking = false;
       });
