@@ -2024,7 +2024,10 @@ rm -r "$T/sys/fs/btrfs"; is "no count at all is unknown too" "$(looked)" "?   Fa
 health_server
 echo "/media/Work 2" >"$T/stat.full"; is "almost full" "$(looked)" "!   Work is almost full: 20.0 GB left"
 echo "/media/Work 12" >"$T/stat.full"; is "it fills up" "$(looked)" "!   Work is filling up: 120.0 GB left"
-echo "/media/Work 21" >"$T/stat.full"; is "79 %, and 210 GB are free" "$(looked)" ""; : >"$T/stat.full"
+echo "/media/Work 21" >"$T/stat.full"; is "79 %, and 210 GB are free" "$(looked)" ""
+printf '%s\n' FULL_CRIT=70 FULL_FREE=500 >"$H/settings.conf"; is "other limits in the settings count here too" "$(looked)" "!   Work is almost full: 210.0 GB left"
+printf '%s\n' FULL_WARN=95 FULL_CRIT=99 >"$H/settings.conf"; echo "/media/Work 8" >"$T/stat.full"; is "and wider ones" "$(looked)" ""
+printf '%s\n' FULL_WARN=abc FULL_CRIT=0 >"$H/settings.conf"; is "a number that is none does not" "$(looked)" "!   Work is almost full: 80.0 GB left"; rm "$H/settings.conf"; : >"$T/stat.full"
 echo /media/Work >"$T/stat.silent"; is "a disk that does not answer" "$(looked)" "!   Work does not answer. Look at its cable and its power"
 is "a disk inside: bad" "$(json '.items[] | select(.id == "sdc" and .kind == "files") | [.state, .used]')" '["bad",null]'
 echo /media/Stick >"$T/stat.silent"; is "a USB disk: a warning" "$(json '.items[] | select(.id == "sdu") | .state')" '"warn"'; : >"$T/stat.silent"
@@ -2050,6 +2053,7 @@ smart sda '{"nvme_self_test_log":{"table":[{"self_test_result":{"value":7}}]}}';
 smart sda '{"temperature":{"current":56}}'; is "hot" "$(looked)" "!   Family, disk sda: it is hot, 56 °C"
 health_server; asleep_now sdc; is "asleep and never asked: not known" "$(looked)" "?   Work, disk sdc: it does not tell how it is, or it sleeps and is not woken"
 smart sdc; looked >/dev/null; asleep_now sdc; is "asleep: what it said last" "$(looked)" ""
+echo naa.other >"$T/sys/block/sdc/device/wwid"; is "another disk with the same letter, asleep: not what the one before it said" "$(looked)" "?   Work, disk sdc: it does not tell how it is, or it sleeps and is not woken"
 echo 0 >"$T/sys/block/sdc/size"; rm -r "$T/health.run"; is "a reader without a card" "$(looked)" ""
 
 # --- Time Machine
@@ -2066,6 +2070,17 @@ mac Air 2; printf '%s\n' '/dev/sdc /media/TM ext4 rw 0 0' >>"$T/proc/mounts"; se
 asleep_now sdc; rm -r "$R/media/TM/Air.sparsebundle"; is "the disk sleeps: what was seen last" "$(json '[.items[] | select(.kind == "mac") | .name], .unknown')" '["Air"]
 []'
 rm -r "$T/health.run"; is "it sleeps and nothing was seen yet" "$(json '.unknown')" '["macs"]'
+# Its disk sleeps each night. SYSFS counts what was written to it.
+wrote() { echo "1 0 8 0 5 0 $1 0 0 0 0" >"$T/sys/class/block/sdc/stat"; }
+later() { TIDYHOME_NOW=$((TIDYHOME_NOW + $1 * DAY)); }
+state_of() { json '[.items[] | select(.kind == "mac") | .state, .words[0]]'; }
+smart sdc; mac Air 2; wrote 100; looked >/dev/null; asleep_now sdc; was=$TIDYHOME_NOW; later 8
+is "nobody has written to it since: the copy is as old as it looks" "$(state_of)" '["warn","late"]'
+wrote 900; is "somebody has: it may be a new copy" "$(state_of)" '["unknown",null]'
+rm "$T/sys/class/block/sdc/stat"; is "that cannot be told: not known either" "$(state_of)" '["unknown",null]'; TIDYHOME_NOW=$was
+printf '#!/bin/bash\n[[ "$*" != *media/TM* ]] || echo "$*" >>"%s/looked-for"\nexec /usr/bin/readlink "$@"\n' "$T" >"$T/bin/readlink"; chmod +x "$T/bin/readlink"; looked >/dev/null
+is "the folder is not looked for while its disk sleeps" "$(cat "$T/looked-for" 2>/dev/null)" ""; smart sdc; looked >/dev/null
+is "and is when it does not" "$([ -s "$T/looked-for" ] && echo yes)" yes; rm "$T/bin/readlink"; rm -r "$R/media/TM"/*
 smart sdc; rmdir "$R/media/TM"; is "the folder is gone" "$(json '.unknown')" '["macs"]'
 rm "$T"/smb/*; is "no Samba at all" "$(json '.unknown')" '[]'
 echo 'HEALTH=0' >"$H/settings.conf"; is "who asks is answered, whatever the settings say about the nights" "$(night tidy_health)" 0; rm "$H/settings.conf"
@@ -2098,8 +2113,10 @@ md 1 idle; sleeps; is "the next time it is told anew" "$(told_of)" "$w|$w"
 
 # What ZimaOS shows by itself
 start; curl -s -o /dev/null -d '{"card:body": "{\"id\": \"long-notice:disk:damage:x\", \"content\": {\"bodyIconWithText\": {\"description\": \"Disk damage.\"}}}"}' "http://127.0.0.1:$port/v2/message_bus/event/ysk/ysk:card:upsert"; rm -f "$T/heard"
-md 1 idle; sleeps; is "ZimaOS has a notice of its own: the message, and no second notice" "$(told_of)" "$w|Disk damage."
+md 1 idle; sleeps; is "ZimaOS has a notice of its own, which names no disk: ours is there too" "$(told_of)" "$w|Disk damage.
+$w"
 echo "/media/Work 2" >"$T/stat.full"; sleeps; is "but one about other things" "$(told_of)" "Work is almost full: 20.0 GB left|Disk damage.
+$w
 Work is almost full: 20.0 GB left"
 curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/long-notice:"
 
@@ -2126,6 +2143,11 @@ start; sleeps; sed -i /Work/d "$T/proc/mounts"; sleeps; is "a disk inside is gon
 echo '/dev/sdc /media/Work ext4 rw 0 0' >>"$T/proc/mounts"; sleeps; is "and back" "$(told_of)" "Work is there again|"
 sed -i /Stick/d "$T/proc/mounts"; sleeps; is "a USB disk may go" "$(told_of)" "|"
 sed -i /Work/d "$T/proc/mounts"; sleeps; word >/dev/null; for ((i = 0; i < 31; i++)); do sleeps; done; is "after a month nobody waits for it: no notice, no word" "$(told_of)" "|"
+# Two disks that nobody has named are both called "Disk".
+start; mkdir -p "$T"/sys/block/sde/{device,queue} "$T/sys/class/block/sde"; echo naa.sde >"$T/sys/block/sde/device/wwid"; echo 1000 >"$T/sys/block/sde/size"; smart sde
+sed -i 's|/media/Work|/media/sdc|' "$T/proc/mounts"; echo '/dev/sde /media/sde ext4 rw 0 0' >>"$T/proc/mounts"; sleeps
+sed -i /sdc/d "$T/proc/mounts"; sleeps; is "one of two with the same name is gone" "$(told_of)" "Disk is not there any more|Disk is not there any more"
+start; sleeps; sed -i 's|/dev/sdc|/dev/sdz|' "$T/proc/mounts"; sleeps; is "made anew, with its name from before: it is not missed" "$(told_of)" "|"
 start; sleeps; mv "$T/sys/block/md0" "$T/md0.off"; sed -i /md0/d "$T/proc/mounts"; sleeps; is "the whole array is gone" "$(word)" "Family: the array is not there any more"; mv "$T/md0.off" "$T/sys/block/md0"
 start; : >"$T/lsblk.silent"; sleeps; rm "$T/lsblk.silent"; sed -i /Stick/d "$T/proc/mounts"; sleeps; is "it was not known which disks are on USB: none of them is missed" "$(told_of)" "|"
 
@@ -2134,7 +2156,10 @@ start; : >"$T/refuse"; md 1 idle; sleeps; w="Family: a disk of the array is miss
 start; : >"$T/refuse"; md 1 idle; sleeps; md 0 idle; rm "$T/refuse" "$T/heard"; sleeps; is "over before anybody heard of it: not a word" "$(told_of)" "|"
 start; : >"$T/refuse"; md 1 idle; btrfs 2; sleeps; is "the address does not answer: asked twice, and not for the second word" "$(grep -c ' /topic ' "$T/heard")" 2
 for i in 1 2 3 4 5 6; do sleeps; done; rm "$T/refuse" "$T/heard"; sleeps; is "after seven nights no more" "$(word)" ""
+md 0 idle; btrfs 0; sleeps; is "and no word that it is over, for nobody heard of it" "$(word)" ""
 start; rm "$T/bus.url"; md 1 idle; sleeps; is "ZimaOS takes no notices: the message goes, and the night ends well" "$(word) $(of state)" "$w ok"; bus
+sleeps; is "they take them again: the notice comes, without a second message" "$(told_of)" "|$w"
+curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; sleeps; is "closed by a person after that: it stays away" "$(told_of)" "|"
 
 # Off
 start; md 1 idle; sleeps; echo HEALTH=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "HEALTH=0: the notice is taken away, not a word" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"

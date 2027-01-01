@@ -196,13 +196,15 @@ ASK_DISK='(.temperature.current // 0) as $t
    elif (.nvme_smart_health_information_log.percentage_used // 0) >= 100 then "worn"
    elif $t >= $hot then "hot" else "ok" end) + " \($t) \(.power_on_time.hours // 0) \(raw([5])) \(raw([197, 198])) \($test)"'
 examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000", and behind that for src/tidy-health.sh
-  # the hours it has run, the sectors it has moved elsewhere, those it cannot read, and its own test.
-  # A sleeping disk is not woken: its last answer stays, with its time.
-  local path d out line old new="" hot asked more file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first
+  # the hours it has run, the sectors it has moved elsewhere, those it cannot read, its own test, and a sum that tells the disk from another one.
+  # A sleeping disk is not woken: its last answer stays, with its time. Not that of a disk that had the same letter before.
+  local path d out line old new="" hot asked more who file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first
   for path in "$SYS"/block/{sd,nvme,mmcblk}*; do
     [ -e "$path" ] || continue
-    d="${path##*/}"; old="$(grep "^$d " "$RUN/health" 2>/dev/null)"
-    read -r _ _ _ asked more <<<"$old"; [[ "$asked" =~ ^[0-9]+$ ]] || asked=0
+    d="${path##*/}"; who="$(cat "$path/device/wwid" "$path/wwid" "$path/device/cid" 2>/dev/null | cksum | cut -d' ' -f1)"
+    # A line of four fields is of 1.4.0 and before, until the server restarts.
+    old="$(grep -E "^$d (.* $who|[^ ]+ [^ ]+ [^ ]+)\$" "$RUN/health" 2>/dev/null)"
+    read -r _ _ _ asked more <<<"$old"; [ -z "$old" ] || [ -n "$more" ] || old+=" 0 0 0 none $who"; [[ "$asked" =~ ^[0-9]+$ ]] || asked=0
     case "$d" in
       *boot[0-9]|*rpmb) continue ;;
       mmcblk*) # eMMC has no SMART: a step of 10 % of its life at a time, 0x0b is past the end
@@ -213,7 +215,7 @@ examine() { # what each disk says of itself and when it said so, into $RUN/healt
           out=$((out > hot ? out : hot))
           [ "$out" = 0 ] || { asked=$EPOCHSECONDS; [ "$out" -ge 11 ] && line=worn || line=ok; }
         fi
-        new+="$d $line 0 $asked"$'\n'; continue ;;
+        new+="$d $line 0 $asked 0 0 0 none $who"$'\n'; continue ;;
     esac
     hot=70; [ "$(cat "$path/queue/rotational" 2>/dev/null)" != 1 ] || hot=55
     out="$(timeout 20 smartctl -n standby -H -A -c -l selftest -j "/dev/$d" 2>/dev/null)"
@@ -222,7 +224,7 @@ examine() { # what each disk says of itself and when it said so, into $RUN/healt
     if [[ "$out" = *STANDBY* || "$out" = *SLEEP* ]] && [ -n "$old" ]; then new+="$old"$'\n'; continue; fi
     [[ "$line" = unknown* ]] || asked=$EPOCHSECONDS
     read -r line hot more <<<"$line"
-    new+="$d $line $hot $asked $more"$'\n'
+    new+="$d $line $hot $asked $more $who"$'\n'
   done
   printf '%s' "$new" >"$file" && mv "$file" "$RUN/health"
 }
@@ -595,7 +597,7 @@ open_images() { # the folders of those images, a line for each. 1: no answer
   # A program always has something open: nothing at all means that we were not let look.
   open="$(readlink "${list[@]}" 2>/dev/null)"
   [ -n "$open" ] || return 1
-  awk 'match($0, /\/[^\/]+\.sparsebundle\/bands\//) { i = substr($0, 1, RSTART + RLENGTH - 8); if (!(i in m)) print i; m[i] = 1 }' <<<"$open"
+  awk 'match($0, /\/[^\/]+\.(sparsebundle|backupbundle)\/bands\//) { i = substr($0, 1, RSTART + RLENGTH - 8); if (!(i in m)) print i; m[i] = 1 }' <<<"$open"
 }
 ota() { # an update of ZimaOS: idle, busy (being installed) or unknown (no answer)
   case "$(timeout 3 busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null)" in *'"idle"'*) echo idle ;; *'"'*) echo busy ;; *) echo unknown ;; esac

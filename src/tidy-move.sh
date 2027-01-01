@@ -567,6 +567,13 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
   amount "$3" >"$3/amount" || return 1
   jq -Sc "$BINDS" "$SPEC" >"$3/binds" && cat "$DESK/$1.values" >"$3/values" && echo "$FORM" >"$3/format" && alone "$1"
 }
+same_rest() { # APP, after packed: its parts that stay still run with the images that the new version was tried beside
+  local boxes now
+  WHY="its images cannot be told"
+  boxes="$(own_boxes "$1")" && now="$(jq -r "$WORDS"'.[] | [labelled("service"), "", "", "", .Image] | @tsv' <<<"$boxes" 2>/dev/null)" && [ -n "$now" ] || return 1
+  WHY="it was changed while its new version was tried"
+  [ "$(staying "$KEPT/images" <(printf '%s\n' "$now") 5 | sort)" = "$(staying "$KEPT/images" "$KEPT/boxes" 5 | sort)" ] && WHY=""
+}
 as_packed() { # APP IMAGES, after packed: Compose reads in its files what it read then, but for these images. What a person has changed meanwhile was not tried
   local SPEC="$DESK/.packed.json" rc=0
   only_images "$1" "$APPS/$1/docker-compose.yml" "$2" || rc=$?
@@ -682,7 +689,7 @@ move() { # APP IMAGES
     at_step older && mv -T -- "$at" "$COPIES/kept/$1" 2>/dev/null && sync "$COPIES" "$COPIES/kept" 2>/dev/null && read_kept "$1" || { wipe "$at"; older_back "$1"; return 4; }
   at_step copied
   # Minutes may have passed since it was packed: it may have been stopped, or changed.
-  runs "$1" && as_packed "$1" "" || { why="$WHY"; drop "$1"; WHY="$why"; return 4; }
+  runs "$1" && as_packed "$1" "" && same_rest "$1" || { why="$WHY"; drop "$1"; WHY="$why"; return 4; }
   # And a person may have said in that time that it is to be left alone.
   still_wanted "$1" || { why="$WHY"; drop "$1"; WHY="$why"; return 5; }
   # On the disk before the file or a tag changes: without this mark the app is as it was.

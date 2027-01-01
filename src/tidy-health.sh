@@ -51,7 +51,7 @@ item() { # KIND ID NAME LEVELS WORDS MORE: a thing in the JSON. The worst level 
 
 health_look() { # fills ITEMS, FOUND and NOT_SEEN
   # "examine" and "health" of src/tidyhome keep the answers of the disks in $RUN. Here in a folder of its own: that of the screen goes with the screen.
-  local RUN="$HEALTH_RUN" usbs_dev="" usb_known=1 places HOLDS="" NAMES=$'\n'
+  local RUN="$HEALTH_RUN" usbs_dev="" usb_known=1 places HOLDS=""
   ITEMS="" FOUND="" NOT_SEEN="" HERE_NOW=""
   [ -d "$RUN" ] || mkdir -m 700 "$RUN" 2>/dev/null
   # shellcheck disable=SC2034  # "storage" reads usbs_dev
@@ -68,7 +68,6 @@ look_at_places() { # LINES of "storage": arrays and what is on them, and the oth
     [ -n "$d" ] || continue
     name="$(quote "$name" Disk)"; of="$name"; [ "$kind" != sys ] || of="The built-in disk"
     while read -r n; do HOLDS+="$n"$'\t'"$([ -n "$(array "$d")" ] && echo array || echo -)"$'\t'"$of"$'\n'; done < <(members "$d")
-    NAMES+="$of"$'\n'
     [ "$kind" != raid ] || look_at_array "$d" "$of"
     id="$(on_it "$d")" words="" levels=ok n=""
     if [ "$type" = - ]; then
@@ -136,22 +135,25 @@ look_at_array() { # DEVICE NAME
   item array "$1" "$2" "$(level "$word" raid)" "$([[ "$word" = @(ok|unknown) ]] || echo "$word")" ",\"missing\":$lost,\"disks\":[$list],\"job\":\"$job\",\"done\":$pct"
 }
 look_at_gone() { # an array or a disk inside the server that a night has seen and that is not there now
-  local key aspect nights name
+  local key aspect nights name anew="" seen=""
   # shellcheck disable=SC2153  # STATE is of src/tidy
+  { seen="$(<"$STATE/health-seen")"; } 2>/dev/null
+  # Made anew it has another number and the same name: so each newcomer stands for one that is gone, and a disk that was there before for none.
+  while IFS=$'\t' read -r key aspect name; do [ -z "$key" ] || [[ "$seen" = *"$key"* ]] || anew+="$aspect"$'\t'"$name"$'\n'; done <<<"$HERE_NOW"
   while IFS=$'\t' read -r key aspect nights name; do
     [[ "$key" =~ ^[0-9a-f]{16}$ ]] && [[ "$aspect" = @(array|there) ]] && [ -n "$name" ] || continue
-    # Made anew it has another number and the same name.
-    [[ "$HERE_NOW" != *"$key"* ]] && [[ "$NAMES" != *$'\n'"$name"$'\n'* ]] || continue
+    [[ $'\n'"$FOUND" != *$'\n'"$key"$'\t'* ]] || continue
+    if [[ $'\n'"$anew" = *$'\n'"$aspect"$'\t'"$name"$'\n'* ]]; then anew=$'\n'"$anew"; anew="${anew/$'\n'"$aspect"$'\t'"$name"$'\n'/$'\n'}"; continue; fi
     FOUND+="$key"$'\t'"$aspect"$'\t'gone$'\t-\t'"$name"$'\n'
     if [ "$aspect" = array ]; then item array "" "$name" bad gone ',"missing":null,"disks":[],"job":"","done":null'
     else item files "" "$name" bad gone ',"type":"","used":null,"free":0,"errors":null'; fi
-  done 2>/dev/null <"$STATE/health-seen"
+  done <<<"$seen"
 }
 look_at_disks() { # what each disk says of itself. One that is part of no place of ZimaOS too
-  local d word temp asked hours moved unread test name="" of figure line
+  local d word temp asked hours moved unread test name="" of figure line _
   examine
   [ -f "$RUN/health" ] || { NOT_SEEN+=" disks"; return; }
-  while read -r d word temp asked hours moved unread test; do
+  while read -r d word temp asked hours moved unread test _; do
     [ -n "$d" ] && [ "$(cat "$SYS/block/$d/size" 2>/dev/null)" != 0 ] || continue   # a reader without a card
     of="" name="Disk $d"
     while IFS=$'\t' read -r line figure name; do [ "$line" != "$d" ] || { of="$figure"; break; }; done <<<"$HOLDS"
@@ -182,7 +184,7 @@ mac_folders() { # a line for each of those folders: NAME<TAB>PATH. Each user has
     END { out() }' "${files[@]}" | sort -u
 }
 look_at_macs() {
-  local list share path at best seen=" " b said known="" new="" open="" line rc
+  local list share path at best seen=" " said known="" new="" open="" line rc wrote_now old=""
   # shellcheck disable=SC2034  # "mounts" fills them
   local -A DEVICE=() READONLY=()
   # shellcheck disable=SC2034
@@ -191,25 +193,49 @@ look_at_macs() {
   [ -n "$list" ] || return 0
   mounts || { NOT_SEEN+=" macs"; return; }
   open="$(open_images)"
-  known="$(cat "$RUN/macs" 2>/dev/null)"   # KEY<TAB>PATH OF THE FOLDER<TAB>LAST<TAB>WRITTEN<TAB>SHARE<TAB>NAME
+  known="$(cat "$RUN/macs" 2>/dev/null)"   # KEY<TAB>PATH OF THE FOLDER<TAB>LAST<TAB>WRITTEN<TAB>WRITES<TAB>SHARE<TAB>NAME
   while IFS=$'\t' read -r share path; do
-    at="$(timeout 5 readlink -f "$ROOT$path" 2>/dev/null)"; at="${at#"$ROOT"}" best=""
-    [ -n "$at" ] && [[ "$at" != *[$'\t\n']* ]] || { NOT_SEEN+=" macs"; continue; }
-    [[ "$seen" != *" $at "* ]] || continue   # two users, one folder
-    seen+="$at "
-    for b in ${PLACES[@]+"${PLACES[@]}"}; do [[ "$at/" != "${b%/}/"* ]] || [ ${#b} -le ${#best} ] || best="$b"; done
-    if [ -n "$best" ] && [[ "${DEVICE[$best]:-}" = /dev/* ]] && asleep "${DEVICE[$best]}"; then
-      # Nobody has written to it since it was seen last, or it would not sleep.
-      said=""
-      while IFS= read -r line; do [[ "$line" != *$'\t'"$at"$'\t'* ]] || said+="$line"$'\n'; done <<<"$known"
+    best="$(place_of "$path")"
+    # Asked before the folder is looked for: that alone would wake the disk. The second time for a link that leads to another one.
+    if ! sleeps "$best"; then
+      at="$(timeout 5 readlink -f "$ROOT$path" 2>/dev/null)"; at="${at#"$ROOT"}"
+      [ -n "$at" ] && [[ "$at" != *[$'\t\n']* ]] || { NOT_SEEN+=" macs"; continue; }
+      [[ "$seen" != *" $at "* ]] || continue   # two users, one folder
+      seen+="$at " best="$(place_of "$at")"
+    fi
+    if sleeps "$best"; then
+      [[ "$seen" != *" $path "* ]] || continue
+      seen+="$path " said="" wrote_now="$(writes "$best")"
+      while IFS= read -r line; do
+        [[ "$line" = *$'\t'"$path"$'\t'* ]] || continue
+        said+="$line"$'\n'
+        # It may have taken a copy since it was looked at, and gone to sleep again.
+        [ -n "$wrote_now" ] && [ "$(cut -f5 <<<"$line")" = "$wrote_now" ] || old+="${line%%$'\t'*} "
+      done <<<"$known"
       [ -n "$said" ] || NOT_SEEN+=" macs"
-    else said="$(images_in "$at" "$share")"; rc=$?; [ $rc = 0 ] || NOT_SEEN+=" macs"; fi
+    else
+      said="$(images_in "$at" "$share" "$path")"; rc=$?; [ $rc = 0 ] || NOT_SEEN+=" macs"
+      # To read the folder has written to the disk too, when it was read: that comes first, or it would look like a copy.
+      if [ -n "$said" ]; then timeout 10 sync -f "$ROOT$at" 2>/dev/null; wrote_now="$(writes "$best")"; said="${said//$'\t'@$'\t'/$'\t'"${wrote_now:--}"$'\t'}"; fi
+    fi
     [ -z "$said" ] || new+="${said%$'\n'}"$'\n'
   done <<<"$list"
   { printf '%s' "$new" >"$RUN/macs.new" && mv -f "$RUN/macs.new" "$RUN/macs"; } 2>/dev/null
-  while IFS= read -r line; do [ -z "$line" ] || judge_mac "$line" "$open"; done <<<"$new"
+  while IFS= read -r line; do [ -z "$line" ] || judge_mac "$line" "$open" "$old"; done <<<"$new"
 }
-images_in() { # FOLDER SHARE -> a line for each Mac, as above. LAST: 0, no copy was finished; null, not known. 1: the folder gave no answer
+place_of() { # PATH -> the folder of the disk it lies on, by its name alone
+  local b best=""
+  for b in ${PLACES[@]+"${PLACES[@]}"}; do [[ "$1/" != "${b%/}/"* ]] || [ ${#b} -le ${#best} ] || best="$b"; done
+  echo "$best"
+}
+sleeps() { [ -n "$1" ] && [[ "${DEVICE[$1]:-}" = /dev/* ]] && asleep "${DEVICE[$1]}"; }   # PLACE
+writes() { # PLACE -> how much was written to its disk since the start of the server; nothing: not known. From memory, no disk is asked
+  local d="" n=""
+  [ -z "$1" ] || d="${DEVICE[$1]:-}"
+  [ -z "$d" ] || { read -r _ _ _ _ _ _ n _ <"$SYS/class/block/${d##*/}/stat"; } 2>/dev/null
+  [[ ! "$n" =~ ^[0-9]+$ ]] || echo "$n"
+}
+images_in() { # FOLDER SHARE PATH_OF_THE_SHARE -> a line for each Mac, as above, with "@" for WRITES. LAST: 0, no copy was finished; null, not known. 1: the folder gave no answer
   local all b name last wrote plist
   all="$(timeout 10 find "$ROOT$1" -maxdepth 1 -type d '(' -name '*.sparsebundle' -o -name '*.backupbundle' ')' 2>/dev/null)" || return 1
   while IFS= read -r b; do
@@ -221,7 +247,7 @@ images_in() { # FOLDER SHARE -> a line for each Mac, as above. LAST: 0, no copy 
       null) ;;
       *) last="$(last_copy "$plist")" ;;
     esac
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(health_key mac "$1/$name")" "$1" "${last:-null}" "$wrote" "$(quote "$2" Share)" "$(quote "${name%.*}" Mac)"
+    printf '%s\t%s\t%s\t%s\t@\t%s\t%s\n' "$(health_key mac "$1/$name")" "$3" "${last:-null}" "$wrote" "$(quote "$2" Share)" "$(quote "${name%.*}" Mac)"
   done <<<"$all"
 }
 last_copy() { # FILE -> when the newest copy was finished; 0: none was; nothing: it cannot be read. The Mac has written it, so only what looks like a time is taken out of it
@@ -232,9 +258,9 @@ last_copy() { # FILE -> when the newest copy was finished; 0: none was; nothing:
   [ -n "$when" ] || { echo 0; return; }
   date -d "$when" +%s 2>/dev/null
 }
-judge_mac() { # LINE IMAGES_THAT_ARE_OPEN
+judge_mac() { # LINE IMAGES_THAT_ARE_OPEN KEYS_WHOSE_DISK_WAS_WRITTEN_TO_SINCE
   local key at last wrote share name word=ok since figure now open=false
-  IFS=$'\t' read -r key at last wrote share name <<<"$1"
+  IFS=$'\t' read -r key at last wrote _ share name <<<"$1"
   now="$(now)" since="$last"
   # None was finished yet: as long as it writes, the first one is on its way, and that may take days.
   [ "$last" != 0 ] || since="$wrote"
@@ -242,6 +268,8 @@ judge_mac() { # LINE IMAGES_THAT_ARE_OPEN
   elif [ $((now - since)) -gt $OLD_COPY ]; then word=old
   elif [ $((now - since)) -gt $LATE ]; then word=late
   elif [ "$last" = 0 ]; then word=first; fi
+  # Late by what was seen then, and nobody knows what came after it.
+  [[ "$word" != @(late|old) ]] || [[ " $3" != *" $key "* ]] || word=unknown
   figure=never; [ "$last" = 0 ] || [ "$word" = unknown ] || figure=$(((now - last) / 86400))
   while IFS= read -r at; do [ -z "$at" ] || [ "$(health_key mac "$(readlink -f "${at%/*}" 2>/dev/null)/${at##*/}")" != "$key" ] || open=true; done <<<"$2"
   FOUND+="$key"$'\t'mac$'\t'"${word/first/ok}"$'\t'"$figure"$'\t'"$name"$'\n'
@@ -293,7 +321,7 @@ unknown_text() { # ASPECT NAME
 #   KEY ASPECT WORD NOW FIGURE WELL OWED TRIES NAME, parted by tabs
 # WORD    the worst one that was told. NOW: how it is, "ok" when it is over
 # FIGURE  how many errors were told, or what stands in the text
-# WELL    for how many nights it has been over or was not seen. OWED: "fault" or "well", the word that did not go out yet, else "-". TRIES: in how many nights
+# WELL    for how many nights it has been over or was not seen. OWED: "fault" or "well", the word that did not go out yet, "unheard", the fault was given up after seven nights, else "-". TRIES: in how many nights
 # A fault is told once, and again only when its word gets worse or the errors have doubled. "unknown" begins nothing and ends nothing.
 declare -A HEALTH_OF=()
 read_health() {
@@ -322,9 +350,10 @@ health_night() { # never ends the night: what goes wrong here is a line in the j
   done <<<"$FOUND"
   unseen
   remember_places
+  keep health-cards "$(printf '%s\n' "$(owed_cards)" ${cards[@]+"${cards[@]}"} | sort -u)"
   # First on the disk, then told: a power cut may repeat a word, not lose it.
   keep_health || { journal "What was found out about the health of the disks could not be written down"; }
-  for key in ${cards[@]+"${cards[@]}"}; do health_card "$key"; done
+  show_cards
   tell_health
   gone="${NOT_SEEN//[^ ]/}"
   keep health-last "$(now) $faults $((unknown + ${#gone}))"
@@ -342,7 +371,7 @@ weigh() { # KEY ASPECT WORD FIGURE NAME, in "health_night": what follows from it
   if [ "$3" = ok ]; then
     if [ "$was" != ok ]; then
       # Who never heard of it needs no word that it is over.
-      if [ "$owed" = fault ]; then owed=-; else owed=well; fi
+      if [[ "$owed" = @(fault|unheard) ]]; then owed=-; else owed=well; fi
       cards+=("$1") well=0 tries=0
     fi
     set_health "$1" "$2" "$worst" ok "$figure" $((well + 1)) "$owed" "$tries" "$5"; return
@@ -387,26 +416,31 @@ remember_places() { # the arrays and the disks inside the server: a later night 
   done 2>/dev/null <"$STATE/health-seen"
   keep health-seen "${text%$'\n'}"
 }
-zimaos_told() { bus GET /ysk | is_true 'any(.data[]?; .id | strings | startswith("long-notice:disk:damage"))'; }   # its own notice "Disk damage." is there: a second one of ours would say nothing new
-health_card() { # KEY: the notice of ZimaOS follows how it is now. One that a person has closed comes back only with something worse
+owed_cards() { grep -xE '[0-9a-f]{16}' "$STATE/health-cards" 2>/dev/null; }   # the keys whose notice ZimaOS has not taken yet. On the disk first, so a power cut loses none
+show_cards() { # the new ones and those of earlier nights
+  local key left=""
+  for key in $(owed_cards); do
+    case " ${cards[*]-} " in *" $key "*) health_card "$key" ;; *) health_card "$key" again ;; esac || left+="$key"$'\n'
+  done
+  keep health-cards "${left%$'\n'}"
+}
+health_card() { # KEY [again]: the notice of ZimaOS follows how it is now. One that a person has closed comes back only with something worse. 1: ZimaOS did not take it
   local aspect worst was figure owed name id="tidyhome:health:$1"
   IFS=$'\t' read -r aspect worst was figure _ owed _ name <<<"${HEALTH_OF[$1]:-$'-\t-\tok\t-\t0\t-\t0\t-'}"
-  if [ "$was" = ok ]; then bus DELETE "/ysk/$id" >/dev/null || [ ! -e "$BUS" ] || journal "ZimaOS did not take a notice away"; return; fi
-  if [ "$owed" = fault ]; then
-    [[ "$aspect $was" != @(array degraded|disk failing) ]] || [ "$was $figure" = "failing -" ] || ! zimaos_told || return 0
-  elif [[ "$worst" != @(hot|full) ]] && ! card_there "$id"; then return 0; fi
-  card_put "$id" "$(fault_text "$aspect" "$was" "$figure" "$name")" || journal "ZimaOS did not keep a notice about the health of a disk"
+  if [ "$was" = ok ]; then bus DELETE "/ysk/$id" >/dev/null && return 0; [ ! -e "$BUS" ] || journal "ZimaOS did not take a notice away"; return 1; fi
+  if [ "$owed" != fault ] && [ -z "${2:-}" ] && [[ "$worst" != @(hot|full) ]] && ! card_there "$id"; then return 0; fi
+  card_put "$id" "$(fault_text "$aspect" "$was" "$figure" "$name")" || { journal "ZimaOS did not keep a notice about the health of a disk"; return 1; }
 }
 tell_health() { # the words that are owed. An address that does not answer for the first one is not asked for the next
   local key aspect worst was figure well owed tries name text silent=0
   for key in ${HEALTH_OF[@]+"${!HEALTH_OF[@]}"}; do
     IFS=$'\t' read -r aspect worst was figure well owed tries name <<<"${HEALTH_OF[$key]}"
-    [ "$owed" != - ] || continue
+    [[ "$owed" != @(-|unheard) ]] || continue
     if [ "$owed" = well ]; then text="$(well_text "$aspect" "$name")"; else text="$(fault_text "$aspect" "$was" "$figure" "$name")"; fi
     if [ $silent = 0 ] && send_word "$text" $((tries == 0 ? 2 : 1)); then owed=- tries=0
     else
       silent=1 tries=$((tries + 1))
-      [ $tries -lt 7 ] || { journal "For seven nights no message about the health of a disk went out, and none is tried any more"; owed=- tries=0; }
+      [ $tries -lt 7 ] || { journal "For seven nights no message about the health of a disk went out, and none is tried any more"; [ "$owed" = fault ] && owed=unheard || owed=-; tries=0; }
     fi
     set_health "$key" "$aspect" "$worst" "$was" "$figure" "$well" "$owed" "$tries" "$name"
   done
@@ -415,7 +449,7 @@ tell_health() { # the words that are owed. An address that does not answer for t
 health_off() { # switched off: what was told may be wrong by tomorrow
   [ -e "$STATE/health" ] || [ -e "$STATE/health-last" ] || return 0
   [ ! -s "$STATE/health" ] || bus DELETE /ysk/tidyhome:health: >/dev/null || [ ! -e "$BUS" ] || { journal "ZimaOS did not take a notice away"; return 0; }   # the files stay: the next time it is tried again
-  rm -f "${STATE:?}"/{health,health-last,health-seen}
+  rm -f "${STATE:?}"/{health,health-last,health-seen,health-cards}
 }
 
 # --- for who asks

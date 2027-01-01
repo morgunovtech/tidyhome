@@ -170,6 +170,8 @@ for i in 1 2 3; do ln -s "/media/disk/TM/anna.sparsebundle/bands/c$i" "$T/proc/7
 is "a Mac with three pieces open is one Mac" "$(PROC="$T/proc" macs)" 1
 ln -s "/media/disk/TM/ben.sparsebundle/bands/c1" "$T/proc/7/fd/4"
 is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
+ln -s "/media/disk/TM/cleo.backupbundle/bands/c1" "$T/proc/7/fd/5"
+is "the other kind of image too" "$(PROC="$T/proc" open_images | tail -n 1)" "/media/disk/TM/cleo.backupbundle"; rm "$T/proc/7/fd/5"
 mkdir "$T/here"; ln -s "$PWD"/src/* "$T/here/"
 limits() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; fullness 82 "$2"); }   # SETTINGS FREE
 is "82 %, and 300 GB are free: one step calmer" "$(limits "" 300000000000)" ""

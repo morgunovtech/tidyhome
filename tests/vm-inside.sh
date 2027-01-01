@@ -221,9 +221,7 @@ ill() {
   sleep 12; zimaos_says   # it looks every few seconds
   $G tidy run 2>&1 | says; card_says | says
   card_says | grep -qx 'Single can only be read now: nothing can be written to it'; ok $? "after a night: a notice about the disk"
-  # Either its own notice or ours, and not both.
-  if bell zimaos_told; then ! card_says | grep -q 'a disk of the array is missing'; ok $? "ZimaOS has its own notice about the array, and there is none of ours"
-  else card_says | grep -qx 'Pair: a disk of the array is missing, so there is no spare copy now'; ok $? "ZimaOS has no notice about the array, and there is ours"; fi
+  card_says | grep -qx 'Pair: a disk of the array is missing, so there is no spare copy now'; ok $? "and one about the array"
   mdadm $md --remove "$b" 2>&1 | says; sleep 12; zimaos_says
   is_so array Pair '["bad","degraded"]'; ok $? "the disk is taken out: $(ills array Pair)"
   mdadm --zero-superblock "$b" && mdadm $md --add "$b" 2>&1 | says

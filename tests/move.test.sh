@@ -826,6 +826,9 @@ together_case() { # what chooses the version, tries it and moves the app, one af
     is "$n: that was not tried" "$(night "$n" 'finish_rest; runs probe && faithful probe; passes probe "$(new 1.1.0)" && echo passed
       { docker tag $IMAGE:1.2.0 side:1; docker rm -f side; cd $APPS/probe; DOCKER_CONFIG=/run/x docker compose up -d side; } >/dev/null 2>&1; said move probe "$(new 1.1.0)"') $(in_it "$n" version_now) $(night "$n" marks_left)" \
       $'passed\n4: it was changed while its new version was tried 1.0.0 none'
+    is "$n: nor was it when the copy is being made" "$(night "$n" 'finish_rest; runs probe && faithful probe; passes probe "$(new 1.1.0)" && echo passed
+      before at_step; at_step() { real_at_step "$@"; [ "$1" != copied ] || { docker tag $IMAGE:1.1.0 side:1; docker rm -f side; cd $APPS/probe; DOCKER_CONFIG=/run/x docker compose up -d side; } >/dev/null 2>&1; }; said move probe "$(new 1.1.0)"') $(in_it "$n" version_now) $(night "$n" marks_left)" \
+      $'passed\n4: it was changed while its new version was tried 1.0.0 none'
     is "$n: the next time it is tried with that one, and moved" "$(night "$n" update_to 1.1.0) $(in_it "$n" version_now)" "yes 1.1.0"
   else
     machine "$n" && in_it "$n" app_at latest && answers "$n" || return 1

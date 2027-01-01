@@ -53,7 +53,7 @@ DRY=0
 
 # --- settings: the same file and the same way as in tidyhome, read and never run
 # shellcheck disable=SC2034  # TRASH_DAYS and TRASH_SKIP are for a step
-by_default() { TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" HEALTH=1 NOTIFY_URL="" NOTIFY_WRONG=0; }
+by_default() { FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" HEALTH=1 NOTIFY_URL="" NOTIFY_WRONG=0; }
 by_default
 # shellcheck disable=SC2034
 tidy_settings() { # [again]: for a night, which lasts for hours: what a person has written meanwhile counts. But what it says may protect an app or a
@@ -76,6 +76,10 @@ tidy_settings() { # [again]: for a night, which lasts for hours: what a person h
       TRASH_SKIP) TRASH_SKIP="${TRASH_SKIP:+$TRASH_SKIP,}$v" ;;   # a second line adds to the first: a disk must not lose its protection
       UPDATE) [ "$v" = 1 ] && UPDATE=1 || UPDATE=0 ;;
       HEALTH) [ "$v" = 1 ] && HEALTH=1 || HEALTH=0 ;;
+      # How full a disk may be, for "fullness": the same rules as in "settings" of src/tidyhome, which the night does not call.
+      FULL_WARN) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_WARN=$v ;;
+      FULL_CRIT) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_CRIT=$v ;;
+      FULL_FREE) [[ ! "$v" =~ ^[1-9][0-9]{0,5}$ ]] || FULL_FREE=$v ;;
       UPDATE_SKIP) UPDATE_SKIP="${UPDATE_SKIP:+$UPDATE_SKIP,}$v" ;;
       NOTIFY_URL)
         NOTIFY_URL="${v//[[:space:]]/}" NOTIFY_WRONG=0

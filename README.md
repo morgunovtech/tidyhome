@@ -258,9 +258,9 @@ The home screen shows it to who looks. So that nobody has to, the night looks to
 | Is it there | it does not answer; a disk inside the server that was there on an earlier night is gone. A USB disk may go |
 | Time Machine, in a shared folder of this server | the last finished copy of a Mac is older than 7 days. The first copy may take longer, as long as the Mac writes |
 
-It is told again only when it gets worse, or when btrfs has counted twice as many errors. What ZimaOS 1.8 tells by itself, a damaged disk in an array, gets no second notice, only the message.
+It is told again only when it gets worse, or when btrfs has counted twice as many errors. ZimaOS 1.8 may show a notice of its own, "Disk damage.", beside it: that one does not say which disk.
 
-**It wakes no sleeping disk**: of such a one counts what it said last. What could not be looked at is called unknown, never well. It changes nothing on a disk.
+**It wakes no sleeping disk**: of such a one counts what it said last. If a disk with Time Machine copies was written to since it was looked at, and sleeps again, the age of the copies is unknown. What could not be looked at is called unknown, never well. It changes nothing on a disk.
 
 **How it is now**, in words, or as JSON for another program ([what stands in it](docs/HEALTH.md)):
 
