@@ -220,7 +220,7 @@ is "only root can read the state" "$(stat -c %a "$S" "$S"/* | sort -u | xargs)" 
 is "nothing half written is left" "$(find "$S" -name '*.new')" ""
 is "a control character in a name does not reach the terminal" "$(grep -c $'\a' "$T/said")" 0
 if command -v jq >/dev/null; then
-  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first"
+  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first health"
   is "status.json: three lists" "$(jq -c '[.down,.stale,.skipped]' "$S/status.json")" "[[],[],[]]"
 else echo "skip  the form of status.json: it needs jq"; fi
 at "$DAY"
@@ -2044,6 +2044,7 @@ is "sectors" "$(looked)" "!   Family, disk sda: some places on it cannot be read
 is "its figures" "$(json '.items[] | select(.id == "sda") | [.words, .temp, .hours, .moved, .unread, .test]')" '[["sectors"],38,500,7,3,"none"]'
 smart sda '{"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}}]}}'; is "moved sectors alone are no fault" "$(looked)" ""
 log_of() { jq -cn '{ata_smart_self_test_log: {standard: {table: ($ARGS.positional | map({status: {value: tonumber}}))}}}' --args "$@"; }
+smart sdd '{"smart_status":{"passed":false}}'; is "the disk of the system is called so once" "$(looked | cut -d: -f1) $(json '.items[] | select(.kind == "disk" and .id == "sdd") | .name')" '!   The built-in disk, sdd "The built-in disk sdd"'; smart sdd
 smart sda "$(log_of 112 0)"; is "its own test has failed" "$(looked)" "!   Family, disk sda: it fails its own test. Copy what you cannot lose, then replace it"
 smart sda "$(log_of 16 112)"; is "a test that was broken off does not hide that" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[["failing"],"failed"]'
 smart sda "$(log_of 0 112)"; is "a later good one does" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[[],"ok"]'
@@ -2104,7 +2105,8 @@ is "the night itself went well" "$(of state)" ok
 is "check: no name" "$(night health_line >/dev/null; cat "$T/said")" "Health of the disks: 1 thing is not well (less than an hour ago). Which: sudo /etc/tidyhome/tidyhome tidy health"
 is "status: which" "$(night tidy_status >/dev/null; says "^  $w\$")" 1
 sleeps; is "told once" "$(told_of)" "|$w"
-md 1 recover; sleeps; is "its spare copy is being made: only the notice changes" "$(told_of)" "|Family: the array is making its spare copy again"
+md 1 recover; sleeps; is "one question is enough to see that the notice is still there" "$(sed '/^POST/q' "$T/heard" | grep -c '^GET /v2/message_bus/ysk ')" 1
+is "its spare copy is being made: only the notice changes" "$(told_of)" "|Family: the array is making its spare copy again"
 md "" ""; sleeps; is "no answer ends nothing" "$(told_of)" "|Family: the array is making its spare copy again"
 md 0 idle; sleeps; is "it is whole again" "$(told_of)" "Family: the array is whole again|"
 sleeps; is "that too is told once" "$(told_of)" "|"

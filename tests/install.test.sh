@@ -72,7 +72,7 @@ gone_soon() { local _; for _ in {1..80}; do [ -e "$1" ] || return 0; sleep 0.25;
 # Its work is done a moment before the unit has ended, and to start one that still runs does nothing.
 ended() { local _; for _ in {1..120}; do case "$(systemctl is-active "$1")" in active|activating|deactivating) ;; *) return 0 ;; esac; sleep 0.25; done; return 1; }
 # It has looked for the disk and asks again in a minute: the "sleep" it has started is there. Active alone it is from the first moment on.
-waits() { local _; for _ in {1..120}; do ! pgrep -P "$(systemctl show -p MainPID --value "$1")" -x sleep >/dev/null 2>&1 || return 0; sleep 0.25; done; return 1; }
+waits() { local _; for _ in {1..120}; do ! pgrep -P "$(systemctl show -p MainPID --value "$1")" -x "${2:-sleep}" >/dev/null 2>&1 || return 0; sleep 0.25; done; return 1; }
 t "systemd understands the units" systemd-analyze verify /etc/systemd/system/$N.service /etc/systemd/system/$F9
 t "what a power cut breaks off is ended at a start of the server" systemctl is-enabled $F9
 echo x >$S/frozen; systemctl start $F9; t "it ends it" gone_soon $S/frozen
@@ -82,8 +82,9 @@ mv /etc/tidyhome/tidy-move.sh /tmp/gs-move; systemctl start $F9; ended $F9
 t "an older version does not start it, and that is no failure either" test "$(systemctl show -p ConditionResult --value $F9) $(systemctl show -p ActiveState --value $F9)" = "no inactive"
 mv /tmp/gs-move /etc/tidyhome/tidy-move.sh
 was="$(cat $S/status.json)"; echo x >$S/frozen
-( flock 8; sleep 4 ) 8>$LOCK & sleep 1
-systemctl start --no-block $N.service; sleep 1; systemctl kill -s KILL $N.service
+# It is killed while it waits for the lock: too early "systemctl kill" finds no process, and says nothing.
+( flock 8; : >/tmp/gs-held; for _ in {1..120}; do [ -e /tmp/gs-held ] || exit; sleep 0.25; done ) 8>$LOCK & for _ in {1..80}; do [ ! -e /tmp/gs-held ] || break; sleep 0.25; done
+systemctl start --no-block $N.service; t "a night waits for the one before it" waits $N.service flock; systemctl kill -s KILL $N.service; rm -f /tmp/gs-held
 t "a night that was killed: what it has left goes right after it" gone_soon $S/frozen
 t "and the word of the last night stays" test "$(cat $S/status.json)" = "$was"
 systemctl reset-failed $N.service

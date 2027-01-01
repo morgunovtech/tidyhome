@@ -157,7 +157,7 @@ look_at_disks() { # what each disk says of itself. One that is part of no place 
     [ -n "$d" ] && [ "$(cat "$SYS/block/$d/size" 2>/dev/null)" != 0 ] || continue   # a reader without a card
     of="" name="Disk $d"
     while IFS=$'\t' read -r line figure name; do [ "$line" != "$d" ] || { of="$figure"; break; }; done <<<"$HOLDS"
-    if [ -n "$of" ]; then name="$name, disk $d"; else name="Disk $d"; fi
+    if [ -z "$of" ]; then name="Disk $d"; elif [ "$name" = "The built-in disk" ]; then name="$name, $d"; else name="$name, disk $d"; fi
     [ "$asked" != 0 ] || word=unknown   # asleep since the server was started
     figure=-; [ "$word" != hot ] || figure=$temp; [ "$word" != failing ] || figure=$of
     found disk "$(lasting_id "$d")" "$word" "$figure" "$name"
@@ -440,8 +440,7 @@ health_card() { # KEY again|follow: the notice of ZimaOS follows how it is now. 
   IFS=$'\t' read -r aspect worst was figure _ _ _ name <<<"${HEALTH_OF[$1]:-$'-\t-\tok\t-\t0\t-\t0\t-'}"
   if [ "$was" = ok ]; then bus DELETE "/ysk/$id" >/dev/null && return 0; [ ! -e "$BUS" ] || journal "ZimaOS did not take a notice away"; return 1; fi
   if [ "$2" = follow ] && [[ "$worst" != @(hot|full) ]]; then
-    bus GET /ysk >/dev/null || { [ ! -e "$BUS" ] || journal "ZimaOS did not tell which notices it shows"; return 1; }
-    card_there "$id" || return 0
+    card_there "$id" || case $? in 1) return 0 ;; *) [ ! -e "$BUS" ] || journal "ZimaOS did not tell which notices it shows"; return 1 ;; esac
   fi
   card_put "$id" "$(fault_text "$aspect" "$was" "$figure" "$name")" || { journal "ZimaOS did not keep a notice about the health of a disk"; return 1; }
 }

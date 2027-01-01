@@ -1667,6 +1667,7 @@ var GS = (function () {
             (t.update === 1 ? "keeps your apps up to date, each at most once a week, then " : "") +
             "clears old Docker images, build leftovers and very large logs of apps" +
             (t.days === 0 ? "." : ", and what has lain long enough in the network trash."),
+          on && t.health === 1 && "Before that it looks at the disks and at the Time Machine copies. What it sees: sudo /etc/tidyhome/tidyhome tidy health",
           soon(t),
           on && t.update === 1 && "Which apps it leaves as they are, and why: settings, the tile Home screen.",
           on && t.update === 0 && "Apps are not updated: UPDATE=0 in /etc/tidyhome/settings.conf.",

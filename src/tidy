@@ -189,8 +189,8 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
   freed="$(number freed)" since="$(number since)" first=0
   [ "$word" = off ] || first="$(first_update)"
   keep reasons "${why%$'\n'}" &&
-    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s}\n' \
-      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first")" && keep status.json "$line"
+    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s,"health":%s}\n' \
+      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first" "$HEALTH")" && keep status.json "$line"
 }
 # What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
 # "last_night" of src/tidyhome reads it for the page, and the file "why" too: who changes their form changes it there as well.
@@ -523,7 +523,11 @@ card_put() { # ID TEXT. ZimaOS says yes before it has kept the card, and may los
   return 1
 }
 # shellcheck disable=SC2016  # a variable of jq
-card_there() { bus GET /ysk | is_true --arg i "$1" 'any(.data[]?; .id == $i)'; }   # ID
+card_there() { # ID. 1: it is not among them; 2: ZimaOS did not tell which notices it shows
+  local said
+  said="$(bus GET /ysk)" || return 2
+  is_true --arg i "$1" 'any(.data[]?; .id == $i)' <<<"$said"
+}
 card_away() { bus DELETE "/ysk/$(card_id "$1")" >/dev/null || journal "ZimaOS did not take a notice away"; }   # APP
 cards_away() { bus DELETE /ysk/tidyhome: >/dev/null; }   # all of ours: for "uninstall"
 
