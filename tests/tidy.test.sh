@@ -1270,6 +1270,8 @@ got() { printf '%b\n' "$1" >"$H/settings.conf"; night eval 'echo "$UPDATE $NOTIF
 is "updates are on, and nobody is told" "$(got '')" "1 0 "
 for i in 0 no '' ' 1' 11 yes; do is "UPDATE=$i: no" "$(got "UPDATE=$i")" "0 0 "; done
 is "UPDATE without a value: no" "$(got UPDATE)" "0 0 "
+bom='\xef\xbb\xbf'   # what an editor of Windows may put before the first line
+is "UPDATE=0 in the first line of a file with the mark of Windows: no" "$(got "${bom}UPDATE=0\\r\\nNOTIFY_URL=https://a.example\\r")" "0 0 https://a.example"
 for i in https://ntfy.sh/a-topic_1 http://192.168.0.5:8080/x 'https://a.example/p?auth=QWE=&b=%20' https://a.example; do is "NOTIFY_URL=$i" "$(got "NOTIFY_URL=$i\\r")" "1 0 $i"; done
 for i in ftp://a.example/x file:///etc/passwd a.example/x 'https://me:word@a.example/x' 'https://a.example/"' 'https://a.example/$(x)' 'https://-a.example/' https:// 'https://a.example:99999999/' "https://a.example/$(printf '%0500d' 1)" 'https://a.example/#x' 'https://a.example/\\\\n'; do
   is "NOTIFY_URL that is none: ${i:0:60}" "$(got "NOTIFY_URL=$i")" "1 1 "
@@ -1645,6 +1647,9 @@ anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; echo 'printf "UPDA
 is "half of it is written: only a file that has been at rest for five seconds is believed" "$(did "$patient REST=5; tidy_run") $(of state)" "rest all a clean unused []  ok"
 anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; touch -d "+3 days" "$H/settings.conf"
 is "its time lies ahead, for the clock was set back: five seconds without a change are enough" "$(did "$patient REST=5; tidy_run") $(of state)" "rest all a b clean unused []  ok"
+for sign in "with a value|\xef\xbb\xbfUPDATE_SKIP=b\n|rest all a c clean unused []  ok" "alone: that is empty|\xef\xbb\xbf|rest all  unknown"; do
+  anew; printf %b "$(cut -d'|' -f2 <<<"$sign")" >"$H/settings.conf"; is "the mark of Windows before the first line, ${sign%%|*}" "$(did "$patient tidy_run") $(of state)" "${sign##*|}"
+done
 anew; : >"$H/settings.conf"; is "empty from the start, as a power cut may leave it: nothing is updated or deleted" "$(did "$patient tidy_run") $(of state)" "rest all  unknown"
 anew; mkdir "$H/settings.conf"; is "a folder in its place from the start: what was cut off is finished, and nothing else is done" "$(did) $(of state) $(cat "$S/why")" "rest all  unknown settings.conf is no file$so"
 is "and a dry run says so" "$(hour tidy_dry) $(says '^Nothing would be deleted, and no app updated: settings.conf is no file\.$')" "0 1"

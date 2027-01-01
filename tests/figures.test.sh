@@ -170,6 +170,7 @@ is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
 mkdir "$T/here"; ln -s "$PWD"/src/* "$T/here/"
 limits() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; addition | grep -o 'FULL = "[0-9,]*"'); }
 is "the limits of a full disk reach the page" "$(limits FULL_FREE=500)" 'FULL = "75,90,500"'
+is "so they do from a file with the mark of Windows before its first line" "$(limits $'\xef\xbb\xbfFULL_FREE=500\r')" 'FULL = "75,90,500"'
 is "a limit that is not a number is not taken" "$(limits 'FULL_FREE=1e3')" 'FULL = "75,90,200"'
 is "a long name comes whole" "$(quote 'WD Elements Backup A' Disk)" "WD Elements Backup A"
 # "Files moving": every disk that holds data, each once. sda1 is a plain disk, sdb a part of md0, sdc1 a USB disk.

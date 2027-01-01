@@ -41,7 +41,7 @@ settings() {
   local k="" v=""
   [ -f "$HERE/settings.conf" ] && [ -r "$HERE/settings.conf" ] || return 0
   while IFS='=' read -r k v || [ -n "$k" ]; do
-    v="${v%$'\r'}"
+    v="${v%$'\r'}" k="${k#$'\xef\xbb\xbf'}"   # an editor of Windows may put this mark before the first line
     case "$k" in
       BACKUP_STAMP) [[ "$v" != /* ]] || BACKUP_STAMP=$v ;;
       BACKUP_PROGRESS) [[ "$v" != /* ]] || BACKUP_PROGRESS=$v ;;
