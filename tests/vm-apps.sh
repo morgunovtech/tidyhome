@@ -58,7 +58,7 @@ memory="$(($(free -m | awk '$1 == "Mem:" { print $2 }') * 2 / 3))M"
 machine_on "$memory" "$W/serial"
 tail -f -n +1 --pid=$vm "$W/serial" | tr -d '\r' &
 { until grep -aq '^READY FOR A BROWSER' "$W/serial"; do sleep 1; done
-  timeout 100 node tests/vm-apps-page.mjs http://127.0.0.1:8088 || echo "FAIL  the page in the browser: exit code $?" | tee "$W/page.bad"
+  if timeout 100 node tests/vm-apps-page.mjs http://127.0.0.1:8088; then touch "$W/page.ok"; else echo "FAIL  the page in the browser: exit code $?" | tee "$W/page.bad"; fi
   touch "$W/web/page.done"; } & page=$!
 cut=0
 for _ in $(seq 7200); do   # 30 minutes
@@ -78,4 +78,5 @@ wait $vm || true; vm=""; kill $page 2>/dev/null || true; sleep 1
 echo; echo "== in short"
 cat "$W"/serial* | tr -d '\r' | grep -aE '^(FAIL|RESULT|ANSWER|NOT LOOKED AT|THE END)' || true
 [ "$PART" != cut ] || [ $cut = 1 ] || late=1   # what was to be shown was not shown
+[ "$PART" != small ] || [ -e "$W/page.ok" ] || { late=1; echo "FAIL  the page was not looked at in a browser to the end"; }
 [ $late = 0 ] && [ ! -e "$W/page.bad" ] && ! grep -aq '^FAIL' "$W"/serial* && grep -aq '^THE END: 0' "$W"/serial*

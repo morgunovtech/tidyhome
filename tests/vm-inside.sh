@@ -171,7 +171,8 @@ idle() { # $1: a release from before the night service. The way back to it leave
 # a new version of ZimaOS shows that it changed. With the very functions of the night service.
 # shellcheck disable=SC1091  # it lies there once TidyHome is installed
 bell() { (. /etc/tidyhome/tidy; "$@"); }
-cards() { bell bus GET /ysk | jq -r '.data[].id' | grep -c '^tidyhome:'; }
+# How many of ours; nothing, which is no number, if ZimaOS gave no list. A list without any notice may come as null.
+cards() { bell bus GET /ysk | jq -r 'if has("data") and (.data | . == null or type == "array") then [.data[]?.id | strings | select(startswith("tidyhome:"))] | length else empty end' 2>/dev/null; }
 # shellcheck disable=SC2329  # "within" calls it
 rings() { [ "$(cards)" = 0 ]; }
 # shellcheck disable=SC2329  # "within" calls it
@@ -188,7 +189,7 @@ notices() {
   bell card_up $T "An app"; [ "$(cards)" = 1 ]; ok $? "twice the same is one notice"
   bell card_up $T-2 "Another app"; bell card_away $T; sleep 1
   ! bell card_there "$id" && [ "$(cards)" = 1 ]; ok $? "it is taken away, and no other with it"
-  bell cards_away; rings; ok $? "none is left"
+  bell cards_away; within 10 "none is left" rings
 }
 
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }

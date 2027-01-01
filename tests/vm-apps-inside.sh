@@ -145,6 +145,7 @@ data() { # NAME -> what it holds, in a line that stays the same
     immich) echo "set up: $(ask "$at/api/server/config" | jq -r .isInitialized), pictures: $(immich_key | ask -K - "$at/api/assets/statistics" | jq -r .total)" ;;
   esac 2>/dev/null | head -c 300
 }
+made() { [ -s "$S/$1.data" ] && ! grep -qE 'null|pictures: 0|pictures: $|done: false|folders: $' "$S/$1.data"; }   # NAME: "data" has found what "fill" was to make
 holds() { [ "$(data "$1")" = "$(cat "$S/$1.data")" ] && [ "$(cat "$S/$1.place")" != "" ] && [ "$(cat "$(cat "$S/$1.place")/tidyhome-test.txt" 2>&1)" = "from before" ]; }   # NAME
 has_data() { # NAME WHEN
   # An app that has only just begun to answer may need a moment for its database.
@@ -241,10 +242,13 @@ wait_for() { # NAME UNTIL (seconds since the start): it stands, and gets its dat
   done
   dir="$(dir_of "$1")"
   ok 0 "$1: installed as $dir, it answers with $(tag_of "$1") (after $(($(up) - t0)) s more)"
-  fill "$1"; place_of "$1" >"$S/$1.place"
+  place_of "$1" >"$S/$1.place"
+  for n in 1 2 3; do   # it may answer before it takes anything
+    fill "$1"; data "$1" >"$S/$1.data"; ! made "$1" || break
+    [ $n = 3 ] || { say "$1: its data could not be made yet: $(cat "$S/$1.data")" | says; sleep 15; }
+  done
+  made "$1" || ok 1 "$1: data of its own could not be made, so nothing tells whether they are kept"
   echo "from before" >"$(cat "$S/$1.place")/tidyhome-test.txt"; test -s "$(cat "$S/$1.place")/tidyhome-test.txt"; ok $? "$1: a file is laid into its folder"
-  data "$1" >"$S/$1.data"
-  { [ -s "$S/$1.data" ] && ! grep -qE 'null|pictures: 0|pictures: $|done: false|folders: $' "$S/$1.data"; } || say "NOT LOOKED AT: $1: data of its own, they could not be made. Only the file in its folder is looked after"
   says <"$S/$1.data"
   given "$1" >"$S/$1.given"; say "what ZimaOS has filled in: $(cat "$S/$1.given")" | says
   cp "$APPS/$dir/docker-compose.yml" "$S/$1.before"; tag_of "$1" >"$S/$1.old"
