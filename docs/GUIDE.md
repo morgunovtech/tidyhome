@@ -398,7 +398,7 @@ Not another dashboard: a tidier, more telling screen laid over the stock one.
 
 **Stable: the stock screen is always underneath**
 
-- No file of ZimaOS's own system is changed. (An app update changes the files of that app, see [below](#app-updates-at-night).) If the service of the screen stops, crashes or is removed, the stock screen is back.
+- No file of ZimaOS's own system is changed. (An app update changes the files of that app, see [above](#app-updates-at-night).) If the service of the screen stops, crashes or is removed, the stock screen is back.
 - After a ZimaOS update TidyHome first checks that it knows the new page. If it does not, the screen stays off and `check` tells you why. The night service goes on.
 - If the figures stop coming, the page returns to the stock look by itself.
 - `?native` at the end of the address shows the stock screen at any time.
