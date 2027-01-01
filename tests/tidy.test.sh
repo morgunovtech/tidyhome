@@ -1843,11 +1843,19 @@ anew; cut_up; is "off: it cannot be finished: off all the same, and where the da
 leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave ); }
 is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a$") $(says 'move the folder named above')" "1 1 1"
 anew; echo - >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'An app may still be paused, but which one cannot be told any more\..*sudo docker unpause NAME\.') $(says 'folder named above')" "1 1 0"
-anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"
+anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"; mkdir -p "$COPIED/try"
 is "leave: and which one, how to wake it, and that Docker is silent" "$(leave) $(says '^  a may still be paused.*sudo docker unpause 000000000000\.') $(says '^  Docker does not answer\. Start it')" "1 1 1"
 anew; cut_up; : >"$T/docker.silent"
 is "leave: Docker is silent, and an app is half changed: its folder is not to be moved away as if that were all" "$(leave) $(says 'Put that app right') $(says 'folder named above')" "1 0 0"
 is "leave: and what the way out means for it" "$(says "^  Docker does not answer\. Start it") $(says "gone for good: move $COPIED to another place.*Do not delete it: the newest data of an app may lie only there, and an app that an update has stopped stays stopped until Docker is back")" "1 1"
+# The same mark, and a person has done what the line above says: moved the folder away. Then there is an end to it.
+paused() { anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"; }
+paused; mkdir -p "$COPIED/try"; is "leave: paused, and Docker is silent: the folder is there, so nothing goes, and it says what to do" "$(leave) $(says "gone for good: move $COPIED to another place, then run this again")" "1 1"
+mv "$COPIED" "$T/moved-away"; is "leave: it was moved away as told: it goes, and how to wake that app" "$(leave) $(says "^  Docker does not answer, and $COPIED is not there any more: TidyHome goes without finishing") $(says '^  a may still be paused.*sudo docker unpause 000000000000\.') $(ls "$T/moved-away")" "0 1 1 try"; rm -r "$T/moved-away"
+paused; rm -rf "$COPIED"; ln -s "$T/nowhere" "$COPIED"; is "leave: a link stands there: not moved away" "$(leave)" 1; rm "$COPIED"
+paused; rm -rf "$COPIED"; mv "$R/DATA" "$R/DATA.off"; is "leave: the disk with it is not there: that is not moved away" "$(leave)" 1; mv "$R/DATA.off" "$R/DATA"
+paused; rm -rf "$COPIED"; mkdir -p "$T/sys/class/net/tidyhome-try0"; is "leave: the wall of a rehearsal stands: a restart first" "$(leave) $(says 'restart the server, then run this again')" "1 1"; rm -r "$T/sys/class/net/tidyhome-try0"
+paused; rm -rf "$COPIED"; rm "$T/docker.silent"; is "leave: Docker answers: then that app is woken first" "$(leave)" 1
 # A server whose Docker is broken must be able to get rid of TidyHome.
 anew; : >"$T/rest.fails"; : >"$T/docker.silent"; is "leave: Docker is silent, and nothing of an update is there: it may go" "$(leave) $(cat "$T/said")" "0 "
 for sign in kept/a kept/.a aside/a try; do

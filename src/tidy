@@ -647,8 +647,12 @@ able() { # PROGRAM…: they are there and work. 1: one does not, and WHY names i
 docker_answers() { timeout 15 docker ps -q >/dev/null 2>&1; }
 left_a_trace() { # 0: something of an update is there. As far as it can be seen without Docker
   local at
-  for at in "$(state frozen)" "$COPIES"/{kept,aside}/* "$COPIES"/kept/.[A-Za-z0-9]* "$COPIES/try" "$SYS/class/net/$BRIDGE"; do [ ! -e "$at" ] && [ ! -L "$at" ] || return 0; done
-  timeout 20 iptables -w 10 -S 2>/dev/null | grep -F "$BRIDGE" >/dev/null   # the wall around a rehearsal
+  for at in "$(state frozen)" "$COPIES"/{kept,aside}/* "$COPIES"/kept/.[A-Za-z0-9]* "$COPIES/try"; do [ ! -e "$at" ] && [ ! -L "$at" ] || return 0; done
+  wall_left
+}
+wall_left() { # the network of a rehearsal, and the wall around it. Both are gone after a restart of the server
+  [ ! -e "$SYS/class/net/$BRIDGE" ] || return 0
+  timeout 20 iptables -w 10 -S 2>/dev/null | grep -F "$BRIDGE" >/dev/null
 }
 data_there() { WHY="the folder /DATA is not there, or nothing is in it"; [ -n "$(ls -A "$ROOT/DATA" 2>/dev/null)" ] && WHY=""; }
 something_left() { cut_off || [ -e "$COPIES/try" ] || [ -L "$COPIES/try" ]; }   # that, or the copy of a rehearsal that was killed
@@ -974,9 +978,18 @@ without_docker() { # for who wants to remove TidyHome. A server whose Docker is 
   echo "  Docker does not answer$1. Start it, or restart the server, then run this again." >&2
   [ ! -e "$COPIES" ] || echo "  If Docker is gone for good: move $COPIES to another place, then run this again. Do not delete it: the newest data of an app may lie only there, and an app that an update has stopped stays stopped until Docker is back." >&2
 }
+gone_for_good() { # Docker is silent, an app is still marked as paused, and a person has moved the copies away, as "without_docker" says: then nothing is
+  # left to do here. Not if /DATA itself is missing, for then the copies are only out of sight
+  [ -e "$(state frozen)" ] && [ ! -e "$COPIES" ] && [ ! -L "$COPIES" ] && data_there && ! wall_left && ! docker_answers
+}
 tidy_leave() { # for "uninstall", which holds the lock as its number 9 and hands it on. 1: something of an update is left, and nothing may be removed
   local dir WHY=""
   [ "/proc/self/fd/9" -ef "$LOCK" ] && flock -n 9 || { echo "This is a part of: sudo /etc/tidyhome/tidyhome uninstall" >&2; return 1; }
+  if gone_for_good; then
+    echo "  Docker does not answer, and $COPIES is not there any more: TidyHome goes without finishing that update."
+    echo "  $(still_paused)"
+    return 0
+  fi
   if cut_off; then
     put_right_aloud || {
       docker_answers || { without_docker ""; return 1; }
