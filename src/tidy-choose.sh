@@ -388,6 +388,7 @@ attempt() { # APP
   if ! { read_spec "$1" && [ "$(named_image "${moving%%$'\n'*}")" = "$image" ] && [ "$(runs_on "$1" "$moving")" = "$running" ]; }; then
     wipe "$COPIES/try"; WHY="it was changed while its new version was tried"; fails "$1"; return
   fi
+  if ! still_wanted "$1"; then wipe "$COPIES/try"; [ -z "${LEFT_OUT["${1,,}"]:-}" ] || app_skipped "$1" "$WHY"; return 1; fi
   # The mark first: after a power cut a week without an update is better than a copy that is written over.
   marks_of updated; was="${OLD[$1]:-}"
   since_when updated "$1" "$CLOCK" || { wipe "$COPIES/try"; WHY="when it was updated could not be written down"; fails "$1"; return; }

@@ -433,6 +433,14 @@ read_skips() { # [quiet]: without a line in the journal, for who only looks
   done
   [ ${#SKIP_UNKNOWN[@]} = 0 ] || $say "UPDATE_SKIP in settings.conf names what is no app here: ${SKIP_UNKNOWN[*]}"
 }
+still_wanted() { # APP, when its new version has been tried, which may have taken hours: 1: a person does not want it any more, or that cannot be told, and WHY says so
+  tidy_settings again
+  WHY="$DOUBT"; [ -z "$DOUBT" ] || return 1
+  WHY="updates were switched off in settings.conf while its new version was tried"; [ "$TIDY$UPDATE" = 11 ] || return 1
+  read_skips quiet
+  WHY="$UNREAD"; [ -z "$UNREAD" ] || return 1
+  ! left_out "$1"
+}
 left_out() { named "$1" && WHY="${LEFT_OUT["${1,,}"]:-}" && [ -n "$WHY" ]; }   # APP, after read_skips: is it? Then WHY says by whom
 
 # The first update comes a day after the first night that knows of updates (the mark "updates-since", by CLOCK), so that there is time

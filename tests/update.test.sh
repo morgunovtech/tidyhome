@@ -744,7 +744,7 @@ group_choose() { # who is left alone, the week between two updates, the week of 
 }
 new() { tonight i "$1" 'tags() { printf "%s\n" 1.0.0 1.1.0; }; '"${2:-}"; }   # DAY [BEFORE]: on the machine i, where only 1.1.0 is offered
 group_images() { # the download, and the answers of the rehearsal and of the change
-  local at=127.0.0.1:5000/probe app
+  local at=127.0.0.1:5000/probe app i
   machine i || return 1
   in_it i app_at 1.0.0; app="$(same_app i)"
   is "no room for the download" "$(new 0 'SPARE=999999999999;')" "1: there is not enough free room to fetch its image | failed there is not enough free room to fetch its image"
@@ -781,6 +781,9 @@ print("%.0f" % (sum(l["size"] for l in json.load(u.urlopen(u.Request("http://127
   is "no way to tell whether it works" "$(new 0 'PASSES=2 SAID="$NO_PROOF";' | tail -n 1)" "1: there is no way to tell whether it works | skipped there is no way to tell whether it works"
   is "a person changes the file during the rehearsal" "$(new 0 'before passes; passes() { real_passes "$@"; sed -i s/probe:1.0.0/probe:1.0.1/ $APPS/probe/docker-compose.yml; };'; in_it i sed -i s/probe:1.0.1/probe:1.0.0/ /var/lib/casaos/apps/probe/docker-compose.yml)" \
     $'try '"$at:1.1.0"$'\n1: it was changed while its new version was tried | failed it was changed while its new version was tried'
+  for i in "UPDATE_SKIP=probe|UPDATE_SKIP in the settings leaves it out | skipped UPDATE_SKIP in the settings leaves it out" "UPDATE=0|updates were switched off in settings.conf while its new version was tried | "; do
+    is "a person writes ${i%%|*} during the rehearsal: it is not moved" "$(forget i; new 0 'REST=0; before passes; passes() { real_passes "$@"; echo '"${i%%|*}"' >$HERE/settings.conf; };'; in_it i rm /etc/tidyhome/settings.conf)" $'try '"$at:1.1.0"$'\n1: '"${i#*|}"
+  done
   is "the day cannot be written down: nothing is changed" "$(new 0 'before keep; keep() { [ "$1" != seen-updated ] && real_keep "$@"; };')" \
     $'try '"$at:1.1.0"$'\n1: when it was updated could not be written down | failed when it was updated could not be written down'
 
