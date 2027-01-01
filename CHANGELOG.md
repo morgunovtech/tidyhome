@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0 — 2027-01-03
+
+**TidyHome now tells you when a disk is not well, without anybody looking at the screen.** Each night it looks at the arrays, the disks, their room, btrfs and the Time Machine copies of your Macs. This is on after the update.
+
+- **What it tells:** a disk of an array is missing, a disk fails its own test or has places that cannot be read, a disk is almost full or can only be read, btrfs has counted errors, a disk inside the server is gone, the last Time Machine copy of a Mac is older than 7 days. [The whole list](https://github.com/morgunovtech/tidyhome#the-health-of-the-disks).
+- **How:** in a notice of ZimaOS, and in a message to `NOTIFY_URL` if you have set one. Once, and once more when it is over.
+- **At any time:** `sudo /etc/tidyhome/tidyhome tidy health`, with `--json` [for another program](https://github.com/morgunovtech/tidyhome/blob/main/docs/HEALTH.md).
+- **To switch it off:** the line `HEALTH=0` in `/etc/tidyhome/settings.conf`.
+- It wakes no sleeping disk and changes nothing on any.
+
+Also on the home screen: a disk whose last self-test failed is called failing, though its SMART status still says that all is well.
+
 ## 1.4.0 — 2027-01-01
 
 **TidyHome now updates your apps by itself.** At night it looks for new versions, and this is on after the update. The first app is updated a day after the first night of 1.4.0 at the earliest.

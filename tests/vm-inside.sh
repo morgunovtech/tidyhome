@@ -16,7 +16,7 @@ left() {
   grep tidyhome /proc/self/mountinfo
 }
 clean() { [ -z "$(left)" ]; }
-clean_but_night() { ! left | grep -v 'tidyhome-\(tidy\|finish\)\.[a-z]*$'; }   # what is left is shown
+clean_but_night() { ! left | grep -v 'tidyhome-\(tidy\|finish\)\.[a-z]*$\|^/run/tidyhome-health$'; }   # what is left is shown. That folder is memory: gone with the next start
 within() { # $1 seconds, $2 what, the rest: what must become true
   local s=$1 what="$2" t0=$SECONDS; shift 2
   while [ $((SECONDS - t0)) -lt "$s" ]; do if "$@"; then ok 0 "$what (after $((SECONDS - t0)) s)"; return; fi; sleep 1; done
@@ -196,6 +196,47 @@ notices() {
   bell cards_away; within 10 "none is left" rings
 }
 
+# --- the health of the disks, on real ones: an array with btrfs and a disk with ext4, made and broken here.
+ills() { $G tidy health --json | jq -c "[.items[] | select(.kind == \"$1\" and .name == \"$2\") | .state, .words[]]"; }   # KIND NAME
+# shellcheck disable=SC2329  # "within" calls it
+is_so() { [ "$(ills "$1" "$2")" = "$3" ]; }
+card_says() { bell bus GET /ysk | jq -r '.data[]? | select(.id | startswith("tidyhome:health:")) | .content.bodyIconWithText.description'; }
+zimaos_says() { echo "the notices of ZimaOS itself: $(bell bus GET /ysk | jq -c '[.data[]? | select(.id | startswith("tidyhome:") | not) | [.id, .content.bodyIconWithText.description, .content.titleText]]' | head -c 900)" | says; }
+ill() {
+  local a b c d md=/dev/md77 out
+  for d in /sys/block/sd*; do case "$(smartctl -i -j "/dev/${d##*/}" | jq -r .serial_number)" in extra1) a=/dev/${d##*/} ;; extra2) b=/dev/${d##*/} ;; extra3) c=/dev/${d##*/} ;; esac; done
+  [ -n "${a:-}" ] && [ -n "${b:-}" ] && [ -n "${c:-}" ]; ok $? "three more disks: ${a:-none} ${b:-none} ${c:-none}"; [ -n "${c:-}" ] || return
+  { mdadm --create $md --run --metadata=1.2 --level=1 --raid-devices=2 "$a" "$b" </dev/null && mkfs.btrfs -q -f $md && mkfs.ext4 -q -F "$c" &&
+    mkdir -p /media/Pair /media/Single && mount $md /media/Pair && mount -o errors=remount-ro "$c" /media/Single; } 2>&1 | says
+  grep -q ' /media/Pair btrfs ' /proc/mounts && grep -q ' /media/Single ext4 ' /proc/mounts; ok $? "an array with btrfs and a disk with ext4 are open"
+  within 60 "the array is whole" is_so array Pair '["ok"]'
+  out="$($G tidy health --json)"; echo "$out" | says
+  jq -e '.items[] | select(.kind == "files" and .name == "Pair") | .type == "btrfs" and .errors == 0 and .state == "ok"' <<<"$out" >/dev/null; ok $? "the errors that btrfs counts can be read, and there are none"
+  jq -e '[.items[] | select(.kind == "disk")] | length >= 4 and all(.[]; .state == "ok" or .state == "unknown")' <<<"$out" >/dev/null; ok $? "every disk is asked"
+  jq -e '.unknown == []' <<<"$out" >/dev/null; ok $? "nothing is left unseen"
+  mdadm $md --fail "$b" 2>&1 | says
+  within 10 "a disk of the array has failed" is_so array Pair '["bad","degraded"]'
+  echo 1 >"/sys/fs/ext4/${c##*/}/trigger_fs_error"; sleep 1; grep ' /media/Single ' /proc/mounts | says
+  is_so files Single '["bad","readonly"]'; ok $? "ext4 after an error: it can only be read, $(ills files Single)"
+  sleep 12; zimaos_says   # it looks every few seconds
+  $G tidy run 2>&1 | says; card_says | says
+  card_says | grep -qx 'Single can only be read now: nothing can be written to it'; ok $? "after a night: a notice about the disk"
+  # Either its own notice or ours, and not both.
+  if bell zimaos_told; then ! card_says | grep -q 'a disk of the array is missing'; ok $? "ZimaOS has its own notice about the array, and there is none of ours"
+  else card_says | grep -qx 'Pair: a disk of the array is missing, so there is no spare copy now'; ok $? "ZimaOS has no notice about the array, and there is ours"; fi
+  mdadm $md --remove "$b" 2>&1 | says; sleep 12; zimaos_says
+  is_so array Pair '["bad","degraded"]'; ok $? "the disk is taken out: $(ills array Pair)"
+  mdadm --zero-superblock "$b" && mdadm $md --add "$b" 2>&1 | says
+  umount /media/Single; e2fsck -fy "$c" >/dev/null 2>&1; mount "$c" /media/Single
+  within 60 "the array is whole again" is_so array Pair '["ok"]'
+  ! grep -q ' /media/Pair btrfs ro' /proc/mounts || mount -o remount,rw /media/Pair
+  echo "$(ills files Pair) $(ills files Single)" | says
+  $G tidy run 2>&1 | says
+  [ -z "$(card_says)" ]; ok $? "the next night takes the notices away: $(card_says | paste -sd '|' -)"
+  umount /media/Pair /media/Single; mdadm --stop $md 2>&1 | says; mdadm --zero-superblock "$a" "$b"; rmdir /media/Pair /media/Single
+  zimaos_says
+}
+
 page() { curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1/ | grep -q 200; }
 
 echo; echo "== $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release), start $(cat $S/start 2>/dev/null || echo 1), $(cut -d' ' -f1 /proc/uptime) s after the kernel"
@@ -221,6 +262,7 @@ if [ ! -f $S/start ]; then
   plant
   night
   notices
+  ill
   $G check | says
   browser
   z install --force $FROM/next/tidyhome.raw; ok $? "zpkg install --force of a newer version"

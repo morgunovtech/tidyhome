@@ -1281,10 +1281,8 @@ for i in ftp://a.example/x file:///etc/passwd a.example/x 'https://me:word@a.exa
 done
 }
 
-# What the apps are told to be, a server of the test for NOTIFY_URL and for the notices of ZimaOS, and what of it is seen where.
-group_told() {
-need_jq "what became of the apps" || return 0
-command -v python3 >/dev/null || { echo "skip  what became of the apps: it needs python3"; return 0; }
+# A server of the test for NOTIFY_URL and for the notices of ZimaOS, and what of it is seen where.
+with_server() {
 real="$(PATH="${PATH#*:}"; command -v curl)"
 cat >"$T/server.py" <<'X'
 import http.server, json, os, sys
@@ -1329,6 +1327,12 @@ bus() { echo "http://127.0.0.1:$port" >"$T/bus.url"; }
 heard() { cat "$T/heard" 2>/dev/null; rm -f "$T/heard"; }
 word() { heard | sed -n 's/^POST \/topic //p'; }
 cards() { curl -s "http://127.0.0.1:$port/v2/message_bus/ysk" | jq -r '.data[].content.bodyIconWithText.description'; rm -f "$T/heard"; }
+}
+# What the apps are told to be, a server of the test for NOTIFY_URL and for the notices of ZimaOS, and what of it is seen where.
+group_told() {
+need_jq "what became of the apps" || return 0
+command -v python3 >/dev/null || { echo "skip  what became of the apps: it needs python3"; return 0; }
+with_server || return 1
 one_of() { awk -F'\t' -v n="$1" '$1 == n { print $2, $5 }' "$S/apps" | sed 's/ $//'; }
 lists() { jq -c '[.state, .moving, .down, .stale, .skipped]' "$S/status.json"; }
 titled() { app "$1" </dev/null; jq -n --argjson t "$2" '{name: "x", services: {a: {}}, "x-casaos": {title: $t}}' >"$R/var/lib/casaos/apps/$1/spec.json"; }
@@ -1952,8 +1956,199 @@ is "dry run: /DATA is not there" "$(says '^No app would be updated: the folder /
 hour tidy_dry >/dev/null; is "dry run: with all that in order it has its turn" "$(says '^No app') $(says '^  fine: a new version would be looked for$')" "0 1"
 }
 
+# How the disks are: what is found on a made-up server.
+health_server() { # two disks as an array with btrfs, one inside, one on USB
+  rm -rf "${T:?}/sys" "$T/health.run" "$T/smb" "$T/smart" "${R:?}/media"; docks
+  mkdir -p "$T"/sys/block/{sda,sdb,sdc,sdd}/{device,queue} "$T/sys/block/md0/md" "$T/sys/class/block/md0/slaves" "$T/smart" "$T/smb" "$R/media/TM" "$R/dev/disk/by-uuid"
+  for d in sda sdb sdc sdd; do echo "naa.$d" >"$T/sys/block/$d/device/wwid"; echo 1000 >"$T/sys/block/$d/size"; echo 1 >"$T/sys/block/$d/queue/rotational"; mkdir -p "$T/sys/class/block/$d"; smart $d; done
+  ln -s "$T/sys/block/sda" "$T/sys/class/block/md0/slaves/sda"; ln -s "$T/sys/block/sdb" "$T/sys/class/block/md0/slaves/sdb"
+  echo uuid-of-md0 >"$T/sys/block/md0/md/uuid"; md 0 idle
+  mkdir -p "$T"/sys/fs/btrfs/u1/{devices/md0,devinfo/1}; btrfs 0
+  printf '%s\n' '/dev/sdd /DATA ext4 rw 0 0' '/dev/md0 /media/Family btrfs rw 0 0' '/dev/sdc /media/Work ext4 rw 0 0' '/dev/sdu /media/Stick vfat rw 0 0' >"$T/proc/mounts"
+  : >"$T/stat.full"; : >"$T/stat.silent"
+}
+md() { echo "$1" >"$T/sys/block/md0/md/degraded"; echo "$2" >"$T/sys/block/md0/md/sync_action"; echo "${3:-clean}" >"$T/sys/block/md0/md/array_state"; echo 1.2 >"$T/sys/block/md0/md/metadata_version"; }
+btrfs() { printf '%s\n' "write_errs $1" "read_errs 0" "flush_errs 0" "corruption_errs 0" "generation_errs 0" >"$T/sys/fs/btrfs/u1/devinfo/1/error_stats"; }
+smart() { # DISK [MORE JSON]
+  jq -n --argjson m "${2:-null}" '{smart_status: {passed: true}, temperature: {current: 38}, power_on_time: {hours: 500}} + $m' >"$T/smart/$1"
+}
+health_tools() {
+  printf '%s\n' '#!/bin/bash' 'd="${*: -1}"; echo "${d##*/}" >>"$T/smart.asked"; cat "$T/smart/${d##*/}"' >"$T/bin/smartctl"
+  printf '%s\n' '#!/bin/bash' '[ ! -e "$T/lsblk.silent" ] || exit 1' '[[ "$*" != *-nPo* ]] || echo "NAME=\"sdu\" PKNAME=\"\" TRAN=\"usb\" MOUNTPOINT=\"/media/Stick\""' >"$T/bin/lsblk"
+  # How full a place is: 100 blocks of 10 GB, half of them free.
+  printf '%s\n' '#!/bin/bash' 'p="${*: -1}"' 'if [ "$1" != -f ]; then exec '"$(command -v stat)"' "$@"; fi' 'if grep -qxF "$p" "$T/stat.silent"; then exit 1; fi' \
+    'f="$(sed -n "s|^$p ||p" "$T/stat.full")"; echo "100 ${f:-50} 10000000000"' >"$T/bin/stat"
+  chmod +x "$T"/bin/*
+  export T TIDYHOME_SMB="$T/smb" TIDYHOME_HEALTH_RUN="$T/health.run" TIDYHOME_RUN="$T/run" TIDYHOME_WARM=0
+}
+asleep_now() { echo '{"smartctl":{"messages":[{"string":"Device is in STANDBY mode"}]}}' >"$T/smart/$1"; }
+looked() { night tidy_health >/dev/null; grep -vE '^  ok ' "$T/said" | sed 's/^ *//'; }   # what is not well
+json() { night tidy_health --json >/dev/null; jq -c "$1" "$T/said"; }
+mac() { # NAME DAYS-AGO|none|broken [DAYS SINCE IT WROTE]
+  local b="$R/media/TM/$1.sparsebundle"; mkdir -p "$b/bands"
+  case "$2" in
+    none) rm -f "$b"/*.plist ;;
+    broken) echo 'bplist00 nothing to read' >"$b/com.apple.TimeMachine.SnapshotHistory.plist" ;;
+    *) { echo '<plist version="1.0"><dict><key>Snapshots</key><array>'
+         for d in $(($2 + 20)) "$2"; do printf '<dict>\n\t<key>com.apple.backupd.SnapshotCompletionDate</key>\n\t<date>%s</date>\n</dict>\n' "$(date -u -d "@$((TIDYHOME_NOW - d * DAY - 60))" +%FT%TZ)"; done
+         echo '</array></dict></plist>'; } >"$b/com.apple.TimeMachine.SnapshotHistory.plist" ;;
+  esac
+  touch -d "@$((TIDYHOME_NOW - ${3:-0} * DAY - 60))" "$b/bands"
+}
+shares() { # as ZimaOS writes them: a file for each user, the same folder in both
+  printf '[global]\ninclude = /etc/samba/casa.%%U.conf\n' >"$T/smb/smb.conf"
+  for d in anna ben; do printf '[Family]\npath = /media/Family\n\n[Copies]\n; a word\npath = /media/TM\r\nfruit:time machine = Yes\n[Old]\npath = /media/none\nfruit:time machine = yes\navailable = no\n' >"$T/smb/casa.$d.conf"; done
+}
+group_health_looks() {
+need_jq "how the disks are" || return 0
+steps="one"; health_tools; at 0
+health_server
+is "a sound server: nothing" "$(night tidy_health)$(looked)" 0
+is "a server without an array, btrfs or Time Machine" "$(rm -r "$T"/sys/block/md0 "$T"/sys/fs; sed -i /md0/d "$T/proc/mounts"; night tidy_health)$(looked)" 0
+health_server
+is "the JSON of a sound server" "$(json '[.version != "", .at, (.items | map(.kind) | sort | unique), (.items | map(.state) | unique), .unknown]')" "[true,$base,[\"array\",\"disk\",\"files\"],[\"ok\"],[]]"
+md 1 idle; is "a disk is missing" "$(looked)" "!   Family: a disk of the array is missing, so there is no spare copy now"
+is "and the answer is 1, but not of the JSON" "$(night tidy_health) $(night tidy_health --json)" "1 0"
+is "in the JSON" "$(json '.items[] | select(.kind == "array") | [.id, .name, .state, .words, .missing, .disks]')" '["md0","Family","bad",["degraded"],1,["sda","sdb"]]'
+md 1 recover; echo "50 / 200" >"$T/sys/block/md0/md/sync_completed"
+is "a spare copy is being made" "$(json '.items[] | select(.kind == "array") | [.state, .words, .job, .done]')" '["warn",["rebuild"],"rebuild",25]'
+md 0 check; echo none >"$T/sys/block/md0/md/sync_completed"; is "a check is no fault" "$(json '.items[] | select(.kind == "array") | [.state, .job, .done]')" '["ok","check",null]'
+md "" ""; is "an array that gives no answer is not called whole" "$(looked)" "?   Family: the array gives no answer"
+md 0 idle inactive; rm "$T/sys/block/md0/md/degraded"; sed -i /md0/d "$T/proc/mounts"; is "it did not start" "$(looked)" "!   RAID: the array did not start"
+md 0 idle; is "it is there and nobody has opened it" "$(looked)" "!   RAID: the array is there, but ZimaOS does not have it open"
+mkdir -p "$T/sys/block/md0/holders/dm-0"; is "something else lies on it" "$(looked)" ""
+health_server; btrfs 3; is "errors of btrfs" "$(looked)" "!   Family: btrfs has counted 3 errors on it"
+btrfs x; is "a count that cannot be read" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
+rm -r "$T/sys/fs/btrfs"; is "no count at all is unknown too" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
+health_server
+echo "/media/Work 2" >"$T/stat.full"; is "almost full" "$(looked)" "!   Work is almost full: 20.0 GB left"
+echo "/media/Work 12" >"$T/stat.full"; is "it fills up" "$(looked)" "!   Work is filling up: 120.0 GB left"
+echo "/media/Work 21" >"$T/stat.full"; is "79 %, and 210 GB are free" "$(looked)" ""; : >"$T/stat.full"
+echo /media/Work >"$T/stat.silent"; is "a disk that does not answer" "$(looked)" "!   Work does not answer. Look at its cable and its power"
+is "a disk inside: bad" "$(json '.items[] | select(.id == "sdc" and .kind == "files") | [.state, .used]')" '["bad",null]'
+echo /media/Stick >"$T/stat.silent"; is "a USB disk: a warning" "$(json '.items[] | select(.id == "sdu") | .state')" '"warn"'; : >"$T/stat.silent"
+for w in ro emergency_ro; do sed -i "s|ext4 [^ ]*|ext4 rw,$w|" "$T/proc/mounts"; done   # the newer word comes after "rw"
+is "only to be read, in the word of a newer ext4" "$(looked | sort)" "!   The built-in disk can only be read now: nothing can be written to it
+!   Work can only be read now: nothing can be written to it"
+health_server; sed -i 's/vfat rw/vfat ro/' "$T/proc/mounts"; is "a stick that the system has shut" "$(looked)" "!   Stick can only be read now: nothing can be written to it"
+mkdir -p "$T/sys/class/block/sdu"; echo 1 >"$T/sys/class/block/sdu/ro"; is "a stick with its switch on is meant so" "$(looked)" ""; rm -r "$T/sys/class/block/sdu"
+health_server; sed -i 's|/media/Stick vfat rw|/media/Stick iso9660 ro|' "$T/proc/mounts"; is "a CD is made so" "$(looked)" ""
+health_server
+smart sda '{"smart_status":{"passed":false}}'; is "a disk that fails" "$(looked)" "!   Family, disk sda: it fails its own test. Copy what you cannot lose, then replace it"
+smart sda '{"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}},{"id":197,"raw":{"value":2}},{"id":198,"raw":{"value":1}}]}}'
+is "sectors" "$(looked)" "!   Family, disk sda: some places on it cannot be read. Plan to replace it"
+is "its figures" "$(json '.items[] | select(.id == "sda") | [.words, .temp, .hours, .moved, .unread, .test]')" '[["sectors"],38,500,7,3,"none"]'
+smart sda '{"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":7}}]}}'; is "moved sectors alone are no fault" "$(looked)" ""
+log_of() { jq -cn '{ata_smart_self_test_log: {standard: {table: ($ARGS.positional | map({status: {value: tonumber}}))}}}' --args "$@"; }
+smart sda "$(log_of 112 0)"; is "its own test has failed" "$(looked)" "!   Family, disk sda: it fails its own test. Copy what you cannot lose, then replace it"
+smart sda "$(log_of 16 112)"; is "a test that was broken off does not hide that" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[["failing"],"failed"]'
+smart sda "$(log_of 0 112)"; is "a later good one does" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[[],"ok"]'
+smart sda "$(log_of 16 0)"; is "broken off" "$(json '.items[] | select(.id == "sda") | [.words, .test]')" '[[],"aborted"]'
+smart sda '{"ata_smart_data":{"self_test":{"status":{"value":249}}}}'; is "one is running" "$(json '.items[] | select(.id == "sda") | .test')" '"running"'
+smart sda '{"nvme_self_test_log":{"table":[{"self_test_result":{"value":7}}]}}'; is "the failed test of an NVMe" "$(json '.items[] | select(.id == "sda") | .test')" '"failed"'
+smart sda '{"temperature":{"current":56}}'; is "hot" "$(looked)" "!   Family, disk sda: it is hot, 56 °C"
+health_server; asleep_now sdc; is "asleep and never asked: not known" "$(looked)" "?   Work, disk sdc: it does not tell how it is, or it sleeps and is not woken"
+smart sdc; looked >/dev/null; asleep_now sdc; is "asleep: what it said last" "$(looked)" ""
+echo 0 >"$T/sys/block/sdc/size"; rm -r "$T/health.run"; is "a reader without a card" "$(looked)" ""
+
+# --- Time Machine
+health_server; shares; mac Air 2; mac Pro 8; mac Old 31; mac New none 1; mac Left none 9; mac Odd broken
+is "the Macs" "$(looked | sort)" "!   Left: no Time Machine copy of it was ever finished
+!   Old: its last Time Machine copy is 31 days old
+!   Pro: its last Time Machine copy is 8 days old
+?   Odd: when its last Time Machine copy was finished cannot be seen"
+is "once each, though two users have the folder" "$(json '[.items[] | select(.kind == "mac") | [.name, .state, .words[0], .share]] | sort')" \
+  '[["Air","ok",null,"Copies"],["Left","warn","late","Copies"],["New","ok","first","Copies"],["Odd","unknown",null,"Copies"],["Old","bad","old","Copies"],["Pro","warn","late","Copies"]]'
+rm -r "$R/media/TM"/{Pro,Old,New,Left,Odd}.sparsebundle
+mac Air -2; is "a copy from the future is not believed" "$(looked)" "?   Air: when its last Time Machine copy was finished cannot be seen"
+mac Air 2; printf '%s\n' '/dev/sdc /media/TM ext4 rw 0 0' >>"$T/proc/mounts"; sed -i '/Work/d' "$T/proc/mounts"; looked >/dev/null
+asleep_now sdc; rm -r "$R/media/TM/Air.sparsebundle"; is "the disk sleeps: what was seen last" "$(json '[.items[] | select(.kind == "mac") | .name], .unknown')" '["Air"]
+[]'
+rm -r "$T/health.run"; is "it sleeps and nothing was seen yet" "$(json '.unknown')" '["macs"]'
+smart sdc; rmdir "$R/media/TM"; is "the folder is gone" "$(json '.unknown')" '["macs"]'
+rm "$T"/smb/*; is "no Samba at all" "$(json '.unknown')" '[]'
+echo 'HEALTH=0' >"$H/settings.conf"; is "who asks is answered, whatever the settings say about the nights" "$(night tidy_health)" 0; rm "$H/settings.conf"
+health_server; rm "$T/proc/mounts"; is "what is mounted cannot be seen" "$(json '[.unknown, (.items | map(.kind) | unique)]')" '[["files"],["disk"]]'
+}
+
+# And what is told of it, and when.
+group_health() {
+need_jq "what is told of the disks" || return 0
+command -v python3 >/dev/null || { echo "skip  what is told of the disks: it needs python3"; return 0; }
+with_server || return 1
+steps="one"; health_tools; bus
+start() { health_server; rm -f "$T/refuse" "$T/forget"; curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard" "$T/journal"
+  echo "NOTIFY_URL=http://127.0.0.1:$port/topic${1:+$'\n'$1}" >"$H/settings.conf"; day=0; at 0; }
+sleeps() { day=$((day + ${1:-1})); at $((day * DAY)); night tidy_run >/dev/null; }   # [NIGHTS LATER] a night
+told_of() { echo "$(word)|$(cards)"; }
+start; sleeps; is "a sound server: nobody is told anything" "$(told_of) $(of state)" "| ok"
+is "in the status" "$(: >"$T/enabled"; cp "$H/tidyhome-tidy.timer" "$T/units/"; night health_line >/dev/null; cat "$T/said")" "Health of the disks: nothing wrong (less than an hour ago)."
+md 1 idle; sleeps; w="Family: a disk of the array is missing, so there is no spare copy now"; is "a disk is missing" "$(told_of)" "$w|$w"
+is "the night itself went well" "$(of state)" ok
+is "check: no name" "$(night health_line >/dev/null; cat "$T/said")" "Health of the disks: 1 thing is not well (less than an hour ago). Which: sudo /etc/tidyhome/tidyhome tidy health"
+is "status: which" "$(night tidy_status >/dev/null; says "^  $w\$")" 1
+sleeps; is "told once" "$(told_of)" "|$w"
+md 1 recover; sleeps; is "its spare copy is being made: only the notice changes" "$(told_of)" "|Family: the array is making its spare copy again"
+md "" ""; sleeps; is "no answer ends nothing" "$(told_of)" "|Family: the array is making its spare copy again"
+md 0 idle; sleeps; is "it is whole again" "$(told_of)" "Family: the array is whole again|"
+sleeps; is "that too is told once" "$(told_of)" "|"
+md 1 recover; sleeps; is "a spare copy being made is no fault by itself" "$(told_of)" "|"; md 0 idle; sleeps
+md 1 idle; sleeps; is "the next time it is told anew" "$(told_of)" "$w|$w"
+
+# What ZimaOS shows by itself
+start; curl -s -o /dev/null -d '{"card:body": "{\"id\": \"long-notice:disk:damage:x\", \"content\": {\"bodyIconWithText\": {\"description\": \"Disk damage.\"}}}"}' "http://127.0.0.1:$port/v2/message_bus/event/ysk/ysk:card:upsert"; rm -f "$T/heard"
+md 1 idle; sleeps; is "ZimaOS has a notice of its own: the message, and no second notice" "$(told_of)" "$w|Disk damage."
+echo "/media/Work 2" >"$T/stat.full"; sleeps; is "but one about other things" "$(told_of)" "Work is almost full: 20.0 GB left|Disk damage.
+Work is almost full: 20.0 GB left"
+curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/long-notice:"
+
+# A notice that somebody has closed
+start; btrfs 3; sleeps; w="Family: btrfs has counted 3 errors on it"; is "errors of btrfs" "$(told_of)" "$w|$w"
+curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard"
+btrfs 4; sleeps; is "closed by a person: it stays away for one error more" "$(told_of)" "|"
+btrfs 5; sleeps; is "nor for two" "$(told_of)" "|"
+btrfs 6; sleeps; w="Family: btrfs has counted 6 errors on it"; is "twice as many since the word: told again" "$(told_of)" "$w|$w"
+
+# Worse, and around a limit
+start; smart sda '{"temperature":{"current":56}}'; sleeps; is "hot" "$(told_of)" "Family, disk sda: it is hot, 56 °C|Family, disk sda: it is hot, 56 °C"
+smart sda; sleeps; is "no more" "$(told_of)" "Family, disk sda: it is well again|"
+smart sda '{"temperature":{"current":57}}'; sleeps; is "hot again the next night: a notice, and no message" "$(told_of)" "|Family, disk sda: it is hot, 57 °C"
+smart sda '{"smart_status":{"passed":false}}'; sleeps; w="Family, disk sda: it fails its own test. Copy what you cannot lose, then replace it"; is "worse: told" "$(told_of)" "$w|$w"
+start; echo "/media/Work 12" >"$T/stat.full"; sleeps; is "a disk that fills up: the screen shows it, nobody is told" "$(told_of)" "|"
+echo "/media/Work 2" >"$T/stat.full"; sleeps; is "almost full: told" "$(told_of)" "Work is almost full: 20.0 GB left|Work is almost full: 20.0 GB left"
+echo "/media/Work 12" >"$T/stat.full"; sleeps; is "a little better is not well yet" "$(told_of)" "|Work is filling up: 120.0 GB left"
+: >"$T/stat.full"; sleeps; is "room again" "$(told_of)" "Work has room again|"
+for i in 1 2 3 4 5 6 7; do sleeps; done; echo "/media/Work 2" >"$T/stat.full"; sleeps; is "full again after a calm week: told" "$(word)" "Work is almost full: 20.0 GB left"
+
+# What is gone
+start; sleeps; sed -i /Work/d "$T/proc/mounts"; sleeps; is "a disk inside is gone" "$(told_of)" "Work is not there any more|Work is not there any more"
+echo '/dev/sdc /media/Work ext4 rw 0 0' >>"$T/proc/mounts"; sleeps; is "and back" "$(told_of)" "Work is there again|"
+sed -i /Stick/d "$T/proc/mounts"; sleeps; is "a USB disk may go" "$(told_of)" "|"
+sed -i /Work/d "$T/proc/mounts"; sleeps; word >/dev/null; for ((i = 0; i < 31; i++)); do sleeps; done; is "after a month nobody waits for it: no notice, no word" "$(told_of)" "|"
+start; sleeps; mv "$T/sys/block/md0" "$T/md0.off"; sed -i /md0/d "$T/proc/mounts"; sleeps; is "the whole array is gone" "$(word)" "Family: the array is not there any more"; mv "$T/md0.off" "$T/sys/block/md0"
+start; : >"$T/lsblk.silent"; sleeps; rm "$T/lsblk.silent"; sed -i /Stick/d "$T/proc/mounts"; sleeps; is "it was not known which disks are on USB: none of them is missed" "$(told_of)" "|"
+
+# A message that does not go out
+start; : >"$T/refuse"; md 1 idle; sleeps; w="Family: a disk of the array is missing, so there is no spare copy now"; rm "$T/refuse" "$T/heard"; sleeps; is "told the next night" "$(word)" "$w"
+start; : >"$T/refuse"; md 1 idle; sleeps; md 0 idle; rm "$T/refuse" "$T/heard"; sleeps; is "over before anybody heard of it: not a word" "$(told_of)" "|"
+start; : >"$T/refuse"; md 1 idle; btrfs 2; sleeps; is "the address does not answer: asked twice, and not for the second word" "$(grep -c ' /topic ' "$T/heard")" 2
+for i in 1 2 3 4 5 6; do sleeps; done; rm "$T/refuse" "$T/heard"; sleeps; is "after seven nights no more" "$(word)" ""
+start; rm "$T/bus.url"; md 1 idle; sleeps; is "ZimaOS takes no notices: the message goes, and the night ends well" "$(word) $(of state)" "$w ok"; bus
+
+# Off
+start; md 1 idle; sleeps; echo HEALTH=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "HEALTH=0: the notice is taken away, not a word" "$(told_of) $(ls "$S" | grep -c health)" "| 0"
+is "and said so" "$(night health_line >/dev/null; cat "$T/said")" "Health of the disks: not looked at, settings.conf says so (HEALTH)."
+start; md 1 idle; sleeps; echo TIDY=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "TIDY=0: the same" "$(told_of) $(ls "$S" | grep -c health)" "| 0"
+start; md 1 idle; sleeps; rm -f "$T/heard"; night tidy_off >/dev/null; is "tidy off: the same" "$(told_of) $(ls "$S" | grep -c health)" "| 0"
+
+# It never ends the night
+start; rm "$T/proc/mounts"; sleeps; is "nothing could be seen: the night goes on" "$(of state)" ok
+is "and nobody is told that a disk is gone" "$(told_of)" "|"
+is "it says how much is not known" "$(: >"$T/enabled"; night health_line >/dev/null; grep -c 'could not be looked at' "$T/said")" 1
+}
+
 # The longest first, so that they begin first.
-ALL="many_files told finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
+ALL="many_files told health health_looks finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
 # A group that is not in the list would never run, and one without its function would check nothing.
 there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
 [ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }

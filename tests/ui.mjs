@@ -175,7 +175,7 @@ async function working() {
 }
 // "Restart": green only when all that was asked has answered and nothing speaks against it.
 const ago = (s) => Math.floor(Date.now() / 1000) - s;
-const RAID = { kind: "raid", name: "Family", used: 58, free: 3e12, silent: false, state: "ok", health: "ok", temp: 38 };
+const RAID = { kind: "raid", name: "Family", used: 58, free: 3e12, silent: false, room: "", state: "ok", health: "ok", temp: 38 };
 const VERDICTS = [
   ["a backup at 0 %", { backup: { at: ago(86000), hours: 36, pct: 0, stuck: null } }, "Not now", ["Backup: 0%"]],
   ["a backup at 99 % that writes little", { backup: { at: ago(86000), hours: 36, pct: 99, stuck: null }, now: { moving: 0 } }, "Not now", ["Backup: 99%"]],
@@ -342,7 +342,7 @@ async function longOpen() {
 }
 async function lacking() {
   // A server without a UPS and a backup, with a disk that fails: what is absent is offered nowhere.
-  const bare = { ups: null, backup: null, disks: [{ kind: "sys", name: "Built-in", used: 93, free: 2e9, silent: false, state: "", health: "failing", temp: 51 }] };
+  const bare = { ups: null, backup: null, disks: [{ kind: "sys", name: "Built-in", used: 93, free: 2e9, silent: false, room: "full", state: "", health: "failing", temp: 51 }] };
   const s = await server({ DEMO: JSON.stringify(bare) });
   const t = await tab(s.url);
   ok(await t.until(`document.querySelectorAll("[data-gs-tile]").length>4`), "a plain server: widgets are drawn");
@@ -565,7 +565,7 @@ const TOLD = [
   ["a copy three days old", { backup: { at: ago(80 * 3600) } }, "backup", /^\d+ [A-Z][a-z]{2}Backup3 days old$/, /Backup: 3 days old/],
   ["a hot processor", { cpu: { busy: 20, temp: 84, watt: 9 } }, "cpu", /Hot, 84 °C$/, /^$/],
   ["a full memory", { ram: { used: 95, free: 4e8 } }, "ram", /Almost full$/, /^$/],
-  ["a disk that fills up", { disks: [{ ...RAID, used: 88, free: 1e11, asked: ago(0) }] }, "raid", /Filling up$/, /Family: filling up/],
+  ["a disk that fills up", { disks: [{ ...RAID, used: 88, free: 1e11, room: "filling", asked: ago(0) }] }, "raid", /Filling up$/, /Family: filling up/],
 ];
 const told = async ([what, demo, id, tile, alerts]) => {
   const s = await server({ DEMO: JSON.stringify(demo) });

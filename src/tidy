@@ -1,12 +1,13 @@
 #!/bin/bash
-# The night service of TidyHome: a second one, beside the screen and apart from it. Once a night it updates the apps, puts
-# Docker and the recycle bins in order and writes down how it went; the screen only reads that.
-# The order of a night: the lock; what an update that was cut off has left, whatever the settings say; the settings; the updates; the
+# The night service of TidyHome: a second one, beside the screen and apart from it. Once a night it looks how the disks are, updates
+# the apps, puts Docker and the recycle bins in order and writes down how it went; the screen only reads that.
+# The order of a night: the lock; what an update that was cut off has left, whatever the settings say; the settings; the health of the disks; the updates; the
 # clean-up; a last look at the apps that were updated; the word about it. The settings are read anew before each app and before the clean-up.
 #   tidyhome tidy             how it is: on or off, the last night, the next one (the same: tidyhome tidy status)
 #   tidyhome tidy --dry-run   which apps would be looked at for a new version, what would be deleted now, and how much; changes nothing
 #   tidyhome tidy run         a night right now
 #   tidyhome tidy on | off    the hour is TIDY_AT in settings.conf; "on" reads it anew
+#   tidyhome tidy health [--json]    how the disks, the arrays and the Time Machine copies are now; changes nothing. Its JSON is described in docs/HEALTH.md
 #   tidyhome tidy finish      ends what an update that was cut off has left; at a start of the server it runs by itself
 #   tidyhome tidy try APP [IMAGE]    tries a new version on a copy of the app's data, without IMAGE the one a night would take; the app stays as it is
 #   tidyhome tidy back APP [--yes]   the version before the last update, with its data of then
@@ -29,6 +30,9 @@ set -u
 . "$HERE/tidy-move.sh"
 # shellcheck source=src/tidy-choose.sh
 . "$HERE/tidy-choose.sh"
+# How the disks are, and who is told of it. It changes nothing on them.
+# shellcheck source=src/tidy-health.sh
+. "$HERE/tidy-health.sh"
 
 TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer TIDY_FINISH=tidyhome-finish.service
 UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these five: another place only for a test
@@ -49,7 +53,7 @@ DRY=0
 
 # --- settings: the same file and the same way as in tidyhome, read and never run
 # shellcheck disable=SC2034  # TRASH_DAYS and TRASH_SKIP are for a step
-by_default() { TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" NOTIFY_URL="" NOTIFY_WRONG=0; }
+by_default() { TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" HEALTH=1 NOTIFY_URL="" NOTIFY_WRONG=0; }
 by_default
 # shellcheck disable=SC2034
 tidy_settings() { # [again]: for a night, which lasts for hours: what a person has written meanwhile counts. But what it says may protect an app or a
@@ -71,6 +75,7 @@ tidy_settings() { # [again]: for a night, which lasts for hours: what a person h
       TRASH_DAYS) [[ "$v" =~ ^(0|[1-9][0-9]{0,3})$ ]] && TRASH_DAYS=$v || TRASH_DAYS=0 ;;
       TRASH_SKIP) TRASH_SKIP="${TRASH_SKIP:+$TRASH_SKIP,}$v" ;;   # a second line adds to the first: a disk must not lose its protection
       UPDATE) [ "$v" = 1 ] && UPDATE=1 || UPDATE=0 ;;
+      HEALTH) [ "$v" = 1 ] && HEALTH=1 || HEALTH=0 ;;
       UPDATE_SKIP) UPDATE_SKIP="${UPDATE_SKIP:+$UPDATE_SKIP,}$v" ;;
       NOTIFY_URL)
         NOTIFY_URL="${v//[[:space:]]/}" NOTIFY_WRONG=0
@@ -456,7 +461,7 @@ first_update() { # when that night begins, for the screen; 0: that is over, or i
   if [ "$at" -gt "$(now)" ]; then echo "$at"; else echo 0; fi
 }
 
-# --- a word outside, when an app is down after an update, and when it works again. It holds the title of the app and nothing else
+# --- a word outside, when an app is down after an update or a disk is not well, and when that is over. It holds the name of it and nothing else
 OUT=""   # in the unit of the night, or in that of the start: where its output goes, and that is the journal
 to_unit() { # sets OUT. JOURNAL_STREAM alone does not tell: a terminal in the browser may come from a service, and then it is there too
   local fd
@@ -498,20 +503,20 @@ bus() { # METHOD PATH [BODY]
 }
 # ZimaOS deletes every card whose id begins with the one it is given, and "_" fits any letter there. So not the name, but a sum of it.
 card_id() { echo "tidyhome:app-down:$(printf %s "$1" | sha256sum | cut -c1-16)"; }
-card_up() { # APP TITLE. ZimaOS says yes before it has kept the card, and may lose it all the same: so it is looked for, and asked for three times in all.
+card_up() { card_put "$(card_id "$1")" "$2 is down after an update" || journal "ZimaOS did not keep a notice about an app that is down"; }   # APP TITLE
+card_put() { # ID TEXT. ZimaOS says yes before it has kept the card, and may lose it all the same: so it is looked for, and asked for three times in all.
   # TIDYHOME_CARD_PAUSE: other seconds between them only for a test
-  local id card try
-  id="$(card_id "$1")"
-  card="$(jq -cn --arg i "$id" --arg t "$2 is down after an update" '"/src/assets/img/welcome/appstore.svg" as $icon | {id: $i, cardType: "long-notice", renderType: "icon-text-notice",
-    content: {titleIcon: $icon, titleText: "TidyHome", bodyIconWithText: {icon: $icon, description: $t}}} | {"card:body": tojson}')" &&
-    for try in 1 2 3; do
-      if [ "$try" != 1 ]; then
-        [ -e "$BUS" ] && sleep "${TIDYHOME_CARD_PAUSE:-10}" || break
-        ! card_there "$id" || return 0   # kept late. Were it not seen, asking again would still give no second one: it has the same id
-      fi
-      bus POST /event/ysk/ysk:card:upsert "$card" >/dev/null && sleep 1 && card_there "$id" && return
-    done
-  journal "ZimaOS did not keep a notice about an app that is down"
+  local card try
+  card="$(jq -cn --arg i "$1" --arg t "$2" '"/src/assets/img/welcome/appstore.svg" as $icon | {id: $i, cardType: "long-notice", renderType: "icon-text-notice",
+    content: {titleIcon: $icon, titleText: "TidyHome", bodyIconWithText: {icon: $icon, description: $t}}} | {"card:body": tojson}')" || return 1
+  for try in 1 2 3; do
+    if [ "$try" != 1 ]; then
+      [ -e "$BUS" ] && sleep "${TIDYHOME_CARD_PAUSE:-10}" || return 1
+      ! card_there "$1" || return 0   # kept late. Were it not seen, asking again would still give no second one: it has the same id
+    fi
+    bus POST /event/ysk/ysk:card:upsert "$card" >/dev/null && sleep 1 && card_there "$1" && return 0
+  done
+  return 1
 }
 # shellcheck disable=SC2016  # a variable of jq
 card_there() { bus GET /ysk | is_true --arg i "$1" 'any(.data[]?; .id == $i)'; }   # ID
@@ -846,11 +851,12 @@ tidy_run() {
   if orphan; then echo "The module of TidyHome was removed: nothing$more was done."; nothing_done; return; fi
   # Without updates too: who waits for a word about an app that is down gets it, and it may work again.
   tell_down; look_at_down
+  health_night   # before the updates: they may last for hours
   the_night; rc=$?
   send_owed
   return $rc
 }
-nothing_done() { NIGHT=0; rm -f "${STATE:?}/why"; write_status off; }
+nothing_done() { NIGHT=0; health_off; rm -f "${STATE:?}/why"; write_status off; }
 the_night() {
   local good=0 clock rest
   problem
@@ -1012,7 +1018,7 @@ tidy_off() {
     echo "The timer is off, no other night begins. But a night is still at work, or an installation, or somebody tries an app or takes one back. In a minute, once more: $AGAIN off" >&2; return 1; }
   # Without this mark systemd does not make up for the missed night at the moment of "on".
   rm -f "${STAMP:?}"
-  write_status off
+  write_status off; health_off
   # A night that was stopped in the middle of a change leaves the app standing still, and no other night will come.
   put_right_aloud || { echo "The night service is off, but an update is not finished. The next start of the server tries it again, or now: $AGAIN finish" >&2; return 1; }
   echo "The night service is off. The home screen stays as it is. Back: $AGAIN on"
@@ -1182,6 +1188,7 @@ tidy_status() { # 1: an app is down
   [ -z "$since" ] || echo "Freed since $(date -d "@$since" +%F): $(size "$(($(number freed) + 0))")"
   [ -z "$next" ] || echo "The next night: $next"
   updates_told || down=1
+  health_line
   name="$(sed -n 's/^.*"state":"busy","moving":"\([^"]*\)".*$/\1/p' "$(state status.json)" 2>/dev/null)"
   [ -z "$name" ] || ! at_work $(($(now) - $(told at) + 0)) || echo "Being updated now: $name"
   RECORDS=(); ! on_duty || read_records
@@ -1196,15 +1203,20 @@ tidy_status() { # 1: an app is down
       esac
     done
   done
+  read_health
+  for line in ${HEALTH_OF[@]+"${!HEALTH_OF[@]}"}; do
+    IFS=$'\t' read -r at _ was said _ _ _ name <<<"${HEALTH_OF[$line]}"
+    [ "$was" = ok ] || ! on_duty || echo "  $(fault_text "$at" "$was" "$said" "$name")"
+  done
   # Written by a way back, see src/tidy-move.sh. "clean_copies" deletes such a folder after 30 days.
   while IFS=$'\t' read -r name at path; do
     ! named "$name" || ! whole_numbers "$at" 0 || [ ! -d "$path" ] || echo "  What $name wrote since $(date -d "@$at" +%F) is not in it any more. It is in $path"
   done < <(cat "$(state set-aside)" 2>/dev/null)
-  [ -z "$NOTIFY_URL" ] || echo "If an app is down after an update, a message goes to $(cut -d/ -f1-3 <<<"$NOTIFY_URL")"   # the rest of the address may be a secret
+  [ -z "$NOTIFY_URL" ] || echo "If an app is down after an update$([ "$HEALTH" != 1 ] || echo " or a disk is not well"), a message goes to $(cut -d/ -f1-3 <<<"$NOTIFY_URL")"   # the rest of the address may be a secret
   return $down
 }
 
-usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|finish|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
+usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|health [--json]|finish|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings
@@ -1214,10 +1226,12 @@ echo 1000 2>/dev/null >/proc/self/oom_score_adj
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check", and this:
   updates) updates_told ;;
+  health-line) health_line ;;
   no-cards) cards_away ;;   # for "tidyhome uninstall"
   --dry-run) root "$1"; tidy_dry ;;
   finish|rest) root "$1"; to_unit; "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
+  health) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --json ]; } || usage; NO_ROOT=2 root "$@"; tidy_health "${2:-}" ;;
   leave) root "$1"; tidy_leave "${2:-}" ;;   # for "tidyhome uninstall"
   try) [ $# = 2 ] || [ $# = 3 ] || usage; NO_ROOT=2 root "$@"; tidy_try "${@:2}" ;;
   back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; NO_ROOT=2 root "$@"; tidy_back "${@:2}" ;;

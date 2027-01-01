@@ -991,8 +991,7 @@ var GS = (function () {
   function line(a, b) {
     return el("gs-line", "", [el("", a), typeof b === "string" ? el("", b) : b]);
   }
-  var FULL = "@FULL@".split(",").map(Number),
-    OK = ["OK", "ok"],
+  var OK = ["OK", "ok"],
     CLEAR = ["Yes", "ok"],
     GREY = ["Not checked", "grey"],
     RANK = { ok: 0, grey: 1, warn: 2, bad: 3 };
@@ -1146,9 +1145,7 @@ var GS = (function () {
     list.forEach(function (k) {
       var id = k.kind + (count[k.kind] || ""),
         v = k.used,
-        raid = k.kind === "raid",
-        /* 82 % of a large disk may leave 700 GB: with that much free it is one step calmer. */
-        tight = k.free < FULL[2] * 1e9;
+        raid = k.kind === "raid";
       count[k.kind] = (count[k.kind] || 0) + 1;
       /* What the disk says of itself (SMART), for an array the worst of its disks. Many USB boxes do not pass it on: then nothing is claimed. */
       /* A disk that never told is not "ok", whatever stands there. */
@@ -1199,7 +1196,7 @@ var GS = (function () {
                 "",
                 "ZimaOS does not have it open, so its files cannot be reached.",
               ]
-          : v >= FULL[1] && tight
+          : k.room === "full"
             ? [
                 "Almost full",
                 "bad",
@@ -1208,7 +1205,7 @@ var GS = (function () {
                   ? "The apps live here, and they stop when it is full. Delete or move something now."
                   : "Delete or move something now.",
               ]
-            : v >= FULL[tight ? 0 : 1]
+            : k.room === "filling"
               ? ["Filling up", "warn", size(k.free) + " left", "There is time, but think of what to delete or to move."]
               : null;
       var mirror = {
