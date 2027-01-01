@@ -176,6 +176,10 @@ cards() { bell bus GET /ysk | jq -r 'if has("data") and (.data | . == null or ty
 # shellcheck disable=SC2329  # "within" calls it
 rings() { [ "$(cards)" = 0 ]; }
 # shellcheck disable=SC2329  # "within" calls it
+single() { [ "$(cards)" = 1 ]; }
+# shellcheck disable=SC2329  # "within" calls it
+other() { ! bell card_there "$1" && single; }   # ID: it is gone, and one is there
+# shellcheck disable=SC2329  # "within" calls it
 kept() { bell card_up $T "An app"; bell card_there "$1" || { lost=$((lost + 1)); return 1; }; }   # ID
 notices() {
   local id lost=0
@@ -186,9 +190,9 @@ notices() {
   within 60 "a notice about an app that is down: ZimaOS keeps it" kept "$id"; echo "notices that ZimaOS had not kept after it was asked three times: $lost" | says
   bell bus GET /ysk | jq -c --arg i "$id" '.data[] | select(.id == $i)' | head -c 700 | says
   [ "$(bell bus GET /ysk | jq -r --arg i "$id" '.data[] | select(.id == $i) | .content.bodyIconWithText.description')" = "An app is down after an update" ]; ok $? "with its words"
-  bell card_up $T "An app"; [ "$(cards)" = 1 ]; ok $? "twice the same is one notice"
+  bell card_up $T "An app"; within 10 "twice the same is one notice" single
   bell card_up $T-2 "Another app"; bell card_away $T; sleep 1
-  ! bell card_there "$id" && [ "$(cards)" = 1 ]; ok $? "it is taken away, and no other with it"
+  within 10 "it is taken away, and no other with it" other "$id"
   bell cards_away; within 10 "none is left" rings
 }
 
