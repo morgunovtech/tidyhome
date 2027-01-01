@@ -49,5 +49,11 @@ absent="$(grep -v '^#' tests/update/not-on-zimaos | tr -s ' ' '\n' | grep -vxE '
 ! grep -nE "(^|[|;&(){]|\b(then|do|else|exec|env|nice|ionice|timeout|heard|sudo)\b)[^|;&(){#\"']* *(${absent%|})( |\$|\))" "${scripts[@]}" | grep -vE '^[^:]+:[0-9]+: *#' || no "a program that ZimaOS has not"
 # Its jq is built without regular expressions, and these words of jq end with an error there. In awk sub, gsub, match and split take a comma, in jq a semicolon.
 ! grep -nE '\b(test|capture|scan|splits)\("|\b(sub|gsub|match|split|test|capture|scan|splits)\("([^"\\]|\\.)*" *;|\bmatch\("([^"\\]|\\.)*" *\)' "${scripts[@]}" || no "a word of jq that needs regular expressions, which the jq of ZimaOS has not"
+# Every file that the night reads is looked for before an install, and copied by it.
+for i in src/tidy-*.sh; do
+  grep -qF "/${i#src/}\"" src/tidy && grep '^for f in tidyhome ' install.sh | grep -qF " ${i#src/} " || no "$i: src/tidy does not read it, or install.sh does not ask whether it is there"
+done
+# shellcheck disable=SC2016  # the words of the file
+grep -F 'cp -R "$SRC/tidyhome"' install.sh | grep -qF '"$SRC"/tidy-*.sh' || no "install.sh does not copy all files of the night"
 [ $bad = 0 ] && echo "ok    the rules"
 exit $bad
