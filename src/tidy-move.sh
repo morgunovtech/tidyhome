@@ -4,7 +4,7 @@
 # lock and has called finish_rest. All of them set WHY, a sentence without names, so none may run in a subshell.
 #   move APP IMAGES       the change itself, after "passes". 0: the new version works. 1: the old one is back and works, the new one is refused
 #                         for seven days. 2: not known yet, or a person has changed it in the last moment and the old one runs on: finish_all looks again. 3: not even the old one works, the copy stays. 4: nothing
-#                         was changed
+#                         was changed. 5: nor here, for a person does not want it any more
 #   finish_all [SECONDS]  what a night that was cut off, or could not tell, has left. The first thing of every night, whatever the settings say;
 #                         it needs no network, no clock and no registry. 1: something is still not finished. SECONDS: after that nothing more is
 #                         begun with an app. What has been begun with one, in this night or in an earlier one, is carried through however long its
@@ -683,6 +683,8 @@ move() { # APP IMAGES
   at_step copied
   # Minutes may have passed since it was packed: it may have been stopped, or changed.
   runs "$1" && as_packed "$1" "" || { why="$WHY"; drop "$1"; WHY="$why"; return 4; }
+  # And a person may have said in that time that it is to be left alone.
+  still_wanted "$1" || { why="$WHY"; drop "$1"; WHY="$why"; return 5; }
   # On the disk before the file or a tag changes: without this mark the app is as it was.
   mark started "$EPOCHSECONDS-$RANDOM$RANDOM" || { drop "$1"; WHY="its copy cannot be written to"; return 4; }
   at_step started

@@ -800,6 +800,11 @@ together_case() { # what chooses the version, tries it and moves the app, one af
     is "$n: a person gives it another setting, and it runs with it" \
       "$(meanwhile 'sed -i "s/hostname: probe/hostname: other/" $APPS/probe/docker-compose.yml; cd $APPS/probe; DOCKER_CONFIG=/run/x docker compose up -d; sleep 3')" "$old"
     is "$n: that stays" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(in_it "$n" docker inspect -f '{{.Config.Hostname}}' probe), $(night "$n" marks_left)" "1.0.0, whole, step 1, other, none"
+    # While "move" makes its own copy, which takes minutes for a large app.
+    chosen() { night "$n" "before at_step; at_step() { real_at_step \"\$@\"; [ \"\$1\" != copied ] || echo $1 >\$HERE/settings.conf; }; tonight 0"; in_it "$n" rm /etc/tidyhome/settings.conf; }   # LINE of the settings
+    is "$n: a person switches the updates off while it is copied" "$(chosen UPDATE=0)" "1: updates were switched off in settings.conf while its new version was tried | failed it was changed while its new version was tried"
+    is "$n: a person wants it left alone while it is copied" "$(chosen UPDATE_SKIP=probe)" "1: UPDATE_SKIP in the settings leaves it out | skipped UPDATE_SKIP in the settings leaves it out"
+    is "$n: so it is, and no week begins" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(night "$n" marks_left)" "1.0.0, whole, step 1, none"
     is "$n: a good one, chosen, tried and put in place" "$(night "$n" tonight 0)" "0: it has a new version | ok"
     is "$n: it works, with its data, and a copy is kept" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(night "$n" marks_left)" "1.1.0, whole, step 2, probe:good,started"
     is "$n: a week of rest" "$(night "$n" tonight 3) $(in_it "$n" version_now)" "0: less than a week has passed since its last update was begun | ok 1.1.0"
