@@ -36,8 +36,10 @@ case "$1" in
   container) shift 2; jq '[$ARGS.positional[] as $n | .[] | select(.Id == $n)]' "$D/container.json" --args "$@" ;;
   image|volume) what="$1"; shift 2
     jq '[$ARGS.positional[] as $n | .[] | select(.Id == $n or .Name == $n)] | if length == ($ARGS.positional | length) then . else error("no such thing") end' "$D/$what.json" --args "$@" ;;
-  inspect) jq -r --arg id "${*: -1}" --arg what "$3" '.[] | select(.Id == $id).State | if $what | contains("Health") then .Health.Status // "" else .StartedAt end' "$D/container.json" ;;
-  exec|logs) cat "$D/$1" 2>/dev/null ;;
+  inspect) jq -r --arg id "${*: -1}" --arg what "$3" '.[] | select(.Id == $id).State | if $what | contains("Health") then .Health.Status // "" elif $what | contains(".Pid") then "\(.StartedAt) \(.Pid // 0)" else .StartedAt end' "$D/container.json" ;;
+  logs) since="$3"; [[ "$since" != *-* ]] || since="$(date -d "$since" +%s)"   # "logs.at": the second at which all of it was written
+    [ -e "$D/logs.at" ] && [ "$(cat "$D/logs.at")" -lt "$since" ] || cat "$D/logs" 2>/dev/null ;;
+  exec) cat "$D/$1" 2>/dev/null ;;
   compose)
     env >"$D/env"; at="${3%/*}"
     [ ! -e "$at/said" ] || cat "$at/said" >&2
@@ -1097,6 +1099,11 @@ is "the checks of Jellyfin, RomM and Home Assistant, in the program of the night
   own_answer jellyfin here id-a-web "$at" x/y:1 -; echo $?; eval "$asked"
   own_answer romm here id-a-web "$at" rommapp/romm:4.0.1 -; echo $?; own_answer homeassistant here id-a-web "$at" x/y:1 -; echo $?' 2>&1 | xargs)" "0 0 0 0 0 0"
 echo "Activating recovery mode" >>"$D/logs"; is "Home Assistant: in recovery mode" "$(own homeassistant)" no; echo "finish process" >>"$D/logs"; is "Home Assistant: started again from its page" "$(own homeassistant)" "yes 0"
+# It was started half a minute ago, and the clock was set back by ten minutes since: what it has written is older than its start
+cp "$D/container.json" "$T/kept.json"; cp "$D/logs" "$T/kept.logs"; echo "Activating recovery mode" >"$D/logs"; echo $((EPOCHSECONDS - 20)) >"$D/logs.at"; read -r up _ </proc/uptime
+mkdir -p "$T/proc/4712"; echo "4712 (python3) S 1 $(printf '0 %.0s' {1..17})$(((${up%%.*} - 30) * 100)) 0" >"$T/proc/4712/stat"
+change "map(.State.StartedAt = \"$(date -u -d "@$((EPOCHSECONDS + 570))" +%FT%TZ)\" | .State.Pid = 4712)"; is "Home Assistant: in recovery mode, and the clock was set back" "$(own homeassistant)" no
+rm -r "$T/proc/4712" "$D/logs.at"; cp "$T/kept.json" "$D/container.json"; cp "$T/kept.logs" "$D/logs"
 mkdir -p "$T/ill"; printf '#!/bin/sh\nexit 1\n' >"$T/ill/awk"; chmod +x "$T/ill/awk"
 is "own check: an awk or a jq that fails is no word about the app" "$(PATH="$T/ill:$PATH"; own_answer homeassistant here id-a-web "$at" x/y:1 - >/dev/null; echo $?; mv "$T/ill/awk" "$T/ill/jq"; own_answer romm here id-a-web "$at" rommapp/romm:4.0.1 - >/dev/null; echo $?)" $'2\n2'
 rm -r "$T/ill"

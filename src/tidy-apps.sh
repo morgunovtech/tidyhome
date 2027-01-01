@@ -792,7 +792,7 @@ hung() { # CODE CONTAINER: a question to Docker ended with this code, and it was
 }
 own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for this one app. Prints the number of its books, 0 for the others.
   # 1: it does not pass. 2: Docker hangs or a tool has failed, so nobody knows
-  local p v n=0 rc=0 SAID=""
+  local p v pid lasted=0 n=0 rc=0 SAID=""
   case "$1" in
     adguard) # a name from its lists; in place also one from the internet
       v="$(timeout "$(within 20)" nslookup doubleclick.net "$4" </dev/null 2>/dev/null)" || rc=$?
@@ -825,8 +825,11 @@ own_answer() { # KIND PLACE CONTAINER ADDRESS IMAGE LIBRARY: the check made for 
       is_true --arg v "$v" '.SYSTEM.SHOW_SETUP_WIZARD == false and (.SYSTEM.VERSION | type == "string" and . != "" and ($v == "" or . == $v or . == ($v | split("-")[0])))' <<<"$SAID" ;;
     homeassistant) # in recovery mode it answers too, with nothing of the house loaded
       page_says "$4" 8123 /manifest.json -o /dev/null || return
-      p="$(dock "$(within 20)" inspect -f '{{.State.StartedAt}}' "$3")"; ! hung $? "$3" || return 2
+      p="$(dock "$(within 20)" inspect -f '{{.State.StartedAt}} {{.State.Pid}}' "$3")"; ! hung $? "$3" || return 2
       [ -n "$p" ] || return 1
+      pid="${p##* }" p="${p%% *}"
+      # Is the clock set back after its start, the lines since then are older than the start, and Docker would leave them out.
+      if lasts "$pid" && v="$(date -d "$p" +%s 2>/dev/null)" && [ $((EPOCHSECONDS - lasted - 1)) -lt "$v" ]; then p=$((EPOCHSECONDS - lasted - 1)); fi
       # Restarted from its own page it goes on in the same log.
       v="$(timeout "$(within 60)" docker logs --since "$p" "$3" 2>&1 </dev/null |
         awk '/Activating recovery mode/ { r = 1 } /finish process/ { r = 0 } END { print (r ? "recovery" : "house") }'; echo "${PIPESTATUS[0]}")"
