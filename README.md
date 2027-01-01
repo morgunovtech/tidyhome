@@ -19,9 +19,9 @@ Your ZimaOS server updates its own apps, clears up after them, and tells you whe
 | Open three pages before you restart the server | Says "Safe to restart", or what is in the way |
 
 <a name="app-updates-at-night"></a>
-### Your apps stay up to date, and you can always go back
+### Your apps stay up to date, and you can go back
 
-Each new version is first tried on a copy of the app's data, while your app goes on running. Only if it works there does it take the place of the old one. If it fails later that night, the old version comes back with the data from before.
+Each new version is first tried on a copy of the app's data, while your app goes on running, but for a few short pauses. Only if it works there does it take the place of the old one. If it fails later that night, the old version comes back with the data from before.
 
 You noticed a problem only the next day? For 7 days one command brings back the old version and its data: `sudo /etc/tidyhome/tidyhome tidy back APP`.
 
