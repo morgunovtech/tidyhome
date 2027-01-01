@@ -221,7 +221,7 @@ harm() { # DISK…: the same 4 KB of rubbish every 10 MB, past the file system
 whole() { # ARRAY DISK DISK, open at /media/Pair
   local md="/sys/block/${1##*/}/md" c=/media/Pair/.tidyhome/settings out
   printf 'VERIFY=1\nSETTINGS_COPY=/media/Pair\nREPORT_URL=%s/api/heartbeat/very-secret/vm\n' "$FROM" >>/etc/tidyhome/settings.conf
-  [ "$(systemctl is-active $V.timer tidyhome-report.timer | xargs)" = "active active" ]; ok $? "the timers of the full check and of the report are on: $(systemctl show -p NextElapseUSecRealtime --value $V.timer)"
+  systemctl -q is-active $V.timer && systemctl -q is-active tidyhome-report.timer; ok $? "the timers of the full check and of the report are on: $(systemctl show -p NextElapseUSecRealtime --value $V.timer)"
   head -c 250M /dev/urandom >/media/Pair/film; sync
   is_so scrub Pair '["unknown"]' && is_so check Pair '["unknown"]'; ok $? "no full check yet: it is not said that all is well"
   verified 08 scrub '["ok"]' "the 8th: every file is read"
@@ -236,7 +236,7 @@ whole() { # ARRAY DISK DISK, open at /media/Pair
   head -c 250M /dev/urandom >/media/Pair/film; sync
   verified 08 scrub '["ok"]' "put right: the files"; verified 22 check '["ok"]' "put right: the array"
   # Broken off in the middle
-  cat "$md/sync_speed_max" | says; echo 1000 >"$md/sync_speed_min"; echo 1000 >"$md/sync_speed_max"; on_the 22; systemctl start --no-block $V.service
+  says <"$md/sync_speed_max"; echo 1000 >"$md/sync_speed_min"; echo 1000 >"$md/sync_speed_max"; on_the 22; systemctl start --no-block $V.service
   within 30 "a slow one is at work" grep -qx check "$md/sync_action"
   [ "$($G tidy health --json | jq -c '[.items[] | select(.kind == "check") | .running]')" = '[true]' ]; ok $? "and it says so"
   timeout 100 systemctl stop $V.service; [ "$(cat "$md/sync_action") $(ills check Pair) $(systemctl is-failed $V.service)" = 'idle ["warn","unfinished"] inactive' ]
@@ -355,7 +355,7 @@ idle "$last" "after the uninstall of $last"
 z install $FROM/tidyhome.raw; ok $? "zpkg install of this version, to take it away by its own means"
 within 130 "$this is on" version "$this"
 within 10 "its night service too" night_on
-bell card_up $T "An app"; [ "$(cards)" -ge 1 ]; ok $? "a notice, for the uninstall to take away"
+lost=0; within 60 "a notice, for the uninstall to take away" kept "$(bell card_id $T)"; echo "notices that ZimaOS had not kept after it was asked three times: $lost" | says
 $G uninstall; port="$(sed -n 's|^http://127.0.0.1:||p' /run/casaos/message-bus.url)"; sleep 1
 bells="$(curl -s -m 5 "http://127.0.0.1:$port/v2/message_bus/ysk")"; grep -q '"data"' <<<"$bells" && ! grep -q tidyhome: <<<"$bells"; ok $? "the uninstall leaves no notice of ours"
 z remove tidyhome; ok $? "uninstall, then zpkg remove"

@@ -2206,7 +2206,7 @@ on_day() { TIDYHOME_NOW="$(date -d "$1 02:10" +%s)"; export TIDYHOME_NOW; }
 full() { night tidy_verify; }
 here() { if [ -e "$1" ]; then echo 1; else echo 0; fi; }
 faults() { looked | sed 's/^[!?]* *//'; }   # without the marks
-asked_btrfs() { cat "$T/btrfs.asked" 2>/dev/null | tr '\n' ';'; rm -f "${T:?}/btrfs.asked"; }
+asked_btrfs() { { tr '\n' ';' <"$T/btrfs.asked"; } 2>/dev/null; rm -f "${T:?}/btrfs.asked"; }
 lasts() { json '[.items[] | select(.kind == "scrub" or .kind == "check") | [.kind, .id, .state, (.words | join(" ")), .found, .running]] | map(map(tostring) | join(","))'; }
 checks() { night tidy_health >/dev/null; grep -E 'full check' "$T/said" | sed 's/^ *//'; }
 group_verify() {
@@ -2291,7 +2291,7 @@ copy_server() {
   echo 'not one of SQLite' >"$R/var/lib/casaos/db/odd.db"; echo 'SETTINGS_COPY=/media/Family' >"$H/settings.conf"; printf 'gdrive: /media/Cloud fuse.rclone rw 0 0\n' >>"$T/proc/mounts"
 }
 copies() { night copy_settings; }
-copied_to() { echo "$R/media/${1:-Family}/.tidyhome/settings"; }
+copied_to() { echo "$R/media/Family/.tidyhome/settings"; }
 copy_says() { json '.items[] | select(.kind == "copy") | [.state, (.words | join(" ")), .last > 0]'; }
 not_copied() { night eval 'copy_settings || echo "$WHY"' >/dev/null; cat "$T/said"; }
 rsync_bad() { # LINE: how the made-up rsync behaves
@@ -2321,7 +2321,8 @@ at $((9 * DAY)); is "for a week" "$(copy_says) $(faults)" '["bad","outdated",tru
 is "an app is missing in it" "$(rsync_bad "exec $(command -v rsync) --exclude=two \"\$@\"")" "the compose file of an app is missing in it"
 mv "$c" "${c%/*}/settings.old"; is "a power cut between the two names: the one before is found again" "$(rsync_bad 'exit 1' >/dev/null; cat "$c/copied")" "$was"
 copies >/dev/null; is "and a good one ends it" "$(copy_says)" '["ok","",true]'
-mv "$R/var/lib/casaos/apps" "$T/apps.off"; is "the folder of ZimaOS is elsewhere" "$(not_copied)" "the settings of ZimaOS are not where they were in ZimaOS 1.8"; mv "$T/apps.off" "$R/var/lib/casaos/apps"
+mv "$R/var/lib/casaos/db" "$T/db.off"; is "the folder of ZimaOS is elsewhere" "$(not_copied)" "the settings of ZimaOS are not where they were in ZimaOS 1.8"; mv "$T/db.off" "$R/var/lib/casaos/db"
+mv "$R/var/lib/casaos/apps" "$T/apps.off"; is "the folder of the apps is gone: the copy that has them stays" "$(not_copied) $(ls "$c/casaos/apps" | xargs)" "the folder of the apps is gone, and the copy before has it one two"; mv "$T/apps.off" "$R/var/lib/casaos/apps"
 printf 'SQLite format 3\0broken' >"$R/var/lib/casaos/db/bad.db"; is "a database that is broken" "$(not_copied)" "a database of ZimaOS could not be copied: dbbad.db"; rm -f "${R:?}/var/lib/casaos/db/bad.db"
 printf '%s\n' '#!/bin/bash' 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 9 9 1000 99%% /x\n"' >"$T/bin/df"; chmod +x "$T/bin/df"; is "the disk is almost full" "$(not_copied)" "there is not enough free room there"; rm -f "${T:?}/bin/df"
 
@@ -2339,6 +2340,7 @@ mkdir "$R/media/Work/deep"; echo 'SETTINGS_COPY = /media/Work/deep/ ' >"$H/setti
 copy_server; copies >/dev/null; echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; is "another disk is named now: what was told of the first does not count" "$(copy_says)" '["unknown","",false]'
 for i in media/Family /DATA/x /media /media/ /media/../etc "/media/a/../b" /media//x; do echo "SETTINGS_COPY=$i" >"$H/settings.conf"; is "not a folder on a disk: $i" "$(not_copied) $(copy_says)" 'SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK ["warn","uncopied",false]'; done
 is "and in the status" "$(night copy_line >/dev/null; cat "$T/said")" "SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK: the settings are not copied."
+copy_server; rm -r "${R:?}/var/lib/casaos/apps"; is "a server on which no app was ever installed" "$(copies) $(ls "$(copied_to)/casaos" | xargs) $(copy_says)" '0 conf db ["ok","",true]'
 # By hand, and in the night
 copy_server; is "by hand" "$(night tidy_copy) $(head -n 1 "$T/said")" "0 8 files with the settings of this server were copied to /media/Family/.tidyhome/settings"
 echo 'SETTINGS_COPY=/media/Gone' >"$H/settings.conf"; is "by hand: not made" "$(night tidy_copy) $(cat "$T/said")" "1 Not copied: /media/Gone is not there."

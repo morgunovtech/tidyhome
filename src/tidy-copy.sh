@@ -58,7 +58,9 @@ copy_made() { # fills COPIES/settings.new. 1: not, and WHY
   # The night was cut off between the two names: the one before is still a good copy.
   [ -e "$COPIES/settings" ] || [ ! -d "$COPIES/settings.old" ] || { copies_ready "$COPIES/settings.old" && mv -- "$COPIES/settings.old" "$COPIES/settings" 2>/dev/null; }
   WHY="what an earlier copy has left could not be taken away"; wipe "$to" && wipe "$COPIES/settings.old" || return 1
-  WHY="the settings of ZimaOS are not where they were in ZimaOS 1.8"; [ -d "$SETTINGS_ETC" ] && [ -d "$SETTINGS_OWN/apps" ] || return 1
+  WHY="the settings of ZimaOS are not where they were in ZimaOS 1.8"; [ -d "$SETTINGS_ETC" ] && [ -d "$SETTINGS_OWN/db" ] || return 1
+  # A server without an app may have no such folder. One that had it and has it no more: the copy before is worth more than a new one.
+  WHY="the folder of the apps is gone, and the copy before has it"; [ -d "$SETTINGS_OWN/apps" ] || [ ! -d "$COPIES/settings/casaos/apps" ] || return 1
   WHY="how large the settings are could not be seen"
   need="$(set -o pipefail; timeout 120 du -skc --exclude=appstore --exclude=spacer --exclude=user-spacer -- "$SETTINGS_ETC" "$SETTINGS_OWN" 2>/dev/null | tail -n 1 | cut -f1)" && whole_numbers "$need" 0 || return 1
   WHY="how much room is free there could not be seen"; free="$(free_at "$COPIES")" && [ -n "$free" ] || return 1
