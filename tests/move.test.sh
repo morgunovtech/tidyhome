@@ -795,6 +795,14 @@ group_person() {
   like "a person goes back" "$said" "probe works again with 1.0.0. What was written since is in /DATA/.tidyhome/aside/probe/"
   is "it is so" "$(in_it u version_now) $(in_it u data_sum) $(night u marks_left)" "1.0.0 $old none"
   is "and what was written since is there" "$(in_it u bash -c "cat $(sed -n 's/.*What was written since is in \(.*\)\.$/\1/p' <<<"$said")/data/1/files/later")" later
+  # The data are back, and while the question stands there the new version is started once more and writes to them.
+  night u move_to 1.1.0 >/dev/null; stop_at u data-back 'back_app probe --yes'
+  said="$(docker exec -i -e DO='before can_go_back; can_go_back() { [ ! -e /run/asked ] || { docker start probe >/dev/null; sleep 2; }; : >/run/asked; real_can_go_back "$@"; }; back_app probe' \
+    "$(box u)" script -qec 'bash /bench/moves.sh "$DO"' /dev/null <<<y | tr -d '\r')"
+  like "only the rest of it was to be done" "$said" "its data are the old ones. Only the rest of it is done now."
+  like "they are not the old ones any more: it does not go on" "$said" "Something has changed since the question was asked. Nothing was done"
+  is "nothing was done" "$(night u marks_left) $(in_it u data_says)" "probe:back,data-back,started whole, step 2"
+  is "the next night brings them back once more" "$(night u night) $(in_it u version_now) $(in_it u data_sum)" "yes 1.0.0 $old"
 }
 
 group_ages() {

@@ -1051,6 +1051,7 @@ back_app() { # APP [--yes]
     read -r -p "Go back? [y/N] " said
     [[ "$said" = [yY] || "$said" = [yY][eE][sS] ]] || { echo "Nothing was changed."; return 2; }
     can_go_back "$1" || return 2   # the question may have stood there for an hour
+    [ $half = 0 ] || { spoilt "$1" || rc=$?; [ $rc = 1 ] || { echo "Something has changed since the question was asked. Nothing was done: give the command once more."; return 2; }; rc=0; }
   fi
   refuse_new "$1" always || { echo "Cannot write to $STATE: nothing was changed."; return 2; }
   if [ $half = 0 ]; then
