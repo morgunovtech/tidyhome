@@ -1037,14 +1037,19 @@ unsure() { # APP SENTENCE: it is looked at again in the next night
 # It looks for updates by copies of its own of the file, and goes on offering what is there already if they stay as they were. It also keeps
 # its last answer, so it is told to look again, as its own button does. That installs nothing. The mark "panel-stale" is for the next night.
 panel() { # APP [back], after read_kept
-  local file images changed=0
+  local file images rc changed=0
   images="$(pairs "${2:-}")"
   [ -n "$images" ] || return 0
   for file in "$APPS/$1/.zimaapp/package/docker-compose.override.yml" "$APPS/$1/.zimaapp/relocated/docker-compose.yml"; do
     [ -f "$file" ] && [ "$(realpath -e -- "$file" 2>/dev/null)" = "$(realpath -e -- "$APPS")${file#"$APPS"}" ] || continue
-    # Written by the panel too: what it writes meanwhile stays.
-    cp -- "$file" "$DESK/.panel.was" 2>/dev/null && swapped "$DESK/.panel.was" "$images" any >"$DESK/.panel.yml" && ! cmp -s "$DESK/.panel.was" "$DESK/.panel.yml" || continue
-    if put "$file" "$DESK/.panel.yml" "$DESK/.panel.was"; then changed=1; else journal "$1: the note of ZimaOS about its version could not be corrected"; fi
+    # Written by the panel too: what it writes meanwhile stays, and is corrected in a second try.
+    for _ in 1 2; do
+      rc=0
+      cp -- "$file" "$DESK/.panel.was" 2>/dev/null && swapped "$DESK/.panel.was" "$images" any >"$DESK/.panel.yml" && ! cmp -s "$DESK/.panel.was" "$DESK/.panel.yml" || continue 2
+      put "$file" "$DESK/.panel.yml" "$DESK/.panel.was" || rc=$?
+      [ $rc = 3 ] || break
+    done
+    if [ $rc = 0 ]; then changed=1; else journal "$1: the note of ZimaOS about its version could not be corrected"; fi
   done
   [ $changed = 0 ] || { keep panel-stale 1; ask_panel; }
 }

@@ -232,9 +232,13 @@ X
   is "its owner and rights too" "$(in_it f stat -c '%u:%g %a' /var/lib/casaos/apps/probe/docker-compose.yml) $(in_it f python3 -c 'import os; print(os.getxattr("/var/lib/casaos/apps/probe/docker-compose.yml", "user.note").decode())')" "1000:1001 640 kept"
   is "both services are new" "$(in_it f docker inspect -f '{{.Config.Image}}' probe second | xargs)" "127.0.0.1:5000/probe:1.1.0 127.0.0.1:5000/probe:1.1.0"
   is "the notes of ZimaOS too" "$(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -h image: package/* relocated/* | sort -u | xargs')" "image: 127.0.0.1:5000/probe:1.1.0"
-  is "what the panel writes into them meanwhile stays" "$(night f 'desk; finish_rest; read_kept probe; ask_panel() { :; }; before swapped
+  said="$(in_it f tail -n 1 /DATA/journal)"
+  is "what the panel writes into them meanwhile stays, and the rest is corrected all the same" "$(night f 'desk; finish_rest; read_kept probe; ask_panel() { :; }; before swapped
     swapped() { real_swapped "$@"; [ -e /run/once ] || { : >/run/once; echo "# mine" >>"$APPS/probe/.zimaapp/package/docker-compose.override.yml"; }; }; panel probe back') $(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -hE "image:|mine" package/* relocated/* | xargs; sed -i "/mine/d" package/*; tail -n 1 /DATA/journal')" \
-    " image: 127.0.0.1:5000/probe:1.1.0 # mine image: 127.0.0.1:5000/probe:1.0.0"$'\n'"probe: the note of ZimaOS about its version could not be corrected"
+    " image: 127.0.0.1:5000/probe:1.0.0 # mine image: 127.0.0.1:5000/probe:1.0.0"$'\n'"$said"
+  is "if it goes on writing, that is for another time" "$(night f 'desk; finish_rest; read_kept probe; ask_panel() { :; }; before swapped
+    swapped() { real_swapped "$@"; echo "# mine" >>"$APPS/probe/.zimaapp/package/docker-compose.override.yml"; }; panel probe') $(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -hE "image:|mine" package/* relocated/* | xargs; sed -i "/mine/d" package/*; tail -n 1 /DATA/journal')" \
+    " image: 127.0.0.1:5000/probe:1.0.0 # mine # mine # mine image: 127.0.0.1:5000/probe:1.1.0"$'\n'"probe: the note of ZimaOS about its version could not be corrected"
   is "and is corrected the next time" "$(night f 'desk; finish_rest; read_kept probe; ask_panel() { :; }; panel probe') $(in_it f sh -c 'cd /var/lib/casaos/apps/probe/.zimaapp && grep -h image: package/* relocated/* | sort -u | xargs')" " image: 127.0.0.1:5000/probe:1.1.0"
   is "its panel did not answer: that is not forgotten" "$(in_it f cat /etc/tidyhome/state/panel-stale)" 1
   docker exec -d "$(box f)" python3 /run/panel.py; sleep 1
