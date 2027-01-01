@@ -433,6 +433,9 @@ cast_images() { # APP IMAGES -> $DESK/.try.images, "service<TAB>image<TAB>id" fo
     printf '%s\t%s\t%s\n' "$service" "$image" "$id"
   done 3<<<"$list" >"$DESK/.try.images"
 }
+tried_of() { # LINES "service<TAB>image<TAB>id", after read_spec -> what was tried, or is going to be put in place: all its files say, and these images
+  jq -Sc . "$SPEC" 2>/dev/null && sort -u <<<"$1"
+}
 outline() { # FOLDER NEW: the folders in it down to the second level, and of files only the small hidden ones in it and in those of the first.
   # By such files some apps know that a folder is their own: Immich ends at once where it does not find its ".immich". What cannot be
   # read in time is missing there: at worst the present version does not work on the copy, and the app stays as it is
@@ -542,6 +545,9 @@ try_up() { # APP IMAGES FOLDER: the return codes of rehearse
   local all net tail="" moving list others=() end rc=0
   REVIVED=()
   read_spec "$1" && cast_images "$1" "$2" && cast_folders "$3" || return 2
+  # "move" compares it: a person may change the app, or a tag, while a rehearsal goes on.
+  WHY="its images cannot be told"
+  [ -z "$2" ] || ( umask 077; tried_of "$(awk -F '\t' 'FILENAME == ARGV[1] { new[$1]; next } $1 in new' <(cat <<<"$2") "$DESK/.try.images")" >"$DESK/.tried" ) || return 2
   moving="$(movers "$1")" || { WHY="${moving#*$'\t'}"; return 2; }
   [ "$(own_kind "$1")" != tailscale ] || tail="${moving%%$'\n'*}"
   wall up || return 2
@@ -641,7 +647,7 @@ passes() { # APP [IMAGES]: without IMAGES only the present version is tried. If 
   local at="$COPIES/try" rc=0 old
   ANSWER="" UNTRIED=""
   # shellcheck disable=SC2119
-  finish_rest && nobody_else && enough_memory "$1" && desk || return 2
+  finish_rest && nobody_else && enough_memory "$1" && desk && rm -f "$DESK/.tried" || return 2
   local TMPDIR="$DESK"   # as in "take"
   if old="$(read_spec "$1" && own_boxes "$1")" && late_check "$old"; then UNTRIED=1; return 2; fi   # before anything is copied or paused
   aloud "Copying its data. It is paused for a moment at the end of that."

@@ -735,6 +735,15 @@ together_case() { # what chooses the version, tries it and moves the app, one af
     comes_out() { in_it "$n" sh -c 'docker pull -q 127.0.0.1:5000/probe:$1 && docker tag 127.0.0.1:5000/probe:$1 127.0.0.1:5000/night:$1 && docker push -q 127.0.0.1:5000/night:$1; docker rmi 127.0.0.1:5000/night:$1 127.0.0.1:5000/probe:$1' _ "$1" >/dev/null 2>&1; }
     comes_out 1.0.0; comes_out 1.1.0
     in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && sed -i s,5000/probe:,5000/night:, docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+    # Right before the change, when all the rehearsals are over: "here" is asked of the app itself.
+    meanwhile() { night "$n" "before settled_answer; settled_answer() { [ \"\$2\" != here ] || { $1; } >/dev/null 2>&1; real_settled_answer \"\$@\"; }; tonight 0"; }   # COMMANDS
+    old="1: it was changed while its new version was tried | failed it was changed while its new version was tried"
+    is "$n: another image stands for the tag than the one that was tried" "$(meanwhile 'docker pull -q $IMAGE:1.2.0; docker tag $IMAGE:1.2.0 127.0.0.1:5000/night:1.1.0')" "$old"
+    is "$n: the app is as it was" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(night "$n" marks_left)" "1.0.0, whole, step 1, none"
+    in_it "$n" docker rmi 127.0.0.1:5000/night:1.1.0 >/dev/null 2>&1
+    is "$n: a person gives it another setting, and it runs with it" \
+      "$(meanwhile 'sed -i "s/hostname: probe/hostname: other/" $APPS/probe/docker-compose.yml; cd $APPS/probe; DOCKER_CONFIG=/run/x docker compose up -d; sleep 3')" "$old"
+    is "$n: that stays" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(in_it "$n" docker inspect -f '{{.Config.Hostname}}' probe), $(night "$n" marks_left)" "1.0.0, whole, step 1, other, none"
     is "$n: a good one, chosen, tried and put in place" "$(night "$n" tonight 0)" "0: it has a new version | ok"
     is "$n: it works, with its data, and a copy is kept" "$(in_it "$n" version_now), $(in_it "$n" data_says), $(night "$n" marks_left)" "1.1.0, whole, step 2, probe:good,started"
     is "$n: a week of rest" "$(night "$n" tonight 3) $(in_it "$n" version_now)" "0: less than a week has passed since its last update was begun | ok 1.1.0"

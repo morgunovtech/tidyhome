@@ -41,9 +41,9 @@ other_app() { # NAME DOCKER-ARGUMENTS…: a container that is no part of the app
 said() { "$@" && echo yes || echo "$?: $WHY"; }   # COMMAND…
 new() { next_images probe "$IMAGE:$1"; }
 move_to() { # VERSION: the move alone, as if the rehearsal had gone well
-  ANSWER=""; finish_rest; said move probe "$(new "$1")"
+  ANSWER=""; rm -f "$LOCK-apps/.tried"; finish_rest; said move probe "$(new "$1")"
 }
-update_to() { finish_rest; passes probe "$(new "$1")" || { echo "rehearsal: $WHY"; return; }; said move probe "$(new "$1")"; }   # VERSION: the whole way
+update_to() { finish_rest; runs probe && faithful probe; passes probe "$(new "$1")" || { echo "rehearsal: $WHY"; return; }; said move probe "$(new "$1")"; }   # VERSION: the whole way
 night() { finish_rest; said finish_all; }
 tonight() { # NUMBER: the whole night of the app so many days later, nothing in it a stand-in: "0: what became of it | its line in the list"
   finish_rest; days "$1" update_app probe; set -- "$?"
