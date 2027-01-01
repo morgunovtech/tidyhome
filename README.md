@@ -4,7 +4,7 @@ Your ZimaOS server updates its own apps, clears up after them, and tells you whe
 
 [Install](#install) · [What you get](#what-you-get) · [Before you install](#before-you-install) · [Everyday commands](#everyday-commands) · [Remove](#remove) · [The whole guide](docs/GUIDE.md)
 
-![The home screen of ZimaOS with TidyHome: every disk, the UPS, the backup, whether a restart is safe, the network, the night service Tidy and all the apps in one grid](docs/images/after.webp)
+![The home screen of ZimaOS with TidyHome, explained: 1, every disk by its name and how full it is; 2, the UPS and the last backup; 3, the night service, which updates apps, looks at the disks and clears up; 4, whether you can restart the server or unplug the USB disk now](docs/images/hero.webp)
 
 *A demo server: everything on the pictures is invented.*
 
@@ -29,9 +29,7 @@ You noticed a problem only the next day? For 7 days one command brings back the 
 
 Not every app can be updated this way. One whose data cannot be copied safely is left alone, and the home screen says which and why. You can leave out any app yourself with one tick.
 
-| What the last night did | Which apps are left alone, and why |
-|---|---|
-| <img src="docs/images/night.webp" alt="The panel of the widget Tidy: when the last night was, how much was freed so far, what it does and how to switch it off" width="380"> | <img src="docs/images/updates.webp" alt="App updates in the settings: three apps that are not updated, each with the reason, and a box for every other app to leave it out" width="380"> |
+![How an app is updated: its data are copied, the new version is tried on the copy; if it works it takes the place of the old one and is watched, if not the app and its data stay as they are; for 7 days one command brings the old version back](docs/images/update.webp)
 
 [How a night goes, and which apps are left alone](docs/GUIDE.md#app-updates-at-night)
 
@@ -42,9 +40,9 @@ An array without one of its disks, a disk that fails its own test or cannot be r
 
 It wakes no sleeping disk. What it could not look at it calls unknown, never fine.
 
-Three more things begin only when you ask for them in the settings: a [full check of the disks](docs/GUIDE.md#the-full-check-of-the-disks) twice a month, a [copy of the server's settings](docs/GUIDE.md#a-copy-of-the-settings-on-another-disk) on another disk each night, and an [hourly report](docs/GUIDE.md#a-report-to-tofsdevops) to the Telegram bot TofsDevOps, which also notices when the server itself is silent.
+![A server in trouble: the home screen names an almost full disk, an array with a disk to replace and a backup that is too old, and messages say the same in whole sentences, for example "Family: a disk of the array is missing, so there is no spare copy now"](docs/images/told.webp)
 
-![The home screen of a server in trouble: a line at the top names an almost full disk, an array with a disk to replace and a backup that is too old; the same disks are red and orange](docs/images/alarm.webp)
+Three more things begin only when you ask for them in the settings: a [full check of the disks](docs/GUIDE.md#the-full-check-of-the-disks) twice a month, a [copy of the server's settings](docs/GUIDE.md#a-copy-of-the-settings-on-another-disk) on another disk each night, and an [hourly report](docs/GUIDE.md#a-report-to-tofsdevops) to the Telegram bot TofsDevOps, which also notices when the server itself is silent.
 
 [Everything it looks at, and when it tells you](docs/GUIDE.md#the-health-of-the-disks)
 
@@ -54,6 +52,10 @@ Three more things begin only when you ask for them in the settings: a [full chec
 Docker images nobody has needed for 7 days, old build cache, logs over 100 MB, and files that have lain in the network trash for 30 days go at night. Containers, volumes, the data of your apps and your files outside that trash are never cleaned up. [The exact list](docs/GUIDE.md#the-night-clean-up)
 
 ### One look answers the questions you have
+
+| ZimaOS 1.8.1 as it comes | With TidyHome |
+|---|---|
+| ![The stock home screen: one storage card for all disks, large app tiles that run past the window](docs/images/before.webp) | ![The same server with TidyHome: every disk, the UPS, the backup and all apps in one window](docs/images/after.webp) |
 
 - **Is anything wrong?** One line above the apps says it, the most urgent first. When all is well, the line is not there.
 - **How much room is left?** Every disk has its own figure, not one for all.
