@@ -174,7 +174,7 @@ If the home screen keeps something for a user that cannot be read, no app at all
 - If one folder of an app has grown much and a later one has shrunk, the room may run short during the copy. Then the app is not updated, and as a rule is tried again after 7 days.
 - After a power cut in the very moment in which an app starts, Docker may hold its port until the server is started again. The reason then says so.
 - The label `com.docker.compose.depends_on` of an updated container is empty. TidyHome does not need it; another tool might.
-- It was tried on test machines, with made-up apps and, on a ZimaOS in a virtual machine, with four apps of its store (Vaultwarden, Jellyfin, Syncthing, Immich), and not yet on a real server.
+- It was tried on test machines, with made-up apps and, on a ZimaOS in a virtual machine, with four apps of its store (Vaultwarden, Jellyfin, Syncthing, Immich), and on one real server, where so far only the trial on a copy of the data was made, not yet an update.
 
 **Settings**, in `/etc/tidyhome/settings.conf`:
 
