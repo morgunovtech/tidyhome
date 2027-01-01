@@ -602,11 +602,12 @@ clean_fetched() { # a step: images that were fetched for an update and that nobo
 LONGEST=$((4 * 3600))   # seconds after which a night begins with no other app
 WARM="${TIDYHOME_WARM:-900}"   # seconds since the start of the server before the first app is looked at. Another number only for a test
 BEGAN=0                 # when it began, see "ticks": the clock of the server may be set meanwhile
-BEGAN_AT=0              # the same by the clock, as the files have it: "still_works" asks whether a mark is of this night
 LEFT=0                  # 1: a container may still be paused, or something of a rehearsal is there. Then no app is touched
 OPEN=0                  # 1: an update is still not finished, or what became of it is not known
 STILL_OPEN="an update of an app is still not finished"
 declare -A FRESH=()     # the apps with a new version of this night, and when they had been updated before; "-": not known
+declare -A FRESH_IS=()  # the number of that update, see "number_of"
+UNSEEN=""               # one of them could not be looked at once more: then it is no good night
 UNTRIED_YET="it could not be tried on a copy a short time ago"
 
 app_said() { # APP SENTENCE: a line in the journal, and one for the person who waits. In a unit both are the same place
@@ -690,7 +691,7 @@ put_right() { # [SECONDS for what comes before the apps]: what an update that wa
   if ! able "${WAY_BACK[@]}"; then [ ${#open[@]} = 0 ] || { OPEN=1; journal "$STILL_OPEN: $WHY"; }
   elif [ $LEFT = 1 ] && [ -n "${1:-}" ] && ! docker_answers; then finish_all 10 || OPEN=1   # it would wait for Docker once more
   else finish_all || OPEN=1; fi   # it tells the list and the journal of each app
-  for dir in ${open[@]+"${open[@]}"}; do [ ! -e "$COPIES/kept/$dir/good" ] || unfinished "$dir" || FRESH[$dir]=-; done
+  for dir in ${open[@]+"${open[@]}"}; do [ ! -e "$COPIES/kept/$dir/good" ] || unfinished "$dir" || { FRESH[$dir]=- FRESH_IS[$dir]="$(number_of "$dir")"; }; done
 }
 for_a_person() { # as "begin_work", for what changes an app: a lost connection ends nothing, and who breaks it off is told what that leaves
   begin_work
@@ -771,7 +772,7 @@ update_apps() { # on a night with a clock that is right. All of it has a WHY of 
     app_said "$app" "${WHY:-nothing is known of it}"
     if [ "$UNTRIED" = 1 ]; then since_when untried "$app" "$CLOCK"; elif [ "$UNTRIED" = 0 ]; then can_try "$app"; fi
     # Only "update_app" knows it. The mark of its update tells nothing: one that was lost begins anew without any update.
-    [ "$MOVED" != 1 ] || FRESH[$app]="$was"
+    [ "$MOVED" != 1 ] || { FRESH[$app]="$was" FRESH_IS[$app]="$(number_of "$app")"; }
   done
 }
 wait_warm() { # a night that makes up for a missed one begins with the server, while its apps still come up: they would look like broken ones
@@ -783,8 +784,9 @@ last_look() { # a new version that has fallen since it was found good: its old o
   local WHY="" UNREACHED=0 app rc
   for app in ${FRESH[@]+"${!FRESH[@]}"}; do
     rc=0 WHY=""
-    still_works "$app" "$BEGAN_AT" || rc=$?
+    still_works "$app" "${FRESH_IS[$app]:-}" || rc=$?
     [ $rc != 2 ] || OPEN=1
+    [ $rc != 4 ] || { UNSEEN="an app with a new version could not be looked at once more"; app_said "$app" "it was not looked at once more after its update: ${WHY:-$UNCLEAR}"; }
     [ $rc = 1 ] || continue
     WHY="${WHY:-$NOT_HERE}"
     app_said "$app" "$WHY"
@@ -823,7 +825,7 @@ tidy_run() {
     echo "Another night or an installation is at work: waiting for it, up to an hour."
     flock -w "${TIDYHOME_WAIT:-3600}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
   }
-  NIGHT=1 BEGAN="$(ticks)" BEGAN_AT="$EPOCHSECONDS"
+  NIGHT=1 BEGAN="$(ticks)"
   tidy_settings again   # it may have waited for an hour
   begin_work
   # From the very start the screen sees that somebody is at work, and by "pid" when nobody is any more. Can that not be written, "the_night" says so.
@@ -875,6 +877,7 @@ the_night() {
   [ -z "$NO_DATA" ] || rest="${rest:+$rest, and }$NO_DATA"
   # One program, and both of it: said once.
   if [ -n "$UNABLE" ] && [ "$REASON" = "${UNABLE%, so no app was updated}, so nothing was deleted" ]; then REASON="${REASON%nothing was deleted}no app was updated and nothing deleted" UNABLE="" good=1; fi
+  [ -z "$UNSEEN" ] || rest="${rest:+$rest, and }$UNSEEN"
   [ -z "$UNABLE" ] || rest="${rest:+$rest, and }$UNABLE"
   [ -z "$DOUBT" ] || rest="${rest:+$rest, and }$DOUBT, so from then on no app was updated and nothing deleted"
   if [ -n "$clock" ]; then

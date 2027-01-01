@@ -1531,7 +1531,7 @@ note() { echo "$*" >>"$T/steps"; }
 finish_rest() { note "rest${1:+ $1}"; [ ! -e "$T/rest.fails" ] || { WHY="it is paused, and Docker does not let it go on"; return 1; }; }
 finish_all() { note "all${1:+ $1}"; [ ! -e "$T/all.does" ] || . "$T/all.does"; }
 update_app() { local rc=0; WHY="it has the newest version" UNREACHED=0; note "$1"; [ ! -e "$T/does.$1" ] || . "$T/does.$1" || rc=$?; [ $rc != 0 ] || app_done "$1"; return $rc; }
-still_works() { note "still $1"; [[ "${2:-}" =~ ^[0-9]{9,}$ && "$2" -le "$EPOCHSECONDS" ]] || note "without the second at which the night began"; [ ! -e "$T/still.$1" ] || . "$T/still.$1"; }
+still_works() { note "still $1"; [ "${2:-}" = "$(cat "$COPIES/kept/$1/started")" ] || note "without the number of its update"; [ ! -e "$T/still.$1" ] || . "$T/still.$1"; }
 unused() { note "unused [$1]"; }
 clean_one() { note clean; printf '1000\timage\tx\n'; }
 X
@@ -1540,7 +1540,7 @@ did() { hour "$@" >/dev/null; called; }
 journaled() { cat "$T/journal" 2>/dev/null; rm -f "$T/journal"; }
 anew() { rm -rf "${S:?}" "$COPIED" "$T"/{does,still}.* "$T"/{all.does,rest.fails,journal,docker.silent} "$H"/{settings.conf,from-module}; docks; mkdir -p "$R/DATA/AppData"; echo "5000.1 1" >"$T/proc/uptime"; for i in a b c; do app "$i" </dev/null; done; at 0; did >/dev/null; at "$DAY"; rm -f "$T/journal"; }
 word_of() { awk -F'\t' -v n="$1" '$1 == n { print $2, $5 }' "$S/apps"; }
-moved() { printf 'since_when updated "%s" "$CLOCK"; MOVED=1 WHY="it has a new version"\n' "$1" >"$T/does.$1"; }
+moved() { printf 'since_when updated "%s" "$CLOCK"; mkdir -p "$COPIES/kept/%s"; echo "$EPOCHSECONDS-$RANDOM" >"$COPIES/kept/%s/started"; : >"$COPIES/kept/%s/good"; MOVED=1 WHY="it has a new version"\n' "$1" "$1" "$1" "$1" >"$T/does.$1"; }
 steps="clean_one clean_fetched"
 
 # --- a day of grace, then all in their order
@@ -1711,6 +1711,10 @@ anew; echo 'since_when updated b' >"$T/does.b"; is "the mark of its update was l
 anew; moved b; echo "return 2" >"$T/still.b"; is "what became of it is not known: no good night" "$(did) $(of state) $(cat "$S/why")" "rest all a b c clean unused [] still b  unknown $unfinished_yet"
 for k in 2 3 4; do anew; moved b; echo "return $k" >"$T/still.b"; hour >/dev/null; is "still_works says $k: it has seen to that itself" "$(word_of b)" "ok "; done
 anew; mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; echo ': >"$TIDYHOME_COPIES/kept/a/good"' >"$T/all.does"
+anew; moved b; echo 'WHY="its copy is not as it was made"; return 4' >"$T/still.b"; hour >/dev/null
+is "it was not looked at once more: no good night, and why" "$(of state) $(cat "$S/why")" "unknown an app with a new version could not be looked at once more"
+is "and the journal says which one" "$(journaled | grep '^b' | tail -n 1)" "b: it was not looked at once more after its update: its copy is not as it was made"
+anew; mkdir -p "$COPIED/kept/a"; echo 1-1 >"$COPIED/kept/a/started"; echo ': >"$TIDYHOME_COPIES/kept/a/good"' >"$T/all.does"
 is "an update that was only finished in this night is looked at too" "$(did)" "rest all a b c clean unused [] still a "
 
 # --- a clock that is wrong

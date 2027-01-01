@@ -10,12 +10,13 @@
 #                         begun with an app. What has been begun with one, in this night or in an earlier one, is carried through however long its
 #                         files take, for until then the app stands still. Docker that does not answer ends it, with or without SECONDS: each
 #                         question to it has a limit of its own
-#   still_works APP SINCE before the night ends, for an app that "move" or finish_all has called good in it. SINCE: the second in which the night
-#                         began. Has Docker had to start one of the containers that moved since "works" saw it, or has one ended by itself? Then
+#   still_works APP NUMBER before the night ends, for an app that "move" or finish_all has called good in it. NUMBER: that of the update, see
+#                         "number_of": by the clock nobody can tell one night from another, for it may be set meanwhile. Has Docker had to start one of the containers that moved since "works" saw it, or has one ended by itself? Then
 #                         the version before comes back, as after a "works" that said no. Did a person start it anew, "works" is asked once more.
 #                         0: it works; 1: as for "move"; 2: not known, and "good" is taken away, so finish_all looks again; 3: as for "move",
-#                         and the list of the apps says already that it is down; 4: nothing was done, for it was not called good in this night,
-#                         or a person has changed or stopped it meanwhile. After 2 too the journal and the list have it
+#                         and the list of the apps says already that it is down; 4: it was not looked at and nothing was done: that is another
+#                         update, its copy is damaged, or a person has changed or stopped it meanwhile. The caller tells it. After 2 too the
+#                         journal and the list have it
 #   fallen APP SENTENCE   app_down, and the list of the apps says why
 #   unfinished APP        0: it is in the middle of a change
 #   back_app APP [--yes]  "tidyhome tidy back" for a person. 0: done; 1: it does not work now; 2: nothing was changed
@@ -65,7 +66,6 @@ at_step() { :; }   # NAME: between two steps. A test pulls the plug here
 in_time() { ! late || { WHY="the time for it was over"; return 1; }; }   # see finish_all
 
 # --- versions that are not to be taken: the file refused-APP, lines "second|always<TAB>tag"
-refusals() { # APP -> those that hold now, a line each
 off_the_clock() { # SECOND, of CLOCK: it lies before the last night, or too far behind it, and so nobody knows how old anything is. The file "clock": see read_clock
   local seen="" skipped=""
   [ "$1" -ge "$RELEASED" ] || return 0
@@ -74,6 +74,7 @@ off_the_clock() { # SECOND, of CLOCK: it lies before the last night, or too far 
   seen=$((seen - skipped))
   [ "$1" -lt "$seen" ] || [ $(($1 - seen)) -gt "$JUMP" ]
 }
+refusals() { # APP -> those that hold now, a line each
   local at tag clock text="" early=0 sure=1
   [ -e "$(state "refused-$1")" ] || return 0
   clock="$(by_clock)"; ! off_the_clock "$clock" || sure=0
@@ -698,13 +699,17 @@ returns() { # APP: WHY says what is wrong with its new version. That one is refu
     *) journal "$1: $why; the version before did not come back: $WHY. Its data from before are in $COPIES/kept/$1"; return 3 ;;
   esac
 }
-still_works() { # APP SINCE, see the head of this file
-  local at all now is rc=0 good="$COPIES/kept/$1/good"
+number_of() { # APP -> the number of its last update, which no other one has. 1: there is none, or it cannot be read
+  local n=""
+  { read -r n <"$COPIES/kept/$1/started"; } 2>/dev/null
+  [ -n "$n" ] && echo "$n"
+}
+still_works() { # APP NUMBER, see the head of this file
+  local number all now is rc=0 good="$COPIES/kept/$1/good"
   on_guard
-  WHY="it was not called good in this night"; [ -e "$good" ] || return 4
-  # By the second of the mark. One that lies ahead is of a clock that was wrong.
-  at="$(stat -c %Y -- "$good" 2>/dev/null)" && [[ "$at" =~ ^[0-9]{1,15}$ ]] || { KEPT="$COPIES/kept/$1" WHY="$UNCLEAR"; looked_again "$1"; return; }
-  [[ "${2:-}" =~ ^[0-9]{1,15}$ ]] && [ "$at" -ge "$2" ] && [ "$at" -le "$EPOCHSECONDS" ] && ! unfinished "$1" || return 4
+  WHY="it was not called good in this night"; [ -e "$good" ] && [ -e "${good%/*}/started" ] || return 4
+  number="$(number_of "$1")" || { KEPT="$COPIES/kept/$1" WHY="$UNCLEAR"; looked_again "$1"; return; }
+  [ "$number" = "${2:-}" ] && ! unfinished "$1" || return 4
   read_kept "$1" || { [ "$WHY" = "$UNCLEAR" ] || return 4; looked_again "$1"; return; }
   WHY="$TORN"; [ -s "$KEPT/ran" ] || return 4
   as_kept "$1" || { looked_again "$1"; return; }

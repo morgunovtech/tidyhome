@@ -487,7 +487,7 @@ proof_case() {
 }
 
 # What a person does while an update or a way back is at work, and what is not of the app
-group_meanwhile() { side_by_side meanwhile_case away edited back-edited edited-late foreign beside older closed limit slow fell again renamed renamed-late silent-up policies both panel; }
+group_meanwhile() { side_by_side meanwhile_case away edited back-edited edited-late foreign beside older closed limit slow fell set-back again renamed renamed-late silent-up policies both panel; }
 meanwhile_case() {
   local n="$1" old was apps=/var/lib/casaos/apps file=/var/lib/casaos/apps/probe/docker-compose.yml
   installed "$n" || { is "$n: a machine" no yes; return; }
@@ -589,24 +589,31 @@ meanwhile_case() {
       is "$n: an app that stands still is brought back all the same" "$(night "$n" 'before heard; heard() { [ "$2" != rsync ] || sleep 9; real_heard "$@"; }; finish_rest; said finish_all 7') $(in_it "$n" version_now) $(in_it "$n" data_sum) $(policy "$n")" "yes 1.0.0 $old always" ;;
     fell) # it falls after "works" has called it good
       is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
-      is "$n: it has not fallen" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now)" "yes 1.1.0"
+      is "$n: it has not fallen" "$(night "$n" 'said still_works probe "$(number_of probe)"') $(in_it "$n" version_now)" "yes 1.1.0"
       in_it "$n" sh -c 'echo later >/DATA/AppData/probe/data/files/later; kill -9 $(docker inspect -f "{{.State.Pid}}" probe); rm -f /run/told'; answers "$n"; was="$(how_it_is "$n")"
-      is "$n: an update of another night is not judged" "$(night "$n" 'said still_works probe $(($(date +%s) + 1)); said still_works probe') $([ "$(how_it_is "$n")" = "$was" ] && echo same)" $'4: it was not called good in this night\n4: it was not called good in this night same'
-      is "$n: now it has, and the old one is back" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "1: one of its containers has stopped or was started again 1.0.0 $old"
+      is "$n: an update of another night is not judged" "$(night "$n" 'said still_works probe 1-1; said still_works probe') $([ "$(how_it_is "$n")" = "$was" ] && echo same)" $'4: it was not called good in this night\n4: it was not called good in this night same'
+      is "$n: now it has, and the old one is back" "$(night "$n" 'said still_works probe "$(number_of probe)"') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "1: one of its containers has stopped or was started again 1.0.0 $old"
       is "$n: meanwhile the screen knew, and now it is over" "$(knew "$n")" yes
-      is "$n: it is refused" "$(night "$n" 'refused probe 1.1.0 && echo yes') $(night "$n" marks_left) $(night "$n" 'said still_works probe 0')" "yes none 4: it was not called good in this night" ;;
+      is "$n: it is refused" "$(night "$n" 'refused probe 1.1.0 && echo yes') $(night "$n" marks_left) $(night "$n" 'said still_works probe "$(number_of probe)"')" "yes none 4: it was not called good in this night" ;;
+    set-back) # the clock of the server is set back by ten minutes in the middle of the night, after the mark "good" was written or before
+      for was in '+10 minutes' '-10 minutes'; do
+        is "$n, good at $was: an update" "$(night "$n" move_to 1.1.0)" yes
+        in_it "$n" sh -c "touch -d '$was' /DATA/.tidyhome/kept/probe/good; kill -9 \$(docker inspect -f '{{.State.Pid}}' probe)"; answers "$n"
+        is "$n, good at $was: it has fallen, and the last look brings the old one back" "$(night "$n" 'FRESH[probe]=- FRESH_IS[probe]="$(number_of probe)"; last_look; echo "$UNSEEN"') $(in_it "$n" version_now) $(in_it "$n" data_sum)" "  probe: one of its containers has stopped or was started again 1.0.0 $old"
+        in_it "$n" rm -f /etc/tidyhome/state/refused-probe
+      done ;;
     again) # what "still_works" makes of a person, of silence, and of no way back
       is "$n: an update" "$(night "$n" move_to 1.1.0)" yes
       in_it "$n" docker restart -t 1 probe >/dev/null; answers "$n"
-      is "$n: a start by a person is no fall" "$(night "$n" 'said still_works probe 0') $(in_it "$n" version_now) $(night "$n" marks_left)" "yes 1.1.0 probe:good,started"
+      is "$n: a start by a person is no fall" "$(night "$n" 'said still_works probe "$(number_of probe)"') $(in_it "$n" version_now) $(night "$n" marks_left)" "yes 1.1.0 probe:good,started"
       in_it "$n" docker stop -t 1 probe >/dev/null; was="$(how_it_is "$n")"
-      is "$n: whom a person has stopped is left alone" "$(night "$n" 'said still_works probe 0') $([ "$(how_it_is "$n")" = "$was" ] && echo same)" "4: it was stopped by hand meanwhile same"
+      is "$n: whom a person has stopped is left alone" "$(night "$n" 'said still_works probe "$(number_of probe)"') $([ "$(how_it_is "$n")" = "$was" ] && echo same)" "4: it was stopped by hand meanwhile same"
       in_it "$n" docker start probe >/dev/null; answers "$n"
-      is "$n: Docker says nothing" "$(night "$n" 'before own_boxes; own_boxes() { return 1; }; said still_works probe 0') $(night "$n" marks_left)" "2: Docker does not answer probe:started"
+      is "$n: Docker says nothing" "$(night "$n" 'before own_boxes; own_boxes() { return 1; }; said still_works probe "$(number_of probe)"') $(night "$n" marks_left)" "2: Docker does not answer probe:started"
       like "$n: the list says so" "$(in_it "$n" cat /etc/tidyhome/state/apps)" "its last update is not finished: Docker does not answer"
       is "$n: the next night looks again" "$(night "$n" night) $(in_it "$n" version_now) $(night "$n" marks_left)" "yes 1.1.0 probe:good,started"
       in_it "$n" sh -c 'docker rmi -f 127.0.0.1:5000/probe:1.0.0; kill -9 $(docker inspect -f "{{.State.Pid}}" probe)' >/dev/null; answers "$n"
-      is "$n: it has fallen, and there is no way back" "$(night "$n" 'said still_works probe 0')" "3: the image of the version before is not on this server any more"
+      is "$n: it has fallen, and there is no way back" "$(night "$n" 'said still_works probe "$(number_of probe)"')" "3: the image of the version before is not on this server any more"
       is "$n: it is on the list as down" "$(night "$n" 'is_down probe && echo down')" down
       has "$n" 1.0.0
       is "$n: the next night can" "$(night "$n" night) $(in_it "$n" version_now) $(in_it "$n" data_sum)" "yes 1.0.0 $old" ;;
@@ -712,6 +719,11 @@ X
   # Versions that are refused
   is "an app called x.new keeps its own" "$(night w 'refuse x.new 1.0.0 always; refuse x 2.0.0; refusals x.new')" 1.0.0
   is "seven days begin when the clock is right" "$(night w 'export TIDYHOME_NOW=1000; CLOCK=1000 NOW=1000; refuse probe 3.0.0; refusals probe'; night w days 1 refusals probe; night w days 7 refusals probe; night w days 9 refusals probe)" $'3.0.0\n3.0.0\n3.0.0'
+  # The file "clock" tells when the last night was. "at": the clock shows so many days more than then
+  was='seen=$(($(date +%s) + 90 * 86400)); echo "$seen 0 0 0" >"$(state clock)"; at() { export TIDYHOME_NOW=$((seen + $1 * 86400)); CLOCK=0; "${@:2}"; }; rm -f "$(state refused-probe)"; '
+  is "refused by a clock that lies behind: the seven days begin when it is right" "$(night w "$was"'at -30 refuse probe 3.0.0; at 1 refusals probe; echo "$((seen + 7 * 86400)) 0 0 0" >"$(state clock)"; at 7 refusals probe; at 9 refusals probe' | xargs)" "3.0.0 3.0.0"
+  is "a clock that is far ahead lets nothing go that was refused before" "$(night w "$was"'at 0 refuse probe 3.0.0; at 365 refuse probe 4.0.0; at 365 refusals probe; at 1 refusals probe' | xargs)" "3.0.0 4.0.0 3.0.0 4.0.0"
+  night w 'rm -f "$(state clock)" "$(state refused-probe)"'
 }
 
 group_together() { side_by_side together_case versions digests; }
@@ -719,11 +731,6 @@ together_case() { # what chooses the version, tries it and moves the app, one af
   local n="$1" old turned="1: it does not answer as it did before | failed it does not answer as it did before"
   if [ "$n" = versions ]; then
     installed "$n" || return 1
-  # The file "clock" tells when the last night was. "at": the clock shows so many days more than then
-  was='seen=$(($(date +%s) + 90 * 86400)); echo "$seen 0 0 0" >"$(state clock)"; at() { export TIDYHOME_NOW=$((seen + $1 * 86400)); CLOCK=0; "${@:2}"; }; rm -f "$(state refused-probe)"; '
-  is "refused by a clock that lies behind: the seven days begin when it is right" "$(night w "$was"'at -30 refuse probe 3.0.0; at 1 refusals probe; echo "$((seen + 7 * 86400)) 0 0 0" >"$(state clock)"; at 7 refusals probe; at 9 refusals probe' | xargs)" "3.0.0 3.0.0"
-  is "a clock that is far ahead lets nothing go that was refused before" "$(night w "$was"'at 0 refuse probe 3.0.0; at 365 refuse probe 4.0.0; at 365 refusals probe; at 1 refusals probe' | xargs)" "3.0.0 4.0.0 3.0.0 4.0.0"
-  night w 'rm -f "$(state clock)" "$(state refused-probe)"'
     # In a registry folder of its own, where a new version is there only when it comes out.
     comes_out() { in_it "$n" sh -c 'docker pull -q 127.0.0.1:5000/probe:$1 && docker tag 127.0.0.1:5000/probe:$1 127.0.0.1:5000/night:$1 && docker push -q 127.0.0.1:5000/night:$1; docker rmi 127.0.0.1:5000/night:$1 127.0.0.1:5000/probe:$1' _ "$1" >/dev/null 2>&1; }
     comes_out 1.0.0; comes_out 1.1.0

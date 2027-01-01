@@ -88,8 +88,8 @@ look() { # BOX…: what still_works says of the app with these containers
     judged() { :; }; settled() { :; }; mark() { :; }; unmark() { :; }; journal() { :; }
     unsure() { echo "not known: $2"; }; returns() { echo "sent back: $WHY"; return 1; }
     BOXED="$(printf '%s\n' "$@" | jq -cs .)" rc=0
-    touch "$KEPT/good"
-    still_works web 0 || rc=$?
+    touch "$KEPT/good"; echo 7-7 >"$KEPT/started"
+    still_works web 7-7 || rc=$?
     echo "$rc" ) 2>&1 | paste -sd ' ' -
 }
 web="$(box web aa 0 0 running)" db="$(box db bb 1 1 running)" side="$(box side cc 2 0 running)"
@@ -180,7 +180,8 @@ is "without cut nobody finds a new one among them" "$(stood cut fails)" "1 $UNCL
 is "nor does an image count as another without cat" "$(stood cat fails)" "1 $UNCLEAR"
 is "without find it is not known whether it takes in books" "$(own_kind() { echo calibre; }; echo '{"services": {"web": {"volumes": [{"type": "bind", "source": "/x", "target": "/cwa-book-ingest"}]}}}' >"$T/books"; SPEC="$T/books"; without find importing web)" 2
 is "without cat what is of the past is not known" "$(without cat of_the_past web a/web@sha256:y)" 2
-is "without stat an app is asked again in the next night" "$(PATH="$T/no-stat:$WAS"; look "$web" "$db" "$side")" "not known: $UNCLEAR 2"
+is "the number of its update cannot be read: an app is asked again in the next night" "$(number_of() { return 1; }; look "$web" "$db" "$side")" "not known: $UNCLEAR 2"
+is "the number is that of another update: it is not looked at" "$(number_of() { echo 8-8; }; look "$web" "$db" "$side")" 4
 is "what cannot be told is a failure, and one that lasts is shown" "$(app_failed() { echo "failed: $2"; }; app_skipped() { echo "skipped: $2"; }; WHY="$UNCLEAR"; stays web; WHY="it is switched off"; stays web)" "failed: $UNCLEAR"$'\n'"skipped: it is switched off"
 # the choice of a version: no list of versions, no refused one and no night that failed makes "newest" of an awk that has failed
 picked() { # AWK REFUSED [a night's]: what newer_tag says
