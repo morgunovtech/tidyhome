@@ -2,7 +2,7 @@
 # A night in the machine, for tests/move.test.sh: bash /bench/moves.sh COMMAND [ARGUMENTS…]. The command is a function of the night service or of this file.
 # TIDYHOME_CUT names a step of src/tidy-move.sh. There everything stops and /run/cut says so, and the test pulls the plug. Five places
 # lie between two steps: half (the copy), created, torn and bare (Compose has made the new container; has stopped the old one; has taken it away), half-back.
-# shellcheck disable=SC1090,SC1091,SC2034,SC2153,SC2329  # what is sourced lies in the machine; the night service calls these functions
+# shellcheck disable=SC1090,SC1091,SC2005,SC2034,SC2046,SC2153,SC2329  # what is sourced lies in the machine; the night service calls these functions
 export TIDYHOME_PATIENCE="${TIDYHOME_PATIENCE:-12}" TIDYHOME_SECOND_LOOK="${TIDYHOME_SECOND_LOOK:-2}"
 . /etc/tidyhome/tidy
 exec 9>"$LOCK"

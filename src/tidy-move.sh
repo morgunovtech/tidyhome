@@ -199,6 +199,7 @@ at_home() { # after read_kept: every folder and file of the app is there, where 
     lies "$from" || return 1
     while IFS=$'\t' read -r -u 4 at it disk; do [ "$at" != "$n" ] || break; it="" disk=""; done 4<"$KEPT/places"
     WHY="one of its folders is not where it was"
+    # shellcheck disable=SC2153  # "lies" sets it
     [ "$REAL" = "$from" ] && of_kind "$it" "$from" || return 1
     [ "$disk" = any ] || now="$(disk_of "$from")" || { WHY="$UNCLEAR"; return 1; }
     [ "$disk" = any ] || [ "$disk" = "$now" ] || { WHY="another disk than before the update is at $top: $WAYS_OUT"; return 1; }
