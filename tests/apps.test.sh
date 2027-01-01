@@ -1053,6 +1053,13 @@ is "RomM: a tag with more than the version" "$(own romm here rommapp/romm:4.0.1-
 beat "" false; is "RomM: which must name one still" "$(own romm here rommapp/romm:latest)" no; beat 4.0.1 true; is "RomM: the setup is offered" "$(own romm here rommapp/romm:4.0.1)" no
 beat 4.0.1 false "500 No"; is "RomM: an error" "$(own romm here rommapp/romm:4.0.1)" no
 raw 8123 "200 OK" '{}'; echo "all is well" >"$D/logs"; app a "$web"; listens a-web 8123; is "Home Assistant" "$(own homeassistant)" "yes 0"
+# All files together, as the night loads them: src/tidy comes last, and a function of its own would take the place of one that these checks call.
+beat 4.0.1 false
+is "the checks of Jellyfin, RomM and Home Assistant, in the program of the night" "$(export at; bash -c '. src/tidy
+  private() { [ "$1" = "$at" ]; }   # the server of the test
+  asked="$(declare -f ask_app)"; ask_app() { case "$4" in /health) printf Healthy ;; /System/Info/Public) printf "{\"StartupWizardCompleted\":true}" ;; esac; printf %s "$OVER"; }
+  own_answer jellyfin here id-a-web "$at" x/y:1 -; echo $?; eval "$asked"
+  own_answer romm here id-a-web "$at" rommapp/romm:4.0.1 -; echo $?; own_answer homeassistant here id-a-web "$at" x/y:1 -; echo $?' 2>&1 | xargs)" "0 0 0 0 0 0"
 echo "Activating recovery mode" >>"$D/logs"; is "Home Assistant: in recovery mode" "$(own homeassistant)" no; echo "finish process" >>"$D/logs"; is "Home Assistant: started again from its page" "$(own homeassistant)" "yes 0"
 mkdir -p "$T/ill"; printf '#!/bin/sh\nexit 1\n' >"$T/ill/awk"; chmod +x "$T/ill/awk"
 is "own check: an awk or a jq that fails is no word about the app" "$(PATH="$T/ill:$PATH"; own_answer homeassistant here id-a-web "$at" x/y:1 - >/dev/null; echo $?; mv "$T/ill/awk" "$T/ill/jq"; own_answer romm here id-a-web "$at" rommapp/romm:4.0.1 - >/dev/null; echo $?)" $'2\n2'
