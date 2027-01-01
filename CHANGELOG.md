@@ -19,7 +19,7 @@ It notices a version that is wholly broken. It does not notice one in which a si
 - The copy stays in `/DATA/.tidyhome` for 7 days. An update needs free room for about twice the data of the app, and 3 GB.
 - After a way back, what the app wrote since the copy is not in it any more. It is set aside in `/DATA/.tidyhome/aside` for 30 days and not merged.
 - A version that did not work is tried again after 7 days at the earliest. One you went back from is not offered again.
-- Many apps are left alone: among them those with data in a Docker volume or in the container itself, those that may write to the whole of `/DATA`, those that share a network with another container, and those with an image from another registry than Docker Hub, `ghcr.io`, `lscr.io` or `quay.io`. The home screen and `sudo /etc/tidyhome/tidyhome tidy` name each of them and why.
+- Many apps are left alone: among them those with data in a Docker volume or in the container itself, those that may write to the whole of `/DATA`, those that share a network with another container, those whose image has a tag that moves, such as `latest`, which another app uses too, and those with an image from another registry than Docker Hub, `ghcr.io`, `lscr.io` or `quay.io`. The home screen and `sudo /etc/tidyhome/tidyhome tidy` name each of them and why.
 
 **What you see**
 
@@ -32,7 +32,7 @@ It notices a version that is wholly broken. It does not notice one in which a si
 **For who looks after the server**
 
 - `tidy --dry-run` shows which apps a night would look after and which not. `tidy try APP` tries a new version on a copy and changes nothing.
-- `NOTIFY_URL` in the settings: an address, such as that of ntfy, that gets a message when an app is down after an update.
+- `NOTIFY_URL` in the settings: an address, such as that of ntfy, that gets a message when an app is down after an update, and once more when it works again.
 - At night the server now asks the registries of your apps for new versions. With `UPDATE=0` it does not.
 - `TIDY=0` and `tidy off` switch off both, the updates and the clean-up. An update that was cut off is finished all the same.
 - The night may last for hours now: after four it begins with no other app. The clean-up comes after the updates.

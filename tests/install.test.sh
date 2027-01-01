@@ -45,6 +45,8 @@ t "the plan: what never goes" says "ZimaOS's own files, Docker volumes, your fil
 t "the plan: updates of apps, and how to switch them off" says "Your apps, from the second night on. A new version is tried on a copy of the data first"
 t "the plan: the setting for that" says "To switch only this off: UPDATE=0 in $DIR/settings.conf"
 t "the plan: it does not say any more that nothing updates by itself" not says "nothing updates by itself"
+t "the plan: single apps can be left out" says "To leave out single apps: UPDATE_SKIP= there, or the tile Home screen"
+t "the plan: a trial adds a container for a while" says "No container is added for good, no port is opened."
 t "the plan: the old promise is gone" not says "your disks and your data. No container"
 t "the plan: how to look first, and how to switch it off" says "Once it is installed: what would go, without deleting: sudo $G tidy --dry-run to switch it off: sudo $G tidy off"
 t "a dry run leaves nothing" test "$(left)" = "$bench"
