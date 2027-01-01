@@ -1235,6 +1235,7 @@ var GS = (function () {
   /* May the server be restarted: the word, and every reason for it, the weightiest first. Green only when all that was asked has answered and nothing speaks against it. */
   function restart(d, wait) {
     var w = d.now,
+      night = d.tidy || {},
       stop = [],
       dark = [],
       care = [],
@@ -1272,6 +1273,8 @@ var GS = (function () {
     asked("Backup", d.backup && (d.backup.at === null || d.backup.blind) && d.backup.pct === null);
     asked("RAID", w.lost);
     asked("ZimaOS update", w.ota === "unknown");
+    /* A night that did not end well, or none for two days though updates are on: nobody knows how the apps stand. Before the first night nothing is asked. */
+    asked("App updates", night.update === 1 && (!night.state || night.state === "unknown" || (night.state === "down" && night.why)));
     asked("Time Machine", w.macs === null);
     asked("Jellyfin", d.watching === null);
     asked("UPS", d.ups && !d.ups.status);
@@ -2461,7 +2464,8 @@ var GS = (function () {
             return !d[x];
           });
           GS.nobackup = d.backup === null;
-          GS.tidy = d.tidy;
+          /* {update: 1} alone: updates are on, and no news for two days. */
+          GS.tidy = d.tidy && !d.tidy.state ? null : d.tidy;
           if (!d.disks.some(added)) {
             GS.absent.push("disks");
           }

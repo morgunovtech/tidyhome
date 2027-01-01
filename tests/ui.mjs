@@ -196,6 +196,13 @@ const VERDICTS = [
   ["a failing disk", { disks: [{ ...RAID, health: "failing" }] }, "Take care", ["Family: disk is failing"]],
   ["a night at work that changes no app", { tidy: { at: ago(60), state: "busy", moving: null, down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, update: 1, first: 0, left: [], why: "" } }, "Yes", []],
   ["an app that is being updated", { tidy: { at: ago(60), state: "busy", moving: "demo3", down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, update: 1, first: 0, left: [], why: "" } }, "Not now", ["App update: Photos"]],
+  ["a night that did not end well", { tidy: { at: ago(60), state: "unknown", moving: null, down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, first: 0, left: [], update: 1, why: "Docker did not answer" } }, "Not checked", ["App updates"]],
+  ["a night that did not end well, and an app that is down", { tidy: { at: ago(60), state: "down", moving: null, down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, first: 0, left: [], update: 1, why: "Docker did not answer" } }, "Not checked", ["App updates"]],
+  ["an app that is down after a good night", { tidy: { at: ago(60), state: "down", moving: null, down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, first: 0, left: [], update: 1, why: "" } }, "Yes", []],
+  ["such a night, but updates are off", { tidy: { at: ago(60), state: "unknown", moving: null, down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, first: 0, left: [], update: 0, why: "Docker did not answer" } }, "Yes", []],
+  ["no news for two days, and updates are on", { tidy: { update: 1 } }, "Not checked", ["App updates"]],
+  ["no night yet", { tidy: null }, "Yes", []],
+  ["the nights are switched off", { tidy: { at: ago(9e6), state: "off", moving: null, down: [], stale: [], skipped: [], freed: 0, since: ago(9e6), days: 30, first: 0, left: [], update: 1, why: "" } }, "Yes", []],
   ["the last look is old", { now: { at: (Date.now() - 60000) * 1000 } }, "Checking", []],
 ];
 async function verdicts() {
@@ -1307,8 +1314,12 @@ const rare = async () => {
   await openUpdates(t);
   await t.js(`document.querySelector(".gs-window input[type=checkbox]").click()`);
   ok(await t.until(`${PROFILE}.then((d) => d.names === false && JSON.stringify(d.later) === ${JSON.stringify(JSON.stringify(later.later))} && !("huge" in d))`, 4000), "what a later version keeps in the profile stays as it is, up to a size", await t.js(`${PROFILE}.then((d) => JSON.stringify(d).slice(0, 600))`));
-  await twist(t, null);
+  await twist(t, { update: 1 });
   await t.until(`GS.tidy === null`, 6000);
+  await openUpdates(t);
+  ok(await t.js(`/What the last night did is not known/.test(${SECTION}?.innerText)`), "no news for two days: it is said", await t.js(`${SECTION}?.innerText`));
+  await twist(t, null);
+  await wait(2500);
   await openUpdates(t);
   ok(await t.js(`/What the last night did is not known/.test(${SECTION}?.innerText) && ${SECTION}.querySelectorAll("input:enabled").length === 12`), "no news of the night: it is said, and every app can be left out", await t.js(`${SECTION}?.innerText`));
   await t.js(`${SECTION} && ${ROW("Photos")}.querySelector("input").click()`);
