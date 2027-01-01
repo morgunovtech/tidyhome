@@ -565,6 +565,8 @@ meanwhile_case() {
         is "$n at $i: another setting in its .env was not tried" "$(night "$n" 'before at_step; at_step() { real_at_step "$@"; [ "$1" != '"$i"' ] || echo NAME=other >$APPS/probe/.env; }; move_to 1.1.0') $(in_it "$n" version_now) $(night "$n" marks_left)" "4: it was changed by hand meanwhile 1.0.0 none"
         in_it "$n" rm -f "$apps/probe/.env"
       done
+      is "$n: Compose does not read its file this time: nobody is said to have changed it" "$(night "$n" 'before as_packed; as_packed() { by_compose() { return 124; }; real_as_packed "$@"; }; move_to 1.1.0') $(in_it "$n" version_now) $(night "$n" marks_left)" \
+        "4: its docker-compose.yml cannot be read 1.0.0 none"
       is "$n: the tag of the new version stands for another image" "$(night "$n" 'before at_step; at_step() { real_at_step "$@"; [ "$1" != filed ] || docker tag $IMAGE:1.6.0 $IMAGE:1.1.0; }; move_to 1.1.0') $(in_it "$n" version_now) $(night "$n" marks_left)" \
         "4: the tag of its new version stands for another image now 1.0.0 none"
       is "$n: no version is refused, and its data are untouched" "$(night "$n" 'refusals probe') $(in_it "$n" data_sum)" " $old"
@@ -867,8 +869,11 @@ group_person() {
   like "a person goes back" "$said" "probe works again with 1.0.0. What was written since is in /DATA/.tidyhome/aside/probe/"
   is "it is so" "$(in_it u version_now) $(in_it u data_sum) $(night u marks_left)" "1.0.0 $old none"
   is "and what was written since is there" "$(in_it u bash -c "cat $(sed -n 's/.*What was written since is in \(.*\)\.$/\1/p' <<<"$said")/data/1/files/later")" later
-  # The data are back, and while the question stands there the new version is started once more and writes to them.
+  # The data are back, and while the question stands there the new version is started once more and writes to them. Before that: Docker falls silent.
   night u move_to 1.1.0 >/dev/null; stop_at u data-back 'back_app probe --yes'
+  said="$(docker exec -i -e DO='before spoilt; spoilt() { [ ! -e /run/first ] || { WHY="$SILENT"; return 2; }; : >/run/first; real_spoilt "$@"; }; back_app probe' \
+    "$(box u)" script -qec 'bash /bench/moves.sh "$DO"' /dev/null <<<y | tr -d '\r')"
+  like "whether something has changed cannot be told: it says so" "$said" "It is not possible to go back: Docker does not answer. Nothing was changed."
   said="$(docker exec -i -e DO='before can_go_back; can_go_back() { [ ! -e /run/asked ] || { docker start probe >/dev/null; sleep 2; }; : >/run/asked; real_can_go_back "$@"; }; back_app probe' \
     "$(box u)" script -qec 'bash /bench/moves.sh "$DO"' /dev/null <<<y | tr -d '\r')"
   like "only the rest of it was to be done" "$said" "its data are the old ones. Only the rest of it is done now."

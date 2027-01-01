@@ -262,9 +262,9 @@ put() { # PATH TEXTFILE [WAS]: this text takes the place of what the file holds.
   rm -f "$1.tidyhome" 2>/dev/null; return 1
 }
 BINDS='.services | map_values([.volumes[]? | [.type, .source, .target, (.read_only == true)]])'
-only_images() { # APP FILE IMAGES, after read_spec: Compose reads the same in FILE as in the app's own, but for these: service, any image, image. 2: jq has failed
+only_images() { # APP FILE IMAGES, after read_spec: Compose reads the same in FILE as in the app's own, but for these: service, any image, image. 2: jq has failed; 3: Compose cannot read FILE
   local there
-  there="$(by_compose "$(left 60)" "$1" -f "$2" --project-directory "$APPS/$1" config --format json 2>/dev/null)" || return 1
+  there="$(by_compose "$(left 60)" "$1" -f "$2" --project-directory "$APPS/$1" config --format json 2>/dev/null)" || return 3
   is_true --arg images "$3" --slurpfile s "$SPEC" "$WORDS"' . as $new | [$images | split("\n")[] | split("\t")] as $all
     | all($all[]; . as $i | ($new.services[$i[0]].image | said) == $i[2])
       and (reduce $all[] as $i ($new; .services[$i[0]].image = $s[0].services[$i[0]].image)) == $s[0]' <<<"$there"
@@ -570,7 +570,7 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
 as_packed() { # APP IMAGES, after packed: Compose reads in its files what it read then, but for these images. What a person has changed meanwhile was not tried
   local SPEC="$DESK/.packed.json" rc=0
   only_images "$1" "$APPS/$1/docker-compose.yml" "$2" || rc=$?
-  case $rc in 0) WHY="" ;; 2) WHY="$UNCLEAR" ;; *) WHY="$HAND" ;; esac
+  case $rc in 0) WHY="" ;; 2) WHY="$UNCLEAR" ;; 3) WHY="its docker-compose.yml cannot be read" ;; *) WHY="$HAND" ;; esac
   return $rc
 }
 tags_to() { # 3|5: the tags that are fetched anew stand for the images in this column. 1: Docker does not do it, or a plain one stands for another image than the one that was tried
@@ -988,7 +988,9 @@ finish() { # APP: 0: nothing is left to do
     policies || { unsure "$1" "$WHY"; return 1; }
     [ ! -e "$KEPT/halted" ] || how+=" It had been stopped for that, and is not started again."
     lay_aside "$1" || { journal "$1: $WHY"; return 1; }
-    journal "$1: $HAND, in the middle of an update, and is left as it is.$how Its data from before are in $ASIDE"; return 0
+    journal "$1: $HAND, in the middle of an update, and is left as it is.$how Its data from before are in $ASIDE"
+    # Or the list would go on saying that its update is not finished.
+    app_failed "$1" "$HAND, in the middle of an update, and is left as it is. Its data from before are set aside"; return 0
   fi
   [ ! -e "$KEPT/begun" ] || began=""
   if [ -e "$KEPT/back" ]; then
@@ -1089,7 +1091,14 @@ back_app() { # APP [--yes]
     read -r -p "Go back? [y/N] " said
     [[ "$said" = [yY] || "$said" = [yY][eE][sS] ]] || { echo "Nothing was changed."; return 2; }
     can_go_back "$1" || return 2   # the question may have stood there for an hour
-    [ $half = 0 ] || { spoilt "$1" || rc=$?; [ $rc = 1 ] || { echo "Something has changed since the question was asked. Nothing was done: give the command once more."; return 2; }; rc=0; }
+    if [ $half = 1 ]; then
+      spoilt "$1" || rc=$?
+      case $rc in
+        0) echo "Something has changed since the question was asked. Nothing was done: give the command once more."; return 2 ;;
+        2) echo "It is not possible to go back: $WHY. Nothing was changed."; return 2 ;;
+      esac
+      rc=0
+    fi
   fi
   refuse_new "$1" always || { echo "Cannot write to $STATE: nothing was changed."; return 2; }
   if [ $half = 0 ]; then
