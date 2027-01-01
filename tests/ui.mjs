@@ -1140,6 +1140,14 @@ const leftAlone = async () => {
   await looks(a, "wiped out");
   ok(await is("demo3,demo5,demo8"), "wiped out: every \"do not update\" comes back, and no app is taken off the list", await skips());
   ok(await a.js(`${PROFILE}.then((d) => Object.keys(d.unskipped).join() === "demo12")`), "what came back is not noted as taken off any more", await a.js(PROFILE));
+  // "Update it" is lost the same way. It is not laid again, and then the box must not say that it was.
+  await putProfile(a, first), await again();
+  await tick(a, "Photos");
+  ok((await is("")) && (await a.js(ROWOF("Photos"))).startsWith("false|"), "one app taken off is saved", await skips());
+  await putProfile(a, first);
+  await looks(a, "taken off, and wiped out");
+  ok((await skips()) === "demo3" && (await a.until(`${ROWOF("Photos")}.startsWith("true|")`, 3000)), "taken off, and wiped out: the box shows what the profile holds", await a.js(ROWOF("Photos")));
+  await putProfile(a, { ...first, skip: ["demo3", "demo5", "demo8"] });
   // On and off again in one window: the earlier of the two is not laid again, not even if the answer to the later one was lost.
   for (const turns of [[1, 1], [1, -1]]) {
     await again(), await a.js(TURNS);
@@ -1149,6 +1157,30 @@ const leftAlone = async () => {
   }
   ok(!a.errors.length && !b.errors.length, "a later choice: no errors of ours", [...a.errors, ...b.errors]);
   a.close(), s.stop();
+};
+// A window that has had no new figures for a while empties a box. The other one saw a later moment before it ticked that box, and still must not put the tick back.
+const oldFigures = async () => {
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), a = await ready(s), b = await ready(s), what = "a later choice of a window with old figures";
+  const is = (x) => a.until(`${PROFILE}.then((d) => (d.skip || []).join() === "${x}")`, 6000), noted = () => a.js(`${PROFILE}.then((d) => d.unskipped?.demo8 || 0)`);
+  await openUpdates(a), await openUpdates(b);
+  await b.js(`window.twist = (d) => { window.then ??= d.t; d.t = then; }`);
+  ok(await b.until("window.then", 6000), `${what}: they stay as they are`);
+  await wait(3000);
+  await a.js(HELD);
+  await tick(a, "Notes", "Notes");
+  await a.until(`!/Saving/.test(${STATUS})`);
+  const before = await noted();
+  ok(before > (await b.js("then / 1e6")), `${what}: the first window has taken the app off after that`, before);
+  await tick(a, "Notes");
+  ok(await is("demo8"), `${what}: and ticks it`);
+  await wait(1500);
+  // Its box does not show the tick yet.
+  await tick(b, "Notes", "Notes");
+  ok((await is("")) && (await noted()) > before, `${what}: it is dated after all that`, [before, await noted()]);
+  await looks(a, what);
+  ok(await a.js(`${PROFILE}.then((d) => !(d.skip || []).length)`), `${what}: the second look leaves it`, await a.js(PROFILE));
+  ok(!a.errors.length && !b.errors.length, `${what}: no errors of ours`, [...a.errors, ...b.errors]);
+  a.close(), b.close(), s.stop();
 };
 // The settings are open while the server tells something new of an app.
 const newsOfAnApp = async () => {
@@ -1666,6 +1698,20 @@ const unloaded = async () => {
   ok(await t.until(SAID, 6000), `${what}, then they do: the word is there`);
   t.close(), s.stop();
 };
+// That a word was told could not be saved: it is tried again after five minutes, not every second, and not only when the page is loaded anew.
+const keptLater = async () => {
+  const s = await server({}), t = await tab(s.url, { init: `${TWIST}; window.plain = fetch; ${REFUSED("POST")}` }), what = "a word that could not be kept";
+  await t.until(DRAWN);
+  await wait(3000);
+  ok(await t.js(`!!${TIDY} && !(${SAID})`), `${what}: it is not shown`);
+  await t.js(`window.fetch = plain`);
+  await wait(3000);
+  ok(!(await t.js(SAID)), `${what}: nor a moment later`);
+  await t.js(`window.ahead = 301000`);
+  ok((await t.until(SAID, 8000)) && (await t.js(NOTED)), `${what}: after five minutes it is there, and kept`, await t.js(WORD));
+  ok(!t.errors.length, `${what}: no errors of ours`, t.errors);
+  t.close(), s.stop();
+};
 // A layout made before this widget was there: every widget stays where it was, the new one stands after them.
 const settled = async (screen) => {
   const s = await server({}), t = await tab(s.url, { ...screen, init: `${TWIST}; window.twist = (d) => { delete d.tidy }` });
@@ -1706,20 +1752,6 @@ async function sky(locale, short) {
   ok(await t.until(`document.querySelector(".gs-weather")?.children.length === 3`), `${locale}: the weather is there`);
   await wait(200);
   const seen = await t.js(`(() => {
-// That a word was told could not be saved: it is tried again after five minutes, not every second, and not only when the page is loaded anew.
-const keptLater = async () => {
-  const s = await server({}), t = await tab(s.url, { init: `${TWIST}; window.plain = fetch; ${REFUSED("POST")}` }), what = "a word that could not be kept";
-  await t.until(DRAWN);
-  await wait(3000);
-  ok(await t.js(`!!${TIDY} && !(${SAID})`), `${what}: it is not shown`);
-  await t.js(`window.fetch = plain`);
-  await wait(3000);
-  ok(!(await t.js(SAID)), `${what}: nor a moment later`);
-  await t.js(`window.ahead = 301000`);
-  ok((await t.until(SAID, 8000)) && (await t.js(NOTED)), `${what}: after five minutes it is there, and kept`, await t.js(WORD));
-  ok(!t.errors.length, `${what}: no errors of ours`, t.errors);
-  t.close(), s.stop();
-};
     const own = document.querySelector(".clock-state > .text-sm"), box = document.querySelector(".gs-weather");
     const parts = [...box.children].map((e) => e.getBoundingClientRect()).slice(1);
     if (getComputedStyle(own).visibility !== "hidden") parts.push(own.firstElementChild.getBoundingClientRect());
@@ -1736,7 +1768,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("set back"), notNow("login"), leftAlone(), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("set back"), notNow("login"), leftAlone(), oldFigures(), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), keptLater(), ...MUTE.map(mute)],
   news: () => [news(), news(SMALL), unreadFirst(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],
