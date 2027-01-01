@@ -491,7 +491,7 @@ proof_case() {
 }
 
 # What a person does while an update or a way back is at work, and what is not of the app
-group_meanwhile() { side_by_side meanwhile_case away edited packing back-edited edited-late foreign beside older closed limit slow fell set-back again renamed renamed-late silent-up policies both panel; }
+group_meanwhile() { side_by_side meanwhile_case away edited unfit packing back-edited edited-late foreign beside older closed limit slow fell set-back again renamed renamed-late silent-up policies both panel; }
 meanwhile_case() {
   local n="$1" old was apps=/var/lib/casaos/apps file=/var/lib/casaos/apps/probe/docker-compose.yml
   installed "$n" || { is "$n: a machine" no yes; return; }
@@ -524,6 +524,26 @@ meanwhile_case() {
         is "$n, ${i%%;*}: the old version runs on, and none is refused" "$(in_it "$n" version_now) $(night "$n" marks_left) $(in_it "$n" data_sum) $(night "$n" 'refusals probe')" "1.0.0 none $old "
         in_it "$n" sed -i '/stop_grace_period: 7s/d' "$file"
       done ;;
+    unfit) # in the moment before the new version is started: what cannot be taken for the version before, though that one runs all the time
+      was="$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)"; in_it "$n" cp "$file" /run/before.yml
+      local edit='before at_step; at_step() { real_at_step "$@"; [ "$1" != changed ] || sed -i -f /run/edit "$APPS/probe/docker-compose.yml"; }; '
+      written() { in_it "$n" cp /run/before.yml "$file"; in_it "$n" sh -c 'printf "%s\n" "$1" >/run/edit' _ "$1"; }
+      for i in 's|source: /DATA/AppData/probe/data|source: /DATA/AppData/probe|' 's|image: .*|image: 127.0.0.1:5000/probe:1.2.0|'; do
+        written "$i"
+        is "$n, ${i%%: *}: it is not down, only not finished" "$(night "$n" "$edit move_to 1.1.0") $(night "$n" marks_left)" "2: it was changed by hand meanwhile probe:data-back,started"
+        is "$n, ${i%%: *}: the next night leaves it to the person, and is done with it" "$(night "$n" night) $(night "$n" marks_left) $(in_it "$n" grep -cE 'source: /DATA/AppData/probe$|probe:1.2.0' "$file")" "yes none 1"
+      done
+      written 's|image: |stop_grace_period: 7s\n    image: \&img |'
+      is "$n: an image that cannot be changed back: nor is it down" "$(night "$n" "$edit move_to 1.1.0") $(night "$n" marks_left)" "2: it was changed by hand meanwhile probe:data-back,started"
+      is "$n: nor in the next night, which says what is wrong" "$(night "$n" night) $(in_it "$n" cut -f2,5 /etc/tidyhome/state/apps | tr '\t' ' ')" \
+        "1: the image in its docker-compose.yml is written in a way that cannot be changed back failed its last update is not finished: the image in its docker-compose.yml is written in a way that cannot be changed back"
+      in_it "$n" sed -i 's/&img //' "$file"
+      is "$n: put right, it is ended" "$(night "$n" night) $(night "$n" marks_left) $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file")" "yes none 1"
+      is "$n: the old version has run all the time, and no version is refused" "$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" 'refusals probe')" "$was 1.0.0 $old "
+      # What does not run is down, whoever has changed its file.
+      written 's|image: |stop_grace_period: 7s\n    image: \&img |'
+      was='before wake; wake() { real_wake "$@"; docker stop -t 1 probe >/dev/null; }; before old_file; old_file() { docker stop -t 1 probe >/dev/null; real_old_file "$@"; }; '
+      is "$n: it really stands still: then it is down" "$(night "$n" "$edit$was move_to 1.1.0" | cut -c1-2) $(night "$n" "$was night" | cut -c1-2) $(in_it "$n" cut -f2 /etc/tidyhome/state/apps)" "3: 1: down" ;;
     packing) # what else counts for the new version, and changes after its copy was packed
       in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && sed -i "s/hostname: probe/hostname: \${NAME:-probe}/" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
       for i in copied changed; do

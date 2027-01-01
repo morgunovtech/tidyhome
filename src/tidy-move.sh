@@ -3,7 +3,7 @@
 # Read by src/tidy after src/tidy-update.sh, which has tried the new version on a copy before. Functions only. Whoever calls them holds the
 # lock and has called finish_rest. All of them set WHY, a sentence without names, so none may run in a subshell.
 #   move APP IMAGES       the change itself, after "passes". 0: the new version works. 1: the old one is back and works, the new one is refused
-#                         for seven days. 2: not known yet, finish_all looks again. 3: not even the old one works, the copy stays. 4: nothing
+#                         for seven days. 2: not known yet, or a person has changed it in the last moment and the old one runs on: finish_all looks again. 3: not even the old one works, the copy stays. 4: nothing
 #                         was changed
 #   finish_all [SECONDS]  what a night that was cut off, or could not tell, has left. The first thing of every night, whatever the settings say;
 #                         it needs no network, no clock and no registry. 1: something is still not finished. SECONDS: after that nothing more is
@@ -406,6 +406,10 @@ never_ran() { # after "stands": it is proved that the new version has never run.
   [ -z "$(these new ran)" ] && is_yes "$(awk -F '\t' 'FILENAME == ARGV[1] { moves[$1]; next } FILENAME == ARGV[2] { if ($1 in moves) want[$3]; next } { delete want[$1] }
     END { for (id in want) bad = 1; print (bad ? "no" : "yes") }' "$KEPT/images" "$KEPT/boxes" - <<<"$STAND")"
 }
+still_runs() { # APP, after read_kept: every container from before the update is there and runs. So the app is not down, whatever could not be put right. WHY stays
+  local WHY
+  stands "$1" && awk -F '\t' 'FILENAME == ARGV[1] { want[$3]; next } $5 == "running" { delete want[$1] } END { for (id in want) bad = 1; exit bad }' "$KEPT/boxes" - <<<"$STAND"
+}
 spoken() { # APP FILE [SERVICE]: what Compose said, for the journal, and where a person finds more
   local where name
   name="$(awk -F '\t' -v s="${3:-${MOVING[0]}}" '$1 == s { print $4; exit }' "$KEPT/boxes")"
@@ -680,7 +684,8 @@ move() { # APP IMAGES
     why="$WHY" rc=0
     stands "$1" || return 2
     never_ran || rc=$?
-    case $rc in 0) undone "$1" still || rc=$? ;; 1) rc=0; back "$1" cut || rc=$? ;; esac
+    # A person may have changed it just now in a way that cannot be taken for the version before. Nothing of it was stopped: the next night ends it.
+    case $rc in 0) undone "$1" still || { rc=$?; [ $rc != 1 ] || ! still_runs "$1" || { rc=2 WHY="$why"; }; } ;; 1) rc=0; back "$1" cut || rc=$? ;; esac
     case $rc in 0) WHY="$why"; return 4 ;; 2) return 2 ;; *) return 3 ;; esac
   fi
   at_step begun
@@ -996,6 +1001,11 @@ finish() { # APP: 0: nothing is left to do
       1) journal "$1: after its last update: $WHY"
         rc=0 cut=0; refuse_new "$1"; back "$1" || rc=$? ;;
     esac
+  fi
+  # The containers from before have run all the time, and work: then only its file waits for a person, and it is not down.
+  if [ $rc = 1 ] && still_runs "$1"; then
+    how="$WHY" rc=0; judged "$1" still || rc=$?
+    [ $rc = 1 ] || rc=2; WHY="$how"
   fi
   case $rc in
     0) how="its last update did not work, and the version before is back with its data"; [ $cut = 0 ] || how="its last update was cut off$began, and the version before is there"
