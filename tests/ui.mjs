@@ -1042,15 +1042,36 @@ const atOnce = async (how) => {
   ok(!a.errors.length && !b.errors.length, `${what}: no errors of ours`, [...a.errors, ...b.errors]);
   a.close(), b.close(), s.stop();
 };
+// The second look is for that moment only. "asleep": the page stands still right after the tick, as on a locked phone, and meanwhile the other
+// window has the last word. "login": somebody else has signed in meanwhile. In both the profile stays as it was written last.
+const notNow = async (how) => {
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), first = { v: 1, told: true, toldUpdates: true, skip: ["demo3"] }, a = await ready(s, first), b = await ready(s, first);
+  const skips = () => b.js(`${PROFILE}.then((d) => (d.skip || []).join())`), what = `a second look that is not wanted, ${how}`;
+  await openUpdates(a);
+  await tick(a, "Photos");
+  ok(await a.until(`${STATUS} === "${SAVED}"`, 3000), `${what}: the first choice is saved`, await a.js(STATUS));
+  if (how === "asleep") await a.c("Debugger.enable"), await a.c("Debugger.pause");
+  else await a.js(`localStorage.setItem("access_token", localStorage.getItem("access_token") + " ")`);
+  await putProfile(b, first);
+  if (how === "asleep") await wait(6000), await a.c("Debugger.resume"), await a.c("Debugger.disable");
+  await wait(4000);
+  ok((await skips()) === "demo3", `${what}: the later choice stays`, await skips());
+  ok(!a.errors.length, `${what}: no errors of ours`, a.errors);
+  a.close(), b.close(), s.stop();
+};
 // The settings are open while the server tells something new of an app.
 const newsOfAnApp = async () => {
   const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING, skipped: ["demo3"], reasons: { demo3: "UPDATE_SKIP in the settings leaves it out" } } }) }), t = await ready(s);
-  await t.js(`(() => { const ask = fetch; window.fetch = async (u, o) => { const r = await ask(u, o); if (!window.free || !/tidyhome-now$/.test(u)) return r; const d = await r.json(); Object.assign(d.data.tidy, { skipped: [], reasons: {} }); return new Response(JSON.stringify(d)); }; })()`);
+  await t.js(`(() => { const ask = fetch; window.fetch = async (u, o) => { const r = await ask(u, o); if (!window.free || !/tidyhome-now$/.test(u)) return r; const d = await r.json(); Object.assign(d.data.tidy, { skipped: free, reasons: Object.fromEntries(free.map((x) => [x, "UPDATE_SKIP in the settings leaves it out"])) }); return new Response(JSON.stringify(d)); }; })()`);
   await openUpdates(t);
   ok((await t.js(ROWOF("Photos"))).startsWith("true|true|UPDATE_SKIP"), "left out by the settings on the server: the box is shut", await t.js(ROWOF("Photos")));
-  await t.js(`window.free = true, ${ROW("Music")}.querySelector("input").focus()`);
+  await t.js(`window.free = [], ${ROW("Music")}.querySelector("input").focus()`);
   ok(await t.until(`${ROWOF("Photos")} === "false|false|"`, 6000), "the server leaves it out no more: the open window shows it", await t.js(ROWOF("Photos")));
   ok(await t.js(`${ROW("Music")}.contains(document.activeElement)`), "and the focus stays on the box");
+  await t.js(`window.free = ["demo5"]`);
+  ok(await t.until(`${ROWOF("Music")}.startsWith("true|true|UPDATE_SKIP")`, 6000), "the box under the focus is shut", await t.js(ROWOF("Music")));
+  await wait(300);
+  ok(await t.js(`document.activeElement === ${ROW("Music")}`), "the focus goes to its row, not to the top of the page", await t.js(`document.activeElement.outerHTML.slice(0, 200)`));
   ok(!t.errors.length, "news of an app: no errors of ours", t.errors);
   t.close(), s.stop();
 };
@@ -1610,7 +1631,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("login"), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
   news: () => [news(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],

@@ -259,6 +259,11 @@ var GS = (function () {
     };
   }
   /* ZimaOS keeps the profile as it was sent last, whole, and offers no way to write only if nobody else has: of two windows that save at the same moment the later one wipes out the other's tick, and that app would be updated. So a moment later it is looked whether the ticks of this window are there, and what is gone is laid over the rest once more. */
+  /* Only within that moment, asked again right before it is written: a page that was asleep would put an old tick over a newer one. And only for who is still signed in. */
+  function young(x) {
+    var age = Date.now() - x.at;
+    return age >= 0 && age < 5000 && x.who === localStorage.getItem("access_token");
+  }
   function look() {
     var n = done;
     raw()
@@ -270,7 +275,12 @@ var GS = (function () {
         var mine = fresh;
         fresh = [];
         function again(s) {
-          var all = mine.reduce(lay, s);
+          var all = mine
+            .filter(young)
+            .map(function (x) {
+              return x.change;
+            })
+            .reduce(lay, s);
           return { skip: all.skip, unskipped: all.unskipped };
         }
         if (JSON.stringify(clean(lay(s, again))) !== JSON.stringify(clean(s))) {
@@ -367,11 +377,12 @@ var GS = (function () {
         .then(function (s) {
           held = clean(s);
           s = lay(s, change);
+          var tick = { change: change, at: Date.now(), who: localStorage.getItem("access_token") };
           return call(JSON.stringify(bare ? s : clean(s))).then(
             function () {
               held = clean(s);
               if (bare && !once && typeof change === "function") {
-                fresh.push(change);
+                fresh.push(tick);
                 lookSoon();
               }
             },
@@ -3830,9 +3841,16 @@ var GS = (function () {
   }
   /* The choices of another window come with the answer to one's own, what the server says of an app with the figures. */
   GS.news = function () {
+    var e = document.activeElement;
     rows.forEach(function (say) {
       say();
     });
+    /* A box that is shut loses the focus, and the keyboard would begin at the top of the page. */
+    var li = e && e.disabled && e.closest(".gs-window li");
+    if (li) {
+      li.tabIndex = -1;
+      li.focus({ preventScroll: true });
+    }
   };
   GS.listen(GS.news);
   /* "at": the section that is wanted; "seen" is called when it is there. */
