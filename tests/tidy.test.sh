@@ -1662,6 +1662,9 @@ anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; echo ': >"$HERE/se
 is "it is empty for a moment, for somebody saves it: what they wrote counts" "$(did "$patient tidy_run") $(of state) $(wc -l <"$SLEPT")" "rest all a c clean unused []  ok 1"
 anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; echo 'printf "UPDATE_SK" >"$HERE/settings.conf"; echo "echo UPDATE_SKIP=b,c >$HERE/settings.conf" >"$T/later"' >"$T/does.a"
 is "half of it is written: only a file that has been at rest for five seconds is believed" "$(did "$patient REST=5; tidy_run") $(of state)" "rest all a clean unused []  ok"
+anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; echo 'printf "UPDATE_SK" >"$HERE/settings.conf"; echo "echo UPDATE_SKIP=b,c >$HERE/settings.conf" >"$T/later"; unset EPOCHSECONDS; EPOCHSECONDS=$(($(date +%s) + 600))' >"$T/does.a"
+is "half of it is written, and the clock is set forward just then: it is not believed either" "$(did "$patient REST=5; tidy_run") $(of state)" "rest all a clean unused []  ok"
+anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; is "what was at rest once is not waited for again" "$(did "$patient REST=5; tidy_run") $(wc -l <"$SLEPT")" "rest all a b clean unused []  1"
 anew; rm -f "$SLEPT"; echo UPDATE_SKIP=c >"$H/settings.conf"; touch -d "+3 days" "$H/settings.conf"
 is "its time lies ahead, for the clock was set back: five seconds without a change are enough" "$(did "$patient REST=5; tidy_run") $(of state)" "rest all a b clean unused []  ok"
 for sign in "with a value|\xef\xbb\xbfUPDATE_SKIP=b\n|rest all a c clean unused []  ok" "alone: that is empty|\xef\xbb\xbf|rest all  unknown"; do

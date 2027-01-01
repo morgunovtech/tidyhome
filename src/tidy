@@ -81,7 +81,8 @@ tidy_settings() { # [again]: for a night, which lasts for hours: what a person h
 }
 DOUBT="" HAD_LINES=0
 BOM=$'\xef\xbb\xbf'   # an editor of Windows may put it before the first line, and the first name would be another one
-REST="${TIDYHOME_REST:-5}"   # another number only for a test
+REST="${TIDYHOME_REST:-5}"   # 0, no waiting, only for a test
+RESTED=""   # the file as it was when it was found at rest: not waited for again as long as it stays so
 at_rest() { # CONF: what stands in settings.conf. 1: it cannot be believed, and DOUBT says why. Somebody may be saving it just now, so it has a minute
   local LC_ALL=C file="$HERE/settings.conf" is earlier="" _
   for _ in {0..12}; do
@@ -100,8 +101,8 @@ at_rest() { # CONF: what stands in settings.conf. 1: it cannot be believed, and 
       CONF="${CONF#"$BOM"}"   # only now, or the length would be another one
       # Empty at the start of a night too: a power cut can leave a file like that, and nobody knows then what stood in it.
       if [[ ! "$CONF" =~ [^[:space:]] ]]; then DOUBT="settings.conf is empty (delete it if nothing is to be set)"
-      # By its time, or by what was seen five seconds ago: the clock may have been set back.
-      elif [ $((EPOCHSECONDS - $(cut -d' ' -f3 <<<"$is"))) -ge "$REST" ] || [ "$is" = "$earlier" ]; then DOUBT=""; return 0; fi
+      # By what was seen five seconds ago, and not by its time: a clock that is set forward makes old what somebody is writing just now.
+      elif [ "$is" = "$earlier" ] || [ "$is" = "$RESTED" ] || [ "$REST" = 0 ]; then DOUBT="" RESTED="$is"; return 0; fi
     fi
     earlier="${is:-none}"
   done
