@@ -974,6 +974,9 @@ steps=clean_trash; echo TRASH_SKIP=/media/Films/Photos >"$H/settings.conf"; nigh
 is "TRASH_SKIP: corrected: that disk stays, the other is done, and the word is gone" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+b 0"
 both; echo TRASH_SKIP=/media/Asleep/Photoz >"$H/settings.conf"; night tidy_run >/dev/null
 is "TRASH_SKIP: a disk that sleeps is not woken to look for the folder" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+ 0"
+both; rm "$H/settings.conf"; echo "echo TRASH_SKIP=/media/Films >'$H/settings.conf'" >"$T/then"; night tidy_run >/dev/null
+is "TRASH_SKIP: written while a trash is looked through: nothing is deleted any more, and it is said" "$(in_trash /DATA)+$(in_trash /media/Films) $(of state) $(line | grep -c 'left alone: settings.conf was changed meanwhile')" "a+b ok 1"
+night tidy_run >/dev/null; is "TRASH_SKIP: the next night goes by it" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "+b 0"
 both; echo TRASH_SKIP=/media >"$H/settings.conf"; night tidy_run >/dev/null
 is "TRASH_SKIP: /media stands for all that is in it" "$(in_trash /DATA)+$(in_trash /media/Films) $(line | grep -c 'left alone')" "a+b 0"
 }

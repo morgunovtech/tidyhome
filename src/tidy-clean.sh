@@ -508,6 +508,9 @@ clean_trash() {
     # To look through a big trash takes time. So the disk is looked at anew right before something is deleted.
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
     [ $? = 1 ] || { rc=1; break; }
+    # So may a person have protected a disk meanwhile: what was read before the clean-up does not hold any more.
+    [ "$DRY" = 1 ] || [ "$(stat -Lc '%i %s %Z' -- "$HERE/settings.conf" 2>/dev/null)" = "$RESTED" ] ||
+      { leave trash "The network trash is left alone: settings.conf was changed meanwhile" || rc=1; break; }
     out="$(sweep f "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "old files"
     read -r sum n <<<"$out"
     if [ "${n:-0}" != 0 ]; then
