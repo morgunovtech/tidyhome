@@ -57,6 +57,11 @@ $G check >/tmp/gs-on; t "check: how it was installed, and that nobody looks" tes
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
 t "the night service starts with the server" systemctl is-enabled $N.timer
 t "and waits for the night" systemctl is-active $N.timer
+more="tidyhome-verify.timer tidyhome-report.timer"   # the full check of the disks and the report
+# shellcheck disable=SC2086  # two words
+t "two more timers are there, and wait" test "$(systemctl is-enabled $more | xargs) $(systemctl is-active $more | xargs)" = "enabled enabled active active"
+t "nobody has asked for what they start: it does nothing, and that is no error" systemctl start tidyhome-verify.service tidyhome-report.service
+t "and nothing of it is remembered" test "$(ls $S/verify* $S/copy /run/tidyhome-health/reported 2>/dev/null)" = ""
 t "if memory runs out, the night is stopped first, and the screen like any other" test "$(systemctl show -p OOMScoreAdjust --value $N.service) $(systemctl show -p OOMScoreAdjust --value tidyhome.service)" = "1000 0"
 t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service

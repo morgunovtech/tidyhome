@@ -4,7 +4,8 @@
 #   array   a disk is missing, it did not start, it is gone     disk    what the disk says of itself (SMART), and its own test
 #   room    how full it is                                      write   it can only be read
 #   btrfs   the errors that btrfs has counted                   there   it does not answer, is not open or is gone
-#   mac     how old the last Time Machine copy of a Mac is
+#   mac     how old the last Time Machine copy of a Mac is      ups     its battery, if "zima-nut" measures it
+#   scrub, check   how the last full check ended, see src/tidy-verify.sh          copy    the copy of the settings, see src/tidy-copy.sh
 # The rules about arrays, disks and room are those of the page and stand in src/tidyhome. What could not be looked at is "unknown", never "ok".
 # No sleeping disk is woken: of it counts what it said last. Nothing is changed on any disk.
 HEALTH_RUN="${TIDYHOME_HEALTH_RUN:-/run/tidyhome-health}"   # the last answers of disks that sleep now: only until the server restarts
@@ -15,6 +16,7 @@ CALM=7         # nights in which a disk that was full or hot has to be well, bef
 
 ITEMS="" FOUND="" NOT_SEEN=""   # JSON for who asks; a line for each thing looked at, "KEY ASPECT WORD FIGURE NAME"; what could not even be listed
 HERE_NOW=""   # a line for each thing that would be missed, "KEY ASPECT NAME"
+ON_USB=""     # a line for each disk on USB, its name
 health_key() { printf '%s %s' "$1" "$2" | sha256sum | cut -c1-16; }   # ASPECT LASTING: no serial number is kept, only a sum of it
 lasting_id() { # DEVICE -> what stays the same when the next start of the server gives the disk another letter
   local f v=""
@@ -26,8 +28,8 @@ found() { # ASPECT LASTING WORD FIGURE NAME
 }
 weight() { # WORD -> how bad it is among the words of its aspect. 0: it is well
   case "$1" in
-    rebuild|hot|filling|late) echo 1 ;;
-    worn|degraded|full|old|readonly|errors|silent|unmounted) echo 2 ;;
+    rebuild|hot|filling|late|mended|unfinished|overdue|uncopied) echo 1 ;;
+    worn|degraded|full|old|readonly|errors|silent|unmounted|damaged|differ|outdated|aging) echo 2 ;;
     sectors|stopped) echo 3 ;;
     failing|gone) echo 4 ;;
     *) echo 0 ;;
@@ -36,7 +38,7 @@ weight() { # WORD -> how bad it is among the words of its aspect. 0: it is well
 level() { # WORD KIND -> ok, unknown, warn or bad. Of a USB disk that is not there or cannot be written the page says "warn" too: it may be meant so
   case "$1" in
     ok|first) echo ok ;;
-    rebuild|hot|worn|sectors|filling|late) echo warn ;;
+    rebuild|hot|worn|sectors|filling|late|mended|unfinished|overdue|uncopied|aging) echo warn ;;
     silent|readonly) [ "$2" = usb ] && echo warn || echo bad ;;
     unknown) echo unknown ;;
     *) echo bad ;;
@@ -52,7 +54,7 @@ item() { # KIND ID NAME LEVELS WORDS MORE: a thing in the JSON. The worst level 
 health_look() { # fills ITEMS, FOUND and NOT_SEEN
   # "examine" and "health" of src/tidyhome keep the answers of the disks in $RUN. Here in a folder of its own: that of the screen goes with the screen.
   local RUN="$HEALTH_RUN" usbs_dev="" usb_known=1 places HOLDS=""
-  ITEMS="" FOUND="" NOT_SEEN="" HERE_NOW=""
+  ITEMS="" FOUND="" NOT_SEEN="" HERE_NOW="" ON_USB=""
   [ -d "$RUN" ] || mkdir -m 700 "$RUN" 2>/dev/null
   # shellcheck disable=SC2034  # "storage" reads usbs_dev
   if places="$(usb_disks)"; then usbs_dev="$(cut -d' ' -f1 <<<"$places" | tr '\n' ' ')"; else usb_known=0; fi
@@ -61,6 +63,8 @@ health_look() { # fills ITEMS, FOUND and NOT_SEEN
   if [ -n "$places" ]; then look_at_places "$places"; look_at_gone; else NOT_SEEN+=" files"; fi
   look_at_disks
   look_at_macs
+  look_at_copy
+  look_at_battery
 }
 look_at_places() { # LINES of "storage": arrays and what is on them, and the other disks
   local d kind type opts at name of id words levels used free all bs room n more
@@ -68,6 +72,7 @@ look_at_places() { # LINES of "storage": arrays and what is on them, and the oth
     [ -n "$d" ] || continue
     name="$(quote "$name" Disk)"; of="$name"; [ "$kind" != sys ] || of="The built-in disk"
     while read -r n; do HOLDS+="$n"$'\t'"$([ -n "$(array "$d")" ] && echo array || echo -)"$'\t'"$of"$'\n'; done < <(members "$d")
+    [ "$kind" != usb ] || ON_USB+="$of"$'\n'
     [ "$kind" != raid ] || look_at_array "$d" "$of"
     id="$(on_it "$d")" words="" levels=ok n=""
     if [ "$type" = - ]; then
@@ -91,6 +96,7 @@ look_at_places() { # LINES of "storage": arrays and what is on them, and the oth
       if [ -z "$n" ]; then found btrfs "$id" unknown "" "$of"; levels+=" unknown"
       elif [ "$n" != 0 ]; then found btrfs "$id" errors "$n" "$of"; words+=" errors" levels+=" bad"
       else found btrfs "$id" ok 0 "$of"; fi
+      verified scrub "$id" "$d" "$of"
     fi
     more=",\"type\":\"$(quote "$type" "")\",\"used\":$used,\"free\":$free,\"errors\":${n:-null}"
     item files "$d" "$of" "$levels" "$words" "$more"
@@ -133,6 +139,7 @@ look_at_array() { # DEVICE NAME
   list="$(members "$1" | sed 's/.*/"&"/' | paste -sd , -)"
   [[ "$lost" =~ ^[0-9]{1,3}$ ]] || lost=null
   item array "$1" "$2" "$(level "$word" raid)" "$([[ "$word" = @(ok|unknown) ]] || echo "$word")" ",\"missing\":$lost,\"disks\":[$list],\"job\":\"$job\",\"done\":$pct"
+  verified check "$key" "$1" "$2"
 }
 look_at_gone() { # an array or a disk inside the server that a night has seen and that is not there now
   local key aspect nights name anew="" seen=""
@@ -276,6 +283,31 @@ judge_mac() { # LINE IMAGES_THAT_ARE_OPEN KEYS_WHOSE_DISK_WAS_WRITTEN_TO_SINCE
   item mac "$key" "$name" "$(level "$word" "")" "$([[ "$word" = @(ok|unknown) ]] || echo "$word")" ",\"share\":\"$share\",\"last\":$last,\"wrote\":$wrote,\"open\":$open"
 }
 
+# --- the battery of a UPS. "zima-nut" (https://github.com/morgunovtech/zima-nut) measures in each long power cut how fast it runs down, and its own
+# program says when that got much faster. It says nothing of a battery that is well, and nothing of one it cannot judge: so nothing is claimed then.
+look_at_battery() {
+  local script said at="$ROOT"
+  script="$(awk '$1 == "CMDSCRIPT" { gsub(/"/, "", $2); print $2; exit }' "$ROOT/etc/upssched.conf" 2>/dev/null)"
+  [[ "$script" = /*/zima-nut/upssched-cmd.sh ]] || return 0   # without it nobody measures
+  # It runs as root here, as the UPS service runs it: so nobody but root may have written it or the settings it reads, or be able to put others there.
+  if only_root "$script" && { [ ! -e "$ROOT${script%/*}/settings.env" ] || only_root "${script%/*}/settings.env"; } && said="$(timeout 20 bash "$ROOT$script" battery </dev/null 2>/dev/null)"; then
+    [[ "$said" =~ ^([1-9][0-9]{0,2}\.[0-9])\ ([1-9][0-9]{8,10})$ ]] || { [ -z "$said" ] && return 0; said=""; }
+  else said=""; fi
+  if [ -z "$said" ]; then found ups battery unknown "" UPS; item ups battery UPS unknown "" ',"times":null,"since":null'
+  else found ups battery aging "$said" UPS; item ups battery UPS warn aging ",\"times\":${said% *},\"since\":${said#* }"; fi
+}
+only_root() { # PATH: it and every folder above it are of root, and nobody else may write there. A folder where everybody makes things of their own (sticky) is no way in
+  local at="$1" mode
+  [[ "$1/" != */../* ]] || return 1
+  while :; do
+    mode="$(LC_ALL=C stat -c '%u %a %F' -- "$ROOT$at" 2>/dev/null)"
+    [[ "$mode" =~ ^0\ ([0-7]*)([0-7])([0-7])([0-7])\ (directory|regular file)$ ]] || return 1
+    (( (BASH_REMATCH[3] & 2) == 0 && (BASH_REMATCH[4] & 2) == 0 )) || { [ "$at" != "$1" ] && (( BASH_REMATCH[1] & 1 )); } || return 1
+    [ "$at" != / ] || return 0
+    at="${at%/*}"; at="${at:-/}"
+  done
+}
+
 # --- the words. They hold the name of a disk, an array or a Mac, as the page shows it, and a figure: no serial number, no path
 fault_text() { # ASPECT WORD FIGURE NAME
   case "$1 $2" in
@@ -294,6 +326,14 @@ fault_text() { # ASPECT WORD FIGURE NAME
     "there silent") echo "$4 does not answer. Look at its cable and its power" ;;
     "there unmounted") echo "$4: the array is there, but ZimaOS does not have it open" ;;
     "there gone") echo "$4 is not there any more" ;;
+    "scrub mended") echo "$4: the full check found $(many "$3" "error" "errors") in its files, and btrfs has put all of them right. Keep an eye on this disk" ;;
+    "scrub damaged") echo "$4: the full check found $(many "$3" "error" "errors") in its files that btrfs could not put right. Which files: sudo journalctl -k | grep -i checksum" ;;
+    "check differ") echo "$4: the copies in the array are not the same in $(many "$3" "sector" "sectors"). Which of them is right the array cannot tell" ;;
+    scrub\ unfinished|check\ unfinished) echo "$4: its last full check did not come to its end, so how the disk is nobody knows. It is tried again on the next of its two days" ;;
+    scrub\ overdue|check\ overdue) if [ "$3" = never ]; then echo "$4: no full check of it was ever finished"; else echo "$4: its last full check is $(many "$3" day days) old"; fi ;;
+    "copy uncopied") echo "$4 could not be made$([ "$3" = never ] && echo ", and there is none yet" || echo ", the last one is $(many "$3" day days) old"). Why: $AGAIN status" ;;
+    "copy outdated") echo "$4 is $(many "$3" day days) old. Why: $AGAIN status" ;;
+    "ups aging") echo "$4: its battery runs down ${3% *} times as fast as in the power cut of $(date -d "@${3#* }" +%F). Plan to replace it" ;;
     mac\ *) if [ "$3" = never ]; then echo "$4: no Time Machine copy of it was ever finished"; else echo "$4: its last Time Machine copy is $(many "$3" day days) old"; fi ;;
   esac
 }
@@ -306,6 +346,8 @@ well_text() { # ASPECT NAME
     btrfs) echo "$2: btrfs counts no errors any more" ;;
     there) echo "$2 is there again" ;;
     mac) echo "$2: Time Machine has made a copy again" ;;
+    scrub|check) echo "$2: a new full check has found nothing wrong" ;;
+    copy) echo "$2 was made again" ;;
   esac
 }
 unknown_text() { # ASPECT NAME
@@ -314,6 +356,10 @@ unknown_text() { # ASPECT NAME
     disk) echo "$2: it does not tell how it is, or it sleeps and is not woken" ;;
     btrfs) echo "$2: the errors that btrfs has counted cannot be read" ;;
     mac) echo "$2: when its last Time Machine copy was finished cannot be seen" ;;
+    scrub) echo "$2: its files had no full check yet" ;;
+    check) echo "$2: the copies in the array had no full check yet" ;;
+    copy) echo "$2: none was made yet, the next night makes one" ;;
+    ups) echo "$2: how its battery ages could not be asked" ;;
   esac
 }
 
@@ -339,6 +385,7 @@ health_night() { # never ends the night: what goes wrong here is a line in the j
   local WHY="" key aspect word figure name faults=0 unknown=0 cards=() gone
   [ "$HEALTH" = 1 ] || { health_off; return 0; }
   able "${CLEANING[@]}" date sha256sum || { journal "The health of the disks was not looked at: $WHY"; return 0; }
+  verify_since
   health_look
   # Just after a start of the server a disk may come late.
   if [ "$(ticks)" -lt "$WARM" ] && grep -qE $'\t(gone|unmounted|stopped|silent)\t' <<<"$FOUND"; then while [ "$(ticks)" -lt "$WARM" ] && sleep 10; do :; done; health_look; fi
@@ -462,7 +509,7 @@ tell_health() { # the words that are owed. An address that does not answer for t
 health_off() { # switched off: what was told may be wrong by tomorrow
   [ -e "$STATE/health" ] || [ -e "$STATE/health-last" ] || return 0
   [ ! -s "$STATE/health" ] || bus DELETE /ysk/tidyhome:health: >/dev/null || [ ! -e "$BUS" ] || { journal "ZimaOS did not take a notice away"; return 0; }   # the files stay: the next time it is tried again
-  rm -f "${STATE:?}"/{health,health-last,health-seen,health-cards}
+  rm -f "${STATE:?}"/{health,health-last,health-seen,health-cards,verify-since}
 }
 
 # --- for who asks
@@ -485,13 +532,16 @@ tidy_health() { # [--json]. Needs no lock, changes nothing and tells nobody. 1: 
     esac
   done <<<"$FOUND"
   for name in $(tr ' ' '\n' <<<"$NOT_SEEN" | sort -u); do
-    case "$name" in
-      files) echo "  ?   Which disks are in use could not be seen" ;;
-      disks) echo "  ?   The disks could not be asked how they are" ;;
-      macs) echo "  ?   A folder for Time Machine could not be looked at: it is not there, or its disk sleeps and is not woken" ;;
-    esac
+    echo "  ?   $(unseen_text "$name")"
   done
   return $bad
+}
+unseen_text() { # WORD of NOT_SEEN
+  case "$1" in
+    files) echo "Which disks are in use could not be seen" ;;
+    disks) echo "The disks could not be asked how they are" ;;
+    macs) echo "A folder for Time Machine could not be looked at: it is not there, or its disk sleeps and is not woken" ;;
+  esac
 }
 well_part() { # ASPECT FIGURE
   case "$1" in
@@ -501,6 +551,9 @@ well_part() { # ASPECT FIGURE
     write) echo "can be written to" ;;
     btrfs) echo "btrfs has counted no errors" ;;
     there) echo "answers" ;;
+    scrub) echo "its last full check found all files well, $([ "$2" = 0 ] && echo "less than a day ago" || echo "$(many "$2" day days) ago")" ;;
+    check) echo "its last full check found the copies the same, $([ "$2" = 0 ] && echo "less than a day ago" || echo "$(many "$2" day days) ago")" ;;
+    copy) if [ "$2" = 0 ]; then echo "less than a day old"; else echo "$(many "$2" day days) old"; fi ;;
     mac) if [ "$2" = never ]; then echo "its first Time Machine copy is being made"; elif [ "$2" = 0 ]; then echo "its last Time Machine copy is less than a day old"; else echo "its last Time Machine copy is $(many "$2" day days) old"; fi ;;
   esac
 }

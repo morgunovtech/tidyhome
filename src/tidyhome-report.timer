@@ -1,0 +1,13 @@
+[Unit]
+Description=tidyhome: each hour a report of how this server is, if settings.conf says where to (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+
+[Timer]
+# Without REPORT_URL in settings.conf nothing happens.
+OnCalendar=hourly
+# And soon after a start of the server.
+OnBootSec=5min
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

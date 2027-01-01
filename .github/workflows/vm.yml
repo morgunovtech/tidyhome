@@ -2,7 +2,7 @@
 name: vm
 on:
   pull_request:
-    paths: [src/tidyhome, src/tidyhome.service, src/tidy, "src/tidy-*.sh", src/tidyhome-tidy.service, src/tidyhome-tidy.timer, src/tidyhome-finish.service, install.sh, "module/**", scripts/pack.sh, "tests/vm*", .github/workflows/vm.yml]
+    paths: [src/tidyhome, src/tidyhome.service, src/tidy, "src/tidy-*.sh", "src/tidyhome-*.service", "src/tidyhome-*.timer", install.sh, "module/**", scripts/pack.sh, "tests/vm*", .github/workflows/vm.yml]
   workflow_dispatch:
     inputs: { zimaos: { description: "The version of ZimaOS, as its release is called", default: "1.8.1" } }
 permissions: { contents: read }
