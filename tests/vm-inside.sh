@@ -218,6 +218,8 @@ harm() { # DISK…: the same 4 KB of rubbish every 10 MB, past the file system
   local i d; head -c 4096 /dev/urandom >/run/rubbish
   for d; do for ((i = 60; i < 300; i += 10)); do dd if=/run/rubbish of="$d" bs=4096 seek=$((i * 256)) oflag=direct conv=notrunc status=none; done; done
 }
+# shellcheck disable=SC2329  # "within" calls it
+beyond() { local n=""; read -r n _ <"$2"; [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt "$1" ]; }   # SECTORS FILE: so many are read
 whole() { # ARRAY DISK DISK, open at /media/Pair
   local md="/sys/block/${1##*/}/md" c=/media/Pair/.tidyhome/settings out
   printf 'VERIFY=1\nSETTINGS_COPY=/media/Pair\nREPORT_URL=%s/api/heartbeat/very-secret/vm\n' "$FROM" >>/etc/tidyhome/settings.conf
@@ -230,6 +232,12 @@ whole() { # ARRAY DISK DISK, open at /media/Pair
   harm "$2"; verified 22 check '["bad","differ"]' "one copy is changed past the array"
   harm "$3"; verified 08 scrub '["bad","damaged"]' "both copies are changed past btrfs"
   card_says | says
+  # Broken off behind all that is damaged. The kernel remembers how far it came: a check that began there would find nothing.
+  echo 40000 >"$md/sync_speed_min"; echo 40000 >"$md/sync_speed_max"; on_the 22; systemctl start --no-block $V.service
+  within 60 "a check has read what is damaged, and is still at work" beyond 819200 "$md/sync_completed"
+  timeout 100 systemctl stop $V.service; [ "$(ills check Pair)" = '["bad","differ","unfinished"]' ]; ok $? "broken off there: what was found before stays: $(ills check Pair), sync_min $(cat "$md/sync_min")"
+  echo system >"$md/sync_speed_min"; echo system >"$md/sync_speed_max"
+  echo 1638400 >"$md/sync_min"; verified 22 check '["bad","differ"]' "the next one begins at the start all the same"
   # Put right again
   rm /media/Pair/film; sync; echo repair >"$md/sync_action"; within 60 "the array is put right" grep -qx idle "$md/sync_action"
   btrfs scrub start -B /media/Pair 2>&1 | says; btrfs device stats -z /media/Pair >/dev/null

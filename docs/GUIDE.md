@@ -346,7 +346,7 @@ The home screen shows it to who looks. So that nobody has to, the night looks to
 
 It is told again only when it gets worse, or when btrfs has counted twice as many errors. ZimaOS 1.8 may show a notice of its own, "Disk damage.", beside it: that one does not say which disk.
 
-**It wakes no sleeping disk** (the [full check](#the-full-check-of-the-disks) does, if you ask for it): of such a one counts what it said last. If a disk with Time Machine copies was written to since it was looked at, and sleeps again, the age of the copies is unknown. What could not be looked at is called unknown, never well. It changes nothing on a disk.
+**It wakes no sleeping disk** (the [full check](#the-full-check-of-the-disks) and the [copy of the settings](#a-copy-of-the-settings-on-another-disk) do, if you ask for them): of such a one counts what it said last. If a disk with Time Machine copies was written to since it was looked at, and sleeps again, the age of the copies is unknown. What could not be looked at is called unknown, never well. It changes nothing on a disk.
 
 **How it is now**, in words, or as JSON for another program ([what stands in it](HEALTH.md)):
 
@@ -382,9 +382,9 @@ A disk can lose a file without a word, and it is noticed on the day you open it.
 - **on the 8th** btrfs reads all files of each of its disks and compares them with their checksums. What it has a second good copy of it puts right by itself;
 - **on the 22nd** each array with a spare copy reads all its disks and compares the copies. Here nothing is put right: of two copies that differ the array cannot tell which is the right one.
 
-It takes hours on a large disk and goes behind everything else the disks have to do. **It wakes the disks it reads**, and it is the only thing here that does. One disk comes after the other, never two checks at once. An array that is being rebuilt is waited for, for up to half a day. A server that was off at that hour makes up for it at its next start.
+It takes hours on a large disk and goes behind everything else the disks have to do. **It wakes the disks it reads.** One disk comes after the other, never two checks at once. An array that is being rebuilt is waited for, for up to half a day. A server that was off at that hour makes up for it at its next start.
 
-What it finds is told like any other fault of a disk. A check that was broken off, by a restart or by you, counts as none: it is called unfinished and comes again on the next of the two days. Until the first one has ended, `tidy health` says that there was none yet. If none has ended for 40 days, that is told too.
+What it finds is told like any other fault of a disk. A check that was broken off, by a restart or by you, counts as none: it is called unfinished and comes again on the next of the two days. A fault that an earlier one has found stays until a whole check says otherwise. Until the first one has ended, `tidy health` says that there was none yet. If none has ended for 40 days, that is told too.
 
 To break one off: `sudo systemctl stop tidyhome-verify.service`. ext4, exFAT and NTFS keep no checksums of files: without btrfs and without an array there is nothing to check.
 
@@ -403,7 +403,9 @@ If the system disk dies, your files on the other disks are still there, but not 
 
 **There are passwords and keys in it**: in compose files, for connected clouds, for the Wi-Fi. Only root can open the folder, and a disk that keeps no rights of files (exFAT, NTFS, a cloud) is refused. But it is not encrypted: who takes the disk out can read it, and so can who reaches the whole disk over the network as root, as a shared folder of ZimaOS may allow.
 
-The disk has to be another one than that of `/DATA`. The old copy goes only when the new one is complete. If none could be made, that is told like a fault of a disk; `tidyhome tidy` says why.
+The disk has to be another one than that of `/DATA`, and it is woken for this each night. The old copy goes only when the new one is complete. If none could be made, that is told like a fault of a disk, so with `HEALTH=0` no message comes; `tidyhome tidy` says why.
+
+If you name another disk, or take the line out, the copy that was made stays where it is, passwords and all. `tidyhome tidy` and `uninstall` name each such place: delete it yourself when you do not need it any more.
 
 **It is no backup of your data.** The data of apps in `/DATA/AppData` are not in it. And it does not put itself back: it is there for you to take from, file by file. Nobody has yet set up a whole server again from it.
 
@@ -472,7 +474,7 @@ Not another dashboard: a tidier, more telling screen laid over the stock one.
 
 - No container of its own, no database, no open port, nothing to log in to. Two small services, one for the screen and one for the night, and a third that only looks after each start of the server whether an app update was cut off. While a new version is tried at night, a second copy of that app runs for some minutes.
 - The one for the screen sleeps when nobody is looking: about 0.07 % of one core, 1.2 % while the screen is open (measured on a ZimaBoard 2).
-- A sleeping hard disk is not woken, neither to read its health nor to empty its trash.
+- A sleeping hard disk is not woken, neither to read its health nor to empty its trash. Only what you have switched on yourself wakes one: `VERIFY` the disks it checks, `SETTINGS_COPY` the one it writes to.
 
 **Fast**
 

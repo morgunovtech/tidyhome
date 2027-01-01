@@ -309,7 +309,9 @@ only_root() { # PATH: it and every folder above it are of root, and nobody else 
 }
 
 # --- the words. They hold the name of a disk, an array or a Mac, as the page shows it, and a figure: no serial number, no path
-fault_text() { # ASPECT WORD FIGURE NAME
+fault_text() { # ASPECT WORD FIGURE NAME. Of a full check FIGURE may end with "cut": a newer one did not come to its end
+  local newer=""
+  [[ "$1 $3" != @(scrub|check)\ *\ cut ]] || { newer=". A newer check did not come to its end"; set -- "$1" "$2" "${3% cut}" "$4"; }
   case "$1 $2" in
     "array degraded") echo "$4: a disk of the array is missing, so there is no spare copy now" ;;
     "array rebuild") echo "$4: the array is making its spare copy again" ;;
@@ -326,9 +328,9 @@ fault_text() { # ASPECT WORD FIGURE NAME
     "there silent") echo "$4 does not answer. Look at its cable and its power" ;;
     "there unmounted") echo "$4: the array is there, but ZimaOS does not have it open" ;;
     "there gone") echo "$4 is not there any more" ;;
-    "scrub mended") echo "$4: the full check found $(many "$3" "error" "errors") in its files, and btrfs has put all of them right. Keep an eye on this disk" ;;
-    "scrub damaged") echo "$4: the full check found $(many "$3" "error" "errors") in its files that btrfs could not put right. Which files: sudo journalctl -k | grep -i checksum" ;;
-    "check differ") echo "$4: the copies in the array are not the same in $(many "$3" "sector" "sectors"). Which of them is right the array cannot tell" ;;
+    "scrub mended") echo "$4: the full check found $(many "$3" "error" "errors") in its files, and btrfs has put all of them right. Keep an eye on this disk$newer" ;;
+    "scrub damaged") echo "$4: the full check found $(many "$3" "error" "errors") in its files that btrfs could not put right$newer. Which files: sudo journalctl -k | grep -i checksum" ;;
+    "check differ") echo "$4: the copies in the array are not the same in $(many "$3" "sector" "sectors"). Which of them is right the array cannot tell$newer" ;;
     scrub\ unfinished|check\ unfinished) echo "$4: its last full check did not come to its end, so how the disk is nobody knows. It is tried again on the next of its two days" ;;
     scrub\ overdue|check\ overdue) if [ "$3" = never ]; then echo "$4: no full check of it was ever finished"; else echo "$4: its last full check is $(many "$3" day days) old"; fi ;;
     "copy uncopied") echo "$4 could not be made$([ "$3" = never ] && echo ", and there is none yet" || echo ", the last one is $(many "$3" day days) old"). Why: $AGAIN status" ;;

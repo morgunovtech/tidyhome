@@ -24,8 +24,12 @@ copy_settings() { # for a night. 1: it was not made, and WHY says why. The file 
   [ "$place" = "$SETTINGS_COPY" ] || made=0
   COPIES="$ROOT$SETTINGS_COPY/.tidyhome"
   if [ "$COPY_WRONG" = 1 ]; then rc=1 WHY="SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK"
-  elif copy_place && copy_made && copy_put; then made="$(now)" WHY=""
-  else rc=1; journal "The settings were not copied: $WHY"; fi
+  elif copy_place && copy_remembered && copy_made && copy_put; then made="$(now)" WHY=""
+  else
+    rc=1 WHY="${WHY:-it did not come to its end}"; journal "The settings were not copied: $WHY"   # without a reason it would pass for a good one
+    # Half a copy is of use to nobody, and there are passwords in it.
+    [ ! -e "$COPIES/settings.new" ] || wipe "$COPIES/settings.new" || journal "Half a copy of the settings could not be taken away"
+  fi
   # shellcheck disable=SC2153  # STATE is of src/tidy
   keep copy "${made:-0}"$'\t'"$(now)"$'\t'"${WHY:--}"$'\t'"${SETTINGS_COPY:--}" || journal "When the settings were copied could not be written down"
   return $rc
@@ -53,6 +57,28 @@ copy_place() { # is there a disk that can have it? Else WHY
   else WHY="the disk of $SETTINGS_COPY keeps no rights of files: everybody could read the passwords in it"; rmdir -- "$COPIES" 2>/dev/null; fi
   return 1
 }
+copy_remembered() { # the file "copy-places", a line for each folder that was ever to get a copy: so "status" and "uninstall" can name one that settings.conf
+  # does not name any more. It stays when the copy is switched off. 1: not written, and WHY
+  ! grep -qxF -- "$SETTINGS_COPY" "$STATE/copy-places" 2>/dev/null || return 0
+  WHY="where it lies could not be written down"; keep copy-places "$(cat "$STATE/copy-places" 2>/dev/null; printf '%s\n' "$SETTINGS_COPY")"
+}
+copies_at() { # where a copy may still lie, a line "here" or "away" and the folder for each. Away: its disk is not open now, so nobody can see
+  # shellcheck disable=SC2034  # "mounts" fills them
+  local -A DEVICE=() READONLY=()
+  # shellcheck disable=SC2034
+  local PLACES=() place at
+  mounts || DEVICE=()
+  while IFS= read -r place; do
+    [[ "$place" = /media/?* && "$place/" != */../* ]] || continue
+    at="$place/.tidyhome"
+    if [ -e "$ROOT$at/settings" ]; then printf 'here\t%s\n' "$at/settings"
+    elif [ -e "$ROOT$at/settings.new" ] || [ -e "$ROOT$at/settings.old" ]; then printf 'here\t%s\n' "$at"
+    else
+      place="$(place_of "$place")"
+      [[ "$place" = /media/* && "${DEVICE[$place]:-}" = /dev/* ]] || printf 'away\t%s\n' "$at/settings"   # else the disk is there, and somebody has deleted it
+    fi
+  done 2>/dev/null <"$STATE/copy-places"
+}
 copy_made() { # fills COPIES/settings.new. 1: not, and WHY
   local to="$COPIES/settings.new" need free f at n
   # The night was cut off between the two names: the one before is still a good copy.
@@ -65,7 +91,8 @@ copy_made() { # fills COPIES/settings.new. 1: not, and WHY
   need="$(set -o pipefail; timeout 120 du -skc --exclude=appstore --exclude=spacer --exclude=user-spacer -- "$SETTINGS_ETC" "$SETTINGS_OWN" 2>/dev/null | tail -n 1 | cut -f1)" && whole_numbers "$need" 0 || return 1
   WHY="how much room is free there could not be seen"; free="$(free_at "$COPIES")" && [ -n "$free" ] || return 1
   WHY="there is not enough free room there"; [ "$free" -ge $((2 * need + 262144)) ] || return 1
-  WHY="the folder for it could not be made"; copies_ready "$to" && mkdir -m 700 -- "$to" 2>/dev/null || return 1
+  copies_ready "$to" || return 1
+  WHY="the folder for it could not be made"; mkdir -m 700 -- "$to" 2>/dev/null || return 1
   WHY="/etc could not be copied as a whole"
   # The files with the passwords of the users of this server are left out: they are of use to nobody but a thief.
   timeout 900 rsync -a --exclude='/shadow*' --exclude='/gshadow*' --exclude='/tidyhome.new/' --exclude='/tidyhome.old/' --exclude='/tidyhome/state/seen-files-*' \
@@ -79,9 +106,9 @@ copy_made() { # fills COPIES/settings.new. 1: not, and WHY
     at="${f#"$SETTINGS_OWN"/}"
     [ -n "$f" ] && [[ "$at" != @(appstore|spacer|user-spacer|.spacer)/* ]] || continue
     WHY="a database of ZimaOS could not be copied: $(quote "$at" "its name is odd")"
-    [[ "$at" != *\'* ]] || return 1
+    [[ "$at" != *\'* ]] || return 1   # SQLite is told the name between two of them. So it is called where the copy lies: the folder above may have one in its name
     if [ "$(head -c 15 -- "$f" 2>/dev/null)" = "SQLite format 3" ]; then
-      timeout 120 sqlite3 -readonly -cmd ".timeout 20000" "$f" ".backup '$to/casaos/$at'" </dev/null >/dev/null 2>&1 && [ -s "$to/casaos/$at" ] &&
+      ( cd -- "$to/casaos" && timeout 120 sqlite3 -readonly -cmd ".timeout 20000" "$f" ".backup './$at'" ) </dev/null >/dev/null 2>&1 && [ -s "$to/casaos/$at" ] &&
         chown --reference="$f" -- "$to/casaos/$at" 2>/dev/null && chmod --reference="$f" -- "$to/casaos/$at" 2>/dev/null || return 1
     else timeout 120 cp -p -- "$f" "$to/casaos/$at" 2>/dev/null || return 1; fi
   done <<<"$n"
@@ -96,9 +123,11 @@ copy_made() { # fills COPIES/settings.new. 1: not, and WHY
     [ "$(wc -l <"$to/SHA256SUMS")" = "$((COPY_FILES))" ] && [ "$((COPY_FILES))" -gt 2 ] && timeout 300 sync -f "$to" 2>/dev/null
 }
 copy_put() { # the new one takes the place of the one before
-  WHY="the new copy could not take the place of the one before"
-  copies_ready "$COPIES/settings" && { [ ! -e "$COPIES/settings" ] || mv -- "$COPIES/settings" "$COPIES/settings.old"; } 2>/dev/null &&
-    mv -- "$COPIES/settings.new" "$COPIES/settings" 2>/dev/null && timeout 300 sync -f "$COPIES" 2>/dev/null || return 1
+  copies_ready "$COPIES/settings" || return 1
+  WHY="the new copy could not take the place of the one before"   # only now: "copies_ready" leaves it empty
+  [ ! -e "$COPIES/settings" ] || mv -- "$COPIES/settings" "$COPIES/settings.old" 2>/dev/null || return 1
+  mv -- "$COPIES/settings.new" "$COPIES/settings" 2>/dev/null || { mv -- "$COPIES/settings.old" "$COPIES/settings" 2>/dev/null; return 1; }
+  timeout 300 sync -f "$COPIES" 2>/dev/null || return 1
   wipe "$COPIES/settings.old" || journal "The copy of the settings before the new one could not be taken away"
   WHY=""
 }
@@ -124,13 +153,20 @@ look_at_copy() { # for "health_look"
   item copy settings "$name" "$(level "$word" "")" "$([[ "$word" = @(ok|unknown) ]] || echo "$word")" ",\"last\":${made:-0}"
 }
 copy_line() { # for "status"
-  local made="" why="" place tried
-  if [ "$COPY_WRONG" = 1 ]; then echo "SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK: the settings are not copied."; return; fi
-  [ -n "$SETTINGS_COPY" ] || return 0
+  local made="" why="" place tried at
   IFS=$'\t' read -r made tried why place <<<"$(copy_told)"
-  if [ "$place" != "$SETTINGS_COPY" ]; then echo "The settings of this server: no copy yet, the next night makes one. Now: $AGAIN copy"; return; fi
-  [ "$made" = 0 ] || echo "The settings of this server were copied $(ago $(($(now) - made))) to $SETTINGS_COPY/.tidyhome/settings"
-  [ "$why" = - ] || echo "The last copy of the settings could not be made: $why"
+  if [ "$COPY_WRONG" = 1 ]; then echo "SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK: the settings are not copied."
+  elif [ -z "$SETTINGS_COPY" ]; then :
+  elif [ "$place" != "$SETTINGS_COPY" ]; then echo "The settings of this server: no copy yet, the next night makes one. Now: $AGAIN copy"
+  else
+    [ "$made" = 0 ] || echo "The settings of this server were copied $(ago $(($(now) - made))) to $SETTINGS_COPY/.tidyhome/settings"
+    [ "$why" = - ] || echo "The last copy of the settings could not be made: $why"
+  fi
+  [ -z "$SETTINGS_COPY" ] || [ "$HEALTH" = 1 ] || echo "If a copy of the settings cannot be made, no message says so: settings.conf says HEALTH=0."
+  while IFS=$'\t' read -r place at; do
+    [ "$place" = here ] && [[ "$at/" != "${SETTINGS_COPY:-none}/.tidyhome/"* ]] || continue
+    echo "An earlier copy of the settings is still in $at, with passwords and keys in it. When you do not need it any more, delete it yourself."
+  done < <(copies_at)
 }
 tidy_copy() { # by hand
   local WHY=""

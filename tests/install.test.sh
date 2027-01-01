@@ -273,7 +273,11 @@ t "uninstall, and /DATA is not there: everything stays" test -f $G -a -f $DIR/ti
 t "uninstall, and /DATA is lost" $G uninstall --data-is-lost; t "uninstall, and /DATA is lost: nothing is left" empty
 umount /DATA; bash install.sh --yes >/dev/null 2>&1
 t "uninstall with a word it does not know: refused" not $G uninstall --all; t "and nothing is gone" $G check
-t "uninstall, from another copy" bash src/tidyhome uninstall
+[ -d $S ] || mkdir -m 700 $S; mkdir -p /media/Kept/.tidyhome/settings; printf '/media/Kept\n/media/Unplugged\n' >$S/copy-places
+t "uninstall, from another copy" bash src/tidyhome uninstall; cp /tmp/gs-out /tmp/gs-on
+t "uninstall names the copy of the settings that stays" grep -q 'stays in /media/Kept/.tidyhome/settings. There are passwords' /tmp/gs-on
+t "and one on a disk that is not connected" grep -q 'may still lie on a disk that is not connected now, in /media/Unplugged/.tidyhome/settings' /tmp/gs-on
+t "it has not deleted it" rmdir /media/Kept/.tidyhome/settings /media/Kept/.tidyhome /media/Kept
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" empty
 # An unknown page from the start: all is there, only the screen waits.

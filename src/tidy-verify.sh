@@ -14,28 +14,31 @@ VERIFY_LOCK="${TIDYHOME_VERIFY_LOCK:-/run/tidyhome-verify.lock}"   # not the loc
 VERIFY_PACE="${TIDYHOME_VERIFY_PACE:-5}"   # seconds between two looks at the work of the kernel. Fewer only for a test
 VERIFY_LATE=$((40 * 86400))   # an older check was left out once
 
-# The file "verify", a line for each thing: KEY ASPECT AT WORD FIGURE, parted by tabs. KEY is the one of src/tidy-health.sh.
+# The file "verify", a line for each thing: KEY ASPECT AT WORD FIGURE [CUT], parted by tabs. KEY is the one of src/tidy-health.sh.
 # WORD  ok; mended, btrfs has put right all FIGURE errors; damaged, FIGURE errors are left; differ, in FIGURE sectors the copies are not the
 #       same; unfinished, it says nothing
+# CUT   when a newer check did not come to its end. That proves nothing, so a fault that was found before stays until a whole check says otherwise
 # The file "verify-now" names what is at work: KEY ASPECT DEVICE FOLDER. Who finds it and nobody at work knows that a check was cut off.
 verified() { # scrub|check LASTING DEVICE NAME, for "health_look": how its last check ended
-  local key now at=0 word=unknown figure=- running=false line="" aspect when said much since=""
+  local key now at=0 word=unknown figure=- running=false line="" aspect when said much cut missed="" since=""
   [ "$VERIFY" = 1 ] || return 0
   key="$(health_key "$1" "$2")" now="$(now)"
-  while IFS=$'\t' read -r line aspect when said much; do
-    [ "$line" != "$key" ] || ! whole_numbers "$when" 0 || [[ "$said" != @(ok|mended|damaged|differ|unfinished) ]] || at=$when word=$said figure="${much:--}"
+  while IFS=$'\t' read -r line aspect when said much cut; do
+    [ "$line" != "$key" ] || ! whole_numbers "$when" 0 || [[ "$said" != @(ok|mended|damaged|differ|unfinished) ]] || at=$when word=$said figure="${much:--}" missed="$cut"
   done 2>/dev/null <"$STATE/verify"
   line=""; { IFS=$'\t' read -r line _ <"$STATE/verify-now"; } 2>/dev/null
-  if [ "$line" = "$key" ]; then if verify_works; then running=true; else word=unfinished figure=-; fi; fi
+  if [ "$line" = "$key" ]; then if verify_works; then running=true; elif proven "$word"; then missed=1; else word=unfinished figure=-; fi; fi
   # Of one that was never done it is not known how it is. That is nobody's fault until both days of a month have gone by.
   since=$at; [ "$at" != 0 ] || since="$(number verify-since)"
   if [ "$at" -gt $((now + 3600)) ]; then word=unknown   # the clock was wrong then, or is now
   elif [[ "$word" = @(ok|unknown) ]] && [ $running = false ] && [ -n "$since" ] && [ $((now - since)) -gt $VERIFY_LATE ]; then word=overdue; fi
   [[ "$word" != @(ok|overdue) ]] || { figure=never; [ "$at" = 0 ] || figure=$(((now - at) / 86400)); }
-  found "$1" "$2" "$word" "$figure" "$4"
+  proven "$word" || missed=""
+  found "$1" "$2" "$word" "$figure${missed:+ cut}" "$4"
   case "$word" in ok) much=0 ;; mended|damaged|differ) much=$figure ;; *) much=null ;; esac
-  item "$1" "$3" "$4" "$(level "$word" "")" "$([[ "$word" = @(ok|unknown) ]] || echo "$word")" ",\"last\":$at,\"found\":$much,\"running\":$running"
+  item "$1" "$3" "$4" "$(level "$word" "")" "$([[ "$word" = @(ok|unknown) ]] || echo "$word${missed:+ unfinished}")" ",\"last\":$at,\"found\":$much,\"running\":$running"
 }
+proven() { [[ "$1" = @(mended|damaged|differ) ]]; }   # WORD: a fault that a check has found
 verify_works() { # is a check at work? Its lock tells, and that goes with the program, however it ended
   [ -e "$VERIFY_LOCK" ] && ! ( { exec 7<"$VERIFY_LOCK"; } 2>/dev/null && flock -n 7 )
 }
@@ -44,14 +47,17 @@ verify_since() { # for the night: since when the checks are wanted. By it one th
   elif [ -z "$(number verify-since)" ]; then keep verify-since "$(now)"; fi
 }
 keep_verified() { # KEY ASPECT WORD FIGURE
-  local key at rest now text
-  now="$(now)"; text="$1"$'\t'"$2"$'\t'"$now"$'\t'"$3"$'\t'"$4"$'\n'
-  while IFS=$'\t' read -r key rest; do
-    at="$(cut -f2 <<<"$rest")"
+  local key aspect at word figure cut now mine text=""
+  now="$(now)"; mine="$1"$'\t'"$2"$'\t'"$now"$'\t'"$3"$'\t'"$4"
+  while IFS=$'\t' read -r key aspect at word figure cut; do
+    [[ "$key" =~ ^[0-9a-f]{16}$ ]] && whole_numbers "$at" 0 || continue
+    whole_numbers "$cut" 0 || cut=""
+    if [ "$key" = "$1" ]; then
+      [ "$3" != unfinished ] || ! proven "$word" || mine="$key"$'\t'"$aspect"$'\t'"$at"$'\t'"$word"$'\t'"$figure"$'\t'"$now"
     # A disk that does not come back is forgotten after half a year.
-    [[ "$key" =~ ^[0-9a-f]{16}$ ]] && [ "$key" != "$1" ] && whole_numbers "$at" 0 && [ $((now - at)) -lt $((180 * 86400)) ] && text+="$key"$'\t'"$rest"$'\n'
+    elif [ $((now - ${cut:-$at})) -lt $((180 * 86400)) ]; then text+=$'\n'"$key"$'\t'"$aspect"$'\t'"$at"$'\t'"$word"$'\t'"$figure${cut:+$'\t'$cut}"; fi
   done 2>/dev/null <"$STATE/verify"
-  keep verify "${text%$'\n'}" && sync "$STATE/verify" "$STATE" 2>/dev/null
+  keep verify "$mine$text" && sync "$STATE/verify" "$STATE" 2>/dev/null
 }
 
 tidy_verify() { # for the unit
@@ -79,14 +85,19 @@ tidy_verify() { # for the unit
 }
 tidy_verify_rest() { # a check that was cut off: what it has left at work in the kernel is ended, and it counts as none. Only for who has the lock:
   # what "verify-now" names is ours then
-  local key="" aspect="" d="" at="" sync=""
+  local key="" aspect="" d="" at="" sync="" _
   { IFS=$'\t' read -r key aspect d at <"$STATE/verify-now"; } 2>/dev/null || return 0
   case "$aspect" in
     scrub) [ -z "$at" ] || timeout 60 btrfs scrub cancel "$at" </dev/null >/dev/null 2>&1 ;;
     check)   # a rebuild goes on
       if [[ "$d" =~ ^md[A-Za-z0-9_]+$ ]]; then
         { read -r sync <"$SYS/block/$d/md/sync_action"; } 2>/dev/null
-        [ "$sync" != check ] || { echo idle >"$SYS/block/$d/md/sync_action"; } 2>/dev/null
+        if [ "$sync" = check ]; then
+          { echo idle >"$SYS/block/$d/md/sync_action"; } 2>/dev/null
+          # It leaves how far it came, and the next check, whoever asks for it, would begin there.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do { read -r sync <"$SYS/block/$d/md/sync_action"; } 2>/dev/null; [ "$sync" = check ] || break; sleep 1 7>&-; done
+          { echo 0 >"$SYS/block/$d/md/sync_min"; } 2>/dev/null
+        fi
       fi ;;
   esac
   [[ ! "$key" =~ ^[0-9a-f]{16}$ ]] || [[ "$aspect" != @(scrub|check) ]] || keep_verified "$key" "$aspect" unfinished -
@@ -99,8 +110,9 @@ verify_one() { # scrub|check LASTING DEVICE FOLDER NAME HALF: is it its turn, an
   # One that was never done waits for its own day: else the two would come in the same night for good.
   [ "$1" = "$6" ] || { [ -n "$word" ] && [ "$word" != ok ]; } || { whole_numbers "$at" 0 && [ $(($(now) - at)) -gt $VERIFY_LATE ]; } || return 0
   CHECKED=unfinished FIGURE=- HOW=""
-  if ! keep verify-now "$key"$'\t'"$1"$'\t'"$3"$'\t'"$4"; then HOW="what is at work could not be written down"
-  elif ! at_peace "$3"; then HOW="its array did not come to rest"
+  if ! at_peace "$3"; then HOW="its array did not come to rest"
+  # Not before: what this file names is ended when we are told to stop, and the work that we have waited for is somebody else's.
+  elif ! keep verify-now "$key"$'\t'"$1"$'\t'"$3"$'\t'"$4"; then HOW="what is at work could not be written down"
   elif [ "$1" = scrub ]; then read_files "$4"; else compare_copies "$3"; fi
   # First on the disk, then told. And once more with the lock of the night: an installation that is at work now takes a copy of the state with it.
   keep_verified "$key" "$1" "$CHECKED" "$FIGURE" || journal "How the check of $5 ended could not be written down"
@@ -146,8 +158,12 @@ read_files() { # FOLDER -> CHECKED, FIGURE and HOW
   rm -f "${run:?}"/scrub{,.end}
 }
 compare_copies() { # DEVICE -> CHECKED, FIGURE and HOW
-  local md="$SYS/block/$1/md" since=$EPOCHSECONDS sync="" said="" n="" _
+  local md="$SYS/block/$1/md" since=$EPOCHSECONDS sync="" said="" n="" from="" to="" _
   [ "$(array "$1")" = ok ] || { HOW="for a disk of the array is missing"; return; }
+  # A check that was broken off leaves in sync_min how far it came. The next one begins there, and says "done" and "0" of an array whose first half
+  # it has not read.
+  { echo max >"$md/sync_max" && echo 0 >"$md/sync_min" && read -r from <"$md/sync_min" && read -r to <"$md/sync_max"; } 2>/dev/null
+  [ "$from $to" = "0 max" ] || { HOW="for the array could not be told to begin at its start"; return; }
   { echo check >"$md/sync_action"; } 2>/dev/null || { HOW="the array did not begin"; return; }
   sleep "$VERIFY_PACE" 7>&-
   while { read -r sync <"$md/sync_action"; } 2>/dev/null && [ "$sync" = check ]; do sleep "$VERIFY_PACE" 7>&-; done

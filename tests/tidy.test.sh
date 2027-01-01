@@ -2247,7 +2247,28 @@ verify_server; on_day 2027-02-08; md 1 recover; rm -f "${T:?}/ticks"
 echo 'echo x >>"$T/ticks"; [ "$(wc -l <"$T/ticks")" -lt 3 ] || { echo idle >"$T/sys/block/md0/md/sync_action"; echo 0 >"$T/sys/block/md0/md/degraded"; }' >"$T/tick"; full >/dev/null
 is "a spare copy is being made: the check waits for it" "$(cat "$T/btrfs.array") $(lasts)" 'idle ["check,md0,unknown,,null,false","scrub,md0,ok,,0,false"]'
 
+# The kernel begins where a check that was broken off has left sync_min, and what lies before it is not read: made up here as the real one was seen to do it
+half_way() { printf '%s\n' "s='$T/sys/block/md0/md'" '[ "$(cat "$s/sync_action")" != check ] || { if [ "$(cat "$s/sync_min") $(cat "$s/sync_max")" = "0 max" ]; then echo 128; else echo 0; fi >"$s/mismatch_cnt"; echo idle >"$s/sync_action"; echo "md: md0: data-check done." >>"$T/kernel.says"; }' >"$T/tick"; }
+verify_server; on_day 2027-02-22; half_way; echo 307200 >"$T/sys/block/md0/md/sync_min"; echo 400000 >"$T/sys/block/md0/md/sync_max"; full >/dev/null
+is "one before was broken off half way: this one begins at the start" "$(lasts)" '["check,md0,bad,differ,128,false","scrub,md0,unknown,,null,false"]'
+verify_server; on_day 2027-02-22; mkdir "$T/sys/block/md0/md/sync_min"; full >/dev/null; is "where it begins cannot be set: then it proves nothing, and is not begun" "$(lasts) $(grep -c data-check "$T/kernel.says") $(grep -c 'begin at its start' "$T/journal")" '["check,md0,warn,unfinished,null,false","scrub,md0,unknown,,null,false"] 0 1'
+
+# What was found stays until a whole check says otherwise
+verify_server; on_day 2027-02-08; scrub 3 csum=5 0 5; full >/dev/null; on_day 2027-02-22; scrub 1 "no errors found" "" "" aborted; full >/dev/null
+is "damaged, and the next one is broken off: still damaged" "$(lasts)" '["check,md0,ok,,0,false","scrub,md0,bad,damaged unfinished,5,false"]'
+is "in words" "$(faults | grep 'full check found')" "Family: the full check found 5 errors in its files that btrfs could not put right. A newer check did not come to its end. Which files: sudo journalctl -k | grep -i checksum"
+is "when it was found stays too" "$(json '.items[] | select(.kind == "scrub") | .last')" "$(date -d '2027-02-08 02:10' +%s)"
+on_day 2027-03-08; : >"$T/scrub.hangs"; scrub 0 "no errors found"; rm -f "${T:?}/scrub.hangs"; full >/dev/null; is "a whole one finds nothing: now it is well" "$(lasts)" '["check,md0,ok,,0,false","scrub,md0,ok,,0,false"]'
+verify_server; on_day 2027-02-22; array_check 128; full >/dev/null; k="$(cut -f1 "$S/verify")"; printf '%s\tcheck\tmd0\t\n' "$k" >"$S/verify-now"; is "a power cut in the next one: the copies still differ" "$(lasts | cut -d, -f1-5)" '["check,md0,bad,differ unfinished,128'
+night tidy_verify_rest >/dev/null; is "and after it is tidied up" "$(lasts | cut -d, -f1-5) $(cut -f4 "$S/verify")" '["check,md0,bad,differ unfinished,128 differ'
+now="$(date -d '2027-02-22 02:10' +%s)"; printf '%s\t%s\t%s\t%s\t%s%s\n' 0000000000000001 scrub $((now - 200 * DAY)) damaged 5 $'\t'$((now - 14 * DAY)) 0000000000000002 scrub $((now - 200 * DAY)) damaged 5 "" >"$S/verify"
+night keep_verified 0000000000000003 scrub ok 0 >/dev/null; is "a disk that is still tried is not forgotten" "$(cut -f1,4 "$S/verify" | tr '\t\n' ' ;')" "0000000000000003 ok;0000000000000001 damaged;"
+
 # Cut off
+verify_server; on_day 2027-02-08; full >/dev/null; on_day 2027-02-22; full >/dev/null; on_day 2027-03-08; echo check >"$T/sys/block/md0/md/sync_action"; : >"$T/tick"; : >"$T/waits"; echo ': >"$T/waiting"' >"$T/tick"; rm -f "${T:?}"/{waiting,btrfs.asked}
+( . "$H/tidy"; able() { :; }; tidy_settings; tidy_verify ) >/dev/null 2>&1 & w=$!
+for ((i = 0; i < 100; i++)); do [ ! -e "$T/waiting" ] || break; "$slow" 0.1; done
+kill -TERM "$w"; wait "$w"; is "told to stop while it waits for the check of somebody else: that one goes on, and the word of the last one stays" "$? $(cat "$T/sys/block/md0/md/sync_action") $(here "$T/btrfs.asked") $(lasts)" '143 check 0 ["check,md0,ok,,0,false","scrub,md0,ok,,0,false"]'
 verify_server; on_day 2027-02-08; : >"$T/scrub.hangs"
 ( . "$H/tidy"; able() { :; }; tidy_settings; tidy_verify ) >/dev/null 2>&1 & w=$!
 for ((i = 0; i < 100; i++)); do [ ! -s "$T/btrfs.asked" ] || break; "$slow" 0.1; done
@@ -2258,7 +2279,7 @@ is "and the check counts as none" "$(lasts) $(here "$S/verify-now")" '["check,md
 verify_server; on_day 2027-02-08; full >/dev/null; k="$(cut -f1 "$S/verify")"; printf '%s\tscrub\tmd0\t/media/Family\n' "$k" >"$S/verify-now"
 is "a power cut: the good word of the one before does not stay" "$(lasts)" '["check,md0,unknown,,null,false","scrub,md0,warn,unfinished,null,false"]'
 is "the unit tidies up after it" "$(night tidy_verify_rest) $(cut -f4 "$S/verify") $(here "$S/verify-now")" "0 unfinished 0"
-printf 'x\tcheck\tmd0\t\n' >"$S/verify-now"; echo check >"$T/sys/block/md0/md/sync_action"; night tidy_verify_rest >/dev/null; is "what is left of the check of an array is ended" "$(cat "$T/sys/block/md0/md/sync_action")" idle
+printf 'x\tcheck\tmd0\t\n' >"$S/verify-now"; echo check >"$T/sys/block/md0/md/sync_action"; echo 307200 >"$T/sys/block/md0/md/sync_min"; night tidy_verify_rest >/dev/null; is "what is left of the check of an array is ended, and the next one of anybody begins at the start" "$(cat "$T/sys/block/md0/md/sync_action" "$T/sys/block/md0/md/sync_min" | xargs)" "idle 0"
 printf 'x\tcheck\tmd0\t\n' >"$S/verify-now"; md 1 recover; night tidy_verify_rest >/dev/null; is "a rebuild never is" "$(cat "$T/sys/block/md0/md/sync_action")" recover
 printf 'x\tcheck\t../../x\t\n' >"$S/verify-now"; is "nonsense in that file" "$(night tidy_verify_rest) $(here "$S/verify-now")" "0 0"
 
@@ -2318,6 +2339,13 @@ is "the one before stays, and it is told" "$(cat "$c/copied") $(copy_says) $(fau
 is "why, in the status" "$(night copy_line >/dev/null; cat "$T/said")" "The settings of this server were copied 24 h ago to /media/Family/.tidyhome/settings
 The last copy of the settings could not be made: /etc could not be copied as a whole"
 at $((9 * DAY)); is "for a week" "$(copy_says) $(faults)" '["bad","outdated",true] The copy of the settings is 8 days old. Why: sudo /etc/tidyhome/tidyhome tidy status'
+is "and half a copy is not left there" "$(ls -A "${c%/*}")" settings
+# The disk goes wrong at the very step. An empty reason would pass for a good copy.
+for i in "mv|settings.new*settings|the new copy could not take the place of the one before" "mkdir|settings.new|the folder for it could not be made"; do
+  IFS='|' read -r tool on why <<<"$i"; mkdir -p "$T/ill"; printf '#!/bin/bash\n[[ "$*" != *%s ]] || exit 1\nexec %s "$@"\n' "$on" "$(command -v "$tool")" >"$T/ill/$tool"; chmod +x "$T/ill/$tool"
+  is "$tool fails: why, and it is no good one" "$( (PATH="$T/ill:$PATH"; not_copied)) $(copy_says | cut -c1-18) $(cat "$c/copied")" "$why [\"bad\",\"outdated\", $was"; rm -f "${T:?}/ill/$tool"
+done
+is "a failure without a reason is told as one" "$(night eval 'copy_made() { WHY=""; return 1; }; copy_settings' >/dev/null; cut -f3 "$S/copy")" "it did not come to its end"
 is "an app is missing in it" "$(rsync_bad "exec $(command -v rsync) --exclude=two \"\$@\"")" "the compose file of an app is missing in it"
 mv "$c" "${c%/*}/settings.old"; is "a power cut between the two names: the one before is found again" "$(rsync_bad 'exit 1' >/dev/null; cat "$c/copied")" "$was"
 copies >/dev/null; is "and a good one ends it" "$(copy_says)" '["ok","",true]'
@@ -2336,11 +2364,22 @@ echo '/dev/sdc /media/Shut ext4 ro 0 0' >>"$T/proc/mounts"; mkdir "$R/media/Shut
 echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; : >"$T/no-rights"; is "a disk that keeps no rights of files: refused, and nothing is left there" "$(not_copied) $(ls -A "$R/media/Work")" "the disk of /media/Work keeps no rights of files: everybody could read the passwords in it "; rm -f "${T:?}/no-rights"
 mkdir "$R/media/Work/.tidyhome"; chmod 755 "$R/media/Work/.tidyhome"; : >"$R/media/Work/.tidyhome/mine"; is "a folder of somebody else has that name: it is left alone" "$(not_copied) $(ls -A "$R/media/Work/.tidyhome")" "/media/Work/.tidyhome is not a folder of root alone mine"
 mv "$R/media/Work/.tidyhome" "$T/not-ours"; ln -s "$T" "$R/media/Work/.tidyhome"; is "a link is not followed" "$(not_copied) $(ls -d "$T"/settings* 2>/dev/null)" "/media/Work/.tidyhome is not a folder of root alone "; rm -f "${R:?}/media/Work/.tidyhome"
+mkdir "$R/media/Work/Anna's disk"; echo "SETTINGS_COPY=/media/Work/Anna's disk" >"$H/settings.conf"; is "a folder with an apostrophe and a blank" "$(copies) $(sqlite3 -readonly "$R/media/Work/Anna's disk/.tidyhome/settings/casaos/db/user.db" 'select n from u')" "0 anna"
 mkdir "$R/media/Work/deep"; echo 'SETTINGS_COPY = /media/Work/deep/ ' >"$H/settings.conf"; is "a folder on the disk, with a / at its end" "$(copies) $(ls -A "$R/media/Work/deep/.tidyhome")" "0 settings"
 copy_server; copies >/dev/null; echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; is "another disk is named now: what was told of the first does not count" "$(copy_says)" '["unknown","",false]'
 for i in media/Family /DATA/x /media /media/ /media/../etc "/media/a/../b" /media//x; do echo "SETTINGS_COPY=$i" >"$H/settings.conf"; is "not a folder on a disk: $i" "$(not_copied) $(copy_says)" 'SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK ["warn","uncopied",false]'; done
-is "and in the status" "$(night copy_line >/dev/null; cat "$T/said")" "SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK: the settings are not copied."
+is "and in the status" "$(night copy_line >/dev/null; head -n 1 "$T/said")" "SETTINGS_COPY in settings.conf is not a folder on a disk, as /media/DISK: the settings are not copied."
 copy_server; rm -r "${R:?}/var/lib/casaos/apps"; is "a server on which no app was ever installed" "$(copies) $(ls "$(copied_to)/casaos" | xargs) $(copy_says)" '0 conf db ["ok","",true]'
+# A copy that settings.conf does not name any more: there are passwords in it, so it is not forgotten
+places() { night copies_at >/dev/null; tr '\t\n' ' ;' <"$T/said"; }
+old_ones() { night copy_line >/dev/null; grep -o 'earlier copy.* with' "$T/said" | sed 's/.* in //; s/, with//' | xargs; }
+copy_server; copies >/dev/null; is "the one of now is no earlier one" "$(places) $(old_ones)" "here /media/Family/.tidyhome/settings; "
+echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; copies >/dev/null; copies >/dev/null; is "another disk is named: both are known, each once" "$(places) $(old_ones)" "here /media/Family/.tidyhome/settings;here /media/Work/.tidyhome/settings; /media/Family/.tidyhome/settings"
+: >"$H/settings.conf"; copies >/dev/null; is "switched off: both are named" "$(places) $(old_ones)" "here /media/Family/.tidyhome/settings;here /media/Work/.tidyhome/settings; /media/Family/.tidyhome/settings /media/Work/.tidyhome/settings"
+mv "$R/media/Work/.tidyhome" "$T/off.1"; sed -i '/ \/media\/Work /d' "$T/proc/mounts"; is "its disk is unplugged: it may be there" "$(places)" "here /media/Family/.tidyhome/settings;away /media/Work/.tidyhome/settings;"
+mv "$R/media/Family/.tidyhome/settings" "$R/media/Family/.tidyhome/settings.new"; is "half a copy has passwords in it too" "$(places | cut -d';' -f1)" "here /media/Family/.tidyhome"
+rm -r "${R:?}/media/Family/.tidyhome"; is "deleted by hand, and the disk is there: nothing more of it" "$(places)" "away /media/Work/.tidyhome/settings;"; rm -r "${T:?}/off.1"
+copy_server; echo HEALTH=0 >>"$H/settings.conf"; copies >/dev/null; is "HEALTH=0: the status says that nobody will be told" "$(night copy_line >/dev/null; says HEALTH=0)" 1
 # By hand, and in the night
 copy_server; is "by hand" "$(night tidy_copy) $(head -n 1 "$T/said")" "0 8 files with the settings of this server were copied to /media/Family/.tidyhome/settings"
 echo 'SETTINGS_COPY=/media/Gone' >"$H/settings.conf"; is "by hand: not made" "$(night tidy_copy) $(cat "$T/said")" "1 Not copied: /media/Gone is not there."
@@ -2400,6 +2439,12 @@ at $((15 * DAY)); night grow_stale >/dev/null; is "one that was not updated for 
 echo UPDATE=0 >>"$H/settings.conf"; is "without updates nobody waits for one" "$(sent | lines_of | grep Apps | cut -d'|' -f2)" ok; at 0
 report_server; echo VERIFY=1 >>"$H/settings.conf"; is "never checked as a whole" "$(sent | lines_of | grep -E '^(Arrays|Files)' | cut -d'|' -f2 | xargs)" "unknown unknown"
 report_server; echo HEALTH=0 >>"$H/settings.conf"; is "HEALTH=0: nothing of the disks" "$(sent | jq -r '[.items[].name] | join(",")')" "Night service,Apps"
+report_server; printf 'HEALTH=0\nSETTINGS_COPY=/media/Gone\n' >>"$H/settings.conf"; night copy_settings >/dev/null; is "HEALTH=0, and the settings cannot be copied: the report says so" "$(sent | lines_of | grep -vE '^(Night|Apps)')" "Copy of the settings|warning|The copy of the settings could not be made, and there is none yet. Why: sudo /etc/tidyhome/tidyhome tidy status"
+# With the real /proc, for there it is seen whether a program is still at work
+report_server; echo HEALTH=0 >>"$H/settings.conf"; TIDYHOME_PROC=/proc night eval 'keep night "$(now) unknown"; keep why "it is still at work or was cut off"; write_status busy; report_made' >/dev/null; is "a night is at work: no fault" "$(lines_of <"$T/said" | grep Night)" "Night service|ok|at work now"
+echo "999999999 1 x" >"$S/pid"; TIDYHOME_PROC=/proc night report_made >/dev/null; is "it was cut off: a warning" "$(lines_of <"$T/said" | grep -c 'Night service|warning|on, the last night.*did not come to its end')" 1
+report_server; printf 'services: {a: {image: x, environment: [PASSWORD=very-secret]}}\n' | app one; night app_down one >/dev/null; mkdir -p "$T/lock-apps"; : >"$T/lock-apps/of a night"
+night eval 'clear_desk() { ls "$LOCK-apps" >>"$T/desk"; rm -rf "${LOCK:?}-apps"; }; tidy_report' >/dev/null; is "the desk with the passwords of an app goes at the end, and that of a night at work stays" "$(grep -c '^one.json$' "$T/desk") $(ls -d "$T"/lock-report-* 2>/dev/null) $(here "$T/lock-apps/of a night")" "1  1"; rm -r "${T:?}/lock-apps"
 at $((4 * DAY)); report_server; at $((8 * DAY)); is "no night came for days" "$(sent | lines_of | grep Night)" "Night service|warning|no night came for 4 days"; at 0
 # How it went
 report_server; sent >/dev/null; is "in the status: how it went, and not the address" "$(night report_line >/dev/null; cat "$T/said")" "Each hour a report goes to http://127.0.0.1:$port, the last one less than an hour ago"

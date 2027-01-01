@@ -27,7 +27,7 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 
 1. **The stock screen comes back** when the service stops, breaks or is removed, to the byte.
 2. **No file of ZimaOS's own system is written**, no port is opened, nothing is sent anywhere but the questions to the registries of the apps, and the message and the report the owner has asked for (`NOTIFY_URL`, `REPORT_URL`). An update of an app writes only what belongs to that app.
-3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking, but for the one run at night and, if the owner has asked for them, the hourly report and the full check of the disks twice a month. Only that check wakes a sleeping disk.
+3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking, but for the one run at night and, if the owner has asked for them, the hourly report and the full check of the disks twice a month. Only that check and the copy of the settings, which the owner has to ask for too, wake a sleeping disk.
 4. **What a server does not have is not offered.** What could not be checked is grey, never green.
 5. **Colour only when something must be done.**
 6. **No dependencies**: Bash and the tools ZimaOS ships, plain JavaScript and CSS.

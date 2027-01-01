@@ -1274,7 +1274,7 @@ case "${1:-status}" in
   --dry-run) root "$1"; tidy_dry ;;
   verify|report|copy) [ $# = 1 ] || { [ $# = 2 ] && [ "$*" = "report --show" ]; } || usage; root "$@"; [ "$1" = copy ] || [ $# = 2 ] || to_unit; "tidy_$1" "${@:2}" ;;
   verify-rest) root "$1"; to_unit; verify_works || { { exec 7>"$VERIFY_LOCK"; } 2>/dev/null && flock -n 7 && tidy_verify_rest; } ;;   # for its unit
-  copy-at) [ -z "$SETTINGS_COPY" ] || [ ! -e "$SETTINGS_COPY/.tidyhome/settings" ] || echo "$SETTINGS_COPY/.tidyhome/settings" ;;   # for "tidyhome uninstall"
+  copy-at) copies_at ;;   # for "tidyhome uninstall"
   finish|rest) root "$1"; to_unit; "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
   health) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --json ]; } || usage; NO_ROOT=2 root "$@"; tidy_health "${2:-}" ;;

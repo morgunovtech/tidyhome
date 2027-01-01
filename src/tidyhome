@@ -859,7 +859,7 @@ night_back() { # nothing was removed, so the nights go on, and so does who was t
   [ "$finish" != active ] || systemctl start tidyhome-finish.service
 }
 uninstall() { # [--data-is-lost]
-  local rc=0 night finish screen fetched="" settings="" copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  local rc=0 night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
   trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
@@ -899,10 +899,15 @@ uninstall() { # [--data-is-lost]
   rm -rf /etc/tidyhome.new /etc/tidyhome.old; rm -f /etc/tidyhome/tidy
   find /etc/tidyhome -mindepth 1 -maxdepth 1 ! -name tidyhome -exec rm -rf {} + 2>/dev/null
   rm -rf /etc/tidyhome
-  rm -rf /run/tidyhome-tidy.lock /run/tidyhome-verify.lock /run/tidyhome-health
+  rm -rf /run/tidyhome-tidy.lock /run/tidyhome-tidy.lock-* /run/tidyhome-verify.lock /run/tidyhome-health
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
   [ ! -e "$copies" ] || echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."
-  [ -z "$settings" ] || echo "The copy of the settings of this server stays in $settings. There are passwords and keys in it. When you do not need it any more, delete it yourself."
+  while IFS=$'\t' read -r where at; do
+    case "$where" in
+      here) echo "The copy of the settings of this server stays in $at. There are passwords and keys in it. When you do not need it any more, delete it yourself." ;;
+      away) echo "A copy of the settings of this server, with passwords and keys in it, may still lie on a disk that is not connected now, in $at" ;;
+    esac
+  done <<<"$settings"
   [ -z "$fetched" ] || echo "Images that were fetched for updates stay in Docker, for apps may need them. To see all images: sudo docker images"
   [ ! -d "$MODULE" ] || echo "The module it came in is still there. To remove it too: sudo zpkg remove tidyhome"
 }

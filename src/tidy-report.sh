@@ -27,7 +27,10 @@ report_made() { # the JSON of the report
   # The night
   line="$(tidy_line)"; line="${line%%$'\n'*}"; line="${line%%. Back:*}"; line="${line%%. Why:*}"; line="${line%.}"
   read -r at word < <(last_word)
-  if [ "$(systemctl is-failed "$TIDY_SERVICE" 2>/dev/null)" = failed ] || ! on_duty || [ "$word" = unknown ]; then part "Night service" warn "$line"
+  if [ "$(systemctl is-failed "$TIDY_SERVICE" 2>/dev/null)" = failed ] || ! on_duty; then part "Night service" warn "$line"
+  # From its first step a night is "unknown" until it has come to its end: as long as it works that is no fault.
+  elif [ "$(told state)" = busy ] && at_work $(($(now) - $(told at) + 0)); then part "Night service" ok "at work now"
+  elif [ "$word" = unknown ]; then part "Night service" warn "$line"
   elif [ -n "$at" ] && [ $(($(now) - at)) -gt $((2 * 86400 + 43200)) ]; then part "Night service" warn "no night came for $(many $((($(now) - at) / 86400)) day days)"
   else part "Night service" ok "$line"; fi
   line="$(updates_told)" || rc=1
@@ -41,9 +44,9 @@ report_made() { # the JSON of the report
     for l in ${RECORDS[@]+"${RECORDS[@]}"}; do IFS=$'\t' read -r name word _ <<<"$l"; [ "$word" != stale ] || line+="${line:+, }$(title_of "$name")"; done
     [ -z "$line" ] || part Apps warn "not updated for a long time: $line"
   fi
-  # The disks
-  if [ "$HEALTH" = 1 ]; then
-    health_look
+  # The disks. Without them the copy of the settings is still looked at: nothing else would tell that there is none
+  if [ "$HEALTH" = 1 ] || [ -n "$SETTINGS_COPY" ] || [ "$COPY_WRONG" = 1 ]; then
+    if [ "$HEALTH" = 1 ]; then health_look; else ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; look_at_copy; fi
     while IFS=$'\t' read -r _ aspect word figure name; do
       case "$aspect" in
         array|check) of=Arrays ;; disk|there|write) of=Disks ;; room) of="Room on the disks" ;; btrfs|scrub) of="Files on btrfs" ;;
@@ -79,7 +82,9 @@ tidy_report() { # [--show], for the unit; and for a person who wants to read it:
     ! orphan && [ "$TIDY" = 1 ] && [ -n "$REPORT_URL" ] || return 0
   fi
   able "${CLEANING[@]}" date sha256sum || { journal "No report was made: $WHY"; return 1; }
-  text="$(report_made)" && [ -n "$text" ] || { journal "No report was made: it could not be written as JSON"; return 1; }
+  # The name of an app stands in its compose file, and that is read at a desk where passwords lie. So at one of its own: a night may be at work at the
+  # other. Not "local" in "report_made": at the end of this shell LOCK would be the real one again, and the desk of that night would go.
+  text="$(LOCK="$LOCK-report-$$"; trap clear_desk EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; report_made)" && [ -n "$text" ] || { journal "No report was made: it could not be written as JSON"; return 1; }
   if [ "${1:-}" = --show ]; then jq . <<<"$text"; return; fi
   [ -d "$HEALTH_RUN" ] || mkdir -m 700 "$HEALTH_RUN" 2>/dev/null
   if post_out "$REPORT_URL" application/json "$text" 3; then echo "$(now) ok" >"$HEALTH_RUN/reported"; return; fi
