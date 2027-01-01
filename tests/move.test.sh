@@ -719,6 +719,11 @@ together_case() { # what chooses the version, tries it and moves the app, one af
   local n="$1" old turned="1: it does not answer as it did before | failed it does not answer as it did before"
   if [ "$n" = versions ]; then
     installed "$n" || return 1
+  # The file "clock" tells when the last night was. "at": the clock shows so many days more than then
+  was='seen=$(($(date +%s) + 90 * 86400)); echo "$seen 0 0 0" >"$(state clock)"; at() { export TIDYHOME_NOW=$((seen + $1 * 86400)); CLOCK=0; "${@:2}"; }; rm -f "$(state refused-probe)"; '
+  is "refused by a clock that lies behind: the seven days begin when it is right" "$(night w "$was"'at -30 refuse probe 3.0.0; at 1 refusals probe; echo "$((seen + 7 * 86400)) 0 0 0" >"$(state clock)"; at 7 refusals probe; at 9 refusals probe' | xargs)" "3.0.0 3.0.0"
+  is "a clock that is far ahead lets nothing go that was refused before" "$(night w "$was"'at 0 refuse probe 3.0.0; at 365 refuse probe 4.0.0; at 365 refusals probe; at 1 refusals probe' | xargs)" "3.0.0 4.0.0 3.0.0 4.0.0"
+  night w 'rm -f "$(state clock)" "$(state refused-probe)"'
     # In a registry folder of its own, where a new version is there only when it comes out.
     comes_out() { in_it "$n" sh -c 'docker pull -q 127.0.0.1:5000/probe:$1 && docker tag 127.0.0.1:5000/probe:$1 127.0.0.1:5000/night:$1 && docker push -q 127.0.0.1:5000/night:$1; docker rmi 127.0.0.1:5000/night:$1 127.0.0.1:5000/probe:$1' _ "$1" >/dev/null 2>&1; }
     comes_out 1.0.0; comes_out 1.1.0

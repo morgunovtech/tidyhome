@@ -66,16 +66,24 @@ in_time() { ! late || { WHY="the time for it was over"; return 1; }; }   # see f
 
 # --- versions that are not to be taken: the file refused-APP, lines "second|always<TAB>tag"
 refusals() { # APP -> those that hold now, a line each
-  local at tag clock text="" early=0
+off_the_clock() { # SECOND, of CLOCK: it lies before the last night, or too far behind it, and so nobody knows how old anything is. The file "clock": see read_clock
+  local seen="" skipped=""
+  [ "$1" -ge "$RELEASED" ] || return 0
+  read -r seen skipped _ 2>/dev/null < <(cat "$(state clock)" 2>/dev/null)
+  whole_numbers "$seen" "$skipped" || return 1
+  seen=$((seen - skipped))
+  [ "$1" -lt "$seen" ] || [ $(($1 - seen)) -gt "$JUMP" ]
+}
+  local at tag clock text="" early=0 sure=1
   [ -e "$(state "refused-$1")" ] || return 0
-  clock="$(by_clock)"
+  clock="$(by_clock)"; ! off_the_clock "$clock" || sure=0
   while IFS=$'\t' read -r at tag; do
     [ -n "$tag" ] || continue
     # "early": the server did not know the time then, a board without a battery begins in 1970. The seven days begin when it does.
-    if [ "$at" = early ] && [ "$clock" -ge "$RELEASED" ]; then at=$clock early=1; fi
+    if [ "$at" = early ] && [ $sure = 1 ]; then at=$clock early=1; fi
     text+="$at"$'\t'"$tag"$'\n'
     # A second that lies ahead: the clock was wrong then or is now. Not known is refused.
-    [[ "$at" =~ ^[1-9][0-9]{0,15}$ ]] && [ "$at" -le "$clock" ] && [ $((clock - at)) -ge "$WEEK" ] || printf '%s\n' "$tag"
+    [[ "$at" =~ ^[1-9][0-9]{0,15}$ ]] && [ $sure = 1 ] && [ "$at" -le "$clock" ] && [ $((clock - at)) -ge "$WEEK" ] || printf '%s\n' "$tag"
   done <"$(state "refused-$1")"
   [ $early = 0 ] || [ "$DRY" = 1 ] || keep_refused "$1" "${text%$'\n'}"
 }
@@ -89,7 +97,7 @@ refused() { [ -n "$2" ] && [[ $'\n'"$(refusals "$1")"$'\n' = *$'\n'"$2"$'\n'* ]]
 refuse() { # APP TAG [always]. 1: it could not be written down
   local at tag now text=""
   named "$1" && [ -n "$2" ] || return 1
-  now="$(by_clock)"; [ "$now" -ge "$RELEASED" ] || now=early
+  now="$(by_clock)"; ! off_the_clock "$now" || now=early
   [ "${3:-}" != always ] || now=always
   if [ -e "$(state "refused-$1")" ]; then
     while IFS=$'\t' read -r at tag; do
