@@ -41,7 +41,7 @@ It deletes nothing of yours. While nobody looks at it only the first four lines 
 
 ### The night clean-up
 
-It deletes. What and when: [README](README.md#the-night-clean-up). It is on after the installation; `sudo /etc/tidyhome/tidyhome tidy off` switches off the whole night, this and the app updates.
+It deletes. What and when: [the guide](docs/GUIDE.md#the-night-clean-up). It is on after the installation; `sudo /etc/tidyhome/tidyhome tidy off` switches off the whole night, this and the app updates.
 
 | What | Why |
 |---|---|
@@ -65,7 +65,7 @@ What stays open: if a folder is moved at the very moment of an `rm`, the up to 1
 
 ### The app updates
 
-They change your apps. How, and what they cannot see: [README](README.md#app-updates-at-night). They are on after the installation; `UPDATE=0` in `/etc/tidyhome/settings.conf` switches them off.
+They change your apps. How, and what they cannot see: [the guide](docs/GUIDE.md#app-updates-at-night). They are on after the installation; `UPDATE=0` in `/etc/tidyhome/settings.conf` switches them off.
 
 | What | Why |
 |---|---|

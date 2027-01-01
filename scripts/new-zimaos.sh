@@ -26,4 +26,4 @@ gh issue create --title "$title" --body "ZimaOS $new is out. What a person looks
 | The server restarted: the screen and all the apps are back | |
 | \`off\`, \`on\`, then \`uninstall\`: ZimaOS's own page | |
 
-All seen: add $new to \`TESTED\` in \`src/tidyhome\` and to the table in the README."
+All seen: add $new to \`TESTED\` in \`src/tidyhome\` and to the table in docs/GUIDE.md and the version in the README."
