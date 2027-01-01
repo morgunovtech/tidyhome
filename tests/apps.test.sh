@@ -360,6 +360,14 @@ sed -i 's/12 x/9000 x/' "$T/slow/du"
 rm "$T/slow/du"; printf '#!/bin/bash\n[ "$1" = -k ] || exec %s "$@"\n[ "$4" != find ] || sleep 2\nexec "${@:4}"\n' "$(type -P timeout)" >"$T/slow/timeout"; chmod +x "$T/slow/timeout"
 ( PATH="$T/slow:$PATH" LOOK=2; is "data: no time is left after the names" "$(data)" "$base"; exit $bad ) || bad=1
 rm "$T/slow/timeout"
+# The limits go by the seconds since the server was started, not by $SECONDS, which moves with its clock. Here an hour passes in one of them only.
+hour_on="rm '$T/proc/uptime'; echo '99999999.1 1' >'$T/proc/uptime'"
+printf '#!/bin/bash\n[[ " $* " != *" -print "* ]] || { %s; }\nexec %s "$@"\n' "$hour_on" "$(type -P find)" >"$T/slow/find"; chmod +x "$T/slow/find"
+( PATH="$T/slow:$PATH"; is "data: the time for looking goes by the start of the server" "$(data)" "$base"; exit $bad ) || bad=1
+ln -sfn /proc/uptime "$T/proc/uptime"; rm "$T/slow/find"
+printf '#!/bin/bash\n%s\nexec %s "$@"\n' "$hour_on" "$(type -P du)" >"$T/slow/du"; chmod +x "$T/slow/du"
+( PATH="$T/slow:$PATH"; is "data: and that for measuring with it" "$(data)" "$base"; exit $bad ) || bad=1
+ln -sfn /proc/uptime "$T/proc/uptime"; rm "$T/slow/du"
 php="why its program lies in a large folder outside /DATA/AppData;"
 : >"$R/media/Films/large/version.php"; is "data: its program lies in the large folder" "$(data)" "$php"
 mv "$R/media/Films/large/version.php" "$R/media/Films/large/deep/INDEX.PHP"; is "data: its program, one level down" "$(data)" "$php"

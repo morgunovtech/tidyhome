@@ -357,9 +357,10 @@ PEEK='set -o pipefail
   [ $rc = 0 ] || for f; do [ ! -e "$f" ] || head -c 16 -- "$f" >/dev/null 2>&1 || { echo unread; exit; }; done'
 looked() { # PATH SECONDS [FOLDER…]: it was looked through, but for these places in it, and no database lies there.
   # 1: one does, or that is not known, and WHY says it
-  local out top="$1" long="$2" begun=$SECONDS p but=()
+  local out top="$1" long="$2" begun p but=()
   WHY="a database lies in a large folder outside /DATA/AppData"
   [ "$long" -gt 0 ] || return 1
+  begun="$(ticks)"
   shift 2
   for p; do   # find takes a path for a pattern, and one that fits more than the place itself would hide data
     p="$top/$p" p="${p//\\/\\\\}" p="${p//\*/\\*}" p="${p//\?/\\?}" p="${p//\[/\\[}"
@@ -371,7 +372,7 @@ looked() { # PATH SECONDS [FOLDER…]: it was looked through, but for these plac
   # The names first, and the first one ends it: they cost little, and the reading is slow. find itself says them, for one that is
   # said by a program it starts is lost when that is killed.
   out="$(set -o pipefail; LC_ALL=C timeout -k 5 "$long" find "$top" "${but[@]}" \( "${SIGNS[@]}" \) -print 2>/dev/null | head -c 1)" && [ -z "$out" ] || return 1
-  long=$((long - SECONDS + begun))
+  long=$((long - $(ticks) + begun))
   [ "$long" -gt 0 ] || return 1
   out="$(LC_ALL=C timeout -k 5 "$long" find "$top" "${but[@]}" -type f -size +15c "${MEDIA[@]}" -exec bash -c "$PEEK" _ {} + 2>/dev/null)" && [ -z "$out" ] || return 1
   WHY=""
@@ -493,7 +494,7 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
     if inside "$REAL" "$ROOT/DATA/AppData"; then
       [ $shared = 0 ] || { cannot "another app uses one of its folders"; return; }
     else
-      begun=$SECONDS SIZE=""
+      begun="$(ticks)" SIZE=""
       # Shared: whatever its size, it is nobody's to roll back.
       [ $shared = 1 ] || kilobytes "$REAL" || { cannot "one of its folders cannot be measured"; return; }
       if [ -z "$SIZE" ] || [ "$SIZE" -gt "$LARGE" ]; then
@@ -504,7 +505,7 @@ data_of() { # APP -> "number<TAB>copy|out<TAB>path", see the head of this file
           out+=("${nums[i]}"$'\t'"out"$'\t'"$REAL"); continue
         fi
         [ $shared = 0 ] && t="a large folder outside /DATA/AppData" || t="a folder that another app uses too"
-        looked "$REAL" $((LOOK - SECONDS + begun)) || { cannot "a database lies in $t"; return; }
+        looked "$REAL" $((LOOK - $(ticks) + begun)) || { cannot "a database lies in $t"; return; }
         # An app in PHP writes its new program over the old one there, and the old image does not start on that.
         [ ! -d "$REAL" ] || nothing "$REAL" -maxdepth 2 -type f -iname '*.php' || { cannot "its program lies in $t"; return; }
         out+=("${nums[i]}"$'\t'"out"$'\t'"$REAL"); continue

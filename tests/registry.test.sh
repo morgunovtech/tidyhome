@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.." || exit 1
 for i in curl jq python3; do command -v "$i" >/dev/null || { echo "skip  the registries: no $i here"; exit 0; }; done
 [ -n "${EPOCHREALTIME:-}" ] || { echo "skip  the registries: it needs Bash 5"; exit 0; }
 . src/tidy-registry.sh
+# shellcheck disable=SC2034  # for "ticks"
+PROC=/proc; eval "$(grep '^ticks() ' src/tidy-update.sh)"   # what its limits go by
 bad=0
 ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1${2:+: $2}"; bad=1; }
@@ -309,6 +311,7 @@ get "quay.io" quay.io/a/b "1.2.3 latest"; is "it asks itself for the token" "$(h
 get "the bench on 127.0.0.1, without a token" "127.0.0.1:$port/a/open" "1.2.3 latest"; is "by plain http" "$(hosts) $(grep -c -- '--proto =http ' "$T/called")" "http://127.0.0.1:$port 1"
 get "the bench with a token" "127.0.0.1:$port/a/b:1.0" "1.2.3 latest"
 get "all pages" a/pages "0.0.0 0.0.1 1.0.0 1.0.1 2.0.0 2.0.1 3.0.0"; is "one token for all of them" "$(grep -c '/token' "$T/asked")" 1
+fresh; is "all pages, though the clock of the server is set forward meanwhile" "$(eval "$(declare -f registry_page | sed '1s/.*/real_page ()/')"; registry_page() { SECONDS=$((SECONDS + 4000)); real_page; }; tags a/pages | sort | xargs)" "0.0.0 0.0.1 1.0.0 1.0.1 2.0.0 2.0.1 3.0.0"
 get "the next page as a whole address, among other links" quay.io/a/absolute "1.0.0 2.0.0"
 for i in upper spaced; do get "the next page written another way: $i" a/$i "1.0.0 2.0.0"; done
 get "a token that ran out in the middle" a/expired "1.0.0 2.0.0"

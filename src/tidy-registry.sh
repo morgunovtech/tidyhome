@@ -67,7 +67,7 @@ registry_image() { # IMAGE[:TAG] -> REG_HOST REG_NAME REG_TAG, read the way Dock
 registry_tag() { local LC_ALL=C; [ ${#1} -le 128 ] && [[ "$1" == [A-Za-z0-9_]* && "$1" != *[!A-Za-z0-9._-]* ]]; }   # no =~: that takes 3 s for 30000
 
 registry_ask() { # GET|HEAD HOST PATH [TOKEN] -> REG_STATUS REG_SAID REG_BODY. The only place that speaks to anybody
-  local LC_ALL=C url="https://$2$3" only="=https" wait=$((REG_END - SECONDS)) how=(-D -) line key code="" end
+  local LC_ALL=C url="https://$2$3" only="=https" wait=$((REG_END - $(ticks))) how=(-D -) line key code="" end
   end="end-$RANDOM-$RANDOM-$RANDOM"   # the last line, with how it ended: a word that no registry can say. Why so: "steps" in src/tidy
   REG_STATUS=0 REG_BODY="" REG_SAID=()
   case "$2" in
@@ -165,7 +165,7 @@ tags() { # IMAGE
   local path list=() pages=0 NEXT PAGE
   WHY="" UNREACHED=0
   registry_image "$1" || return 1
-  REG_TOKEN="" REG_END=$((SECONDS + REGISTRY_TOTAL)) path="/v2/$REG_NAME/tags/list?n=1000"
+  REG_TOKEN="" REG_END=$(($(ticks) + REGISTRY_TOTAL)) path="/v2/$REG_NAME/tags/list?n=1000"
   while [ -n "$path" ]; do
     [ $((pages += 1)) -le "$REGISTRY_PAGES" ] || { registry_long; return 1; }
     registry_get GET "$path" || return 1
@@ -179,7 +179,7 @@ digest_of() { # IMAGE[:TAG]
   local LC_ALL=C
   WHY="" UNREACHED=0
   registry_image "$1" || return 1
-  REG_TOKEN="" REG_END=$((SECONDS + REGISTRY_TOTAL))
+  REG_TOKEN="" REG_END=$(($(ticks) + REGISTRY_TOTAL))
   registry_get HEAD "/v2/$REG_NAME/manifests/$REG_TAG" || return 1
   [[ "${REG_SAID[docker-content-digest]:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || { registry_strange; return 1; }
   registry_print "${REG_SAID[docker-content-digest]}"
@@ -190,7 +190,7 @@ layers_of() { # IMAGE[:TAG|@DIGEST] -> "digest<TAB>bytes" for each layer of the 
   WHY="" UNREACHED=0
   registry_image "${1%@*}" || return 1
   ref="$REG_TAG"; [[ "$1" != *@* ]] || ref="${1##*@}"
-  REG_TOKEN="" REG_END=$((SECONDS + REGISTRY_TOTAL))
+  REG_TOKEN="" REG_END=$(($(ticks) + REGISTRY_TOTAL))
   for _ in 1 2; do
     registry_tag "${ref#sha256:}" && registry_get GET "/v2/$REG_NAME/manifests/$ref" || return 1
     list="$(printf '%s' "$REG_BODY" | jq -r --arg m "$(uname -m)" 'def digest: strings | select(startswith("sha256:") and length == 71 and (.[7:] | explode | all(.[]; (. >= 48 and . <= 57) or (. >= 97 and . <= 102))));
