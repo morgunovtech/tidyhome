@@ -541,12 +541,14 @@ stopped() { # STEP WHAT: adds to REASON where the night ended
   REASON="${REASON:+$REASON, and }it stopped$at, $2"
 }
 steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something, REASON says which
-  local s b kind name sum rc why end ended="" broken=0
+  local s b kind name sum rc why end ended="" broken=0 WHY=""
   # How a step ended is its own last line. To wait for its process would be shorter, but while other programs start in the loop
   # Bash 5.2 now and then answers -1 for a step that ended well. The word before the code is a new one each night: no name of a
   # file, an image or an app can say it. Without that line the step was cut off.
   end="end-$RANDOM-$RANDOM-$RANDOM"
   TOTAL=0 TAKEN=0 REASON=""
+  # A wrong answer of one of them could make a needed image, a file or a copy look old.
+  able "${CLEANING[@]}" || { REASON="$WHY, so nothing was deleted"; return 1; }
   for s in ${STEPS[@]+"${STEPS[@]}"}; do
     [ -z "$ended" ] || [[ "$s" = @(clean_copies|clean_fetched) ]] || continue
     sum=0 why="" rc=""
@@ -612,6 +614,7 @@ cut_off() { # 0: an update was, and something of it is still to be done
 # much of that would look like a word about an app. So each is asked one small thing first whose answer is known.
 WAY_BACK=(cat cmp cp cut df du find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
 NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)
+CLEANING=(cat cut df du find grep head jq readlink realpath sort stat tail timeout tr awk)   # what the clean-up judges with. wc and gzip only prove a copy there, and it is not made without them
 UNABLE=""   # one of them does not work, or see UNREAD: then no app is updated in this night, or no other one, and this says why
 does() { # PROGRAM: it does what it is asked
   local LC_ALL=C self="${BASH_SOURCE[0]}"
@@ -850,6 +853,8 @@ the_night() {
   rest=""
   if [ "$LEFT" != 0 ]; then rest="what an update has left could not be put right"; elif [ "$OPEN" != 0 ] || cut_off; then rest="$STILL_OPEN"; fi
   [ -z "$NO_DATA" ] || rest="${rest:+$rest, and }$NO_DATA"
+  # One program, and both of it: said once.
+  if [ -n "$UNABLE" ] && [ "$REASON" = "${UNABLE%, so no app was updated}, so nothing was deleted" ]; then REASON="${REASON%nothing was deleted}no app was updated and nothing deleted" UNABLE="" good=1; fi
   [ -z "$UNABLE" ] || rest="${rest:+$rest, and }$UNABLE"
   [ -z "$DOUBT" ] || rest="${rest:+$rest, and }$DOUBT, so from then on no app was updated and nothing deleted"
   if [ -n "$clock" ]; then

@@ -1554,16 +1554,18 @@ for i in awk cat cmp curl cut date df du find grep head jq realpath rsync sed sh
 is "one that is not there does not either" "$(night does no-such-program)" 1
 ill() { mkdir -p "$T/ill"; printf '#!/bin/sh\n%s\n' "$2" >"$T/ill/$1"; chmod +x "$T/ill/$1"; }   # PROGRAM WHAT: from now on it does only that
 did_ill() { ( PATH="$T/ill:$PATH"; hour >/dev/null ); called; }
-anew; ill sort 'exit 0'; is "sort says nothing: no app is updated, the clean-up goes on" "$(did_ill) $(of state)" "rest clean unused []  unknown"
-is "and the reason names it" "$(cat "$S/why") $(says '^No app is updated: the program sort is missing')" "the program sort is missing or does not work as it must, so no app was updated 1"
+anew; ill sort 'exit 0'; is "sort says nothing: no app is updated, and nothing is deleted" "$(did_ill) $(of state)" "rest  unknown"
+is "and the reason names it" "$(cat "$S/why") $(says '^No app is updated: the program sort is missing')" "the program sort is missing or does not work as it must, so no app was updated and nothing deleted 1"
 rm -r "$T/ill"; at $((2 * DAY)); is "it works again: the next night updates" "$(did) $(of state)" "rest all a b c clean unused []  ok"
 anew; ill curl 'exit 1'; is "without curl what was cut off is finished all the same" "$(did_ill) $(of state)" "rest all clean unused []  unknown"
 echo UPDATE=0 >"$H/settings.conf"; is "UPDATE=0: nobody needs it" "$(did_ill) $(of state)" "rest all clean unused []  ok"
+ill awk 'exit 0'; is "but the clean-up judges with its own: with UPDATE=0 nothing is deleted either" "$(did_ill) $(of state) $(cat "$S/why")" "rest  unknown the program awk is missing or does not work as it must, so nothing was deleted"
+( PATH="$T/ill:$PATH"; hour tidy_dry >/dev/null ); is "and a dry run says so" "$(called)$(says 'Not finished: the program awk is missing')" 1; rm "$T/ill/awk"
 anew; ill jq 'exit 0'; mkdir -p "$COPIED/kept/a"; printf '%064d\n' 1 >"$COPIED/kept/a/started"; echo x >"$COPIED/kept/a/begun"
 is "an update was cut off, and the way back lacks a program: what is paused goes on, the rest waits, and the journal says why" \
-  "$(did_ill) $(journaled | grep -c 'still not finished: the program jq is missing') $(grep -c 'still not finished.*the program jq' "$S/why")" "rest clean unused []  1 1"
+  "$(did_ill) $(journaled | grep -c 'still not finished: the program jq is missing') $(grep -c 'the program jq.*still not finished' "$S/why")" "rest  1 1"
 rm -r "$T/ill"; ill du 'exit 1'
-is "the way back measures with du too: without it the rest waits as well" "$(did_ill) $(journaled | grep -c 'still not finished: the program du is missing')" "rest clean unused []  1"
+is "the way back measures with du too: without it the rest waits as well" "$(did_ill) $(journaled | grep -c 'still not finished: the program du is missing')" "rest  1"
 rm -r "$T/ill"
 
 # --- what a failure stops
