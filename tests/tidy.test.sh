@@ -2161,6 +2161,13 @@ start; rm "$T/bus.url"; md 1 idle; sleeps; is "ZimaOS takes no notices: the mess
 sleeps; is "they take them again: the notice comes, without a second message" "$(told_of)" "|$w"
 curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; sleeps; is "closed by a person after that: it stays away" "$(told_of)" "|"
 
+start; rm "$T/bus.url"; md 1 idle; sleeps; word >/dev/null; bus; md 1 recover; sleeps; w="Family: the array is making its spare copy again"
+is "a notice that was never shown comes the next night, though the word is another one and no worse" "$(told_of)" "|$w"
+rm "$T/bus.url"; md 1 idle; sleeps; bus; sleeps; is "ZimaOS was silent in the night of another word: the notice follows a night later" "$(told_of)" "|Family: a disk of the array is missing, so there is no spare copy now"
+rm "$T/bus.url"; md 1 recover; sleeps; bus; curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; sleeps; is "but not one that a person has closed" "$(told_of)" "|"
+start; md 1 idle; night eval 'eval "real_$(declare -f keep)"; keep() { [ "$1" != health-cards ] && real_keep "$@"; }; tidy_run' >/dev/null
+is "the list of notices cannot be written: they are put all the same" "$(cards)" "Family: a disk of the array is missing, so there is no spare copy now"; word >/dev/null
+
 # Off
 start; md 1 idle; sleeps; echo HEALTH=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "HEALTH=0: the notice is taken away, not a word" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"
 is "and said so" "$(night health_line >/dev/null; cat "$T/said")" "Health of the disks: not looked at, settings.conf says so (HEALTH)."

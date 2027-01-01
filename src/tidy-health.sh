@@ -350,7 +350,7 @@ health_night() { # never ends the night: what goes wrong here is a line in the j
   done <<<"$FOUND"
   unseen
   remember_places
-  keep health-cards "$(printf '%s\n' "$(owed_cards)" ${cards[@]+"${cards[@]}"} | sort -u)"
+  due_cards
   # First on the disk, then told: a power cut may repeat a word, not lose it.
   keep_health || { journal "What was found out about the health of the disks could not be written down"; }
   show_cards
@@ -416,19 +416,33 @@ remember_places() { # the arrays and the disks inside the server: a later night 
   done 2>/dev/null <"$STATE/health-seen"
   keep health-seen "${text%$'\n'}"
 }
-owed_cards() { grep -xE '[0-9a-f]{16}' "$STATE/health-cards" 2>/dev/null; }   # the keys whose notice ZimaOS has not taken yet. On the disk first, so a power cut loses none
-show_cards() { # the new ones and those of earlier nights
-  local key left=""
-  for key in $(owed_cards); do
-    case " ${cards[*]-} " in *" $key "*) health_card "$key" ;; *) health_card "$key" again ;; esac || left+="$key"$'\n'
+# The notices that ZimaOS has not taken yet, the file "health-cards": "KEY again" was never shown and comes by all means, "KEY follow" is another word for
+# one that is there. Written before the first is put, so a power cut loses none.
+declare -A DUE=()
+due_cards() { # those of earlier nights, and "cards" of this one
+  local key how text=""
+  DUE=()
+  while read -r key how; do [[ "$key $how" =~ ^[0-9a-f]{16}\ (again|follow)$ ]] && DUE[$key]=$how; done 2>/dev/null <"$STATE/health-cards"
+  for key in ${cards[@]+"${cards[@]}"}; do
+    [ "$(cut -f6 <<<"${HEALTH_OF[$key]:-}")" != fault ] || DUE[$key]=again
+    DUE[$key]=${DUE[$key]:-follow}
   done
+  for key in ${DUE[@]+"${!DUE[@]}"}; do text+="$key ${DUE[$key]}"$'\n'; done
+  keep health-cards "${text%$'\n'}" || journal "Which notices about the health of the disks are to be put could not be written down"
+}
+show_cards() {
+  local key left=""
+  for key in ${DUE[@]+"${!DUE[@]}"}; do health_card "$key" "${DUE[$key]}" || left+="$key ${DUE[$key]}"$'\n'; done
   keep health-cards "${left%$'\n'}"
 }
-health_card() { # KEY [again]: the notice of ZimaOS follows how it is now. One that a person has closed comes back only with something worse. 1: ZimaOS did not take it
-  local aspect worst was figure owed name id="tidyhome:health:$1"
-  IFS=$'\t' read -r aspect worst was figure _ owed _ name <<<"${HEALTH_OF[$1]:-$'-\t-\tok\t-\t0\t-\t0\t-'}"
+health_card() { # KEY again|follow: the notice of ZimaOS follows how it is now. One that a person has closed comes back only with something worse. 1: ZimaOS did not take it
+  local aspect worst was figure name id="tidyhome:health:$1"
+  IFS=$'\t' read -r aspect worst was figure _ _ _ name <<<"${HEALTH_OF[$1]:-$'-\t-\tok\t-\t0\t-\t0\t-'}"
   if [ "$was" = ok ]; then bus DELETE "/ysk/$id" >/dev/null && return 0; [ ! -e "$BUS" ] || journal "ZimaOS did not take a notice away"; return 1; fi
-  if [ "$owed" != fault ] && [ -z "${2:-}" ] && [[ "$worst" != @(hot|full) ]] && ! card_there "$id"; then return 0; fi
+  if [ "$2" = follow ] && [[ "$worst" != @(hot|full) ]]; then
+    bus GET /ysk >/dev/null || { [ ! -e "$BUS" ] || journal "ZimaOS did not tell which notices it shows"; return 1; }
+    card_there "$id" || return 0
+  fi
   card_put "$id" "$(fault_text "$aspect" "$was" "$figure" "$name")" || { journal "ZimaOS did not keep a notice about the health of a disk"; return 1; }
 }
 tell_health() { # the words that are owed. An address that does not answer for the first one is not asked for the next

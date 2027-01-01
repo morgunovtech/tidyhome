@@ -201,7 +201,7 @@ examine() { # what each disk says of itself and when it said so, into $RUN/healt
   local path d out line old new="" hot asked more who file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first
   for path in "$SYS"/block/{sd,nvme,mmcblk}*; do
     [ -e "$path" ] || continue
-    d="${path##*/}"; who="$(cat "$path/device/wwid" "$path/wwid" "$path/device/cid" 2>/dev/null | cksum | cut -d' ' -f1)"
+    d="${path##*/}"; who="$(cat "$path/device/wwid" "$path/wwid" "$path/device/cid" "$path/diskseq" "$path/size" 2>/dev/null | cksum | cut -d' ' -f1)"
     # A line of four fields is of 1.4.0 and before, until the server restarts.
     old="$(grep -E "^$d (.* $who|[^ ]+ [^ ]+ [^ ]+)\$" "$RUN/health" 2>/dev/null)"
     read -r _ _ _ asked more <<<"$old"; [ -z "$old" ] || [ -n "$more" ] || old+=" 0 0 0 none $who"; [[ "$asked" =~ ^[0-9]+$ ]] || asked=0
