@@ -1044,20 +1044,49 @@ const atOnce = async (how) => {
 };
 // The second look is for that moment only. "asleep": the page stands still right after the tick, as on a locked phone, and meanwhile the other
 // window has the last word. "login": somebody else has signed in meanwhile. In both the profile stays as it was written last.
+// The tick is one that the look would lay again: "do not update".
 const notNow = async (how) => {
-  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), first = { v: 1, told: true, toldUpdates: true, skip: ["demo3"] }, a = await ready(s, first), b = await ready(s, first);
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), first = { v: 1, told: true, toldUpdates: true }, a = await ready(s, first), b = await ready(s, first);
   const skips = () => b.js(`${PROFILE}.then((d) => (d.skip || []).join())`), what = `a second look that is not wanted, ${how}`;
   await openUpdates(a);
   await tick(a, "Photos");
-  ok(await a.until(`${STATUS} === "${SAVED}"`, 3000), `${what}: the first choice is saved`, await a.js(STATUS));
+  ok((await a.until(`${STATUS} === "${SAVED}"`, 3000)) && (await skips()) === "demo3", `${what}: the first choice is saved`, await a.js(STATUS));
   if (how === "asleep") await a.c("Debugger.enable"), await a.c("Debugger.pause");
   else await a.js(`localStorage.setItem("access_token", localStorage.getItem("access_token") + " ")`);
   await putProfile(b, first);
   if (how === "asleep") await wait(6000), await a.c("Debugger.resume"), await a.c("Debugger.disable");
   await wait(4000);
-  ok((await skips()) === "demo3", `${what}: the later choice stays`, await skips());
+  ok((await skips()) === "", `${what}: the later choice stays`, await skips());
   ok(!a.errors.length, `${what}: no errors of ours`, a.errors);
   a.close(), b.close(), s.stop();
+};
+// The second look lays only "do not update" again. One window takes an app off the list, the other puts it back and closes: it stays on the list.
+const leftAlone = async () => {
+  const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), first = { v: 1, told: true, toldUpdates: true, skip: ["demo3"] }, a = await ready(s, first), b = await ready(s, first);
+  const skips = () => a.js(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join())`), is = (x) => a.until(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join() === "${x}")`, 1500);
+  await openUpdates(a), await openUpdates(b);
+  await tick(a, "Photos");
+  ok(await is(""), "a later \"do not update\": the first window has taken the app off", await skips());
+  // Its box still shows the tick, so it takes two clicks.
+  await tick(b, "Photos", "Photos");
+  ok(await is("demo3"), "a later \"do not update\": the second window has put it back", await skips());
+  b.close();
+  await wait(4000);
+  ok((await skips()) === "demo3", "a later \"do not update\": the second look of the first window leaves it", await skips());
+  // Several at once, and another window wipes out all of it: only "do not update" comes back.
+  await a.reload(), await a.until(DRAWN), await openUpdates(a);
+  await tick(a, "Photos", "Music", "Notes");
+  ok(await is("demo5,demo8"), "several choices at once are saved", await skips());
+  await putProfile(a, { ...first, unskipped: { demo5: 1000, demo12: 1000 } });
+  ok(await a.until(`${PROFILE}.then((d) => d.skip.slice().sort().join() === "demo3,demo5,demo8")`, 5000), "wiped out: every \"do not update\" comes back, and no app is taken off the list", await skips());
+  ok(await a.js(`${PROFILE}.then((d) => Object.keys(d.unskipped).join() === "demo12")`), "what came back is not noted as taken off any more", await a.js(PROFILE));
+  // On and off again in one window: the earlier of the two is not laid again.
+  await a.reload(), await a.until(DRAWN), await openUpdates(a);
+  await tick(a, "Git", "Git");
+  await wait(4000);
+  ok((await skips()) === "demo3,demo5,demo8", "ticked and emptied in one window: it stays empty", await skips());
+  ok(!a.errors.length && !b.errors.length, "a later \"do not update\": no errors of ours", [...a.errors, ...b.errors]);
+  a.close(), s.stop();
 };
 // The settings are open while the server tells something new of an app.
 const newsOfAnApp = async () => {
@@ -1631,7 +1660,7 @@ const GROUPS = {
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
-  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("login"), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
+  choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("login"), leftAlone(), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
   word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
   news: () => [news(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],

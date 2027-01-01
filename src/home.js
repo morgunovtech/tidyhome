@@ -281,7 +281,14 @@ var GS = (function () {
               return x.change;
             })
             .reduce(lay, s);
-          return { skip: all.skip, unskipped: all.unskipped };
+          /* Only what leaves an app alone is laid again, so the worst a late look can do is to leave an app alone: a lost "update it" waits until somebody ticks again. */
+          var gone = all.skip.filter(function (id) {
+            return s.skip.indexOf(id) < 0;
+          });
+          gone.forEach(function (id) {
+            delete s.unskipped[id];
+          });
+          return { skip: s.skip.concat(gone), unskipped: s.unskipped };
         }
         if (JSON.stringify(clean(lay(s, again))) !== JSON.stringify(clean(s))) {
           return Z.save(again, true, true);
