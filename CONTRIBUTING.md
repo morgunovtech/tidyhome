@@ -31,7 +31,7 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 4. **What a server does not have is not offered.** What could not be checked is grey, never green.
 5. **Colour only when something must be done.**
 6. **No dependencies**: Bash and the tools ZimaOS ships, plain JavaScript and CSS.
-7. **What could not be checked is not deleted.** What the night deletes stands in the README, and a dry run shows it. The clean-up deletes no containers, no volumes, nothing of `/DATA/AppData`. Every new thing that goes needs a test of what must stay beside it.
+7. **What could not be checked is not deleted.** What the night deletes stands in docs/GUIDE.md, and a dry run shows it. The clean-up deletes no containers, no volumes, nothing of `/DATA/AppData`. Every new thing that goes needs a test of what must stay beside it.
 8. **No app is changed without a way back.** First a whole copy of its data and a trial on it, then the change. What cannot be copied is left alone. A new step needs a test that pulls the plug after it.
 9. **Nothing hidden**: no minified code, no downloads at run time but the images of the owner's own apps, no text from the server put into the page as HTML.
 
