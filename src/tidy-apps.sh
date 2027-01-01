@@ -85,6 +85,19 @@ by_compose() { # SECONDS APP ARGUMENTS…: the one way Compose is called for an 
 }
 compose() { by_compose "$1" "$2" -f "$APPS/$2/docker-compose.yml" "${@:3}"; }   # the same for its own file. "-f": no compose.yaml or docker-compose.override.yml beside it is read
 named() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+SHARED="another app or container uses the same tag of its image"
+shares_tag() { # APP IMAGES, one in a line: is one of them a tag that is fetched anew, and has a container of another folder that name too, be it a stopped
+  # one? An update moves the tag, and the other one would get the new version unasked. 1: no; 2: that is not known, and WHY says why
+  local said name tag wanted="" all
+  WHY="$UNCLEAR"
+  said="$(jq -rn --arg i "$2" "$WORDS"'$i | split("\n")[] | . as $n | image | $n + "\t" + .tag' 2>/dev/null)" && [ -n "$2" ] && [ "$(cut -f1 <<<"$said")" = "$2" ] || return 2
+  while IFS=$'\t' read -r name tag; do ! floating "$tag" || wanted+="${wanted:+$'\n'}$name"; done <<<"$said"
+  WHY=""; [ -n "$wanted" ] || return 1
+  WHY="$SILENT"; all="$(described container)" || return 2
+  WHY="$SHARED"; is_true --arg dir "$APPS/$1" --arg trial "$TRIAL" --arg i "$wanted" "$WORDS"'($i | split("\n") | map(image)) as $wanted
+    | any(.[]; labelled("project.working_dir") != $dir and labelled("project") != $trial and ((.Config.Image // "") | . != "" and (image as $has | any($wanted[]; . == $has))))' <<<"$all" && return
+  case $? in 1) WHY=""; return 1 ;; *) WHY="$UNCLEAR"; return 2 ;; esac
+}
 read_spec() { # APP -> SPEC, the file with its compose as JSON. Read once, and again only when a file of the app or its values have changed
   local dir="$APPS/$1" is
   SPEC="" WHY="its docker-compose.yml cannot be read"

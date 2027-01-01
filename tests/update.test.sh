@@ -981,7 +981,7 @@ group_dates() { # versions of an older line, told by the day they were made
 }
 group_latest() { # a tag that moves
   local at=127.0.0.1:5000/probe app one two newest="0: it has the newest version | ok" wait="0: a big step waits for a week | ok"
-  local can="0: it has the newest version it can have | ok" not="0: what its tag points at now is not its next version | ok" no=$'1: a newer version did not work here | failed a newer version did not work here'
+  local can="0: it has the newest version it can have | ok" not="0: what its tag points at now is not its next version | ok" shared="another app or container uses the same tag of its image" no=$'1: a newer version did not work here | failed a newer version did not work here'
   machine l || return 1
   digest() { in_it l sh -c 'curl -fsSI -H "Accept: application/vnd.docker.distribution.manifest.v2+json" http://127.0.0.1:5000/v2/probe/manifests/'"$1"' | tr -d "\r" | sed -n "s/^Docker-Content-Digest: //Ip"'; }
   # One image under two digests: the manifest is written in another way.
@@ -991,6 +991,12 @@ m = u.urlopen(u.Request(at + sys.argv[1], headers={"Accept": kind})).read(); u.u
   in_it l app_at latest; app="$(same_app l)"
   is "it has not moved" "$(tonight l 0; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" "$newest"$'\nnone'
   in_it l latest_is 1.1.0; one="$(digest 1.1.0)"
+  # Two apps with this tag: an update would move it under the other one as well.
+  in_it l docker create --name second --label com.docker.compose.project=second --label com.docker.compose.project.working_dir=/var/lib/casaos/apps/second "$at" >/dev/null
+  two="$(in_it l docker inspect -f '{{.Id}} {{.Image}}' second)"
+  is "another app uses the same tag, be it a stopped one: left alone, and nothing is fetched" "$(tonight l 0; in_it l sh -c 'cat /run/pulls 2>/dev/null; echo none')" "1: $shared | skipped $shared"$'\nnone'
+  is "and neither is touched" "$(same_app l) $(in_it l docker inspect -f '{{.Id}} {{.Image}}' second)" "$app $two"
+  in_it l docker rm second >/dev/null; forget l
   is "it has moved" "$(tonight l 0)" $'try '"$at@$one"$'\nmove '"$at@$one"$'\n0: it has a new version | ok'
   is "the tag on this server has not" "$(in_it l docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$at:latest")" 1.0.0
   forget l

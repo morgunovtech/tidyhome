@@ -152,6 +152,30 @@ app m '{"web":{"image":"a/web:1.2.3"}}'; printf 'services:\n  web:\n    image: "
 is "movers: the image comes from a variable" "$(movers m | xargs)" "why its image is not written out in docker-compose.yml"
 printf "services:\n  web:\n    image: 'a/web:1.2.3'   # mine\n" >"$APPS/m/docker-compose.yml"
 is "movers: in quotes, with a comment" "$(movers m)" web
+
+# A tag that is fetched anew stands on the server once. What one app moves, the other one gets with its next start.
+app m '{"web":{"image":"a/web:latest"},"db":{"image":"b/db:latest"}}'
+shared() { WHY=""; shares_tag m "${1:-a/web:latest}"; echo "$?${WHY:+ $WHY}"; }
+move_on() { local MOVERS ENDS; called_right() { :; }; if may_move m; then echo yes; else echo "$ENDS: $WHY"; fi; }
+is "one tag: no other app has it" "$(shared) $(move_on)" "1 yes"
+for i in a/web a/web:latest docker.io/a/web:latest index.docker.io/a/web; do
+  app other '{"x":{"image":"'"$i"'"}}'; is "one tag: another app has it as $i" "$(shared) | $(move_on)" "0 $SHARED | stays: $SHARED"
+done
+is "one tag: written in another way in the app itself" "$(shared docker.io/a/web)" "0 $SHARED"
+jq 'map(if .Id == "id-other-x" then .State = {Running: false, Status: "exited", Pid: 0} else . end)' "$D/container.json" >"$T/c" && cp "$T/c" "$D/container.json"
+is "one tag: the other one is stopped" "$(move_on)" "stays: $SHARED"
+jq 'map(if .Id == "id-other-x" then .Config.Labels = null else . end)' "$D/container.json" >"$T/c" && cp "$T/c" "$D/container.json"
+is "one tag: a container that was started by hand" "$(move_on)" "stays: $SHARED"
+app other '{"x":{"image":"a/web:latest"}}'; : >"$D/silent"; is "one tag: Docker is silent: not known" "$(shared)" "2 $SILENT"; rm "$D/silent"
+is "one tag: jq says nothing: not known" "$(jq() { :; }; shared)" "2 $UNCLEAR"
+app other '{"x":{"image":"b/db:latest"}}'; is "one tag: only of a companion that does not move" "$(move_on)" yes
+for i in a/web:nightly ghcr.io/a/web:latest a/web2; do app other '{"x":{"image":"'"$i"'"}}'; is "one tag: another one, $i" "$(move_on)" yes; done
+app m '{"web":{"image":"a/web:1.2.3"}}'; app other '{"x":{"image":"a/web:1.2.3"}}'
+is "one tag: a fixed one does not move" "$(shared a/web:1.2.3) $(move_on)" "1 yes"
+app m '{"web":{"image":"a/web"},"cron":{"image":"a/web"}}'; app other '{"x":{"image":"c/none:1"}}'
+is "one tag: two services of one app" "$(move_on)" yes
+app m '{"web":{"image":"a/web:1.2.3"}}'
+jq 'map(select(.Id | startswith("id-other-") | not))' "$D/container.json" >"$T/c" && cp "$T/c" "$D/container.json"; rm -r "$APPS/other"
 alone
 
 # --- does it run, and as its files say

@@ -239,7 +239,7 @@ X
 }
 
 group_tag() { # the tag stays the same in the file, and another image comes to stand behind it
-  local old was digest
+  local old was digest mind
   machine t && in_it t app_at latest || return 1
   old="$(in_it t data_sum)" was="$(in_it t docker image inspect -f '{{.Id}}' 127.0.0.1:5000/probe:latest)"
   behind() { in_it t latest_is "$1"; in_it t docker pull -q "127.0.0.1:5000/probe@$(in_it t sh -c 'sha256sum </run/manifest | cut -d" " -f1 | sed s/^/sha256:/')"; }
@@ -252,9 +252,19 @@ group_tag() { # the tag stays the same in the file, and another image comes to s
   was="$(in_it t cksum /var/lib/casaos/apps/probe/docker-compose.yml)"
   stop_at t changed 'ANSWER=""; finish_rest; said move probe "$(printf "probe\t%s" '"$digest"')"'
   is "cut off after the tag" "$(night t night) $(in_it t version_now) $(in_it t data_sum)" "yes 1.0.0 $old"
+  in_it t docker create --name second 127.0.0.1:5000/probe >/dev/null
+  is "another container has got the same tag since the night began" "$(night t 'ANSWER=""; finish_rest; said move probe "$(printf "probe\t%s" '"$digest"')"') $(in_it t version_now)" "4: another app or container uses the same tag of its image 1.0.0"
+  in_it t docker rm second >/dev/null
   is "the good one" "$(night t 'ANSWER=""; finish_rest; said move probe "$(printf "probe\t%s" '"$digest"')"') $(in_it t version_now)" "yes 1.1.0"
   is "the file is as it was" "$(in_it t cksum /var/lib/casaos/apps/probe/docker-compose.yml)" "$was"
   is "and the tag has moved" "$(in_it t docker image inspect -f '{{.Id}}' 127.0.0.1:5000/probe:latest)" "$(in_it t docker image inspect -f '{{.Id}}' "$digest")"
+  # It was installed in the week after the update. The way back is not refused for it, but a person is told before.
+  in_it t docker create --name second 127.0.0.1:5000/probe >/dev/null
+  mind="another app or container uses the same image name, and may get the older version too when it is made anew"
+  like "back: it says that another one has the name, and asks" "$(night t 'back_app probe; echo $?' </dev/null)" "Mind: $mind."$'\nThis version will not be offered again, only the one after it.\nNothing was changed. To go back without this question: --yes\n2'
+  in_it t sh -c ': >/DATA/journal'
+  like "with --yes too, and it goes" "$(night t 'back_app probe --yes')" "Mind: $mind."
+  is "it is back, and the journal says the same" "$(in_it t version_now) $(in_it t grep -c "^probe: goes back to the version before; $mind" /DATA/journal)" "1.0.0 1"
 }
 
 group_parts() { # a database beside it, with something in its layer and in a volume without a name; data in another folder; a network that others are in

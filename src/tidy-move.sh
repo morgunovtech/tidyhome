@@ -55,6 +55,7 @@
 FORM=1
 KEEP_KEPT=$((7 * 86400)) KEEP_ASIDE=$((30 * 86400))
 PANEL="${TIDYHOME_PANEL:-/run/casaos/app-management.url}"   # where ZimaOS says at which port its panel is asked. Another place only for a test
+SHARED_NAME="another app or container uses the same image name, and may get the older version too when it is made anew"
 HAND="it was changed by hand meanwhile" HAND_FILE="its docker-compose.yml was changed by hand meanwhile" TORN="its copy is not as it was made" UNTOLD="Docker answers, but cannot tell its image" FOREIGN="another project on this server has the same name"
 GONE_APPS="the folder of the apps is not there, or nothing is in it"
 WAYS_OUT="connect the one from before, or if that is gone for good, remove the app in ZimaOS and install it anew"
@@ -547,6 +548,9 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
     [ "$old" != "$new" ] || return 1
     printf '%s\t%s\t%s\t%s\t%s\n' "$service" "$old" "$was" "$new" "$id"
   done 3<<<"$2" >"$3/images" || return 1
+  # Once more: the rehearsal has taken its time, and an app may have been installed meanwhile.
+  rc=0; shares_tag "$1" "$(cut -f2 "$3/images")" || rc=$?
+  [ $rc = 1 ] || return 1
   KEPT="$3"; mapfile -t MOVING <<<"$moving"
   if [ -n "$(pairs)" ]; then new_file "$1" "$(pairs)" "$3/new.yml" || return 1; else cp -- "$APPS/$1/docker-compose.yml" "$3/new.yml" || return 1; fi
   WHY="its data could not be copied"
@@ -614,6 +618,7 @@ let_out() { # APP [still]: is the version before back, and does it work? Then it
   drop "$1" || return 2
   WHY=""
 }
+also_of_others() ( shares_tag "$1" "$(cut -f2 "$KEPT/images")" )   # APP, after read_kept: a way back moves a tag that others use too. It is no reason not to go, but it is said
 come_back() { # APP [still], after "data-back": its data are the old ones. Now the file, the tags and its start. 0; 1: it does not work, the copy
   # stays; 2: not known yet
   local rc=0
@@ -626,6 +631,7 @@ come_back() { # APP [still], after "data-back": its data are the old ones. Now t
   [ $rc != 3 ] || { WHY="$HAND_FILE"; return 2; }
   [ $rc = 0 ] || { WHY="its docker-compose.yml could not be changed back"; return 1; }
   at_step file-back
+  ! also_of_others "$1" || journal "$1: goes back to the version before; $SHARED_NAME"
   tags_to 3 && unborn "$1" || { silent; return; }
   at_step tags-back
   wake "$1" || { silent; return; }
@@ -1036,6 +1042,7 @@ back_app() { # APP [--yes]
     echo "What was written since then is not in it any more. It is set aside in $COPIES/aside/$1 for 30 days."
     ! grep -q $'\tout\t' "$KEPT/folders" || echo "One of its folders is large or shared and was not copied: it stays as it is now."
   fi
+  ! also_of_others "$1" || echo "Mind: $SHARED_NAME."
   echo "This version will not be offered again, only the one after it."
   if [ "${2:-}" != --yes ]; then
     [ -t 0 ] || { echo "Nothing was changed. To go back without this question: --yes"; return 2; }

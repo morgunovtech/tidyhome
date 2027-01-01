@@ -349,7 +349,7 @@ update_app() { # APP
 }
 may_move() { # APP. Also for a dry run: the one place that knows the order. 0: MOVERS has the services; 1: ENDS says how a real look ends, the
   # name of a function from above, or empty: nothing is told
-  local list rc=0
+  local list one names="" rc=0
   MOVERS="" ENDS=""
   # Who is down is looked after by finish_all and by a person.
   ! is_down "$1" || { WHY="it is down after an update"; return 1; }
@@ -357,6 +357,10 @@ may_move() { # APP. Also for a dry run: the one place that knows the order. 0: M
   # "called_right" before anything is fetched: "move" would refuse such an app only after its rehearsal, every night.
   ENDS=stays; runs "$1" && faithful "$1" && called_right "$1" || return 1
   list="$(data_of "$1")" && MOVERS="$(movers "$1")" || { list="${MOVERS:-$list}"; WHY="${list#*$'\t'}"; return 1; }
+  while read -r one; do names+="${names:+$'\n'}$(named_image "$one")"; done <<<"$MOVERS"
+  shares_tag "$1" "$names" || rc=$?
+  [ $rc = 1 ] || return 1
+  rc=0
   ENDS=goes_on; ! lately "$1" || { WHY="less than a week has passed since its last update was begun"; return 1; }
   ENDS=fails; importing "$1" || rc=$?
   case $rc in 1) ;; 2) WHY="$UNCLEAR"; return 1 ;; *) WHY="it is taking in books just now"; return 1 ;; esac
