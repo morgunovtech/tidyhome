@@ -782,7 +782,7 @@ X
   night w 'rm -f "$(state clock)" "$(state refused-probe)"'
 }
 
-group_together() { side_by_side together_case versions digests; }
+group_together() { side_by_side together_case versions digests beside; }
 together_case() { # what chooses the version, tries it and moves the app, one after the other as in a night
   local n="$1" old turned="1: it does not answer as it did before | failed it does not answer as it did before"
   if [ "$n" = versions ]; then
@@ -814,6 +814,13 @@ together_case() { # what chooses the version, tries it and moves the app, one af
     is "$n: the one before is back with its data" "$(in_it "$n" version_now) $(in_it "$n" data_sum) $(policy "$n")" "1.1.0 $old always"
     is "$n: the bad one is refused, by its image too" "$(night "$n" 'refusals probe | cut -c1-7 | sort -u | paste -sd " " -')" "1.6.0 sha256:"
     is "$n: its image is not kept" "$(in_it "$n" docker image ls -q "127.0.0.1:5000/night:1.6.0" | wc -l)" 0
+  elif [ "$n" = beside ]; then # a part that stays gets another image between the rehearsal and the change
+    installed "$n" || return 1
+    with_side "$n"; has "$n" 1.1.0; has "$n" 1.2.0
+    is "$n: that was not tried" "$(night "$n" 'finish_rest; runs probe && faithful probe; passes probe "$(new 1.1.0)" && echo passed
+      { docker tag $IMAGE:1.2.0 side:1; docker rm -f side; cd $APPS/probe; DOCKER_CONFIG=/run/x docker compose up -d side; } >/dev/null 2>&1; said move probe "$(new 1.1.0)"') $(in_it "$n" version_now) $(night "$n" marks_left)" \
+      $'passed\n4: it was changed while its new version was tried 1.0.0 none'
+    is "$n: the next time it is tried with that one, and moved" "$(night "$n" update_to 1.1.0) $(in_it "$n" version_now)" "yes 1.1.0"
   else
     machine "$n" && in_it "$n" app_at latest && answers "$n" || return 1
     in_it "$n" latest_is 1.1.0

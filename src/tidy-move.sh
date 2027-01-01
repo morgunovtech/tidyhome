@@ -553,7 +553,7 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
   done 3<<<"$2" >"$3/images" || return 1
   # What works on the copy is put in place, and nothing else. Without a rehearsal ("move" alone, in a test) there is nothing to compare.
   WHY="it was changed while its new version was tried"
-  [ ! -e "$DESK/.tried" ] || [ "$(tried_of "$(cut -f1,4,5 "$3/images")")" = "$(cat "$DESK/.tried")" ] || return 1
+  [ ! -e "$DESK/.tried" ] || [ "$(tried_of "$(cut -f1,4,5 "$3/images"; staying "$3/images" "$3/boxes" 5)")" = "$(cat "$DESK/.tried")" ] || return 1
   # Once more: the rehearsal has taken its time, and an app may have been installed meanwhile.
   rc=0; shares_tag "$1" "$(cut -f2 "$3/images")" || rc=$?
   [ $rc = 1 ] || return 1
