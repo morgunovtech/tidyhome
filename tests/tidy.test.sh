@@ -1961,7 +1961,7 @@ hour tidy_dry >/dev/null; is "dry run: with all that in order it has its turn" "
 health_server() { # two disks as an array with btrfs, one inside, one on USB
   rm -rf "${T:?}/sys" "$T/health.run" "$T/smb" "$T/smart" "${R:?}/media"; docks
   mkdir -p "$T"/sys/block/{sda,sdb,sdc,sdd}/{device,queue} "$T/sys/block/md0/md" "$T/sys/class/block/md0/slaves" "$T/smart" "$T/smb" "$R/media/TM" "$R/dev/disk/by-uuid"
-  for d in sda sdb sdc sdd; do echo "naa.$d" >"$T/sys/block/$d/device/wwid"; echo 1000 >"$T/sys/block/$d/size"; echo 1 >"$T/sys/block/$d/queue/rotational"; mkdir -p "$T/sys/class/block/$d"; smart $d; done
+  for d in sda sdb sdc sdd; do echo "naa.$d" >"$T/sys/block/$d/device/wwid"; echo 1000 >"$T/sys/block/$d/size"; echo 1 >"$T/sys/block/$d/queue/rotational"; mkdir -p "$T/sys/class/block/$d"; smart "$d"; done
   ln -s "$T/sys/block/sda" "$T/sys/class/block/md0/slaves/sda"; ln -s "$T/sys/block/sdb" "$T/sys/class/block/md0/slaves/sdb"
   echo uuid-of-md0 >"$T/sys/block/md0/md/uuid"; md 0 idle
   mkdir -p "$T"/sys/fs/btrfs/u1/{devices/md0,devinfo/1}; btrfs 0
@@ -2079,8 +2079,8 @@ command -v python3 >/dev/null || { echo "skip  what is told of the disks: it nee
 with_server || return 1
 steps="one"; health_tools; bus
 start() { health_server; rm -f "$T/refuse" "$T/forget"; curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard" "$T/journal"
-  echo "NOTIFY_URL=http://127.0.0.1:$port/topic${1:+$'\n'$1}" >"$H/settings.conf"; day=0; at 0; }
-sleeps() { day=$((day + ${1:-1})); at $((day * DAY)); night tidy_run >/dev/null; }   # [NIGHTS LATER] a night
+  echo "NOTIFY_URL=http://127.0.0.1:$port/topic" >"$H/settings.conf"; day=0; at 0; }
+sleeps() { day=$((day + 1)); at $((day * DAY)); night tidy_run >/dev/null; }   # a night
 told_of() { echo "$(word)|$(cards)"; }
 start; sleeps; is "a sound server: nobody is told anything" "$(told_of) $(of state)" "| ok"
 is "in the status" "$(: >"$T/enabled"; cp "$H/tidyhome-tidy.timer" "$T/units/"; night health_line >/dev/null; cat "$T/said")" "Health of the disks: nothing wrong (less than an hour ago)."
@@ -2137,10 +2137,10 @@ for i in 1 2 3 4 5 6; do sleeps; done; rm "$T/refuse" "$T/heard"; sleeps; is "af
 start; rm "$T/bus.url"; md 1 idle; sleeps; is "ZimaOS takes no notices: the message goes, and the night ends well" "$(word) $(of state)" "$w ok"; bus
 
 # Off
-start; md 1 idle; sleeps; echo HEALTH=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "HEALTH=0: the notice is taken away, not a word" "$(told_of) $(ls "$S" | grep -c health)" "| 0"
+start; md 1 idle; sleeps; echo HEALTH=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "HEALTH=0: the notice is taken away, not a word" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"
 is "and said so" "$(night health_line >/dev/null; cat "$T/said")" "Health of the disks: not looked at, settings.conf says so (HEALTH)."
-start; md 1 idle; sleeps; echo TIDY=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "TIDY=0: the same" "$(told_of) $(ls "$S" | grep -c health)" "| 0"
-start; md 1 idle; sleeps; rm -f "$T/heard"; night tidy_off >/dev/null; is "tidy off: the same" "$(told_of) $(ls "$S" | grep -c health)" "| 0"
+start; md 1 idle; sleeps; echo TIDY=0 >>"$H/settings.conf"; rm -f "$T/heard"; sleeps; is "TIDY=0: the same" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"
+start; md 1 idle; sleeps; rm -f "$T/heard"; night tidy_off >/dev/null; is "tidy off: the same" "$(told_of) $(find "$S" -name "*health*" | wc -l)" "| 0"
 
 # It never ends the night
 start; rm "$T/proc/mounts"; sleeps; is "nothing could be seen: the night goes on" "$(of state)" ok
