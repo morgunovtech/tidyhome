@@ -410,6 +410,15 @@ still_runs() { # APP, after read_kept: every container from before the update is
   local WHY
   stands "$1" && awk -F '\t' 'FILENAME == ARGV[1] { want[$3]; next } $5 == "running" { delete want[$1] } END { for (id in want) bad = 1; exit bad }' "$KEPT/boxes" - <<<"$STAND"
 }
+not_down() { # APP, after a way back that said 1: its containers from before have run all the time, and work, or nobody can tell. Then only its file waits
+  # for a person. 1: it is down. WHY stays that of the way back
+  local WHY rc=0
+  still_runs "$1" || return 1
+  # A service that a person has only written into the file has no container yet. "judged" would call that a fall, and nothing has fallen.
+  is_true --arg known "$(cut -f1 "$KEPT/boxes")" '($known | split("\n")) as $k | all(.services | keys[]; . as $n | any($k[]; . == $n))' <"$SPEC" || return 0
+  judged "$1" still || rc=$?
+  [ $rc != 1 ]
+}
 spoken() { # APP FILE [SERVICE]: what Compose said, for the journal, and where a person finds more
   local where name
   name="$(awk -F '\t' -v s="${3:-${MOVING[0]}}" '$1 == s { print $4; exit }' "$KEPT/boxes")"
@@ -685,7 +694,7 @@ move() { # APP IMAGES
     stands "$1" || return 2
     never_ran || rc=$?
     # A person may have changed it just now in a way that cannot be taken for the version before. Nothing of it was stopped: the next night ends it.
-    case $rc in 0) undone "$1" still || { rc=$?; [ $rc != 1 ] || ! still_runs "$1" || { rc=2 WHY="$why"; }; } ;; 1) rc=0; back "$1" cut || rc=$? ;; esac
+    case $rc in 0) undone "$1" still || { rc=$?; [ $rc != 1 ] || ! not_down "$1" || { rc=2 WHY="$why"; }; } ;; 1) rc=0; back "$1" cut || rc=$? ;; esac
     case $rc in 0) WHY="$why"; return 4 ;; 2) return 2 ;; *) return 3 ;; esac
   fi
   at_step begun
@@ -1002,11 +1011,7 @@ finish() { # APP: 0: nothing is left to do
         rc=0 cut=0; refuse_new "$1"; back "$1" || rc=$? ;;
     esac
   fi
-  # The containers from before have run all the time, and work: then only its file waits for a person, and it is not down.
-  if [ $rc = 1 ] && still_runs "$1"; then
-    how="$WHY" rc=0; judged "$1" still || rc=$?
-    [ $rc = 1 ] || rc=2; WHY="$how"
-  fi
+  [ $rc != 1 ] || ! not_down "$1" || rc=2
   case $rc in
     0) how="its last update did not work, and the version before is back with its data"; [ $cut = 0 ] || how="its last update was cut off$began, and the version before is there"
       journal "$1: $how"; app_up "$1"; app_failed "$1" "$how${ASIDE:+. What was written since is set aside}"; WHY=""; return 0 ;;

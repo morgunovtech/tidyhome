@@ -540,6 +540,17 @@ meanwhile_case() {
       in_it "$n" sed -i 's/&img //' "$file"
       is "$n: put right, it is ended" "$(night "$n" night) $(night "$n" marks_left) $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file")" "yes none 1"
       is "$n: the old version has run all the time, and no version is refused" "$(in_it "$n" docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe) $(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" 'refusals probe')" "$was 1.0.0 $old "
+      # A service that a person has just written into the file has no container yet, and nothing has fallen for that.
+      written 's|^networks:|  more:\n    image: 127.0.0.1:5000/probe:1.0.0\n    container_name: more\n&|'
+      is "$n, a service more: it is not down" "$(night "$n" "$edit move_to 1.1.0") $(night "$n" marks_left)" "2: it was changed by hand meanwhile probe:data-back,started"
+      is "$n, a service more: the next night is done with it, and the list does not go on about it" "$(night "$n" night) $(night "$n" marks_left) $(in_it "$n" cut -f2,5 /etc/tidyhome/state/apps | tr '\t' ' ')" \
+        "yes none failed it was changed by hand meanwhile, in the middle of an update, and is left as it is. Its data from before are set aside"
+      # It runs on, and does not work any more: that is down, whatever its file says.
+      written 's|^    restart: .*|&\n    stop_grace_period: 7s|'
+      is "$n: its page is gone: then it is down" "$(night "$n" "$edit"'before undone; undone() { docker exec probe touch /broken; real_undone "$@"; }; move_to 1.1.0' | cut -c1-2) $(night "$n" marks_left)" "3: probe:data-back,started"
+      is "$n: so it is in the next night" "$(night "$n" night | cut -c1-2) $(in_it "$n" cut -f2 /etc/tidyhome/state/apps)" "1: down"
+      in_it "$n" docker exec probe rm /broken; answers "$n"
+      is "$n: it works again, and the night is done with it" "$(night "$n" night) $(night "$n" marks_left) $(night "$n" 'is_down probe || echo up')" "yes none up"
       # What does not run is down, whoever has changed its file.
       written 's|image: |stop_grace_period: 7s\n    image: \&img |'
       was='before wake; wake() { real_wake "$@"; docker stop -t 1 probe >/dev/null; }; before old_file; old_file() { docker stop -t 1 probe >/dev/null; real_old_file "$@"; }; '
