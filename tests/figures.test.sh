@@ -109,6 +109,9 @@ if stat -c %Y . >/dev/null 2>&1; then
   ago() { touch -d "$1 seconds ago" "$2"; stat -c %Y "$2"; }
   is "a backup that has never ended" "$(backup)" "$(told 0 null null false 0)"
   forget; is "a backup at rest" "$(backup)" "$(told 1000000 null null false 0)"
+  at="$(ago -600 "$T/stamp")"; echo 64 >"$T/pct"; is "the clock was set back by ten minutes after the last good end: what is written now is a new run" "$(backup)" "$(told "$at" 64 null false 0)"
+  forget; touch -d "1 year" "$T/stamp"; is "set back by a year: how old the last good end is nobody knows" "$(backup)" "$(told null null null false 0)"
+  echo 64 >"$T/pct"; is "and a backup under way is told" "$(backup)" "$(told null 64 null false 0)"; forget
   echo "64.2%" >"$T/pct"; is "a backup under way" "$(backup)" "$(told 1000000 64 null false 0)"
   ago 60 "$T/pct" >/dev/null; at="$(ago 0 "$T/stamp")"
   is "a good end after the last number: it is over, whatever the number" "$(backup)" "$(told "$at" null null false 0)"
@@ -371,6 +374,23 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
     is "lsblk gives no answer: whether a USB disk is free is not known" "$(value usb)" '"unknown"'
   }
   service
+  # The clock is set between two looks: files that are being copied do not stand still for it
+  jump() { # two looks, ten seconds apart and a year by the clock, and what the page is told of the files that are written between them
+    eval "$(declare -f live | grep '^ *local ')"
+    local PROC="$T/proc"; begin; memory 0 0 0; echo "100.00 1" >"$PROC/uptime"; turn
+    unset EPOCHREALTIME; EPOCHREALTIME="$(($(date +%s) + 31536000)).000000"; n=5; memory 48828 0 0; echo "110.00 1" >"$PROC/uptime"; turn; value moving
+  }
+  is "the clock is set forward while files are copied: they are seen" "$(jump)" 19999948
+  rm "$T/proc/uptime"
+  # Jellyfin has run for so many seconds, and by the clock of its start it began then; a video was begun by that clock or by the one of now
+  up="$T/up"; mkdir -p "$up/4712"; echo "90000.00 1" >"$up/uptime"; rm -rf "$J/data"; mkdir "$J/data"; sqlite3 "$J/data/jellyfin.db" 'CREATE TABLE ActivityLogs (Id INTEGER PRIMARY KEY, Type TEXT, UserId TEXT, ItemId TEXT, DateCreated TEXT)'
+  seen() { # SECONDS it has run, its START and that of the video as sqlite3 reads them
+    echo "4712 (jellyfin) S 1 $(printf '0 %.0s' {1..17})$(((90000 - $1) * 100)) 0" >"$up/4712/stat"; sqlite3 "$J/data/jellyfin.db" 'DELETE FROM ActivityLogs'; plays VideoPlayback film "$3"
+    PROC="$up" watching "4712|$(sqlite3 :memory: "SELECT datetime('now', '$2')")|$J"
+  }
+  is "the clock was not touched: a viewer, one from before its start, one of 13 hours ago" "$(seen 300 '-300 seconds' '-60 seconds') $(seen 300 '-300 seconds' '-400 seconds') $(seen 50000 '-50000 seconds' '-13 hours')" "1 0 0"
+  is "set forward by ten minutes or a year in the middle of a video: it is seen" "$(seen 300 '-900 seconds' '-700 seconds') $(seen 300 '-31536300 seconds' '-31536100 seconds')" "1 1"
+  is "set back before a video: it is seen" "$(seen 300 '+300 seconds' '-60 seconds') $(seen 300 '+31536000 seconds' '-60 seconds')" "1 1"
   # The clock is set back by five hours while nobody looks: all that was written is from the future then.
   back() ( # how many times the figures were made, for one page that looked once
     seats() { :; }; still_ours() { :; }; begin() { n=1; }; k=0; turn() { echo >>"$T/turned"; figures='{"n":1}'; }

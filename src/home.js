@@ -1193,7 +1193,7 @@ var GS = (function () {
       runs = b.pct !== null,
       late = b.at > 0 && today() - b.at > b.hours * 3600;
     return b.at === null
-      ? [["Not checked", "grey", "", "The file that your backup touches could not be read in time."]]
+      ? [["Not checked", "grey", "", "The file that your backup touches could not be read in time, or its time lies ahead."]]
       : [
           late && [
             age(b.at) + " old",
