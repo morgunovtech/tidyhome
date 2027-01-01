@@ -45,7 +45,7 @@ side_by_side() { # FUNCTION CASE…: each case in a machine of its own
     while [ "$(jobs -rp | wc -l)" -ge "${SIDE:-2}" ]; do wait -n; done
     n=$((n + 1))
     # shellcheck disable=SC2086 # a case is some words
-    { bad=0; "$fun" $i; echo "$bad" >"$T/$GROUP.$n.bad"; } >"$T/$GROUP.$n" 2>&1 &
+    { bad=0; "$fun" $i || { echo "FAIL  $i: it ended before its last line"; bad=1; }; echo "$bad" >"$T/$GROUP.$n.bad"; } >"$T/$GROUP.$n" 2>&1 &
   done
   wait
   for ((i = 1; i <= n; i++)); do cat "$T/$GROUP.$i"; [ "$(cat "$T/$GROUP.$i.bad")" = 0 ] || bad=1; done

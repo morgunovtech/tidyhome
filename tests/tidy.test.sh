@@ -1228,7 +1228,7 @@ steps="long"; long() { quick; return 141; }; night tidy_run >/dev/null; is "any 
 trash_setup; export FIND="$real"
 # The disk falls silent in the middle of a name: what was read of it is a name too, and that one is not due.
 place; for i in old old-new; do file 31 "/DATA/.trash/smb/s/$i"; done; nights 0 27
-printf '%s\n' '#!/bin/bash' '[[ "$*" = ./*-mtime* ]] || exec "$real" "$@"; printf "100 ./old-new\0100 ./old"; kill -9 $PPID' >"$T/half"; chmod +x "$T/half"
+printf '%s\n' '#!/bin/bash' '[[ "$*" = ./*-mtime* ]] || exec "$real" "$@"; printf "100 ./old-new\0%s" "100 ./old"; kill -9 $PPID' >"$T/half"; chmod +x "$T/half"
 real="$real" FIND="$T/half" nights 30 30
 is "a list of files that is cut off in the middle of a name: nothing goes" "$(of state) $(in_trash /DATA)" "unknown old old-new"
 }
@@ -1317,7 +1317,7 @@ X
 python3 "$T/server.py" "$T" 2>"$T/server.err" & server=$!
 trap 'kill $server 2>/dev/null; rm -rf "$T"' EXIT
 for ((i = 0; i < 100; i++)); do [ ! -s "$T/port" ] || break; sleep 0.1; done
-[ -s "$T/port" ] || { echo "FAIL  the server of the test did not start"; return 1; }
+[ -s "$T/port" ] || { echo "FAIL  the server of the test did not start"; bad=1; return 1; }
 port="$(cat "$T/port")"
 printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$T/journal"' >"$T/bin/logger"
 printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$T/curl.asked"' "exec $real \"\$@\"" >"$T/bin/curl"; chmod +x "$T/bin/logger" "$T/bin/curl"
@@ -1611,9 +1611,10 @@ echo "5000.1 1" >"$T/proc/uptime"
 torn_page() { mkdir -p "$T/profiles/1"; echo '{"skip":["b"' >"$T/profiles/1/tidyhome.json"; }
 anew; torn_page; is "a profile that cannot be read: no app is updated, and the clean-up goes on" "$(did) $(of state)" "rest all clean unused []  unknown"
 is "and the reason names it" "$(cat "$S/why")" "the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew, so no app was updated"
+mkdir -p "$T/lock-apps"; : >"$T/lock-apps/of a night"
 hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: the saved settings of the home screen')" 1
-rm -r "$T/profiles"; at $((2 * DAY)); is "it is whole again: they are updated" "$(did) $(of state)" "rest all a b c clean unused []  ok"
 is "and the folder of a night at work stays" "$(ls "$T/lock-apps") $(ls -d "$T"/lock-dry-* 2>/dev/null)" "of a night "; rm -r "$T/lock-apps"
+rm -r "$T/profiles"; at $((2 * DAY)); is "it is whole again: they are updated" "$(did) $(of state)" "rest all a b c clean unused []  ok"
 anew; { declare -f torn_page; echo 'torn_page; WHY="it was looked at"'; } >"$T/does.a"; is "it breaks in the middle of the night: no other app" "$(did) $(cat "$S/why")" "rest all a clean unused []  the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew, so from then on no app was updated"
 rm -r "$T/profiles"
 
