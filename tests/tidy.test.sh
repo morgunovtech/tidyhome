@@ -1618,6 +1618,11 @@ mkdir -p "$T/lock-apps"; : >"$T/lock-apps/of a night"
 hour tidy_dry >/dev/null; is "a dry run says so too" "$(says '^No app would be updated: the saved settings of the home screen')" 1
 is "and the folder of a night at work stays" "$(ls "$T/lock-apps") $(ls -d "$T"/lock-dry-* 2>/dev/null)" "of a night "; rm -r "$T/lock-apps"
 rm -r "$T/profiles"; at $((2 * DAY)); is "it is whole again: they are updated" "$(did) $(of state)" "rest all a b c clean unused []  ok"
+anew; { declare -f torn_page; echo 'torn_page; still_wanted c && note moved; return 1'; } >"$T/does.c"
+is "it breaks while the last app is tried: that one is not moved, and the night says so" "$(did) $(of state) $(grep -c '^the saved settings of the home screen .* saves them anew, so an app was not updated$' "$S/why")" "rest all a b c clean unused []  unknown 1"
+rm -r "$T/profiles"; anew; { declare -f torn_page; echo torn_page; } >"$T/does.c"
+is "it breaks when the last app is done: the night says so" "$(did) $(of state) $(grep -c '^the saved settings of the home screen .* saves them anew, so it is not known which apps are left out now$' "$S/why")" "rest all a b c clean unused []  unknown 1"
+rm -r "$T/profiles"
 anew; { declare -f torn_page; echo 'torn_page; WHY="it was looked at"'; } >"$T/does.a"; is "it breaks in the middle of the night: no other app" "$(did) $(cat "$S/why")" "rest all a clean unused []  the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew, so from then on no app was updated"
 rm -r "$T/profiles"
 

@@ -784,6 +784,8 @@ print("%.0f" % (sum(l["size"] for l in json.load(u.urlopen(u.Request("http://127
   for i in "UPDATE_SKIP=probe|UPDATE_SKIP in the settings leaves it out | skipped UPDATE_SKIP in the settings leaves it out" "UPDATE=0|updates were switched off in settings.conf while its new version was tried | "; do
     is "a person writes ${i%%|*} during the rehearsal: it is not moved" "$(forget i; new 0 'REST=0; before passes; passes() { real_passes "$@"; echo '"${i%%|*}"' >$HERE/settings.conf; };'; in_it i rm /etc/tidyhome/settings.conf)" $'try '"$at:1.1.0"$'\n1: '"${i#*|}"
   done
+  is "the settings of the home screen cannot be read any more after the rehearsal: it is not moved" "$(forget i; new 0 'PROFILES=/run/profiles; before passes; passes() { real_passes "$@"; mkdir -p $PROFILES/1; echo "{" >$PROFILES/1/tidyhome.json; };' | cut -c1-59; in_it i rm -r /run/profiles)" \
+    $'try '"$at:1.1.0"$'\n1: the saved settings of the home screen (layout, apps left'
   is "the day cannot be written down: nothing is changed" "$(new 0 'before keep; keep() { [ "$1" != seen-updated ] && real_keep "$@"; };')" \
     $'try '"$at:1.1.0"$'\n1: when it was updated could not be written down | failed when it was updated could not be written down'
 

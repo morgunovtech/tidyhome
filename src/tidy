@@ -438,7 +438,7 @@ still_wanted() { # APP, when its new version has been tried, which may have take
   WHY="$DOUBT"; [ -z "$DOUBT" ] || return 1
   WHY="updates were switched off in settings.conf while its new version was tried"; [ "$TIDY$UPDATE" = 11 ] || return 1
   read_skips quiet
-  WHY="$UNREAD"; [ -z "$UNREAD" ] || return 1
+  WHY="$UNREAD"; [ -z "$UNREAD" ] || { UNABLE="$UNREAD, so an app was not updated"; return 1; }   # it may have been the last one, and no other look would tell the night
   ! left_out "$1"
 }
 left_out() { named "$1" && WHY="${LEFT_OUT["${1,,}"]:-}" && [ -n "$WHY" ]; }   # APP, after read_skips: is it? Then WHY says by whom
@@ -807,7 +807,7 @@ skips_now() { # who is left out may have changed since each had its turn, and wh
   local WHY="" line lines dir app was said
   tidy_settings again
   [ "$UPDATE" = 1 ] && [ -z "$DOUBT" ] || return 0
-  read_skips quiet; [ -z "$UNREAD" ] || return 0
+  read_skips quiet; [ -z "$UNREAD" ] || { UNABLE="${UNABLE:-$UNREAD, so it is not known which apps are left out now}"; return 0; }
   read_records || return
   lines=(${RECORDS[@]+"${RECORDS[@]}"})
   for line in ${lines[@]+"${lines[@]}"}; do
