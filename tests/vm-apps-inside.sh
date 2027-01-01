@@ -62,7 +62,7 @@ by_hand() { # NAME: what ZimaOS would have done, if it does not take the app fro
   mkdir -p "$APPS/$1" && cp "$S/$1.yml" "$APPS/$1/docker-compose.yml" || return
   # Of the devices in the file the machine has none; ZimaOS leaves out those that are missing, and Docker would not start the app.
   local more=(); ! grep -q '^ *devices: *$' "$S/$1.yml" || { printf 'services:\n  %s:\n    devices: !reset []\n' "$1" >"$S/more.yml"; more=(-f "$S/more.yml"); }
-  AppID="$1" PUID=1000 PGID=1000 TZ=UTC timeout 600 docker compose --project-directory "$APPS/$1" -f "$APPS/$1/docker-compose.yml" ${more[@]+"${more[@]}"} -p "$1" up -d 2>&1 | grep -viE 'environment|password|secret|token' | tail -5 | says
+  AppID="$1" PUID=1000 PGID=1000 TZ=UTC timeout 300 docker compose --project-directory "$APPS/$1" -f "$APPS/$1/docker-compose.yml" ${more[@]+"${more[@]}"} -p "$1" up -d 2>&1 | grep -viE 'environment|password|secret|token' | tail -5 | says
 }
 install() { # NAME
   local code
@@ -73,6 +73,20 @@ install() { # NAME
   say "NOT LOOKED AT: how ZimaOS itself installs $1. Its app management said $code, so its file was laid and started by hand"
   by_hand "$1"
 }
+refusals() { # NAME -> how often ZimaOS has given up its installation because an image could not be fetched, by its own log
+  local n; n="$(sed -n 's/^name: *//p' "$S/$1.yml" | head -1 | tr -d "\"' ")"
+  journalctl --no-pager -b -o cat -u zimaos-app-management -u casaos-app-management | grep -F 'failed to install compose app' | grep -F 'Failed to pull image' | grep -cF "\"name\": \"${n:-$1}\""
+}
+declare -A AGAIN=()
+once_more() { # NAME: a registry that gave nothing is no word about us, so ZimaOS is asked again, up to three times. For no other cause. 1: it is over
+  local n; n="$(refusals "$1")"
+  [ "$n" -gt "${AGAIN[$1]:-0}" ] || return 0
+  [ "$n" -le 3 ] && [ "$(up)" -lt 500 ] || return 1
+  AGAIN[$1]=$n
+  say "ANSWER $1: ZimaOS could not fetch an image ($(up) s). It is asked to install the app again, $n of 3"
+  sleep 20; install "$1"
+}
+cause() { local n; n="$(refusals "$1")"; [ "$n" = 0 ] || say "ZimaOS could not install it, for it could not fetch an image, $n times. So nothing of it was tested"; }   # NAME
 stands() { # NAME: ZimaOS has made its folder, all of it runs, and it answers
   local dir n; dir="$(folder "$1")" || return
   echo "$dir" >"$S/$1.folder"
@@ -216,8 +230,15 @@ E
   rm -rf "$d"
 }
 wait_for() { # NAME UNTIL (seconds since the start): it stands, and gets its data. 1: not in time, and it is not looked at any more
-  local dir t0; t0=$(up)
-  while ! stands "$1"; do [ "$(up)" -lt "$2" ] || return 1; sleep 2; done
+  local dir t0 n end="$2"; t0=$(up)
+  while ! stands "$1"; do
+    for n in "${NAMES[@]}"; do   # the others fail meanwhile too
+      once_more "$n" || [ "$n" != "$1" ] || return 1
+    done
+    [ -z "${AGAIN[$1]:-}" ] || [ "$end" != "$2" ] || end=$(($2 + 150))   # the last time it is asked may be just before the end
+    [ "$(up)" -lt "$end" ] || return 1
+    sleep 2
+  done
   dir="$(dir_of "$1")"
   ok 0 "$1: installed as $dir, it answers with $(tag_of "$1") (after $(($(up) - t0)) s more)"
   fill "$1"; place_of "$1" >"$S/$1.place"
@@ -392,7 +413,7 @@ unfinished() { local k="$COPIES/kept/$1"; [ -e "$k/started" ] && { [ ! -e "$k/go
 settled() { ! unfinished "$1" && [ ! -e $STATE/frozen ] && flock -n /run/$N.lock true; }   # FOLDER
 
 first() {
-  local name t0 rc UPDATED=() _
+  local name t0 rc why UPDATED=() _
   HERE=() CUT_OFF="" LOOK=15 BEGAN=$EPOCHSECONDS   # LOOK: seconds to the second look at a new version, 60 on a server of a user
   within 120 "ZimaOS shows its own page" page
   within 60 "ZimaOS's app management answers" manages
@@ -412,7 +433,7 @@ first() {
   head_of "the apps"
   for name in "${NAMES[@]}"; do install "$name"; done
   for name in "${NAMES[@]}"; do
-    wait_for "$name" 500 || { ok 1 "$name: installed"; why_not "$name"; continue; }
+    wait_for "$name" 500 || { why="$(cause "$name")"; ok 1 "$name: installed${why:+. $why}"; why_not "$name"; continue; }
     case "$PART-$name" in   # the others are still being fetched meanwhile
       try-jellyfin|try-syncthing) head_of "$name as the store has it"; left_alone "$name" ;;
       small-*|try-*) head_of "tidy try $name"; rehearse "$name" ;;
@@ -441,7 +462,7 @@ first() {
   for name in ${UPDATED[@]+"${UPDATED[@]}"}; do zimaos_says "$name"; done
   labels
   [ "$PART" != small ] || { head_of "the questions"; dollar; browser; }
-  [ ${#UPDATED[@]} != 0 ] || say "NOT LOOKED AT: the way back, for no app was updated"
+  [ ${#UPDATED[@]} != 0 ] || say "NOT LOOKED AT: the way back, for no app was $([ ${#HERE[@]} = 0 ] && echo installed || echo updated)"
   for name in ${UPDATED[@]+"${UPDATED[@]}"}; do go_back "$name"; done
   finish
 }
