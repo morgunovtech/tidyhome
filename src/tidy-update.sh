@@ -433,6 +433,9 @@ cast_images() { # APP IMAGES -> $DESK/.try.images, "service<TAB>image<TAB>id" fo
     printf '%s\t%s\t%s\n' "$service" "$image" "$id"
   done 3<<<"$list" >"$DESK/.try.images"
 }
+staying() { # IMAGES LINES COLUMN: of the services in LINES that are not in IMAGES the image each one runs with, by its number. It is part of what was tried
+  awk -F '\t' -v c="$3" 'FILENAME == ARGV[1] { moves[$1]; next } !($1 in moves) { print $1 "\t-\t" $c }' "$1" "$2"
+}
 tried_of() { # LINES "service<TAB>image<TAB>id", after read_spec -> what was tried, or is going to be put in place: all its files say, and these images
   jq -Sc . "$SPEC" 2>/dev/null && sort -u <<<"$1"
 }
@@ -547,7 +550,7 @@ try_up() { # APP IMAGES FOLDER: the return codes of rehearse
   read_spec "$1" && cast_images "$1" "$2" && cast_folders "$3" || return 2
   # "move" compares it: a person may change the app, or a tag, while a rehearsal goes on.
   WHY="its images cannot be told"
-  [ -z "$2" ] || ( umask 077; tried_of "$(awk -F '\t' 'FILENAME == ARGV[1] { new[$1]; next } $1 in new' <(cat <<<"$2") "$DESK/.try.images")" >"$DESK/.tried" ) || return 2
+  [ -z "$2" ] || ( umask 077; tried_of "$(awk -F '\t' 'FILENAME == ARGV[1] { new[$1]; next } $1 in new' <(cat <<<"$2") "$DESK/.try.images"; staying <(cat <<<"$2") "$DESK/.try.images" 3)" >"$DESK/.tried" ) || return 2
   moving="$(movers "$1")" || { WHY="${moving#*$'\t'}"; return 2; }
   [ "$(own_kind "$1")" != tailscale ] || tail="${moving%%$'\n'*}"
   wall up || return 2
