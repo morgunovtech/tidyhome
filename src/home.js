@@ -377,6 +377,9 @@ var GS = (function () {
         .then(function (s) {
           held = clean(s);
           s = lay(s, change);
+          if (once && JSON.stringify(clean(s)) === JSON.stringify(held)) {
+            return; /* too late, or it is there: nothing to repair, and what was read may be old by now */
+          }
           var tick = { change: change, at: Date.now(), who: localStorage.getItem("access_token") };
           return call(JSON.stringify(bare ? s : clean(s))).then(
             function () {
