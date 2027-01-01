@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
     inputs: { zimaos: { description: "The version of ZimaOS, as its release is called", default: "1.8.1" } }
 permissions: { contents: read }
+concurrency: { group: "vm-${{ github.ref }}-${{ inputs.zimaos }}", cancel-in-progress: true }   # a manual run of another version is not cut off
 jobs:
   zimaos:
     runs-on: ubuntu-24.04

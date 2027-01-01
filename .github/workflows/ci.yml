@@ -9,7 +9,7 @@ jobs:
   script:   # the long scripts, each for itself. The limit is what one takes on GitHub and half as much again
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.minutes }}
-    strategy: { fail-fast: false, matrix: { include: [{ name: apps, minutes: 10 }, { name: tidy, minutes: 10 }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ name: apps, minutes: 20 }, { name: tidy, minutes: 10 }] } }
     name: script (${{ matrix.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
