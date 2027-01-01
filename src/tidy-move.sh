@@ -269,9 +269,9 @@ only_images() { # APP FILE IMAGES, after read_spec: Compose reads the same in FI
     | all($all[]; . as $i | ($new.services[$i[0]].image | said) == $i[2])
       and (reduce $all[] as $i ($new; .services[$i[0]].image = $s[0].services[$i[0]].image)) == $s[0]' <<<"$there"
 }
-new_file() { # APP IMAGES FILE: FILE becomes its docker-compose.yml with the new images. 1: more than that would change, or less
-  local file="$APPS/$1/docker-compose.yml" back
-  WHY="its docker-compose.yml has a second name"; [ "$(stat -c %h -- "$file")" = 1 ] || return 1
+new_file() { # APP IMAGES FILE [TEXT]: FILE becomes its docker-compose.yml, or this copy of it, with the new images. 1: more than that would change, or less
+  local file="${4:-$APPS/$1/docker-compose.yml}" back
+  WHY="its docker-compose.yml has a second name"; [ "$(stat -c %h -- "$APPS/$1/docker-compose.yml")" = 1 ] || return 1
   WHY="its image is not written out in docker-compose.yml"
   back="$(awk -F '\t' '{ print $1 "\t" $3 "\t" $2 }' <<<"$2")"
   swapped "$file" "$2" >"$3" && swapped "$3" "$back" | cmp -s - "$file" && only_images "$1" "$3" "$2" || return 1
@@ -516,9 +516,12 @@ as_kept() { # APP, after read_kept -> SIDE: old, new, or other when a person has
 # --- the change
 packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1: the update is not one that could be taken back
   local moving boxes list service new was old id n kind from it rc
+  # Its file first of all, and read anew after it: what a person writes from here on is in what is read, or is found by "put", which compares with this copy.
+  WHY="its docker-compose.yml cannot be read"
+  cp -p -- "$APPS/$1/docker-compose.yml" "$3/docker-compose.yml" 2>/dev/null && rm -f "$DESK/$1.is" || return 1
   read_spec "$1" && moving="$(movers "$1")" || { [ -n "$WHY" ] || WHY="${moving#*$'\t'}"; return 1; }
   WHY="its images cannot be told"
-  [ "$(cut -f1 <<<"$2" | sort)" = "$(sort <<<"$moving")" ] && boxes="$(own_boxes "$1")" || return 1
+  ( umask 077; cat "$SPEC" >"$DESK/.packed.json" ) 2>/dev/null && [ "$(cut -f1 <<<"$2" | sort)" = "$(sort <<<"$moving")" ] && boxes="$(own_boxes "$1")" || return 1
   WHY="$FOREIGN"; is_true --arg dir "$APPS/$1" "$WORDS"' all(.[]; labelled("project.working_dir") == $dir)' <<<"$boxes" || return 1
   WHY="its images cannot be told"
   list="$(jq -r "$WORDS$POLICY"'.[] | [labelled("service"), policy, .Id, .Name[1:], .Image] | @tsv' <<<"$boxes" 2>/dev/null)" && [ -n "$list" ] || return 1
@@ -542,21 +545,31 @@ packed() { # APP IMAGES FOLDER: what belongs into a kept copy beside the data. 1
   rc=0; shares_tag "$1" "$(cut -f2 "$3/images")" || rc=$?
   [ $rc = 1 ] || return 1
   KEPT="$3"; mapfile -t MOVING <<<"$moving"
-  if [ -n "$(pairs)" ]; then new_file "$1" "$(pairs)" "$3/new.yml" || return 1; else cp -- "$APPS/$1/docker-compose.yml" "$3/new.yml" || return 1; fi
+  if [ -n "$(pairs)" ]; then new_file "$1" "$(pairs)" "$3/new.yml" "$3/docker-compose.yml" || return 1; else cp -- "$3/docker-compose.yml" "$3/new.yml" || return 1; fi
   WHY="its data could not be copied"
   while IFS=$'\t' read -r n kind from; do
     it=d; [ -d "$from" ] || it=f
     was="$(disk_of "$from")" && printf '%s\t%s\t%s\n' "$n" "$it" "$was" || return 1
   done <"$3/folders" >"$3/places"
   amount "$3" >"$3/amount" || return 1
-  cp -p -- "$APPS/$1/docker-compose.yml" "$3/docker-compose.yml" 2>/dev/null && jq -Sc "$BINDS" "$SPEC" >"$3/binds" && cat "$DESK/$1.values" >"$3/values" && echo "$FORM" >"$3/format" && alone "$1"
+  jq -Sc "$BINDS" "$SPEC" >"$3/binds" && cat "$DESK/$1.values" >"$3/values" && echo "$FORM" >"$3/format" && alone "$1"
 }
-tags_to() { # 3|5: the tags that are fetched anew stand for the images in this column. 1: Docker does not do it
+as_packed() { # APP IMAGES, after packed: Compose reads in its files what it read then, but for these images. What a person has changed meanwhile was not tried
+  local SPEC="$DESK/.packed.json" rc=0
+  only_images "$1" "$APPS/$1/docker-compose.yml" "$2" || rc=$?
+  case $rc in 0) WHY="" ;; 2) WHY="$UNCLEAR" ;; *) WHY="$HAND" ;; esac
+  return $rc
+}
+tags_to() { # 3|5: the tags that are fetched anew stand for the images in this column. 1: Docker does not do it, or a plain one stands for another image than the one that was tried
   local service old was new now to rc
   while IFS=$'\t' read -r -u 3 service old was new now; do
     to="$was"; [ "$1" = 3 ] || to="$now"
     # On the way back also a plain one, if somebody has taken it away or given it to another image.
-    [[ "$new" = *@* ]] || [ "$1" = 3 ] || continue
+    if [[ "$new" != *@* ]] && [ "$1" = 5 ]; then
+      WHY="the tag of its new version stands for another image now"
+      is_image "$new" "$now" || return 1
+      continue
+    fi
     WHY="the image of one of its versions is not on this server any more" rc=0
     is_image "$old" "$to" || rc=$?
     [ $rc != 1 ] || { dock "$(left 60)" tag "$to" "$old" >/dev/null; is_image "$old" "$to" && rc=0; }
@@ -655,13 +668,15 @@ move() { # APP IMAGES
   heard 600 sync -f -- "$at" && folder_in "$COPIES/kept" && { [ ! -e "$COPIES/kept/.$1" ] || bury "kept/.$1"; } && { [ ! -e "$COPIES/kept/$1" ] || mv -T -- "$COPIES/kept/$1" "$COPIES/kept/.$1" 2>/dev/null; } &&
     at_step older && mv -T -- "$at" "$COPIES/kept/$1" 2>/dev/null && sync "$COPIES" "$COPIES/kept" 2>/dev/null && read_kept "$1" || { wipe "$at"; older_back "$1"; return 4; }
   at_step copied
+  # Minutes may have passed since it was packed: it may have been stopped, or changed.
+  runs "$1" && as_packed "$1" "" || { why="$WHY"; drop "$1"; WHY="$why"; return 4; }
   # On the disk before the file or a tag changes: without this mark the app is as it was.
   mark started "$EPOCHSECONDS-$RANDOM$RANDOM" || { drop "$1"; WHY="its copy cannot be written to"; return 4; }
   at_step started
   put "$APPS/$1/docker-compose.yml" "$KEPT/new.yml" "$KEPT/docker-compose.yml" || rc=$?
   [ $rc != 3 ] || { drop "$1"; WHY="$HAND"; return 4; }   # nothing of the app was changed yet
   WHY="its docker-compose.yml could not be changed"
-  if ! { [ $rc = 0 ] && at_step filed && tags_to 5 && at_step changed && mark begun "$EPOCHSECONDS"; }; then
+  if ! { [ $rc = 0 ] && at_step filed && tags_to 5 && at_step changed && as_packed "$1" "$(pairs)" && mark begun "$EPOCHSECONDS"; }; then
     why="$WHY" rc=0
     stands "$1" || return 2
     never_ran || rc=$?

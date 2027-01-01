@@ -512,7 +512,28 @@ meanwhile_case() {
         is "$n at $i: it is not written over" "$(night "$n" "${was/AT/$i}") $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file")" "4: it was changed by hand meanwhile 1"
         is "$n at $i: nothing else is changed" "$(in_it "$n" version_now) $(night "$n" marks_left) $(in_it "$n" data_sum)" "1.0.0 none $old"
         in_it "$n" sed -i '/stop_grace_period: 7s/d' "$file"
+      done
+      # While its copy is counted, which may take minutes: what the new file is made from has been read by then. And after the images were changed.
+      in_it "$n" sh -c 'printf "%s\n" "s/^    restart: .*/&\\n    stop_grace_period: 7s/" >/run/edit'
+      for i in 'before amount; amount() { real_amount "$@"; edit; }' 'before at_step; at_step() { real_at_step "$@"; [ "$1" != changed ] || edit; }'; do
+        is "$n, ${i%%;*}: it stays as the person wrote it" "$(night "$n" 'edit() { sed -i -f /run/edit "$APPS/probe/docker-compose.yml"; }; '"$i; move_to 1.1.0") $(in_it "$n" grep -c 'stop_grace_period: 7s' "$file")" "4: it was changed by hand meanwhile 1"
+        is "$n, ${i%%;*}: the old version runs on, and none is refused" "$(in_it "$n" version_now) $(night "$n" marks_left) $(in_it "$n" data_sum) $(night "$n" 'refusals probe')" "1.0.0 none $old "
+        in_it "$n" sed -i '/stop_grace_period: 7s/d' "$file"
       done ;;
+    packing) # what else counts for the new version, and changes after its copy was packed
+      in_it "$n" sh -c 'cd /var/lib/casaos/apps/probe && sed -i "s/hostname: probe/hostname: \${NAME:-probe}/" docker-compose.yml && DOCKER_CONFIG=/run/x docker compose up -d' >/dev/null 2>&1; answers "$n"
+      for i in copied changed; do
+        is "$n at $i: another setting in its .env was not tried" "$(night "$n" 'before at_step; at_step() { real_at_step "$@"; [ "$1" != '"$i"' ] || echo NAME=other >$APPS/probe/.env; }; move_to 1.1.0') $(in_it "$n" version_now) $(night "$n" marks_left)" "4: it was changed by hand meanwhile 1.0.0 none"
+        in_it "$n" rm -f "$apps/probe/.env"
+      done
+      is "$n: the tag of the new version stands for another image" "$(night "$n" 'before at_step; at_step() { real_at_step "$@"; [ "$1" != filed ] || docker tag $IMAGE:1.6.0 $IMAGE:1.1.0; }; move_to 1.1.0') $(in_it "$n" version_now) $(night "$n" marks_left)" \
+        "4: the tag of its new version stands for another image now 1.0.0 none"
+      is "$n: no version is refused, and its data are untouched" "$(night "$n" 'refusals probe') $(in_it "$n" data_sum)" " $old"
+      in_it "$n" docker rmi 127.0.0.1:5000/probe:1.1.0 >/dev/null; has "$n" 1.1.0
+      is "$n: a person stops it: it is not started" "$(night "$n" 'before at_step; at_step() { real_at_step "$@"; [ "$1" != copied ] || docker stop -t 1 probe >/dev/null; }; move_to 1.1.0') $(in_it "$n" docker inspect -f '{{.State.Running}} {{.Config.Image}}' probe) $(night "$n" marks_left)" \
+        "4: it is switched off false 127.0.0.1:5000/probe:1.0.0 none"
+      in_it "$n" docker start probe >/dev/null; answers "$n"
+      is "$n: left in peace it is moved" "$(night "$n" move_to 1.1.0) $(in_it "$n" version_now)" "yes 1.1.0" ;;
     back-edited)
       was='before at_step; at_step() { real_at_step "$@"; [ "$1" != copied-back ] || sed -i -f /run/edit "$APPS/probe/docker-compose.yml"; }; move_to 1.6.0'
       in_it "$n" sh -c 'printf "%s\n" "s/^    restart: .*/&\\n    stop_grace_period: 7s/" >/run/edit'
