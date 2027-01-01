@@ -1059,8 +1059,16 @@ const HOLD = `(() => { const ask = fetch; window.held = 0; window.posts = 0; win
 // The second look comes when the case says so, not two seconds later: else a slow computer would be late for it, or a fast one early. The clock
 // of the page stands still, so that no tick grows too old meanwhile. HELD goes into the page before the first click, LOOK lets the look run.
 const HELD = `(() => { const go = setTimeout, now = Date.now(); window.setTimeout = (f, ms, ...x) => (ms === 2000 ? ((window.look = f), 0) : go(f, ms, ...x)); Date.now = () => now; })()`;
-const LOOK = `(() => { const f = window.look; window.look = null; f?.(); return !!f; })()`;
-const looks = async (t, what) => (ok((await t.until("window.look", 6000)) && (await t.js(LOOK)), `${what}: the second look comes`), await wait(1500));
+const LOOK = `(() => { const f = window.look, ask = fetch; window.look = null; window.flying = window.landed = 0; window.fetch = async (...x) => { if (!/tidyhome$/.test(x[0])) return ask(...x); flying++; try { return await ask(...x); } finally { flying--; landed++; } }; f?.(); return !!f; })()`;
+const looks = async (t, what) => (ok((await t.until("window.look", 6000)) && (await t.js(LOOK)), `${what}: the second look comes`), await atRest(t, what));
+// It is over when all it asked was answered and nothing more is asked: a slow computer may take longer than any fixed time.
+const atRest = async (t, what) => {
+  for (let was = -1, now = 0; was !== now; now = await t.js("landed")) {
+    was = now;
+    ok(await t.until("landed && !flying", 10000), `${what}: the second look is answered`);
+    await wait(400);
+  }
+};
 const atOnce = async (how) => {
   const s = await server({ DEMO: JSON.stringify({ tidy: { ...NIGHT, ...UPDATING } }) }), a = await ready(s), b = await ready(s), what = `two windows at the same moment${how ? `, ${how}` : ""}`;
   const kept = (is) => b.until(`${PROFILE}.then((d) => (d.skip || []).slice().sort().join() === "${is}")`, 8000);
