@@ -1022,6 +1022,8 @@ const BOX = (section, name) => `[...[...document.querySelectorAll(".gs-window se
 const click = (t, section, name) => t.js(`${BOX(section, name)}.click()`);
 // The answers in turn: 1 lets a change through, 0 refuses it, 401 says that the sign-in ran out, -1 saves it and loses the answer, 503 refuses the next reading, too. A little late, so that the next click comes before.
 const TURNS = `(() => { const ask = fetch; window.turns = []; window.posts = 0; window.fetch = async (u, o) => { if (!/tidyhome$/.test(u)) return ask(u, o); if (o?.method !== "POST") { const deaf = window.deaf; window.deaf = false; return deaf ? new Response("{}", { status: 503 }) : ask(u, o); } window.posts++; const go = turns.shift(); await new Promise((r) => setTimeout(r, 300)); window.deaf = go === 503; if (go < 0) { await ask(u, o); throw new TypeError("the answer was lost"); } return go === 0 || go > 1 ? new Response("{}", { status: go || 500 }) : ask(u, o); }; })()`;
+// A browser tells of a closed dialog with its next picture: on a busy computer late, behind another tab only when it is looked at again.
+const LATE = (ms) => `addEventListener("close", (e) => { if (!e.isTrusted) return; e.stopImmediatePropagation(); setTimeout(() => e.target.dispatchEvent(new Event("close")), ${ms}); }, true)`;
 const answered = async (t, what, turns, ...clicks) => {
   const before = await t.js(`window.turns = [${turns}], posts`);
   for (const x of clicks) await x();
@@ -1089,15 +1091,18 @@ const unsaved = async () => {
       await look(t, "an emptied box that was refused does not go out later", "demo3,demo5", SAVED, "Not saved: updates of Photos. Set it again.", { Photos: MINE, Music: MINE });
       end();
     })(),
-    (async () => {
-      const [t, , end] = await start();
+    ...[0, 900].map(async (ms) => {
+      const [t, , end] = await start(), late = ms ? ", told of the closing late" : "", shut = `refused while the window was shut${late}`, out = `the sign-in ran out${late}`;
+      if (ms) await t.js(LATE(ms));
       await t.js(`window.turns = [0], ${ROW("Photos")}.querySelector("input").click(), document.querySelector(".gs-window").close()`);
       await openUpdates(t);
-      await look(t, "refused while the window was shut", "", "", "Not saved: updates of Photos. Set it again.", { Photos: FREE });
-      await answered(t, "the sign-in ran out", [401], () => tick(t, "Music"));
-      await look(t, "the sign-in ran out", "", "", "Not saved: updates of Photos, updates of Music. Your sign-in ran out. Close this window, and the page signs in again.", { Photos: FREE, Music: FREE });
+      await look(t, shut, "", "", "Not saved: updates of Photos. Set it again.", { Photos: FREE });
+      await answered(t, out, [401], () => tick(t, "Music"));
+      await look(t, out, "", "", "Not saved: updates of Photos, updates of Music. Your sign-in ran out. Close this window, and the page signs in again.", { Photos: FREE, Music: FREE });
+      await openUpdates(t);
+      await says(t, `${out}, seen and closed`, "", "");
       end();
-    })(),
+    }),
     (async () => {
       const [t, go, end] = await start(["demo3"]);
       await go([0, 1], "Photos", "Photos");

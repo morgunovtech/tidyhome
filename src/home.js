@@ -3272,7 +3272,7 @@ var GS = (function () {
     note = null,
     rows = [],
     saving = 0,
-    /* What was not saved, [its name, what is offered for it]: told until it is, or the window is shut. */
+    /* What was not saved, [its name, what is offered for it, whether an open window told it]: told until it is, or the window that told it is shut. */
     refused = {},
     signedOut = false;
   var NAMES = GS.names;
@@ -3305,6 +3305,11 @@ var GS = (function () {
       b.type = "button";
       b.addEventListener("click", go);
       return b;
+    }
+    if (win && win.open && note.isConnected) {
+      all.forEach(function (x) {
+        x[2] = true;
+      });
     }
     note.replaceChildren(text);
     if (undo) {
@@ -3697,7 +3702,12 @@ var GS = (function () {
       win.remove();
       win = null;
       rows = [];
-      refused = {};
+      /* The browser tells of the closing late, behind another tab only when it is looked at again: what was refused since then nobody has read. */
+      Object.keys(refused).forEach(function (x) {
+        if (refused[x][2]) {
+          delete refused[x];
+        }
+      });
     }
   }
   GS.shut = shut;
