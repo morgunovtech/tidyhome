@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 — 2027-01-03
+## 1.5.0 — 2027-01-01
 
 **TidyHome now tells you when a disk is not well, without anybody looking at the screen.** Each night it looks at the arrays, the disks, their room, btrfs and the Time Machine copies of your Macs. This is on after the update.
 
