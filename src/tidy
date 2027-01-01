@@ -951,7 +951,7 @@ dry_updates() { # asks no registry: whether there is a new version only the nigh
   local LOCK="$LOCK-dry-$$"
   trap clear_desk EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
   read_skips quiet
-  [ -z "$UNREAD" ] || { echo "No app would be updated: $UNREAD."; clear_desk; return 0; }
+  [ -z "$UNREAD" ] || { echo "No app would be updated: $UNREAD."; clear_desk; trap - EXIT HUP INT TERM; return 0; }
   echo "Updates of apps:"
   since="$(number updates-since)"
   [ -n "$since" ] && [ "$since" -le "$CLOCK" ] && [ $((CLOCK - since)) -ge "$BEFORE_FIRST" ] || echo "  They begin a day after the first night of this version. After that:"
