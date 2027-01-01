@@ -2583,7 +2583,7 @@ var GS = (function () {
     }
     /* One that could not be kept does not hold up the other. */
     var w = WORDS.filter(function (x) {
-      return (GS.now[x.key] ? x.unread : !x.asked) && x.text(t);
+      return (GS.now[x.key] ? x.unread : !x.asked || (x.again && Date.now() > x.again)) && x.text(t);
     })[0];
     if (w && w.unread && GS.now[w.key]) {
       say(w, w.text(t));
@@ -2603,13 +2603,17 @@ var GS = (function () {
         }
         /* Before the profile: the page may be loaded again while the answer is on its way. */
         var change = {};
+    w.again = 0;
         change[w.key] = true;
         note(w, true);
         return GS.save(change, true).then(function () {
           w.unread = true;
         });
       })
-      .catch(function () {})
+      .catch(function () {
+        /* A page may lie open for weeks: it is tried again, but not every second. */
+        w.again = Date.now() + 300000;
+      })
       .finally(function () {
         asking = false;
       });

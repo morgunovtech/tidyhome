@@ -1698,6 +1698,20 @@ async function sky(locale, short) {
   ok(await t.until(`document.querySelector(".gs-weather")?.children.length === 3`), `${locale}: the weather is there`);
   await wait(200);
   const seen = await t.js(`(() => {
+// That a word was told could not be saved: it is tried again after five minutes, not every second, and not only when the page is loaded anew.
+const keptLater = async () => {
+  const s = await server({}), t = await tab(s.url, { init: `${TWIST}; window.plain = fetch; ${REFUSED("POST")}` }), what = "a word that could not be kept";
+  await t.until(DRAWN);
+  await wait(3000);
+  ok(await t.js(`!!${TIDY} && !(${SAID})`), `${what}: it is not shown`);
+  await t.js(`window.fetch = plain`);
+  await wait(3000);
+  ok(!(await t.js(SAID)), `${what}: nor a moment later`);
+  await t.js(`window.ahead = 301000`);
+  ok((await t.until(SAID, 8000)) && (await t.js(NOTED)), `${what}: after five minutes it is there, and kept`, await t.js(WORD));
+  ok(!t.errors.length, `${what}: no errors of ours`, t.errors);
+  t.close(), s.stop();
+};
     const own = document.querySelector(".clock-state > .text-sm"), box = document.querySelector(".gs-weather");
     const parts = [...box.children].map((e) => e.getBoundingClientRect()).slice(1);
     if (getComputedStyle(own).visibility !== "hidden") parts.push(own.firstElementChild.getBoundingClientRect());
@@ -1715,7 +1729,7 @@ const GROUPS = {
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
   choices: () => [choices(), choices(PHONE), choices(SMALL), windows(), atOnce(""), atOnce("late"), atOnce("refused"), notNow("asleep"), notNow("set back"), notNow("login"), leftAlone(), newsOfAnApp(), unsaved(), refusedInOne(), reset(), atWork(), rare()],
-  word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), ...MUTE.map(mute)],
+  word: () => [word(), unread("unread"), unread("unread, no storage of the tab", `Object.defineProperty(window, "sessionStorage", { get() { throw new Error("refused"); } })`), unloaded(), keptLater(), ...MUTE.map(mute)],
   news: () => [news(), news(SMALL), unreadFirst(), upgraded(), upgraded(SMALL)],
   settled: () => [settled(), settled(PHONE)],
   widths: () => WIDTHS.map((x) => width(...x)),
