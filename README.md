@@ -1,74 +1,162 @@
 # TidyHome for ZimaOS
 
-The ZimaOS home screen you already know, showing what you actually need to know about a NAS: disks, backup, power, network, and whether anything speaks against a restart.
+TidyHome looks after a ZimaOS server. At night it updates your apps, with a trial on a copy of their data and a way back, clears what Docker leaves behind, and tells you when a disk is not well. By day the home screen shows how the server is.
 
-[Install](#install) · [What it adds](#what-it-adds) · [App updates at night](#app-updates-at-night) · [The night clean-up](#the-night-clean-up) · [Remove](#remove) · [As is](#as-is) · MIT (fonts: OFL)
+[Install](#install) · [App updates](#app-updates-at-night) · [Clean-up](#the-night-clean-up) · [Health of the disks](#the-health-of-the-disks) · [Home screen](#the-home-screen) · [Remove](#remove) · [As is](#as-is) · MIT (fonts: OFL)
 
-| ZimaOS 1.8.1 | The same server with TidyHome |
+![The home screen of ZimaOS with TidyHome: every disk, the UPS, the backup, whether a restart is safe, the network, the night service Tidy and all the apps in one grid](docs/images/after.webp)
+
+*A demo server: everything on the pictures is invented.*
+
+## What it does
+
+| | |
 |---|---|
-| ![The home screen of ZimaOS 1.8.1: a column with the clock, CPU, RAM and one storage card, and large app tiles that run past the window](docs/images/before.webp) | ![The same screen with TidyHome: every disk, the UPS, the backup, the network and all the apps in one grid that fits the window](docs/images/after.webp) |
+| **Updates your apps** | A new version is first tried on a copy of the app's data. Only if it works there does it take the place of the old one. If it fails later that night, the old version comes back with its data. You can go back yourself for 7 days. [More](#app-updates-at-night) |
+| **Watches the disks** | Arrays, SMART, free space, btrfs errors, disks that can only be read or are gone, and how old the last Time Machine copy of each Mac is. Each fault is told once, in a notice of ZimaOS and, if you like, in a message to your phone. [More](#the-health-of-the-disks) |
+| **Clears up** | Docker images nobody needs, build cache, very large logs, and what has lain in the network trash for 30 days. [More](#the-night-clean-up) |
+| **Shows how the server is** | All of it on the home screen you already know: disks, UPS, backup, network, and whether it is safe to restart or to unplug a USB disk. [More](#the-home-screen) |
 
-*Same window, same apps, same figures: a demo server, everything on it is invented. The pictures are of version 1.2.0.*
+**All of this is on after the installation: it changes your apps and it deletes.** What the clean-up deletes does not come back. `UPDATE=0` in `/etc/tidyhome/settings.conf` switches off the updates, `HEALTH=0` the look at the disks, and `sudo /etc/tidyhome/tidyhome tidy off` the whole night. The first app update comes a day after the first night at the earliest, so you have a day to say no.
 
-**From 1.4.0 on it also updates your apps by itself, at night, and that is on after the installation or the update.** A new version is first tried on a copy of the app's data. If the app does not work with it, the former version comes back with its data. It does not update ZimaOS or itself, and it leaves an app alone if it cannot copy its data. The first update comes a day after the first night of 1.4.0 at the earliest. To switch it off: `UPDATE=0` in the settings; for single apps: `UPDATE_SKIP`; to go back: `tidy back`. [How it works, and what it cannot see](#app-updates-at-night).
+**When in doubt it leaves things alone, and says so.** An app whose data it cannot copy is not updated. What could not be looked at is called unknown, never well. It does not update ZimaOS or itself.
 
-TidyHome is not another dashboard. The address, the login, the apps, the wallpaper and the settings are the ones you have. It lays a tidier, more telling screen over the stock one, and [it comes off again](#remove) without a trace on ZimaOS. **At night it deletes** old Docker images, build cache, very large logs and what has lain long in the network trash: [what exactly, and how to switch it off](#the-night-clean-up). That does not come back. It is unofficial and not made by IceWhale.
+The address, the login, the apps, the wallpaper and the settings are the ones you have, no file of ZimaOS's own system is changed, and [it comes off again](#remove). It is unofficial and not made by IceWhale.
 
-## What it adds
+## Install
 
-**More information: the things a NAS is asked about**
+**Before you install:** it runs as root, every user of your ZimaOS sees [its figures](#privacy), **at night it [updates your apps](#app-updates-at-night)**, and **every night it deletes** [old Docker images, build cache, large logs and old network trash](#the-night-clean-up), until you switch that off. Not for a server that is open to the internet.
 
-- **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
-- **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
-- **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
-- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, an app update under way, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
-- **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
-- **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
-- **UPS:** charge, load, and since when the server has been on battery.
-- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs. "Backup 64 %" also makes "Safe to restart" say "Not now".
-- **Network:** speed now, traffic since the start, the speed of the link.
-- **Apps that do not answer** are marked on their tile.
-- **CPU** with heat and watts, **RAM** with what is free. Weather beside the clock, if you choose a city.
+You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). There are two ways; take one.
 
-**More flexible: your order, not a page builder**
+**As a ZimaOS module.** One line, nothing to answer, so nobody asks you about the app updates and the night clean-up either: they are on.
 
-- Drag widgets anywhere in the same grid as the apps.
-- Drop one widget on another to join them into one card; pull it out to separate them.
-- No dragging needed either: the panel of a widget has Move, Join, Separate and Remove.
-- Take away what you do not need: it waits in a tray. Three tile sizes, app names on or off.
-- The layout is kept in your ZimaOS profile, so it is the same on every device.
-- What your server does not have is never offered: no UPS, no UPS widget.
+```bash
+sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
+```
 
-![Dragging the network widget onto the UPS and backup card joins them](docs/images/drag.webp)
+If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
 
-**Less clutter**
+**With the script**, which first tells you everything:
 
-- One grid instead of a column and a grid; the apps start a row of their own, so a new disk does not shuffle them. In the picture above all 14 apps and all the widgets fit a window where the stock screen has to be scrolled.
-- Colour means something: orange is for the next days, red is for now, grey is "could not check". A screen where all is well has only small green dots.
-- App icons of every shape get one shape.
-- Good news is a dot. Words appear when there is something to do, and can be read on any wallpaper.
+```bash
+curl -fLO https://github.com/morgunovtech/tidyhome/releases/latest/download/install.sh
+less install.sh
+sudo bash install.sh
+```
 
-**Stable: the stock screen is always underneath**
+It says what it found, what it will do, what the night will delete and what it will not touch, then asks. To see all that and change nothing: `sudo bash install.sh --dry-run`.
 
-- No file of ZimaOS's own system is changed. (An app update changes the files of that app, see [below](#app-updates-at-night).) If the service of the screen stops, crashes or is removed, the stock screen is back.
-- After a ZimaOS update TidyHome first checks that it knows the new page. If it does not, the screen stays off and `check` tells you why. The night service goes on.
-- If the figures stop coming, the page returns to the stock look by itself.
-- `?native` at the end of the address shows the stock screen at any time.
+Either way, reload the page of your server, the first time with Ctrl+Shift+R. The tile **Home screen** holds the settings.
 
-**Light**
-
-- No container of its own, no database, no open port, nothing to log in to. Two small services, one for the screen and one for the night, and a third that only looks after each start of the server whether an app update was cut off. While a new version is tried at night, a second copy of that app runs for some minutes.
-- The one for the screen sleeps when nobody is looking: about 0.07 % of one core, 1.2 % while the screen is open (measured on a ZimaBoard 2).
-- A sleeping hard disk is not woken, neither to read its health nor to empty its trash.
-
-**Fast**
-
-- The browser does less than a third of the work of the stock screen: 130–160 ms of processor time in 30 seconds against 480–540 ms ([how it was measured](docs/MEASUREMENTS.md)).
-- The code and the fonts are part of the page. The only other site the page ever asks is open-meteo.com, for the weather, and only if you choose a city. What the night service asks is under [Privacy](#privacy).
-
-| Settings | On a phone |
+| Command | What it does |
 |---|---|
-| ![The settings window: names, tile size, the list of widgets](docs/images/settings.webp) | <img src="docs/images/phone.webp" alt="The same screen on a phone, three tiles in a row" width="260"> |
+| `sudo /etc/tidyhome/tidyhome check` | is it on, if not why, and what to do next |
+| `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again; neither changes what happens at night |
+| `… tidyhome tidy` | how the last night went, which apps are not updated and why, and when the next night is |
+| `… tidyhome tidy health` | how the disks, the arrays and the Time Machine copies are now; `--json` for another program |
+| `… tidyhome tidy --dry-run` | which apps the night would look at for a new version, which not and why, and what it would delete now; changes nothing |
+| `… tidyhome tidy try APP` | tries the new version of an app on a copy of its data; the app is paused for a moment and stays as it is. `try APP IMAGE` tries an image of your choice |
+| `… tidyhome tidy back APP` | an app back to the version before its last update, with its data of then; what was written since is set aside. It asks first |
+| `… tidyhome tidy off` / `… tidyhome tidy on` | the whole night off / on: the look at the disks, the app updates and the clean-up |
+| `… tidyhome figures` | the figures the page gets, as JSON |
+| `… tidyhome uninstall` | takes everything away. If `/DATA` is not there it refuses, for an update may be unfinished; `uninstall --data-is-lost` goes on, only for a disk that is lost for good |
+
+To update, do the same again, for the module with `zpkg install --force`. TidyHome does not update itself, only your apps. Your layout and settings stay. If you change from one way to the other, the installer says first who brings the updates from then on (for the module: in `journalctl -u tidyhome-module`).
+
+**To check a download** (from 1.2 on), take `SHA256SUMS` from [the same release](https://github.com/morgunovtech/tidyhome/releases/latest) into the folder of the file:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+That tells that `tidyhome.raw`, `install.sh` or `tidyhome.tar.gz` came whole. That it was made from this code, on GitHub, is told by `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome`, on a computer with [GitHub's CLI](https://cli.github.com).
+
+### Remove
+
+```bash
+sudo /etc/tidyhome/tidyhome uninstall
+```
+
+If it came as a module, a second command takes the module away:
+
+```bash
+sudo zpkg remove tidyhome
+```
+
+The second one alone gives the stock screen back too, within about a minute, but leaves the services, waiting, and their files; the night then deletes nothing. It does not if you ran `install.sh` over the module: then `uninstall` first.
+
+The services, the files, the layouts saved on the server and the packed logs in `/etc/tidyhome/state` go. A night that the timer started is stopped, and `tidy off` stops it too. For one started by hand (`tidy run`) or an installation, `uninstall` waits up to a minute; if that is still at work then, it says so and removes nothing. An update of an app that was cut off is finished first, which may take many minutes; if that does not work, nothing is removed either, and it says what is left and in which folder the data are. If `/DATA` is missing or empty, whether an update was cut off cannot be seen, and nothing is removed: bring that disk back, or restart the server, and run it again. If its data are lost for good, this removes TidyHome all the same: `sudo /etc/tidyhome/tidyhome uninstall --data-is-lost`. While Docker does not answer it goes through too, unless something of an update can be seen: then it asks you to start Docker first. Broken off, it can be given again. Images that were fetched for updates stay in Docker; `sudo docker images` shows them. Copies of the data of apps from before their updates stay in `/DATA/.tidyhome`, if there are any. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it. What the night has deleted stays deleted. If Docker is gone for good and an app is still marked as paused, move `/DATA/.tidyhome` to another place and run `uninstall` again: then it goes through and says how to wake that app.
+
+**Back to 1.3.2.** It knows nothing of the app updates. So first switch the nights off. That also finishes an update that was cut off; else that app would stay stopped:
+
+```bash
+sudo /etc/tidyhome/tidyhome tidy off
+```
+
+Go on only if it says that the night service is off and names nothing that is unfinished or cannot be seen. Then install 1.3.2, the module or with the script, as you have it now:
+
+```bash
+sudo zpkg install --force https://github.com/morgunovtech/tidyhome/releases/download/v1.3.2/tidyhome.raw
+```
+
+```bash
+curl -fLO https://github.com/morgunovtech/tidyhome/releases/download/v1.3.2/install.sh
+sudo bash install.sh
+```
+
+The nights stay off until you want them again: `sudo /etc/tidyhome/tidyhome tidy on`.
+
+1.3.2 leaves `tidyhome-finish.service` behind, which does nothing then, and its `uninstall` does not remove it. This does:
+
+```bash
+sudo systemctl disable tidyhome-finish.service
+sudo rm -f /etc/systemd/system/tidyhome-finish.service
+sudo systemctl daemon-reload
+```
+
+The copies in `/DATA/.tidyhome` stay until you delete that folder. Once somebody changes the layout under 1.3.2, it drops from their profile which apps they have left out (`skip`, `unskipped`) and that the word about the updates was read (`toldUpdates`). If you come back to 1.4.0, choose these apps again before the next night, for there is no second day to say no; `UPDATE_SKIP` stays.
+
+**Back to 1.2.0.** Its installer drops `/etc/tidyhome/state`: what the clean-up remembers, and the packed logs. The two units of the night stay behind and do nothing, also after the `uninstall` of 1.2.0. This removes them:
+
+```bash
+sudo systemctl disable --now tidyhome-tidy.timer
+sudo rm -f /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer
+sudo systemctl daemon-reload
+```
+
+### Optional: backup, limits
+
+ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress: then a copy under way is a reason not to restart, and one that went silent halfway or ended without success is told.
+
+<details><summary>A whole example</summary>
+
+`/etc/tidyhome/settings.conf`, then `sudo /etc/tidyhome/tidyhome on`:
+
+```
+BACKUP_STAMP=/DATA/backup/ok
+BACKUP_PROGRESS=/run/backup.progress
+```
+
+The script, run as root. The folder `/DATA/backup` must be there, and the two folders of `rsync` are yours to change:
+
+```bash
+#!/bin/bash
+set -eo pipefail
+ok=/DATA/backup/ok progress=/run/backup.progress   # BACKUP_STAMP and BACKUP_PROGRESS in settings.conf
+trap '[ $? = 0 ] || echo failed >"$progress"' EXIT  # broke off: told within a minute
+echo 0 >"$progress"
+rsync -a --info=progress2 /media/RAID/Photos/ /media/Backup/Photos/ |
+  while read -rd $'\r' _ percent _; do echo "${percent/100%/99%}" >"$progress"; done
+touch "$ok"                                         # only here: all of it is copied
+echo 100 >"$progress"
+```
+
+Touch the stamp only after success: it is what "ended well" means here. A copy whose progress file nobody touches for 10 minutes is called stuck: if yours compares files for longer than that before it copies, let it `touch` the file meanwhile. Tried on Debian with rsync 3.5, a good run and one that broke off; not on ZimaOS itself.
+
+</details>
+
+That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
 
 ## App updates at night
 
@@ -93,6 +181,10 @@ It works for 7 days after an update, and it asks first.
 **The first update** comes a day after the first night of 1.4.0 at the earliest, so you have a day to say no. **To see which apps it would look after**, and which not and why, without changing anything: `sudo /etc/tidyhome/tidyhome tidy --dry-run`. It does not ask whether there is a new version.
 
 **What it never does:** update ZimaOS or TidyHome; touch a container that is no app of ZimaOS; change more in a `docker-compose.yml` than the version of the image; update an app whose data it cannot copy.
+
+| What the last night did | Which apps are left alone, and why |
+|---|---|
+| <img src="docs/images/night.webp" alt="The panel of the widget Tidy: when the last night was, how much was freed so far, what it does and how to switch it off" width="380"> | <img src="docs/images/updates.webp" alt="App updates in the settings: three apps that are not updated, each with the reason, and a box for every other app to leave it out" width="380"> |
 
 ### How a night goes
 
@@ -249,6 +341,8 @@ If you take a folder out of the trash at the very moment its files are being del
 
 The home screen shows it to who looks. So that nobody has to, the night looks too, before anything else, and **tells each fault once: in a notice of ZimaOS, and in a message to `NOTIFY_URL`** if you have set one. When it is over, the notice goes and one more message comes.
 
+![The home screen of a server in trouble: a line at the top names an almost full disk, an array with a disk to replace and a backup that is too old; the same disks are red and orange](docs/images/alarm.webp)
+
 | What | When it is told |
 |---|---|
 | An array | a disk of it is missing, it did not start, ZimaOS does not have it open, or it is gone. That a spare copy is being made again is no fault by itself |
@@ -268,144 +362,80 @@ It is told again only when it gets worse, or when btrfs has counted twice as man
 sudo /etc/tidyhome/tidyhome tidy health
 ```
 
+```
+  ok  Family: the array is whole
+  ok  Family: 3.4 TB free
+  ok  Family: btrfs has counted no errors
+  !   Work, disk sdc: some places on it cannot be read. Plan to replace it
+  ok  Air: its last Time Machine copy is less than a day old
+  ?   Films, disk sde: it does not tell how it is, or it sleeps and is not woken
+```
+
 **It looks once a night**, so a disk that fails in the morning is told of the next night. Who needs it sooner calls that command more often. It is no substitute for a backup: many disks fail without a word before.
 
 `HEALTH=0` in `/etc/tidyhome/settings.conf` switches it off; so does `tidy off`, together with the rest of the night.
 
-## Install
+## The home screen
 
-**Before you install:** it runs as root, every user of your ZimaOS sees [its figures](#privacy), **at night it [updates your apps](#app-updates-at-night)**, and **every night it deletes** [old Docker images, build cache, large logs and old network trash](#the-night-clean-up), until you switch that off. Not for a server that is open to the internet.
+Not another dashboard: a tidier, more telling screen laid over the stock one.
 
-You need ZimaOS and a terminal on it (in its settings: Developer mode → Web-based terminal; or SSH). There are two ways; take one.
-
-**As a ZimaOS module.** One line, nothing to answer, so nobody asks you about the app updates and the night clean-up either: they are on.
-
-```bash
-sudo zpkg install https://github.com/morgunovtech/tidyhome/releases/latest/download/tidyhome.raw
-```
-
-If `zpkg` says `status code: 404`, the server has only just started: try again in half a minute.
-
-**With the script**, which first tells you everything:
-
-```bash
-curl -fLO https://github.com/morgunovtech/tidyhome/releases/latest/download/install.sh
-less install.sh
-sudo bash install.sh
-```
-
-It says what it found, what it will do, what the night will delete and what it will not touch, then asks. To see all that and change nothing: `sudo bash install.sh --dry-run`.
-
-Either way, reload the page of your server, the first time with Ctrl+Shift+R. The tile **Home screen** holds the settings.
-
-| Command | What it does |
+| ZimaOS 1.8.1 | The same server with TidyHome |
 |---|---|
-| `sudo /etc/tidyhome/tidyhome check` | is it on, if not why, and what to do next |
-| `… tidyhome off` / `… tidyhome on` | the stock screen / TidyHome again; neither changes what happens at night |
-| `… tidyhome tidy` | how the last night went, which apps are not updated and why, and when the next night is |
-| `… tidyhome tidy health` | how the disks, the arrays and the Time Machine copies are now; `--json` for another program |
-| `… tidyhome tidy --dry-run` | which apps the night would look at for a new version, which not and why, and what it would delete now; changes nothing |
-| `… tidyhome tidy try APP` | tries the new version of an app on a copy of its data; the app is paused for a moment and stays as it is. `try APP IMAGE` tries an image of your choice |
-| `… tidyhome tidy back APP` | an app back to the version before its last update, with its data of then; what was written since is set aside. It asks first |
-| `… tidyhome tidy off` / `… tidyhome tidy on` | the whole night off / on: the look at the disks, the app updates and the clean-up |
-| `… tidyhome figures` | the figures the page gets, as JSON |
-| `… tidyhome uninstall` | takes everything away. If `/DATA` is not there it refuses, for an update may be unfinished; `uninstall --data-is-lost` goes on, only for a disk that is lost for good |
+| ![The home screen of ZimaOS 1.8.1: a column with the clock, CPU, RAM and one storage card, and large app tiles that run past the window](docs/images/before.webp) | ![The same screen with TidyHome: every disk, the UPS, the backup, the network and all the apps in one grid that fits the window](docs/images/after.webp) |
 
-To update, do the same again, for the module with `zpkg install --force`. TidyHome does not update itself, only your apps. Your layout and settings stay. If you change from one way to the other, the installer says first who brings the updates from then on (for the module: in `journalctl -u tidyhome-module`).
+**More information: the things a NAS is asked about**
 
-**To check a download** (from 1.2 on), take `SHA256SUMS` from [the same release](https://github.com/morgunovtech/tidyhome/releases/latest) into the folder of the file:
+- **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
+- **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
+- **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
+- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, an app update under way, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
+- **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
+- **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
+- **UPS:** charge, load, and since when the server has been on battery.
+- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs. "Backup 64 %" also makes "Safe to restart" say "Not now".
+- **Network:** speed now, traffic since the start, the speed of the link.
+- **Apps that do not answer** are marked on their tile.
+- **CPU** with heat and watts, **RAM** with what is free. Weather beside the clock, if you choose a city.
 
-```bash
-sha256sum -c --ignore-missing SHA256SUMS
-```
+**More flexible: your order, not a page builder**
 
-That tells that `tidyhome.raw`, `install.sh` or `tidyhome.tar.gz` came whole. That it was made from this code, on GitHub, is told by `gh attestation verify tidyhome.raw -R morgunovtech/tidyhome`, on a computer with [GitHub's CLI](https://cli.github.com).
+- Drag widgets anywhere in the same grid as the apps.
+- Drop one widget on another to join them into one card; pull it out to separate them.
+- No dragging needed either: the panel of a widget has Move, Join, Separate and Remove.
+- Take away what you do not need: it waits in a tray. Three tile sizes, app names on or off.
+- The layout is kept in your ZimaOS profile, so it is the same on every device.
+- What your server does not have is never offered: no UPS, no UPS widget.
 
-### Remove
+![Dragging the network widget onto the UPS and backup card joins them](docs/images/drag.webp)
 
-```bash
-sudo /etc/tidyhome/tidyhome uninstall
-```
+**Less clutter**
 
-If it came as a module, a second command takes the module away:
+- One grid instead of a column and a grid; the apps start a row of their own, so a new disk does not shuffle them. In the pictures above all 14 apps and all the widgets fit a window where the stock screen has to be scrolled.
+- Colour means something: orange is for the next days, red is for now, grey is "could not check". A screen where all is well has only small green dots.
+- App icons of every shape get one shape.
+- Good news is a dot. Words appear when there is something to do, and can be read on any wallpaper.
 
-```bash
-sudo zpkg remove tidyhome
-```
+**Stable: the stock screen is always underneath**
 
-The second one alone gives the stock screen back too, within about a minute, but leaves the services, waiting, and their files; the night then deletes nothing. It does not if you ran `install.sh` over the module: then `uninstall` first.
+- No file of ZimaOS's own system is changed. (An app update changes the files of that app, see [below](#app-updates-at-night).) If the service of the screen stops, crashes or is removed, the stock screen is back.
+- After a ZimaOS update TidyHome first checks that it knows the new page. If it does not, the screen stays off and `check` tells you why. The night service goes on.
+- If the figures stop coming, the page returns to the stock look by itself.
+- `?native` at the end of the address shows the stock screen at any time.
 
-The services, the files, the layouts saved on the server and the packed logs in `/etc/tidyhome/state` go. A night that the timer started is stopped, and `tidy off` stops it too. For one started by hand (`tidy run`) or an installation, `uninstall` waits up to a minute; if that is still at work then, it says so and removes nothing. An update of an app that was cut off is finished first, which may take many minutes; if that does not work, nothing is removed either, and it says what is left and in which folder the data are. If `/DATA` is missing or empty, whether an update was cut off cannot be seen, and nothing is removed: bring that disk back, or restart the server, and run it again. If its data are lost for good, this removes TidyHome all the same: `sudo /etc/tidyhome/tidyhome uninstall --data-is-lost`. While Docker does not answer it goes through too, unless something of an update can be seen: then it asks you to start Docker first. Broken off, it can be given again. Images that were fetched for updates stay in Docker; `sudo docker images` shows them. Copies of the data of apps from before their updates stay in `/DATA/.tidyhome`, if there are any. The page of ZimaOS is then the same to the byte: [a test](tests/install.test.sh) checks it. What the night has deleted stays deleted. If Docker is gone for good and an app is still marked as paused, move `/DATA/.tidyhome` to another place and run `uninstall` again: then it goes through and says how to wake that app.
+**Light**
 
-**Back to 1.3.2.** It knows nothing of the app updates. So first switch the nights off. That also finishes an update that was cut off; else that app would stay stopped:
+- No container of its own, no database, no open port, nothing to log in to. Two small services, one for the screen and one for the night, and a third that only looks after each start of the server whether an app update was cut off. While a new version is tried at night, a second copy of that app runs for some minutes.
+- The one for the screen sleeps when nobody is looking: about 0.07 % of one core, 1.2 % while the screen is open (measured on a ZimaBoard 2).
+- A sleeping hard disk is not woken, neither to read its health nor to empty its trash.
 
-```bash
-sudo /etc/tidyhome/tidyhome tidy off
-```
+**Fast**
 
-Go on only if it says that the night service is off and names nothing that is unfinished or cannot be seen. Then install 1.3.2, the module or with the script, as you have it now:
+- The browser does less than a third of the work of the stock screen: 130–160 ms of processor time in 30 seconds against 480–540 ms ([how it was measured](docs/MEASUREMENTS.md)).
+- The code and the fonts are part of the page. The only other site the page ever asks is open-meteo.com, for the weather, and only if you choose a city. What the night service asks is under [Privacy](#privacy).
 
-```bash
-sudo zpkg install --force https://github.com/morgunovtech/tidyhome/releases/download/v1.3.2/tidyhome.raw
-```
-
-```bash
-curl -fLO https://github.com/morgunovtech/tidyhome/releases/download/v1.3.2/install.sh
-sudo bash install.sh
-```
-
-The nights stay off until you want them again: `sudo /etc/tidyhome/tidyhome tidy on`.
-
-1.3.2 leaves `tidyhome-finish.service` behind, which does nothing then, and its `uninstall` does not remove it. This does:
-
-```bash
-sudo systemctl disable tidyhome-finish.service
-sudo rm -f /etc/systemd/system/tidyhome-finish.service
-sudo systemctl daemon-reload
-```
-
-The copies in `/DATA/.tidyhome` stay until you delete that folder. Once somebody changes the layout under 1.3.2, it drops from their profile which apps they have left out (`skip`, `unskipped`) and that the word about the updates was read (`toldUpdates`). If you come back to 1.4.0, choose these apps again before the next night, for there is no second day to say no; `UPDATE_SKIP` stays.
-
-**Back to 1.2.0.** Its installer drops `/etc/tidyhome/state`: what the clean-up remembers, and the packed logs. The two units of the night stay behind and do nothing, also after the `uninstall` of 1.2.0. This removes them:
-
-```bash
-sudo systemctl disable --now tidyhome-tidy.timer
-sudo rm -f /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer
-sudo systemctl daemon-reload
-```
-
-### Optional: backup, limits
-
-ZimaOS does not know about a backup you made yourself. Give TidyHome a file that your script touches when it ends well, and, if it can, one where it writes its progress: then a copy under way is a reason not to restart, and one that went silent halfway or ended without success is told.
-
-<details><summary>A whole example</summary>
-
-`/etc/tidyhome/settings.conf`, then `sudo /etc/tidyhome/tidyhome on`:
-
-```
-BACKUP_STAMP=/DATA/backup/ok
-BACKUP_PROGRESS=/run/backup.progress
-```
-
-The script, run as root. The folder `/DATA/backup` must be there, and the two folders of `rsync` are yours to change:
-
-```bash
-#!/bin/bash
-set -eo pipefail
-ok=/DATA/backup/ok progress=/run/backup.progress   # BACKUP_STAMP and BACKUP_PROGRESS in settings.conf
-trap '[ $? = 0 ] || echo failed >"$progress"' EXIT  # broke off: told within a minute
-echo 0 >"$progress"
-rsync -a --info=progress2 /media/RAID/Photos/ /media/Backup/Photos/ |
-  while read -rd $'\r' _ percent _; do echo "${percent/100%/99%}" >"$progress"; done
-touch "$ok"                                         # only here: all of it is copied
-echo 100 >"$progress"
-```
-
-Touch the stamp only after success: it is what "ended well" means here. A copy whose progress file nobody touches for 10 minutes is called stuck: if yours compares files for longer than that before it copies, let it `touch` the file meanwhile. Tried on Debian with rsync 3.5, a good run and one that broke off; not on ZimaOS itself.
-
-</details>
-
-That and the few other settings are in [settings.example.conf](settings.example.conf). The UPS appears by itself if NUT runs on the server.
+| Settings | On a phone |
+|---|---|
+| ![The settings window: names, tile size, the list of widgets](docs/images/settings.webp) | <img src="docs/images/phone.webp" alt="The same screen on a phone, three tiles in a row" width="260"> |
 
 ## Compatibility
 

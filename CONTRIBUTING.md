@@ -4,7 +4,7 @@ Thank you for looking. TidyHome has one maintainer with little time, so these ru
 
 ## What TidyHome is
 
-The home screen of ZimaOS, familiar, but more informative, easier to arrange and less cluttered. It is not a dashboard builder.
+A ZimaOS server that looks after itself: apps updated with a way back, leftovers cleared, a word when a disk is not well, and the familiar home screen that shows it. It is not a dashboard builder.
 
 | Fits | Does not fit |
 |---|---|
