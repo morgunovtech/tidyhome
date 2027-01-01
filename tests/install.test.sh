@@ -91,6 +91,8 @@ was="$(cat $S/status.json)"; echo x >$S/frozen
 ( flock 8; : >/tmp/gs-held; for _ in {1..120}; do [ -e /tmp/gs-held ] || exit; sleep 0.25; done ) 8>$LOCK & for _ in {1..80}; do [ ! -e /tmp/gs-held ] || break; sleep 0.25; done
 systemctl start --no-block $N.service; t "a night waits for the one before it" waits $N.service flock; systemctl kill -s KILL $N.service; rm -f /tmp/gs-held
 t "a night that was killed: what it has left goes right after it" gone_soon $S/frozen
+# For a moment the screen hears that this app is at work: the word is looked at when the service has come to its end.
+t "the service comes to its end" ended $N.service
 t "and the word of the last night stays" test "$(cat $S/status.json)" = "$was"
 systemctl reset-failed $N.service
 limits() { systemctl show -p "$1" --value "$N.service" "$F9" | xargs; }
