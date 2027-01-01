@@ -69,12 +69,16 @@ rm $DIR/settings.conf; echo "$since" >$S/updates-since
 # What an update has left, under a real systemd. A line that names no container goes as soon as somebody looks after it.
 F9=tidyhome-finish.service
 gone_soon() { local _; for _ in {1..80}; do [ -e "$1" ] || return 0; sleep 0.25; done; return 1; }
+# Its work is done a moment before the unit has ended, and to start one that still runs does nothing.
+ended() { local _; for _ in {1..120}; do case "$(systemctl is-active "$1")" in active|activating|deactivating) ;; *) return 0 ;; esac; sleep 0.25; done; return 1; }
+# It has looked for the disk and asks again in a minute: the "sleep" it has started is there. Active alone it is from the first moment on.
+waits() { local _; for _ in {1..120}; do ! pgrep -P "$(systemctl show -p MainPID --value "$1")" -x sleep >/dev/null 2>&1 || return 0; sleep 0.25; done; return 1; }
 t "systemd understands the units" systemd-analyze verify /etc/systemd/system/$N.service /etc/systemd/system/$F9
 t "what a power cut breaks off is ended at a start of the server" systemctl is-enabled $F9
 echo x >$S/frozen; systemctl start $F9; t "it ends it" gone_soon $S/frozen
-t "and that is no failure" not systemctl is-failed $F9
+t "and comes to its end" ended $F9; t "and that is no failure" not systemctl is-failed $F9
 # A version before 1.4.0 put over this one leaves the unit behind, and knows no "finish". It never had this file.
-mv /etc/tidyhome/tidy-move.sh /tmp/gs-move; systemctl start $F9; sleep 1
+mv /etc/tidyhome/tidy-move.sh /tmp/gs-move; systemctl start $F9; ended $F9
 t "an older version does not start it, and that is no failure either" test "$(systemctl show -p ConditionResult --value $F9) $(systemctl show -p ActiveState --value $F9)" = "no inactive"
 mv /tmp/gs-move /etc/tidyhome/tidy-move.sh
 was="$(cat $S/status.json)"; echo x >$S/frozen
@@ -252,10 +256,10 @@ rmdir /var/lib/casaos/apps/an-app
 mount -t tmpfs tmpfs /DATA   # as if its disk had not come
 systemctl stop $F9; t "uninstall, and /DATA is not there: refused" not $G uninstall
 t "and who was to finish an update had nothing to do: it is not started" not systemctl is-active $F9
-systemctl start $F9; sleep 2; t "it waits for that disk" systemctl is-active $F9; was="$(systemctl show -p MainPID $F9)"
+systemctl start $F9; t "it waits for that disk" waits $F9; was="$(systemctl show -p MainPID $F9)"
 t "uninstall, and /DATA is not there: refused again" not $G uninstall
 cp /tmp/gs-out /tmp/gs-on; t "uninstall, and /DATA is not there: says why, and the way out" bash -c "grep -q '^Nothing was removed' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
-sleep 2; t "a refused uninstall: it waits for that disk again" test "$(systemctl is-active $F9) $(systemctl show -p MainPID $F9)" != "active $was" -a "$(systemctl is-active $F9)" = active
+t "a refused uninstall: it waits for that disk again" waits $F9; t "and it was started anew" test "$(systemctl show -p MainPID $F9)" != "$was"
 t "uninstall, and /DATA is not there: everything stays" test -f $G -a -f $DIR/tidy; t "uninstall, and /DATA is not there: the night service is on again" systemctl is-active $N.timer
 t "uninstall, and /DATA is lost" $G uninstall --data-is-lost; t "uninstall, and /DATA is lost: nothing is left" empty
 umount /DATA; bash install.sh --yes >/dev/null 2>&1
