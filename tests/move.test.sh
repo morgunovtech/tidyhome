@@ -264,6 +264,16 @@ group_tag() { # the tag stays the same in the file, and another image comes to s
   is "the good one" "$(night t 'ANSWER=""; finish_rest; said move probe "$(printf "probe\t%s" '"$digest"')"') $(in_it t version_now)" "yes 1.1.0"
   is "the file is as it was" "$(in_it t cksum /var/lib/casaos/apps/probe/docker-compose.yml)" "$was"
   is "and the tag has moved" "$(in_it t docker image inspect -f '{{.Id}}' 127.0.0.1:5000/probe:latest)" "$(in_it t docker image inspect -f '{{.Id}}' "$digest")"
+  # Whether another one has it cannot be seen: that is no "nobody has". Once it is there and cannot be read, it is named; once Docker does not say.
+  in_it t sh -c 'mkdir /var/lib/casaos/apps/diary; echo "services: [" >/var/lib/casaos/apps/diary/docker-compose.yml'
+  mind="whether another app uses the same tag of its image cannot be told: the docker-compose.yml of diary cannot be read. Such an app may get the older version too when it is made anew"
+  like "back: whether another one has the name cannot be told: it says so, and whose file it is, and asks" "$(night t 'back_app probe; echo $?' </dev/null)" "Mind: $mind."$'\nThis version will not be offered again, only the one after it.\nNothing was changed. To go back without this question: --yes\n2'
+  is "and for another reason" "$(night t 'desk; read_kept probe; WHY=mine; before described; described() { return 1; }; also_of_others probe; echo "$WHY"')" $'whether another app uses the same tag of its image cannot be told: Docker does not answer. Such an app may get the older version too when it is made anew\nmine'
+  in_it t sh -c ': >/DATA/journal'
+  is "on the way back the journal says the same" "$(night t 'before at_step; at_step() { [ "$1" != tags-back ] || exit 0; }; back_app probe --yes' >/dev/null; in_it t grep -c "^probe: goes back to the version before; $mind" /DATA/journal)" 1
+  in_it t rm -r /var/lib/casaos/apps/diary
+  is "and the night ends it" "$(night t night) $(in_it t version_now)" "yes 1.0.0"
+  is "the good one again" "$(night t 'rm -f "$(state refused-probe)"; ANSWER=""; finish_rest; said move probe "$(printf "probe\t%s" '"$digest"')"') $(in_it t version_now)" "yes 1.1.0"
   # It was installed in the week after the update. The way back is not refused for it, but a person is told before.
   in_it t docker create --name second 127.0.0.1:5000/probe >/dev/null
   mind="another app or container uses the same image name, and may get the older version too when it is made anew"

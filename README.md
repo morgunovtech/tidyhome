@@ -140,7 +140,7 @@ A folder outside `/DATA/AppData` is copied up to 5 GB. A larger one, or one that
 
 `… tidy try APP` tries the version a night would take, or an image you name, and changes nothing in the app. It takes up to half an hour or so, and pauses the app for a moment, once or twice.
 
-`… tidy back APP` stops the app and brings back the old version and the old data. What was written since then is set aside and **not merged**: you find it in `/DATA/.tidyhome/aside`. If you have changed the app by hand since the update, or a disk is not there, it says so and changes nothing. If another app uses the same moving tag by now, such as `latest`, it says so first: that other app may get the older version the next time it is made anew.
+`… tidy back APP` stops the app and brings back the old version and the old data. What was written since then is set aside and **not merged**: you find it in `/DATA/.tidyhome/aside`. If you have changed the app by hand since the update, or a disk is not there, it says so and changes nothing. If another app uses the same moving tag by now, such as `latest`, or if that cannot be found out, it says so first: that other app may get the older version the next time it is made anew.
 
 Neither works while a night is at work. A night that a power cut or `tidy off` has cut off in the middle of a change is finished first: after the next start of the server, in the next night, or at once by `sudo /etc/tidyhome/tidyhome tidy finish`. That happens with `UPDATE=0` and `TIDY=0` too, for until then the app may stand still.
 

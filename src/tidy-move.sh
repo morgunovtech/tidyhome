@@ -596,10 +596,18 @@ let_out() { # APP [still]: is the version before back, and does it work? Then it
   drop "$1" || return 2
   WHY=""
 }
-also_of_others() ( shares_tag "$1" "$(cut -f2 "$KEPT/images")" )   # APP, after read_kept: a way back moves a tag that others use too. It is no reason not to go, but it is said
+also_of_others() ( # APP, after read_kept -> a sentence, if a way back moves a tag that others use too, or if nobody knows. It is no reason not to go, but it is said
+  # In a shell of its own: SPEC and WHY stay as they are.
+  shares_tag "$1" "$(cut -f2 "$KEPT/images")" >/dev/null
+  case $? in
+    0) echo "$SHARED_NAME" ;;
+    2) [[ "$WHY" = whether* ]] || WHY="whether another app uses the same tag of its image cannot be told: $WHY"
+      echo "$WHY. Such an app may get the older version too when it is made anew" ;;
+  esac
+)
 come_back() { # APP [still], after "data-back": its data are the old ones. Now the file, the tags and its start. 0; 1: it does not work, the copy
   # stays; 2: not known yet
-  local rc=0
+  local rc=0 others
   in_time || return 2
   local GIVE_UP=""   # from here on it is carried through
   rm -f "$APPS/$1/docker-compose.yml.tidyhome"
@@ -609,7 +617,7 @@ come_back() { # APP [still], after "data-back": its data are the old ones. Now t
   [ $rc != 3 ] || { WHY="$HAND_FILE"; return 2; }
   [ $rc = 0 ] || { WHY="its docker-compose.yml could not be changed back"; return 1; }
   at_step file-back
-  ! also_of_others "$1" || journal "$1: goes back to the version before; $SHARED_NAME"
+  others="$(also_of_others "$1")"; [ -z "$others" ] || journal "$1: goes back to the version before; $others"
   tags_to 3 && unborn "$1" || { silent; return; }
   at_step tags-back
   wake "$1" || { silent; return; }
@@ -1003,7 +1011,7 @@ ask_panel() {
 
 # --- for a person
 back_app() { # APP [--yes]
-  local rc=0 said="" old new half=0
+  local rc=0 said="" old new half=0 others
   on_guard; clear_desk
   desk && [ -e "$COPIES/kept/$1/started" ] || { echo "There is no version of $1 to go back to: a copy is kept for seven days after an update."; return 2; }
   can_go_back "$1" || return 2
@@ -1020,7 +1028,7 @@ back_app() { # APP [--yes]
     echo "What was written since then is not in it any more. It is set aside in $COPIES/aside/$1 for 30 days."
     ! grep -q $'\tout\t' "$KEPT/folders" || echo "One of its folders is large or shared and was not copied: it stays as it is now."
   fi
-  ! also_of_others "$1" || echo "Mind: $SHARED_NAME."
+  others="$(also_of_others "$1")"; [ -z "$others" ] || echo "Mind: $others."
   echo "This version will not be offered again, only the one after it."
   if [ "${2:-}" != --yes ]; then
     [ -t 0 ] || { echo "Nothing was changed. To go back without this question: --yes"; return 2; }
