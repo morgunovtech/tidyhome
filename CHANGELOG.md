@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.4.0 — 2027-01-01
+
+**TidyHome now updates your apps by itself.** At night it looks for new versions, and this is on after the update. The first app is updated a day after the first night of 1.4.0 at the earliest.
+
+- **What it does:** it copies the data of the app, tries the new version on that copy, and only then changes the app. If the app does not work with the new version, the old one comes back with its data.
+- **What it never does:** update ZimaOS or TidyHome itself, or change an app whose data it cannot copy.
+- **To switch it off:** the line `UPDATE=0` in `/etc/tidyhome/settings.conf`. For single apps: `UPDATE_SKIP=jellyfin,immich` there, or the home screen: tile Home screen → App updates. The clean-up goes on.
+- **To go back**, within 7 days after an update: `sudo /etc/tidyhome/tidyhome tidy back APP`.
+
+It notices a version that is wholly broken. It does not notice one in which a single function is: a page that opens is not yet an app that works. All of it, with what it cannot see: [App updates at night](https://github.com/morgunovtech/tidyhome#app-updates-at-night).
+
+**How it goes**
+
+- Each app is updated once a week at most. A big step, such as from 1.9 to 2.0, waits until it has been seen for 7 days.
+- The present version is tried on the copy first, then the new one. Neither has a network to the outside. The app runs on meanwhile.
+- For the copies the app is paused three times: up to 4 seconds each in our [measurement](https://github.com/morgunovtech/tidyhome/blob/main/docs/MEASUREMENTS.md), longer on a slow disk, and never copied for more than 2 minutes in one pause.
+- The copy stays in `/DATA/.tidyhome` for 7 days. An update needs free room for about twice the data of the app, and 3 GB.
+- After a way back, what the app wrote since the copy is not in it any more. It is set aside in `/DATA/.tidyhome/aside` for 30 days and not merged.
+- A version that did not work is tried again after 7 days at the earliest. One you went back from is not offered again.
+- Many apps are left alone: among them those with data in a Docker volume or in the container itself, those that may write to the whole of `/DATA`, those that share a network with another container, those whose image has a tag that moves, such as `latest`, which another app uses too, and those with an image from another registry than Docker Hub, `ghcr.io`, `lscr.io` or `quay.io`. The home screen and `sudo /etc/tidyhome/tidyhome tidy` name each of them and why.
+
+**What you see**
+
+- The widget Tidy says which app is being updated, which one could not be updated for long, and, in red, which one is down after an update. An app that is down also gets a notice of ZimaOS.
+- The settings have a list of the apps, to leave out single ones, with the reason why an app is not updated.
+- "Safe to restart" says "Not now" while an app is being updated, is paused for a copy or goes back to its version before, also when the clock of the server is set right meanwhile. After a night that did not end well, or two days without one, it says that the app updates are not checked.
+- Every user who is signed in to ZimaOS can see this, with the names of the apps.
+- Before the first updates a message says that they are coming.
+
+**For who looks after the server**
+
+- `tidy --dry-run` shows which apps a night would look after and which not. `tidy try APP` tries a new version on a copy and changes nothing.
+- `NOTIFY_URL` in the settings: an address, such as that of ntfy, that gets a message when an app is down after an update, and once more when it works again.
+- At night the server now asks the registries of your apps for new versions. With `UPDATE=0` it does not.
+- `TIDY=0` and `tidy off` switch off both, the updates and the clean-up. An update that was cut off is finished all the same.
+- The night may last for hours now: after four it begins with no other app. The clean-up comes after the updates.
+- If a program that updates lean on is missing or does not do what it must, for example after an update of ZimaOS, no app is updated that night, and the widget names the program.
+- A new service, `tidyhome-finish.service`, finishes after each start of the server what a power cut has broken off.
+- `uninstall` leaves the copies in `/DATA/.tidyhome`. Delete that folder yourself when you do not need it any more.
+- Going back to 1.3.2: first `sudo /etc/tidyhome/tidyhome tidy finish`, or an app whose update was cut off stays stopped. 1.3.2 leaves the new service behind, which does nothing then, and forgets which apps were left out on the home screen. How to remove it: [Remove](https://github.com/morgunovtech/tidyhome#remove).
+
 ## 1.3.2 — 2026-12-31
 
 **The night clean-up now says more exactly what it did and what it left alone.** What it deletes has not changed.

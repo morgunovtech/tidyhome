@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs tidyhome on ZimaOS, or updates it. https://github.com/morgunovtech/tidyhome
 # What it does: checks that this is ZimaOS and whether its page is a known one; copies the files to /etc/tidyhome;
-# adds the service tidyhome.service for the screen and the timer tidyhome-tidy.timer for the night; starts them.
+# adds the service tidyhome.service for the screen and the timer tidyhome-tidy.timer for the night; starts them. tidyhome-finish.service ends an update that a power cut has broken off.
 # Nothing of ZimaOS is changed on the disk.
 #   sudo bash install.sh             asks before it changes anything
 #   sudo bash install.sh --dry-run   says what it would do and stops
@@ -31,6 +31,12 @@ if [ -e "$DIR" ] || [ -L "$DIR" ]; then
   { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ "$(stat -c %u "$DIR")" = 0 ] && [ -f "$DIR/tidyhome" ]; } ||
     stop "$DIR exists and is not an earlier TidyHome. Move it away first."
 fi
+# What it leaves out must stay left out: without the file the night would take every app and every disk.
+settings_sound() {
+  { [ ! -e "$DIR/settings.conf" ] && [ ! -L "$DIR/settings.conf" ]; } || { [ -f "$DIR/settings.conf" ] && cat "$DIR/settings.conf" >/dev/null 2>&1; } ||
+    stop "$DIR/settings.conf cannot be read: it is a folder, or a link to a file that is not there now, or damaged. Put it right or move it away. Nothing was changed."
+}
+settings_sound
 
 # Whatever ends it before the new folder is in its place: that folder goes, and the installed version is there and runs as before.
 TMP="$(mktemp -d)" NEW="" stopped=0
@@ -51,7 +57,7 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidy-clean.sh tidyhome-tidy.service tidyhome-tidy.timer home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service home.js home.css fonts; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
@@ -71,17 +77,20 @@ elif [ -d "$MODULE" ]; then
    The module stays, but \"zpkg remove\" alone does not take TidyHome away any more. \"zpkg install --force\" gives it back to the module."
   [ -f "$DIR/from-module" ] || updates="they come with install.sh. The ZimaOS module is there too and does not decide:
    \"zpkg remove\" alone does not take TidyHome away."
-else updates="they come with a new install.sh; nothing updates by itself."; fi
-# What a night deletes, and whether it does: asked of the night service itself, with the settings that stay. So nobody reads
+else updates="they come with a new install.sh; TidyHome does not update itself."; fi
+# What a night updates and deletes, and whether it does: asked of the night service itself, with the settings that stay. So nobody reads
 # here a number that is not the one in the code.
-read -r TIDY TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT < <(
+# UNABLE: a program that updates need is missing here or does not work.
+{ read -r TIDY UPDATE TIDY_AT TRASH_DAYS WEEK LOG_MAX LOG_KEPT DOUBT && read -r UNABLE; } < <(
   set +e
   # shellcheck disable=SC1091  # its own file
   . "$SRC/tidy"
   # shellcheck disable=SC2034  # its functions read it
   HERE="$DIR"; tidy_settings
-  echo "$TIDY $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000))"
-) || stop "the night service does not say what it deletes. Nothing was changed."
+  sleep() { :; }; tidy_settings again   # the question of a night, whether it believes them. Without its minute of patience
+  echo "$TIDY $UPDATE $TIDY_AT $TRASH_DAYS $((WEEK / 86400)) $((LOG_MAX / 1000000)) $((LOG_KEPT / 1000000)) $DOUBT"
+  WHY=""; able "${NEEDED[@]}"; echo "$WHY"
+) || stop "the night service does not say what it does. Nothing was changed."
 # Whoever switched the night service off keeps it off: its timer is there, and not enabled.
 night_off() { [ -f "$UNITS/tidyhome-tidy.timer" ] && ! systemctl is-enabled --quiet tidyhome-tidy.timer; }
 say "TidyHome $new for ZimaOS (unofficial, not made by IceWhale)"
@@ -97,13 +106,31 @@ say ""
 say "2. What will be done"
 say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
-say "   A second one tidies up at night, apart from the screen: tidyhome-tidy.timer"
+say "   A second one updates your apps and tidies up at night, apart from the screen: tidyhome-tidy.timer"
+say "   A third one ends, at a start of the server, what a power cut has broken off: tidyhome-finish.service"
 [ -n "$why" ] || say "   Your home screen is shown through TidyHome. Your apps and their order stay."
 say "   Updates: $updates"
 say ""
-say "3. What the night service will delete"
-if [ "$TIDY" != 1 ]; then say "   The night clean-up is off (TIDY in settings.conf) and stays off: it deletes nothing."
-elif night_off; then say "   The night clean-up is off and stays off: it deletes nothing."
+say "3. What the night service will update"
+if [ "$TIDY" != 1 ] || night_off; then say "   Nothing: it is off, see 4."
+elif [ -n "$DOUBT" ]; then
+  say "   Nothing for now: $DOUBT."
+  say "   Until that is put right no app is updated."
+elif [ "$UPDATE" != 1 ]; then say "   Updates of apps are off (UPDATE in settings.conf) and stay off."
+elif [ -n "$UNABLE" ]; then
+  say "   Nothing for now: $UNABLE."
+  say "   Until that is put right no app is updated."
+else
+  say "   Your apps, from the second night on. A new version is tried on a copy of the data first where that can be done."
+  say "   If an app does not work after its update, the version before comes back, with its data."
+  say "   To switch only this off: UPDATE=0 in $DIR/settings.conf"
+  say "   To leave out single apps: UPDATE_SKIP= there, or the tile Home screen on the page"
+fi
+say ""
+say "4. What the night service will delete"
+if [ "$TIDY" != 1 ]; then say "   The night service is off (TIDY in settings.conf) and stays off: it deletes nothing and updates no app."
+elif night_off; then say "   The night service is off and stays off: it deletes nothing and updates no app."
+elif [ -n "$DOUBT" ]; then say "   Nothing for now, for the same reason, see 3."
 else
   say "   Every night, from $TIDY_AT on:"
   say "   - Docker images that nothing here has needed for $WEEK days, and build cache as old"
@@ -118,9 +145,10 @@ else
   say "     to switch it off:                sudo $DIR/tidyhome tidy off"
 fi
 say ""
-say "4. What will not be touched"
-say "   ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
-say "   No container is added, no port is opened."
+say "5. What will not be touched"
+say "   ZimaOS's own files, Docker volumes, your files outside the network trash. The data of an app"
+say "   are changed only by its own new version, and put back if that one does not work."
+say "   No container is added for good, no port is opened."
 say ""
 say "To undo it all, at any time: sudo $DIR/tidyhome uninstall"
 say ""
@@ -138,11 +166,13 @@ unwritten() { stop "the new files could not be written to $NEW; perhaps the disk
 trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
 { rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
-  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC/tidy-clean.sh" "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-tidy.timer" "$NEW/"; } 2>/dev/null || unwritten
-[ ! -f "$DIR/settings.conf" ] || cp -p "$DIR/settings.conf" "$NEW/" 2>/dev/null || unwritten
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-{clean,registry,apps,update,move,choose}.sh "$SRC"/tidyhome-{tidy.service,tidy.timer,finish.service} "$NEW/"; } 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
 { chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten
+# After the line above, which opens every file: who closed the settings, for a secret address may stand in them, finds them closed, at every moment.
+settings_sound   # once more, for a disk may have gone since
+[ ! -f "$DIR/settings.conf" ] || { cp -p "$DIR/settings.conf" "$NEW/" && chown root:root "$NEW/settings.conf" && chmod u+rw,go-w "$NEW/settings.conf"; } 2>/dev/null || unwritten
 # What the night service remembers comes along, and stays closed to everybody but root. Copied, not moved: an installation
 # that breaks off here loses nothing. A night that is at work ends first, and none begins until the folders are swapped.
 exec 8>/run/tidyhome-tidy.lock
@@ -190,10 +220,15 @@ trap - HUP INT TERM
 exec 8>&-
 install -m 644 "$SRC/tidyhome.service" "$UNIT"
 night=on; ! night_off || night=off   # asked before the new timer is laid
-install -m 644 "$SRC/tidyhome-tidy.service" "$UNITS/"
+install -m 644 "$SRC/tidyhome-tidy.service" "$SRC/tidyhome-finish.service" "$UNITS/"
 systemctl daemon-reload
+# Also when the night service stays off: an app that stands still in the middle of an update must not stay so.
+systemctl enable --quiet tidyhome-finish.service || say "   An update that a power cut breaks off will wait for the next night: tidyhome-finish.service could not be switched on."
 if [ "$night" = off ]; then say "   The night service stays off, as you left it. To switch it on: sudo $DIR/tidyhome tidy on"
 else bash "$DIR/tidyhome" tidy on || say "   The screen does not need it, the installation goes on. Try again: sudo $DIR/tidyhome tidy on"; fi
+# Its marks and copies have come along as they were.
+# shellcheck disable=SC1091  # its own file
+! ( set +e; . "$DIR/tidy"; cut_off ) || say "   An update of an app was cut off before. The next $([ "$night" = off ] || echo "night or the next ")start of the server finishes it, or now: sudo $DIR/tidyhome tidy finish"
 screen=0; bash "$DIR/tidyhome" on || screen=$?
 if [ "$screen" = 2 ]; then
   say ""

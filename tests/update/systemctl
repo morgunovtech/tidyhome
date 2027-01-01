@@ -1,0 +1,10 @@
+#!/bin/bash
+# systemd for a machine without one: it writes down what it was asked, and remembers whether the timer is on.
+D=/var/lib/bench; mkdir -p "$D"
+echo "$*" >>"$D/systemctl.asked"
+case "${1:-}" in
+  enable) : >"$D/enabled" ;;
+  disable) rm -f "$D/enabled" ;;
+  is-enabled) [ -e "$D/enabled" ] && echo enabled ;;
+  is-active) [ -e "$D/enabled" ] && [[ "$*" = *timer* ]] && echo active ;;
+esac

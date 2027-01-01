@@ -1,0 +1,8 @@
+# Programs that nearly every Linux has and ZimaOS 1.8.1 has not. The bench hides them from TidyHome, and tests/rules.sh looks for them in its files.
+# One of them that is called all the same is an update that does not take place, or a way back that is refused.
+diff diff3 sdiff xargs
+gawk mawk nawk original-awk
+dig host nsupdate
+hardlink iconv openssl rgrep tempfile
+nsenter runuser su unshare
+last lastlog mesg wall

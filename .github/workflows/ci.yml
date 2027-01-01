@@ -6,15 +6,29 @@ on:
 permissions: { contents: read }
 concurrency: { group: "ci-${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 jobs:
-  lint:
+  script:   # the long scripts, each for itself. The limit is what one takes on GitHub and half as much again
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy: { fail-fast: false, matrix: { include: [{ name: apps, minutes: 30 }, { name: tidy, minutes: 10 }] } }
+    name: script (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo bash tests/${{ matrix.name }}.test.sh
+  lint:   # a merge waits for this name. So it also answers for the jobs that no merge waits for: one that is skipped would count as a good one
+    needs: [script, update, move, module]
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: The long scripts, the updates and the module have passed
+        run: test "${{ needs.script.result }} ${{ needs.update.result }} ${{ needs.move.result }} ${{ needs.module.result }}" = "success success success success"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-clean.sh tests/*.sh scripts/*.sh
+      - run: shellcheck install.sh src/tidyhome src/tidy src/tidy-*.sh tests/*.sh tests/update/*.sh tests/update/systemctl tests/update/probe/run.sh tests/update/probe/index.cgi scripts/*.sh
       - run: node --check src/home.js && node --check demo/serve.mjs && node --check tests/ui.mjs
       - run: bash tests/figures.test.sh
-      - run: sudo bash tests/tidy.test.sh
+      - run: sudo bash tests/registry.test.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gawk busybox
+      - run: bash tests/awk.test.sh
       - name: No minified code, no addresses but the known ones
         run: bash tests/rules.sh
   screen:
@@ -33,6 +47,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo bash tests/bench.sh
       - run: sudo TIDYHOME_TEST=1 bash tests/install.test.sh
+  update:   # updates of apps with a real Docker; the groups are those of the script, and it checks that
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy: { fail-fast: false, matrix: { group: [answers, bad, choose, copy, cut, dates, fall, good, hands, images, latest, late, needed, night, parts, person, power, spoil, trial, wall, whole] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo TIDYHOME_TEST=1 bash tests/update.test.sh ${{ matrix.group }}
+  move:   # the change in place and the way back, with a power cut after every step
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { group: [ages, back, begin, file, finish, hand, meanwhile, move, parts, person, proof, tag, together, words] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo TIDYHOME_TEST=1 bash tests/move.test.sh ${{ matrix.group }}
   module:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -51,7 +79,7 @@ jobs:
           unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
           mkdir from-tar && tar -xzf dist/tidyhome.tar.gz -C from-tar
           sudo unsquashfs -q -d from-module dist/tidyhome.raw
-          for f in tidyhome tidy tidy-clean.sh tidyhome-tidy.service tidyhome-tidy.timer; do   # root runs these at night
+          for f in tidyhome tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service; do   # root runs these at night
             cmp "src/$f" "from-tar/$f"; cmp "src/$f" "from-module/usr/share/tidyhome/src/$f"
           done
           test -x from-tar/tidyhome

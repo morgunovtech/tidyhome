@@ -41,7 +41,12 @@ t "the plan: when" says "Every night, from 04:30 on:"
 t "the plan: images and build cache" says "Docker images that nothing here has needed for 7 days, and build cache as old"
 t "the plan: logs" says "container logs above $(mb LOG_MAX) MB: only the last $(mb LOG_KEPT) MB are kept"
 t "the plan: the network trash" says "files that lay 30 days in the network trash (.trash/smb), and its empty folders, none before it has worked here for 30 days"
-t "the plan: what never goes" says "ZimaOS's own files, the data of your apps (Docker volumes, /DATA/AppData), your files outside the network trash."
+t "the plan: what never goes" says "ZimaOS's own files, Docker volumes, your files outside the network trash. The data of an app are changed only by its own new version, and put back if that one does not work."
+t "the plan: updates of apps, and how to switch them off" says "Your apps, from the second night on. A new version is tried on a copy of the data first"
+t "the plan: the setting for that" says "To switch only this off: UPDATE=0 in $DIR/settings.conf"
+t "the plan: it does not say any more that nothing updates by itself" not says "nothing updates by itself"
+t "the plan: single apps can be left out" says "To leave out single apps: UPDATE_SKIP= there, or the tile Home screen"
+t "the plan: a trial adds a container for a while" says "No container is added for good, no port is opened."
 t "the plan: the old promise is gone" not says "your disks and your data. No container"
 t "the plan: how to look first, and how to switch it off" says "Once it is installed: what would go, without deleting: sudo $G tidy --dry-run to switch it off: sudo $G tidy off"
 t "a dry run leaves nothing" test "$(left)" = "$bench"
@@ -56,6 +61,35 @@ t "if memory runs out, the night is stopped first, and the screen like any other
 t "it did not run at once" test ! -e $S/status.json
 t "a night" systemctl start $N.service
 t "a night: went well" state ok
+# "check" sends people to "journalctl -u". What the night says of the apps has to be there, once, and under its name as well.
+echo UPDATE_SKIP=nobody >$DIR/settings.conf; since="$(cat $S/updates-since)"; echo $(($(date +%s) - 90000)) >$S/updates-since; systemctl start $N.service; journalctl --sync
+told() { journalctl "$@" --since -1min -o cat | grep -c 'names what is no app here: nobody$'; }
+t "the journal of the unit has what the night says of the apps, once" test "$(told -u $N.service) $(told -t $N)" = "1 1"
+rm $DIR/settings.conf; echo "$since" >$S/updates-since
+# What an update has left, under a real systemd. A line that names no container goes as soon as somebody looks after it.
+F9=tidyhome-finish.service
+gone_soon() { local _; for _ in {1..80}; do [ -e "$1" ] || return 0; sleep 0.25; done; return 1; }
+# Its work is done a moment before the unit has ended, and to start one that still runs does nothing.
+ended() { local _; for _ in {1..120}; do case "$(systemctl is-active "$1")" in active|activating|deactivating) ;; *) return 0 ;; esac; sleep 0.25; done; return 1; }
+# It has looked for the disk and asks again in a minute: the "sleep" it has started is there. Active alone it is from the first moment on.
+waits() { local _; for _ in {1..120}; do ! pgrep -P "$(systemctl show -p MainPID --value "$1")" -x sleep >/dev/null 2>&1 || return 0; sleep 0.25; done; return 1; }
+t "systemd understands the units" systemd-analyze verify /etc/systemd/system/$N.service /etc/systemd/system/$F9
+t "what a power cut breaks off is ended at a start of the server" systemctl is-enabled $F9
+echo x >$S/frozen; systemctl start $F9; t "it ends it" gone_soon $S/frozen
+t "and comes to its end" ended $F9; t "and that is no failure" not systemctl is-failed $F9
+# A version before 1.4.0 put over this one leaves the unit behind, and knows no "finish". It never had this file.
+mv /etc/tidyhome/tidy-move.sh /tmp/gs-move; systemctl start $F9; ended $F9
+t "an older version does not start it, and that is no failure either" test "$(systemctl show -p ConditionResult --value $F9) $(systemctl show -p ActiveState --value $F9)" = "no inactive"
+mv /tmp/gs-move /etc/tidyhome/tidy-move.sh
+was="$(cat $S/status.json)"; echo x >$S/frozen
+( flock 8; sleep 4 ) 8>$LOCK & sleep 1
+systemctl start --no-block $N.service; sleep 1; systemctl kill -s KILL $N.service
+t "a night that was killed: what it has left goes right after it" gone_soon $S/frozen
+t "and the word of the last night stays" test "$(cat $S/status.json)" = "$was"
+systemctl reset-failed $N.service
+limits() { systemctl show -p "$1" --value "$N.service" "$F9" | xargs; }
+t "it may take its time to put things back" test "$(limits KillMode) $(limits TimeoutStopUSec)" = "control-group control-group 1min 30s 1min 30s"
+t "and to carry through an update that has begun, however long its files take" test "$(limits TimeoutStartUSec | cut -d' ' -f1) $(limits RuntimeMaxUSec)" = "infinity infinity infinity"
 $G check >/tmp/gs-on; t "check: how the night went" grep -q '^Night service: on, the last night (less than an hour ago) went well\.$' /tmp/gs-on
 bash install.sh --dry-run 2>&1 | grep -oE "sudo $G( [a-z-]+)+" | sort -u >/tmp/gs-named
 t "the plan names commands" test "$(grep -cE ' (tidy --dry-run|tidy off|uninstall)$' /tmp/gs-named)" = 3
@@ -87,10 +121,11 @@ t "systemd knows the hour" bash -c "systemctl show -p TimersCalendar $N.timer | 
 t "the night service off" $G tidy off
 t "tidy off: the timer is gone" not systemctl is-active $N.timer
 t "tidy off: the screen stays" $G check
-t "the plan of an update: it stays off and deletes nothing" says "The night clean-up is off and stays off: it deletes nothing."
+t "the plan of an update: it stays off and deletes nothing" says "The night service is off and stays off: it deletes nothing and updates no app."
 t "the plan of an update: not a word that something goes" not says "for 7 days"
 t "an update" bash install.sh --yes
 t "an update does not switch it on again" not systemctl is-enabled $N.timer
+t "but what is broken off would still be ended" systemctl is-enabled $F9
 t "an update keeps the settings" grep -q TIDY_AT=03:15 $DIR/settings.conf
 rm $DIR/settings.conf
 t "the night service on again" $G tidy on
@@ -106,11 +141,35 @@ for v in 0 week; do
 done
 for v in no 0; do
   echo "TIDY=$v" >$DIR/settings.conf
-  t "the plan: TIDY=$v, it deletes nothing" says "The night clean-up is off (TIDY in settings.conf) and stays off: it deletes nothing."
+  t "the plan: TIDY=$v, it deletes nothing" says "The night service is off (TIDY in settings.conf) and stays off: it deletes nothing and updates no app."
   t "the plan: TIDY=$v, not a word that something goes" not says "for 7 days"
+  t "the plan: TIDY=$v, not a word that apps are updated" not says "from the second night on"
 done
+echo UPDATE=0 >$DIR/settings.conf
+t "the plan: UPDATE=0" says "Updates of apps are off (UPDATE in settings.conf) and stay off."
+t "the plan: UPDATE=0, the clean-up is as it was" says "Docker images that nothing here has needed for 7 days"
+: >$DIR/settings.conf
+t "the plan: settings.conf is empty: no word of updates that do not come, and the way out" says "Nothing for now: settings.conf is empty (delete it if nothing is to be set). Until that is put right no app is updated."
+t "the plan: settings.conf is empty: nothing is deleted either" not says "for 7 days"
+rm $DIR/settings.conf; mkdir /tmp/gs-ill; printf '#!/bin/sh\nexit 1\n' >/tmp/gs-ill/rsync; chmod +x /tmp/gs-ill/rsync
+t "the plan: a program that updates need does not work" env PATH="/tmp/gs-ill:$PATH" bash -c 'bash install.sh --dry-run 2>&1 | tr -s " \n" " " | grep -F "Nothing for now: the program rsync is missing or does not work as it must. Until that is put right no app is updated. 4. What the night service will delete Every night"'
+rm -r /tmp/gs-ill; : >$DIR/settings.conf
+# What was left out in it must not be forgotten without a word.
+for i in folder link; do
+  rm $DIR/settings.conf; if [ $i = folder ]; then mkdir $DIR/settings.conf; else ln -s /media/away/settings.conf $DIR/settings.conf; fi
+  was="$(find $DIR -printf '%p %i %C@\n' | sort)"
+  t "settings.conf is a $i that cannot be read: no installation" not bash install.sh --yes
+  t "a $i: and why" says "settings.conf cannot be read"
+  t "a $i: nothing was changed" test "$(find $DIR -printf '%p %i %C@\n' | sort)" = "$was"
+  rm -r $DIR/settings.conf; : >$DIR/settings.conf
+done
+echo TIDY=0 >$DIR/settings.conf
 t "TIDY=0: an update" bash install.sh --yes
 t "TIDY=0: an update keeps it" grep -qx TIDY=0 $DIR/settings.conf
+chmod 600 $DIR/settings.conf; bash install.sh --yes >/dev/null 2>&1; t "settings that were closed stay closed" test "$(stat -c %a $DIR/settings.conf)" = 600
+setpriv --reuid=65534 --regid=65534 --clear-groups bash $G check >/tmp/gs-on 2>&1; t "check, without root: it says that it could not read them" grep -q '^settings.conf is closed to this user' /tmp/gs-on
+$G check >/tmp/gs-on; t "check, with root: not a word of that" not grep -q 'is closed' /tmp/gs-on
+chmod 644 $DIR/settings.conf
 rm -f $S/status.json; systemctl start $N.service
 t "TIDY=0: a night does nothing and says so" state off
 rm $DIR/settings.conf
@@ -125,9 +184,9 @@ t "off: and starts with the server" systemctl is-enabled $N.timer
 $G check >/tmp/gs-on; t "off: check answers 1" test $? = 1
 t "off: check says that it was switched off" grep -q 'it was switched off' /tmp/gs-on
 t "on again" $G on
-kill -9 "$(systemctl show -p MainPID --value tidyhome)"; sleep 2
+kill -9 "$(systemctl show -p MainPID --value tidyhome)"; for _ in {1..40}; do [ "$(sum)" != "$before" ] || break; sleep 0.5; done
 t "killed: ZimaOS's own page to the byte" test "$(sum)" = "$before"
-systemctl restart tidyhome; sleep 1
+systemctl restart tidyhome; for _ in {1..40}; do ! $G check >/dev/null 2>&1 || break; sleep 0.5; done
 t "started again" $G check
 # Another add-on over the same page is not touched.
 $G off >/dev/null; cp $WWW/index.html /tmp/other.html; echo '<!-- other -->' >>/tmp/other.html
@@ -189,6 +248,22 @@ t "a page that is being read right now does not hold it" bash -c "exec 9<$WWW/in
 t "ZimaOS's own page to the byte" test "$(sum)" = "$before"
 $G on >/dev/null
 echo "the end of a log" | gzip >$S/log-app.gz   # it goes with the rest
+# An app that is down is a fault for "check", and none of the installation.
+mkdir /var/lib/casaos/apps/an-app; printf 'an-app\tdown\t5\t0\tit did not come back after an update\n' >$S/apps
+$G check >/tmp/gs-on; t "check: an app is down, exit code 1, and not its name" test "$?$(grep -c '^1 app is down after an update' /tmp/gs-on)$(grep -c an-app /tmp/gs-on)" = 110
+t "an app is down: \"on\" has nothing to complain about" $G on
+rmdir /var/lib/casaos/apps/an-app
+mount -t tmpfs tmpfs /DATA   # as if its disk had not come
+systemctl stop $F9; t "uninstall, and /DATA is not there: refused" not $G uninstall
+t "and who was to finish an update had nothing to do: it is not started" not systemctl is-active $F9
+systemctl start $F9; t "it waits for that disk" waits $F9; was="$(systemctl show -p MainPID $F9)"
+t "uninstall, and /DATA is not there: refused again" not $G uninstall
+cp /tmp/gs-out /tmp/gs-on; t "uninstall, and /DATA is not there: says why, and the way out" bash -c "grep -q '^Nothing was removed' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
+t "a refused uninstall: it waits for that disk again" waits $F9; t "and it was started anew" test "$(systemctl show -p MainPID $F9)" != "$was"
+t "uninstall, and /DATA is not there: everything stays" test -f $G -a -f $DIR/tidy; t "uninstall, and /DATA is not there: the night service is on again" systemctl is-active $N.timer
+t "uninstall, and /DATA is lost" $G uninstall --data-is-lost; t "uninstall, and /DATA is lost: nothing is left" empty
+umount /DATA; bash install.sh --yes >/dev/null 2>&1
+t "uninstall with a word it does not know: refused" not $G uninstall --all; t "and nothing is gone" $G check
 t "uninstall, from another copy" bash src/tidyhome uninstall
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" empty
@@ -234,6 +309,15 @@ cp /tmp/gs-out /tmp/gs-on; t "uninstall while the lock is held: says why" grep -
 kill $held 2>/dev/null; wait
 if [ -f $G ]; then
   same "a refused uninstall"; t "a refused uninstall: the night service is on again" timer
+  # Broken off while it waits. KILL is a power cut: nothing is left to put anything back, so nothing may be switched off yet.
+  was_on() { [ "$(systemctl is-enabled "$N.timer" tidyhome-finish.service | xargs)" = "enabled enabled" ]; }
+  for i in INT TERM KILL; do
+    hold; { timeout -s $i 3 bash $G uninstall >/tmp/gs-on 2>&1; } 2>/dev/null
+    t "uninstall broken off by $i: both services of the night start with the server as before" was_on
+    [ $i = KILL ] || { t "uninstall broken off by $i: the timer runs again" timer; t "uninstall broken off by $i: it says so" grep -q '^Stopped: nothing was removed' /tmp/gs-on; }
+    kill $held 2>/dev/null; wait; same "uninstall broken off by $i"
+  done
+  systemctl start $N.timer
   $G tidy off >/dev/null; hold
   t "uninstall while the lock is held, the night service off: refused" not env TIDYHOME_WAIT=1 $G uninstall
   kill $held 2>/dev/null; wait
@@ -251,6 +335,19 @@ if [ -f $G ]; then
   umount /run/tidyhome/held
   t "the screen on again" $G on
 fi
+# With an app in the middle of an update. The mark is made up, and of a form that no version knows: it can never be finished.
+C=/DATA/.tidyhome/kept/app; mkdir -p /var/lib/casaos/apps/app; echo 'services: {}' >/var/lib/casaos/apps/app/docker-compose.yml; had_copies="$(ls -d /DATA/.tidyhome 2>/dev/null)"
+mkdir -p $C; chmod 700 /DATA/.tidyhome; echo 1 >$C/started; echo 99 >$C/format
+# shellcheck disable=SC2329
+marks() { [ "$(cd "$C" && head -v -n 9 -- * | xargs)" = "==> format <== 99 ==> started <== 1" ]; }
+t "installed while an update is unfinished" bash install.sh --yes
+cp /tmp/gs-out /tmp/gs-on; t "it says so, and how it is finished" grep -q 'was cut off before.*tidyhome tidy finish' /tmp/gs-on
+t "its copy and its marks are as they were" marks; t "and the state came along" kept
+t "it cannot be finished: uninstall is refused" not $G uninstall
+cp /tmp/gs-out /tmp/gs-on; t "uninstall says why, and names the folder" bash -c "grep -q 'nothing was removed' /tmp/gs-on && grep -q '$C' /tmp/gs-on"
+t "after that all is there: the page, the marks, the night service" bash -c "$G check >/dev/null && [ -f $C/started ]"
+t "and the timer" timer
+rm -r /DATA/.tidyhome /var/lib/casaos/apps/app; [ -z "$had_copies" ] || mkdir -m 700 /DATA/.tidyhome
 # An update and the room in /etc: a disk as small as that of ZimaOS. Until the folders are swapped the state lies there twice.
 # The real /etc again, also when the test is broken off.
 uncover() { trap - EXIT; systemctl stop tidyhome; umount -l /etc; rmdir /tmp/gs-etc; systemctl daemon-reload; }
@@ -324,7 +421,7 @@ if [ $small = 1 ]; then
 fi
 # Nothing may begin while the files go: the lock is held until they are gone.
 mkdir /tmp/gs-bin
-printf '#!/bin/bash\n[[ "$*" != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm
+printf '#!/bin/bash\n[[ " $* " != *" %s "* ]] || flock -n %s true || : >/tmp/gs-locked\nexec /bin/rm "$@"\n' $DIR $LOCK >/tmp/gs-bin/rm; chmod +x /tmp/gs-bin/rm
 ( flock 8; sleep 3; : >/tmp/gs-night ) 8>$LOCK & sleep 1
 t "uninstall in the middle of a night" env PATH="/tmp/gs-bin:$PATH" $G uninstall
 t "waited for its end" test -e /tmp/gs-night

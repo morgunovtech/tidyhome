@@ -7,19 +7,20 @@
 # ZimaOS is changed on the disk: take the mount away, or restart without the service, and the page is ZimaOS's own.
 # The copy is made anew from the page of the running system at every start, so an update of ZimaOS never meets an old page.
 #
-#   tidyhome check       what is on the screen now, why, and what to do next (0 fine, 1 not on, 2 cannot be on)
+#   tidyhome check       what is on the screen now, why, and what to do next (0 fine, 1 not on or an app is down after an update, 2 cannot be on)
 #   tidyhome off | on    ZimaOS's own page | tidyhome again
 #   tidyhome figures     the figures the page would get now, as JSON
-#   tidyhome tidy        the night service, a program of its own beside this one: tidyhome tidy run|--dry-run|on|off|status
-#   tidyhome uninstall   takes everything away: both services, the files, the saved layouts
+#   tidyhome tidy        the night service, a program of its own beside this one: tidyhome tidy run|--dry-run|on|off|status|try|back
+#   tidyhome uninstall   takes everything away: both services, the files, the saved layouts. What updates have kept of the data of apps stays
+#                        uninstall --data-is-lost: also without /DATA, when that disk is lost for good
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.3.2
+VERSION=1.4.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-UNIT=tidyhome.service
+UNIT=tidyhome.service ME="$0"   # ME: how a person calls it
 WWW="${TIDYHOME_WWW:-/usr/share/casaos/www}"    # these seven: another place only for a test
 MODULE="${TIDYHOME_MODULE:-/usr/share/tidyhome}"  # where the module of ZimaOS (tidyhome.raw, installed with zpkg) lies
 RUN="${TIDYHOME_RUN:-/run/tidyhome}"
@@ -38,10 +39,10 @@ MARK='<style id="tidyhome">'
 # --- settings: only these names, only these values; the file is read, never run
 BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 JELLYFIN=1 ONLY_TESTED=0
 settings() {
-  local k v
-  [ -f "$HERE/settings.conf" ] || return 0
+  local k="" v=""
+  [ -f "$HERE/settings.conf" ] && [ -r "$HERE/settings.conf" ] || return 0
   while IFS='=' read -r k v || [ -n "$k" ]; do
-    v="${v%$'\r'}"
+    v="${v%$'\r'}" k="${k#$'\xef\xbb\xbf'}"   # an editor of Windows may put this mark before the first line
     case "$k" in
       BACKUP_STAMP) [[ "$v" != /* ]] || BACKUP_STAMP=$v ;;
       BACKUP_PROGRESS) [[ "$v" != /* ]] || BACKUP_PROGRESS=$v ;;
@@ -149,7 +150,7 @@ lay() { # lays the page, or says why not and leaves ZimaOS's own
   chmod 644 "$RUN/index.html" && mount --bind "$RUN/index.html" "$PAGE"
 }
 page_is_ours() { grep -qsF "$MARK" "$PAGE"; }
-stays() { page_is_ours && ! orphan; }
+still_ours() { page_is_ours && ! orphan; }
 
 # --- the figures, as JSON. While somebody looks: files of the kernel every 2 seconds, programs only every 10 seconds and more seldom.
 plain() { printf %b "${1//\\0/\\00}"; } # a name without the escapes of /proc/mounts and lsblk. "%b" alone reads "\0401", a space and a 1, as one number.
@@ -278,9 +279,9 @@ age() { # when a file was last changed; 0: it is not there; null: no answer in t
   [[ "$said" =~ ^[0-9]+$ ]] && echo "$said" || echo null
 }
 backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age") and how the copy goes
-  local at wrote said now pct=null stuck=null lost=false blind=false was=0 run=0 seen=0 good=""
+  local at end wrote said now pct=null stuck=null lost=false blind=false was=0 run=0 seen=0 good=""
   [ -n "$BACKUP_STAMP" ] || { echo null; return; }
-  now=$EPOCHSECONDS at="$(age "$BACKUP_STAMP")"
+  now=$EPOCHSECONDS at="$(age "$BACKUP_STAMP")" end="$at"
   if [ -n "$BACKUP_PROGRESS" ]; then
     # The run without a good end so far, kept in memory, because its file may be deleted: when it last wrote, and when it was last seen going on.
     { read -r run seen <"$RUN/backup"; } 2>/dev/null
@@ -293,14 +294,16 @@ backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age
       elif [ "$run" = 0 ]; then seen=$wrote; fi
       run=$wrote
     fi
+    # The clock was set back since the last good end: what has been written by the clock of now comes after it, though its time is smaller.
+    [ "$at" = null ] || [ "$at" -le $((now + 60)) ] || [ "$run" -gt $((now + 60)) ] || end=0
     # A good end counts for what was written up to a minute after it too: a script may tidy up.
-    [ "$at" = null ] || [ "$run" -gt $((at + 60)) ] || good=1
+    [ "$at" = null ] || [ "$run" -gt $((end + 60)) ] || good=1
     if [ $pct != null ]; then
       # Not touched for 10 minutes: it broke off or is very slow.
       if [ $((now - run)) -ge 600 ]; then
         [ -n "$good" ] || [ "$at" = null ] || stuck=$pct
         pct=null
-      elif [ "$at" != null ] && [ "$at" -gt "$run" ]; then pct=null; fi
+      elif [ "$at" != null ] && [ "$end" -gt "$run" ]; then pct=null; fi
     elif [ "$run" != 0 ] && [ -z "$good" ]; then
       # It is over, or its file is gone or cannot be read. The good end may come a little later: a minute's grace.
       if [ $((now - seen)) -lt 60 ]; then pct=99
@@ -311,6 +314,8 @@ backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age
     # Whether a copy goes on could not be looked at: a good one of late does not say that all is well.
     [ "$wrote" != null ] || [ $pct != null ] || blind=true
   fi
+  # A good end that lies ahead, for the clock was set back: how old it is nobody knows, and the page would not tell when it is too old.
+  [ "$at" = null ] || [ "$at" -le $((now + 3600)) ] || at=null
   printf '{"at":%s,"hours":%d,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%d}' "$at" "$BACKUP_HOURS" "$pct" "$stuck" "$lost" "$blind" "$was"
 }
 tiles() { # two lines: the apps that do not answer, by the name of their tile, and where to ask Jellyfin (see "jellyfin").
@@ -343,14 +348,15 @@ look_at_apps() { # sets "apps" and "jelly"
 watching() { # $1: the answer of "jellyfin". How many videos it plays now; null: could not be asked.
   # From its own log of activity, only read: the videos begun and not ended, by user and video.
   # Not older than 12 hours, nor than the start of Jellyfin: a crash leaves a beginning without an end. Only the number leaves here.
-  local pid since dir d v n=""
+  local pid since dir d v n="" lasted=""
   [ -n "$1" ] || { echo 0; return; }
   IFS='|' read -r pid since dir <<<"$1"
+  lasts "$pid" || lasted=""
   # The folder belongs to the container: no way out of it by a link, and nothing in the database is trusted.
   # The image of linuxserver.io keeps it one folder deeper than Jellyfin's own. After a move from one to the other both are there.
   for d in "$dir/data" "$dir/data/data"; do
     [ -n "$dir" ] && [ "$(LC_ALL=C timeout 3 stat -c %F "$dir/data" "$d" "$d/jellyfin.db" 2>/dev/null)" = $'directory\ndirectory\nregular file' ] || continue
-    v="$(viewers "$since" "$d/jellyfin.db")"
+    v="$(viewers "$since" "$d/jellyfin.db" "$lasted")"
     [[ "$v" =~ ^[0-9]+$ ]] || { n=""; break; }
     n=$((${n:-0} + v))
   done
@@ -359,10 +365,14 @@ watching() { # $1: the answer of "jellyfin". How many videos it plays now; null:
   elif [[ "$pid" = [1-9]* ]] && [ ! -d "$PROC/$pid" ]; then echo 0
   else echo null; fi
 }
-viewers() { # start of Jellyfin, database
+viewers() { # start of Jellyfin, database, for how many seconds it has run ("lasts"; empty: not known)
+  # The clock may have been set since that start: then what it wrote before has times of the old clock, and what it wrote after times of
+  # the new one. Both spans are as long as it has run, and where nobody touched the clock they are the same.
+  local when="DateCreated > MAX('$1', datetime('now', '-12 hours'))" last=$((${3:-0} < 43200 ? ${3:-0} : 43200))
+  [ -z "${3:-}" ] || when="(DateCreated > datetime('now', '-$((last + 2)) seconds') OR DateCreated BETWEEN datetime('$1', '+$(($3 - last)) seconds') AND datetime('$1', '+$(($3 + 2)) seconds'))"
   timeout 5 sqlite3 -readonly "$2" "PRAGMA trusted_schema=OFF;
     WITH a AS (SELECT Id, Type, UserId || '/' || COALESCE(ItemId, '') AS k FROM ActivityLogs
-        WHERE Type IN ('VideoPlayback', 'VideoPlaybackStopped') AND DateCreated > MAX('$1', datetime('now', '-12 hours'))),
+        WHERE Type IN ('VideoPlayback', 'VideoPlaybackStopped') AND $when),
       e AS (SELECT Id, k, SUM(CASE Type WHEN 'VideoPlayback' THEN 1 ELSE -1 END) OVER (PARTITION BY k ORDER BY Id) AS n FROM a)
     SELECT COALESCE(SUM(l.n - (SELECT MIN(0, MIN(n)) FROM e WHERE k = l.k)), 0)
       FROM e AS l WHERE l.Id IN (SELECT MAX(Id) FROM e GROUP BY k)" 2>/dev/null
@@ -370,28 +380,61 @@ viewers() { # start of Jellyfin, database
 last_night() { # sets "night": what the night service wrote last, and why it left something alone. null: not known how the last night went
   # Every 10 seconds, so without the start of a program. The line goes into the figures as it is: only the very line that
   # "write_status" of src/tidy writes may pass, whole, or one bad letter in it would take all the figures from the page.
-  local LC_ALL=C s="" name names num line state age kind text left="" why="" k=0
+  local LC_ALL=C s="" name names num line state age kind text left="" why="" k=0 reasons=""
   night=null
   { IFS= read -r -d '' -n 8192 s <"$STATE/status.json"; } 2>/dev/null
   s="${s%$'\n'}"
   name='"([^"\\[:cntrl:]]|\\(["\\/bfnrt]|u[0-9a-fA-F]{4}))*"' num='(0|[1-9][0-9]{0,15})'
   names="\[($name(,$name)*)?\]"
-  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3}))?\}$"
-  # Without "days" it is of a version before 1.3.2: after an update the last night is still told.
+  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3})(,\"update\":[01],\"first\":$num)?)?\}$"
+  # Without "days" it is of a version before 1.3.2, without "update" of one before 1.4.0: after an update the last night is still told.
   [[ "$s" =~ $line ]] || return 0
   state="${BASH_REMATCH[2]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
   whole "$s" || s="${s//[^ -~]/?}"   # the night matters more than the letters of a name
   # Switched off stays so, however long ago. Any other word is about one night: after two days without a new one, or if it
-  # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now.
-  [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || return 0
+  # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now. That updates are on is still told: then the page
+  # says that it does not know of any. Who is at work is at work whatever the clock says: it may be set right in the middle of it.
+  if [ "$state" != busy ] || ! at_work $age; then
+    [ "$state" = off ] || { [ $age -le 172800 ] && [ $age -ge -3600 ]; } || { [[ "$s" != *',"update":1,"first":'* ]] || night='{"update":1}'; return 0; }
+    # An app is being updated, says who has ended since, or was cut off with the server: then nobody is at work, and it would stay so for days.
+    [ "$state" != busy ] || { state=unknown; s="${s%%,\"state\"*},\"state\":\"unknown\",\"moving\":null,\"down\"${s#*,\"down\"}"; }
+  fi
   while [ $k -lt 8 ] && { IFS=$'\t' read -r kind text || [ -n "$kind" ]; }; do
     case "$kind" in images|logs|trash) [ -n "$text" ] || continue ;; *) continue ;; esac
     sentence; left+="${left:+,}\"$text\"" k=$((k + 1))
   done 2>/dev/null <"$STATE/left-alone"
-  # The file stays after a good night too: only an unknown one has this reason.
-  text=""; [ "$state" != unknown ] || { IFS= read -r text <"$STATE/why"; } 2>/dev/null
+  # Why an app is not updated, is behind or is down: only a plain name of a folder gets in, so it needs no care in the JSON.
+  while [ ${#reasons} -lt 20000 ] && IFS=$'\t' read -r kind text; do
+    [[ "$kind" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ ${#kind} -le 255 ] || continue
+    sentence; reasons+="${reasons:+,}\"$kind\":\"$text\""
+  done 2>/dev/null <"$STATE/reasons"
+  # A good night takes this file away (before 1.4.0 it stayed). With an app that is down it says that the night did not end well either.
+  text=""; [[ "$state" != @(unknown|down) ]] || { IFS= read -r text <"$STATE/why"; } 2>/dev/null
   sentence; why="$text"
-  night="${s%\}},\"left\":[$left],\"why\":\"$why\"}"
+  night="${s%\}},\"left\":[$left],\"why\":\"$why\"${reasons:+,\"reasons\":{$reasons\}}}"
+}
+at_work() { # AGE of a word "busy", in seconds: is the program that wrote it still there? Its number alone is no proof, another one may have it by now.
+  # The file "pid": NUMBER TICKS BOOT, see "who_is". The age counts only if there is nothing but the number (an earlier build of 1.4.0, or
+  # /proc did not tell more): then the word is no older than the server is up, and no older than two days. 1.3.2 wrote no such file.
+  local pid="" was="" up="" who=""
+  { read -r pid was <"$STATE/pid"; } 2>/dev/null
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [ -n "$was" ]; then who_is "$pid" && [ "$who" = "$pid $was" ]; return; fi
+  { read -r up _ <"$PROC/uptime"; } 2>/dev/null
+  [ -d "$PROC/$pid" ] && [[ "$up" =~ ^([0-9]{1,10})\. ]] && [ "$1" -le "${BASH_REMATCH[1]}" ] && [ "$1" -le 172800 ] && [ "$1" -ge -3600 ]
+}
+who_is() { # PID -> "who": its number, when it began in ticks since the start of the server, and which start that was. 1: it has ended, or cannot be seen
+  local s="" boot=""
+  who=""
+  { IFS= read -r -d '' s <"$PROC/$1/stat"; } 2>/dev/null
+  { read -r boot <"$PROC/sys/kernel/random/boot_id"; } 2>/dev/null
+  # Its name stands in brackets and may have blanks and brackets of its own: counted from the last one. Z and X: it has ended, and only waits to be fetched.
+  [[ "${s##*) }" =~ ^[^ZXx]\ ([-0-9]+\ ){18}([0-9]+)\  ]] && who="$1 ${BASH_REMATCH[2]}${boot:+ $boot}"
+}
+lasts() { # PID -> "lasted": for how many seconds it has run, whatever was done to the clock. 1: not known
+  local up="" who=""
+  who_is "$1" && { read -r up _ <"$PROC/uptime"; } 2>/dev/null && [[ "$up" =~ ^([0-9]{1,10})\. ]] || return 1
+  who="${who#* }"; lasted=$((BASH_REMATCH[1] - ${who%% *} / 100))
 }
 whole() { # is every letter of it whole UTF-8? What is not is the same list as in "quote"; no program is started here either
   local LC_ALL=C s="$1" t=$'\x80'-$'\xBF'
@@ -582,7 +625,7 @@ begin() { # as after a pause: nothing to compare with yet
   n=0 fresh=0 t0=0 all0=0 usb0=0 put0=0 at0=0 cpu_all=0 cpu_idle=0 energy=0 energy_at=0
 }
 turn() { # one look at the server; prints the line of figures. The caller's variables keep what the next one compares with.
-  local t rx0 tx0 word jobs lost told again=""
+  local t up rx0 tx0 word jobs lost told again=""
   # Each question as seldom as its answer allows: a start of a program is what costs here.
   [ $((n % 30)) != 0 ] || look_at_apps
   # A disk plugged in or taken out is seen within 10 seconds ("fresh": in which turn). No answer: asked again every 2 minutes.
@@ -613,9 +656,10 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
     lost=false word=null told=1
     moved || told=0
     t="${EPOCHREALTIME/[.,]/}"
+    # The time between two looks is not that of the clock: if it is set forward just then, a copy of files would seem to stand still.
+    { read -r up _ <"$PROC/uptime"; } 2>/dev/null && [[ "$up" =~ ^[0-9]{1,10}\.[0-9][0-9]$ ]] && up=$((10#${up/./} * 10000)) || up=1   # not known: no word
     jobs="$(jobs_now "$ota")" || lost=true
-    # A clock that was set back: nothing to compare with either.
-    [ "$at0" = 0 ] || [ $told = 0 ] || [ "$t" -le "$at0" ] || word="$(moving $((t - at0)))"
+    [ "$at0" = 0 ] || [ $told = 0 ] || [ "$up" -le "$at0" ] || word="$(moving $((up - at0)))"
     now="{\"at\":$t,\"jobs\":[$jobs],\"lost\":$lost,\"macs\":${mac:-null},\"ota\":\"$ota\",\"moving\":$word"
     # A USB disk is free: neither read nor written since the last look, nothing waits to be written, no file is open
     # (asked last, just before the word is given). One look says nothing yet.
@@ -624,7 +668,7 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
     elif [ "$usb" != "$usb0" ] || ! written; then word='"busy"'
     else case "$(held)" in no) word='"free"' ;; yes) word='"busy"' ;; *) word='"unknown"' ;; esac; fi
     now+=",\"usb\":$word}"
-    all0=$all usb0=$usb put0=$put at0=$t
+    all0=$all usb0=$usb put0=$put at0=$up
   }
   # Every 4 seconds, and on the second turn: the first one has nothing to compare with.
   [ $((n % 2)) != 0 ] && [ "$n" != 1 ] || engine
@@ -675,7 +719,7 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
       # A new user of ZimaOS is seen within seconds.
       [ $((++idle % 10)) != 0 ] || seats
       # Once a minute: a module of ZimaOS that was installed lays its system anew, and our page may be gone from it.
-      [ $((idle % 120)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
+      [ $((idle % 120)) != 0 ] || still_ours || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
       nap 0.5; continue
     fi
     # "On battery since" too: the mains may have come and gone while nobody looked.
@@ -685,25 +729,34 @@ live() { # $1 "once": print the figures instead (after a few seconds, for what i
     # Written in place: "read since" is asked of this very file. A page that reads it half-written asks again.
     printf '%s\n' "$figures" >"$file" || return 1
     seats
-    [ $((n % 15)) != 0 ] || stays || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
+    [ $((n % 15)) != 0 ] || still_ours || { echo "the page is ZimaOS's own again, or the module is gone: starting anew"; return 1; }
     nap 2
   done
 }
 
 # --- for people
 check() { # one line for each thing. It is pasted into public issues: no names, addresses, disks or apps in it.
-  local v why="" me="sudo /etc/tidyhome/tidyhome" size=0 mode="" made=0 late
+  # 0, 1, 2: what the_screen says. 3: the screen is well, but an app is down after an update.
+  local v late down=0 answer
   v="$(zimaos)"
   echo "TidyHome $VERSION on ZimaOS ${v:-(not found)}$([ -z "$v" ] || { tested "$v" && echo " (known)" || echo " (not tested yet)"; })"
   if [ -f "$HERE/from-module" ]; then echo "Installed as a ZimaOS module: a new version comes with \"zpkg install --force\"."
   elif [ -f "/etc/systemd/system/$UNIT" ]; then echo "Installed with install.sh: a new version comes with a new install.sh."
   else echo "Not installed."; fi
+  [ ! -e "$HERE/settings.conf" ] || [ -r "$HERE/settings.conf" ] || echo "settings.conf is closed to this user, so what it says is not counted here. With it: sudo /etc/tidyhome/tidyhome check"
   if [ -f "$HERE/tidy" ]; then
     late="$(bash "$HERE/tidy" line 2>/dev/null)"
     # Without the full stop behind a command: it is there to be copied.
     case "$late" in "") late="does not answer." ;; *"tidy on"|*"tidy status"|*.service) ;; *) late="$late." ;; esac
     echo "Night service: $late"
+    bash "$HERE/tidy" updates 2>/dev/null || down=3
   fi
+  the_screen; answer=$?
+  [ $answer != 0 ] || answer=$down
+  return "$answer"
+}
+the_screen() { # is TidyHome on the screen, why not, and what to do. 0 yes, 1 no, 2 it cannot be
+  local why="" me="sudo /etc/tidyhome/tidyhome" size=0 mode="" made=0 late
   if page_is_ours && ours "$PAGE"; then
     echo "The home screen is TidyHome's."
     # Only its size and time: to read the file would look as if somebody opened the screen.
@@ -747,56 +800,80 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
   esac
   return 1
 }
-root() { [ "$(id -u)" = 0 ] || { echo "This needs root: sudo $0 $1" >&2; exit 1; }; }
+root() { [ "$(id -u)" = 0 ] || { echo "This needs root: sudo $ME$(printf ' %q' "$@")" >&2; exit "${NO_ROOT:-1}"; }; }   # THE COMMAND, all its words
 checked() { # what "check" says, in one piece: a reader that stops early, as "| head -3", is told nothing of a broken pipe
   local text answer
   text="$(check)"; answer=$?
+  [ $answer != 3 ] || answer="$1"   # an app that is down: a fault for who asks how it is, and none of switching the screen on
   printf '%s\n' "$text" 2>/dev/null
-  return $answer
+  return "$answer"
 }
 on() {
   systemctl enable "$UNIT" 2>/dev/null; systemctl reset-failed "$UNIT" 2>/dev/null   # asked by hand: earlier failures do not count
   systemctl restart "$UNIT" || { echo "The service did not start: systemctl status $UNIT"; return 1; }
-  for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; if check >/dev/null || [ -f "$RUN/native" ]; then break; fi; done
-  checked
+  for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; if the_screen >/dev/null || [ -f "$RUN/native" ]; then break; fi; done
+  checked 0
 }
 off() {
   systemctl disable --now "$UNIT" 2>/dev/null
   bare || { echo "Could not take the page away; a restart of the server does." >&2; return 1; }
   echo "The home screen is ZimaOS's own. Back: sudo $HERE/tidyhome on"
 }
-# Nothing was removed, so the nights go on. Left off, the next update would take that for the user's own "tidy off".
-night_back() { [ "$night" != enabled ] || systemctl enable --quiet --now tidyhome-tidy.timer; }
-uninstall() {
-  local night screen
+night_back() { # nothing was removed, so the nights go on, and so does who was to finish an update and waits for the disk or for Docker perhaps
+  [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer
+  [ "$finish" != active ] || systemctl start tidyhome-finish.service
+}
+uninstall() { # [--data-is-lost]
+  local rc=0 night finish screen fetched="" copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
-  night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)"
-  systemctl disable --now tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
+  # Only stopped, until nothing of an update is left: whatever ends this program before that, even a power cut, the next start of the server
+  # finds both services switched on as they were, finishes the update, and this command can be given again.
+  night="$(systemctl is-enabled tidyhome-tidy.timer 2>/dev/null)" finish="$(systemctl is-active tidyhome-finish.service 2>/dev/null)"
+  trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 130' INT; trap 'night_back; echo "Stopped: nothing was removed." >&2; exit 143' TERM
+  systemctl stop tidyhome-tidy.timer 2>/dev/null; systemctl stop tidyhome-tidy.service 2>/dev/null
+  systemctl stop tidyhome-finish.service 2>/dev/null   # an older version had none
   { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
+  # An app must not be left in the middle of an update when nobody is there any more to finish it.
+  [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" leave "${1:-}" || rc=$?
+  [ $rc = 0 ] || {
+    night_back
+    if [ $rc = 2 ]; then echo "Nothing was removed." >&2; else echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." >&2; fi
+    return 1; }
+  trap '' INT TERM   # a few seconds from here to the end, and half of it is no good state
   screen="$(systemctl is-enabled "$UNIT" 2>/dev/null)"
   systemctl disable --now "$UNIT" 2>/dev/null
   # Nothing was removed: after the restart that is asked for, the screen is there again too.
   bare || {
     [ "$screen" != enabled ] || systemctl enable --quiet "$UNIT"
     night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
-  rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.service /etc/systemd/system/tidyhome-tidy.timer
+  systemctl disable tidyhome-tidy.timer 2>/dev/null; systemctl disable tidyhome-finish.service 2>/dev/null
+  [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" no-cards 2>/dev/null   # our notices on ZimaOS's own screen
+  rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-tidy.{service,timer} /etc/systemd/system/tidyhome-finish.service
   rm -f /var/lib/systemd/timers/stamp-tidyhome-tidy.timer
   systemctl daemon-reload
   # The saved layouts (the link went with "bare"): one small file in the ZimaOS profile of each user.
   rm -f /var/lib/casaos/*/tidyhome.json
-  rm -rf /etc/tidyhome /etc/tidyhome.new /etc/tidyhome.old
+  [ ! -s /etc/tidyhome/state/fetched ] || fetched=1
+  # This program last: cut off here, the same command does the rest. "tidy" before its parts, for without them it would only refuse.
+  rm -rf /etc/tidyhome.new /etc/tidyhome.old; rm -f /etc/tidyhome/tidy
+  find /etc/tidyhome -mindepth 1 -maxdepth 1 ! -name tidyhome -exec rm -rf {} + 2>/dev/null
+  rm -rf /etc/tidyhome
   rm -f /run/tidyhome-tidy.lock
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
+  [ ! -e "$copies" ] || echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."
+  [ -z "$fetched" ] || echo "Images that were fetched for updates stay in Docker, for apps may need them. To see all images: sudo docker images"
   [ ! -d "$MODULE" ] || echo "The module it came in is still there. To remove it too: sudo zpkg remove tidyhome"
 }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 settings
 case "${1:-}" in
-  check) checked ;;
-  on|off|uninstall) root "$1"; "$1" ;;
+  check) checked 1 ;;
+  on|off) root "$1"; "$1" ;;
+  uninstall) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --data-is-lost ]; } || { echo "usage: $0 uninstall [--data-is-lost]   (only if /DATA is lost for good)" >&2; exit 2; }; root "$@"; "$@" ;;
   figures) root figures; RUN="$(mktemp -d)"; trap 'rm -rf "$RUN"' EXIT; live once ;;
   lay|live|bare) "$1" ;;
   tidy) shift; exec bash "$HERE/tidy" "$@" ;;

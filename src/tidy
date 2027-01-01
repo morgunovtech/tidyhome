@@ -1,10 +1,15 @@
 #!/bin/bash
-# The night service of TidyHome: a second one, beside the screen and apart from it. Once a night it puts Docker and the
-# recycle bins in order and writes down how it went; the screen only reads that.
+# The night service of TidyHome: a second one, beside the screen and apart from it. Once a night it updates the apps, puts
+# Docker and the recycle bins in order and writes down how it went; the screen only reads that.
+# The order of a night: the lock; what an update that was cut off has left, whatever the settings say; the settings; the updates; the
+# clean-up; a last look at the apps that were updated; the word about it. The settings are read anew before each app and before the clean-up.
 #   tidyhome tidy             how it is: on or off, the last night, the next one (the same: tidyhome tidy status)
-#   tidyhome tidy --dry-run   what would be deleted now, and how much; changes nothing
+#   tidyhome tidy --dry-run   which apps would be looked at for a new version, what would be deleted now, and how much; changes nothing
 #   tidyhome tidy run         a night right now
 #   tidyhome tidy on | off    the hour is TIDY_AT in settings.conf; "on" reads it anew
+#   tidyhome tidy finish      ends what an update that was cut off has left; at a start of the server it runs by itself
+#   tidyhome tidy try APP [IMAGE]    tries a new version on a copy of the app's data, without IMAGE the one a night would take; the app stays as it is
+#   tidyhome tidy back APP [--yes]   the version before the last update, with its data of then
 # One rule above all: what cannot be checked is left alone.
 set -u
 # The settings, the module, the root check: one copy of each, in the screen's file. Sourced, it only defines them, and HERE.
@@ -13,47 +18,110 @@ set -u
 # What a night deletes. Without this file the steps are not found, and the night ends at the first of them.
 # shellcheck source=src/tidy-clean.sh
 . "$HERE/tidy-clean.sh"
+# How apps are updated: which version there is, what an app is made of, the update itself, and who gets one tonight. Functions only.
+# shellcheck source=src/tidy-registry.sh
+. "$HERE/tidy-registry.sh"
+# shellcheck source=src/tidy-apps.sh
+. "$HERE/tidy-apps.sh"
+# shellcheck source=src/tidy-update.sh
+. "$HERE/tidy-update.sh"
+# shellcheck source=src/tidy-move.sh
+. "$HERE/tidy-move.sh"
+# shellcheck source=src/tidy-choose.sh
+. "$HERE/tidy-choose.sh"
 
-TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer
-UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these four: another place only for a test
+TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer TIDY_FINISH=tidyhome-finish.service
+UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these five: another place only for a test
 STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps are nobody else's business
 LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
 STAMP="${TIDYHOME_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-tidy.timer}"
-RELEASED=1798675200                               # 2026-12-31 00:00 UTC, the day of the release: a clock that shows less is wrong
-AGAIN="sudo /etc/tidyhome/tidyhome tidy"
+BUS="${TIDYHOME_BUS:-/run/casaos/message-bus.url}"  # where ZimaOS says at which port it takes its own notices
+RELEASED=1798761600                               # 2027-01-01 00:00 UTC, the day of the release: a clock that shows less is wrong
+AGAIN="sudo /etc/tidyhome/tidyhome tidy" ME="/etc/tidyhome/tidyhome tidy"
 
 # What a night does, in this order: names of functions. Each prints a line "bytes<TAB>kind<TAB>name" for everything it
 # deleted, with DRY=1 for everything it would delete, and then changes nothing. One that could not check something
-# deletes nothing more and returns 1: the night ends there. Only the build cache takes nothing with it: the steps after it
-# do not lean on it, each proves its own ground. Such a night is still no good one.
-STEPS=(clean_images clean_builds clean_logs clean_trash)
+# deletes nothing more and returns 1: the steps after it wait for the next night. The build cache takes nothing with it, for they do not
+# lean on it. The copies of apps and what was fetched for them go in any case: behind a trash that fails each night they would pile up.
+# Such a night is still no good one.
+STEPS=(clean_images clean_builds clean_logs clean_trash clean_copies clean_fetched)
 DRY=0
 
 # --- settings: the same file and the same way as in tidyhome, read and never run
 # shellcheck disable=SC2034  # TRASH_DAYS and TRASH_SKIP are for a step
-TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP=""
+by_default() { TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" NOTIFY_URL="" NOTIFY_WRONG=0; }
+by_default
 # shellcheck disable=SC2034
-tidy_settings() {
-  local k v
-  [ -f "$HERE/settings.conf" ] || return 0
-  while IFS='=' read -r k v || [ -n "$k" ]; do
+tidy_settings() { # [again]: for a night, which lasts for hours: what a person has written meanwhile counts. But what it says may protect an app or a
+  # disk: so there only a file at rest is believed. Else DOUBT says why, to the end of that night: what was read before holds, and nothing more is updated or deleted.
+  local line="" k v CONF=""
+  if [ -n "${1:-}" ]; then
+    [ -z "$DOUBT" ] || return 0
+    at_rest || { [ -n "$NOTIFY_URL" ] || NOTIFY_WRONG=1; return 0; }   # what is to be told is kept
+  elif [ -f "$HERE/settings.conf" ] && [ -r "$HERE/settings.conf" ]; then { CONF="$(cat "$HERE/settings.conf")"; } 2>/dev/null; CONF="${CONF#"$BOM"}"; fi   # its owner may have closed it to everybody but root
+  [ -z "$CONF" ] || HAD_LINES=1
+  by_default
+  while IFS= read -r line || [ -n "$line" ]; do
+    # Not split by "read": it takes a "=" away from the end of the value, and an address may end in one.
+    k="${line%%=*}" v=""; [ "$k" = "$line" ] || v="${line#*=}"
     v="${v%$'\r'}" k="${k//[[:space:]]/}"
     case "$k" in
       # A word that cannot be read must not lead to deleting: anything but 1 is "no", days that are no number are "never".
       TIDY) [ "$v" = 1 ] && TIDY=1 || TIDY=0 ;;
       TRASH_DAYS) [[ "$v" =~ ^(0|[1-9][0-9]{0,3})$ ]] && TRASH_DAYS=$v || TRASH_DAYS=0 ;;
       TRASH_SKIP) TRASH_SKIP="${TRASH_SKIP:+$TRASH_SKIP,}$v" ;;   # a second line adds to the first: a disk must not lose its protection
+      UPDATE) [ "$v" = 1 ] && UPDATE=1 || UPDATE=0 ;;
+      UPDATE_SKIP) UPDATE_SKIP="${UPDATE_SKIP:+$UPDATE_SKIP,}$v" ;;
+      NOTIFY_URL)
+        NOTIFY_URL="${v//[[:space:]]/}" NOTIFY_WRONG=0
+        [ -z "$NOTIFY_URL" ] || web_address "$NOTIFY_URL" || NOTIFY_URL="" NOTIFY_WRONG=1 ;;
       TIDY_AT) [[ ! "$v" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || TIDY_AT=$v ;;
     esac
-  done <"$HERE/settings.conf"
+  done <<<"$CONF"
+}
+DOUBT="" HAD_LINES=0
+BOM=$'\xef\xbb\xbf'   # an editor of Windows may put it before the first line, and the first name would be another one
+REST="${TIDYHOME_REST:-5}"   # 0, no waiting, only for a test
+RESTED=""   # the file as it was when it was found at rest: not waited for again as long as it stays so
+at_rest() { # CONF: what stands in settings.conf. 1: it cannot be believed, and DOUBT says why. Somebody may be saving it just now, so it has a minute
+  local LC_ALL=C file="$HERE/settings.conf" is earlier="" _
+  for _ in {0..12}; do
+    [ -z "$earlier" ] || sleep 5
+    DOUBT="" CONF=""
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+      [ "$HAD_LINES" = 1 ] || return 0   # there never was one
+      DOUBT="settings.conf is gone" earlier=gone; continue
+    fi
+    [ -f "$file" ] || { DOUBT="settings.conf is no file"; return 1; }
+    is="$(stat -Lc '%i %s %Z' -- "$file" 2>/dev/null)"   # not the time a copy brings along, but that of the change itself
+    # Bash leaves out zero bytes, and a file with them is damaged: then the length is another one.
+    { CONF="$(cat -- "$file" && echo x)"; } 2>/dev/null; CONF="${CONF%x}"
+    DOUBT="settings.conf cannot be read, is damaged or is being written all the time"
+    if [ -n "$is" ] && [ "$(stat -Lc '%i %s %Z' -- "$file" 2>/dev/null)" = "$is" ] && [ "$(cut -d' ' -f2 <<<"$is")" = ${#CONF} ]; then
+      CONF="${CONF#"$BOM"}"   # only now, or the length would be another one
+      # Empty at the start of a night too: a power cut can leave a file like that, and nobody knows then what stood in it.
+      if [[ ! "$CONF" =~ [^[:space:]] ]]; then DOUBT="settings.conf is empty (delete it if nothing is to be set)"
+      # By what was seen five seconds ago, and not by its time: a clock that is set forward makes old what somebody is writing just now.
+      elif [ "$is" = "$earlier" ] || [ "$is" = "$RESTED" ] || [ "$REST" = 0 ]; then DOUBT="" RESTED="$is"; return 0; fi
+    fi
+    earlier="${is:-none}"
+  done
+  return 1
+}
+
+web_address() { # http or https, a plain name of a host, a path. No password in front of the host, nothing that means something else to the program that sends
+  local LC_ALL=C
+  [ ${#1} -le 500 ] && [[ "$1" =~ ^https?://[A-Za-z0-9][A-Za-z0-9.-]*(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~/?=\&%+@:,-]*)?$ ]]
 }
 
 # --- what is remembered from night to night
 now() { echo "${TIDYHOME_NOW:-$EPOCHSECONDS}"; }
 state() { echo "$STATE/$1"; }
-keep() { # NAME, the text on stdin: whole or not at all. Without -p: a program that was removed does not come back as a folder
+keep() { # NAME TEXT: whole or not at all. Without -p: a program that was removed does not come back as a folder
+  # The text is given, or comes from a file on stdin. Never from a pipe: of a program that was killed there only half would be kept,
+  # and nobody would know. When memory runs out, just these programs are killed first.
   [ -d "$STATE" ] || mkdir -m 700 "$STATE" 2>/dev/null || return 1
-  ( umask 077; cat >"$(state "$1").new" ) 2>/dev/null && mv -f "$(state "$1").new" "$(state "$1")" && return
+  ( umask 077; if [ $# = 1 ]; then cat; else printf %s "${2:+$2$'\n'}"; fi >"$(state "$1").new" ) 2>/dev/null && mv -f "$(state "$1").new" "$(state "$1")" && return 0   # with the 0: in a trap a bare "return" gives the code of what ran before it
   rm -f "$(state "$1").new" 2>/dev/null   # half a text would only take the room that is missing
   return 1
 }
@@ -62,24 +130,393 @@ number() { # NAME -> the number in it; nothing if there is none
   read -r n 2>/dev/null < <(cat "$(state "$1")" 2>/dev/null)
   [[ ! "$n" =~ ^[1-9][0-9]{0,15}$ ]] || echo "$n"
 }
-write_status() { # ok|busy|down|stale|off|unknown. "last_night" of src/tidyhome lets only this very line pass to the screen
-  local freed since
-  [ "$1" != off ] || rm -f "${STATE:?}/left-alone" || return 1
-  freed="$(number freed)" since="$(number since)"
-  printf '{"at":%s,"state":"%s","moving":null,"down":[],"stale":[],"skipped":[],"freed":%s,"since":%s,"days":%s}\n' \
-    "$(now)" "$1" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" | keep status.json
+# How the last night went, the file "night": "AT ok|off|unknown". Apart from status.json, for there an app that is down has the first word.
+last_word() {
+  local line=""
+  { read -r line <"$STATE/night"; } 2>/dev/null
+  if [[ "$line" =~ ^[1-9][0-9]{0,15}\ (ok|off|unknown)$ ]]; then echo "$line"
+  elif [ -n "$(told at)" ]; then echo "$(told at) $(told state)"; fi   # of a version before 1.4.0
+}
+NIGHT=0   # 1: this program is a night, and has not come to its end
+CHANGING=""   # the app that is being stopped, moved or started right now, whoever does it: see app_moving
+write_status() { # ok|off|unknown: how the night went; "unknown blind", "again blind": and the list of the apps cannot be read. busy: a night is at work. again: the night is as it was, the apps are not
+  # As long as an app is being changed it says "busy" and which one, whatever the word is.
+  # "last_night" of src/tidyhome lets only this very line pass to the screen, and reads the files "reasons" and "pid": who changes
+  # their form changes it there as well.
+  local at word="$1" moving=null who="" freed since first line kind name was said down="" stale="" skipped="" why="" room=6000 RECORDS=()
+  at="$(now)"
+  case "$word" in
+    ok|off|unknown) keep night "$at $word" || return 1 ;;
+    again) if [ "$NIGHT" = 1 ]; then word=busy; else
+      read -r at word < <(last_word)
+      # The word of a version before 1.4.0 stands in status.json alone, and that is written over now.
+      if [[ "$word" != @(ok|off|unknown) ]]; then word=""; elif [ ! -e "$STATE/night" ]; then keep night "$at $word" || return 1; fi; fi ;;
+  esac
+  [ "$word" != off ] || rm -f "${STATE:?}/left-alone" || return 1
+  # Switched off TidyHome looks after nothing: what the list holds may be wrong by tomorrow, so nobody is told it.
+  [ "$word" = off ] || read_records || [ "${2:-}" = blind ] || return 1
+  # In this order until the line is full: it has room for some 200 apps, and the screen reads no longer one.
+  for kind in down stale skipped; do
+    for line in ${RECORDS[@]+"${RECORDS[@]}"}; do
+      IFS=$'\t' read -r name was _ _ said <<<"$line"
+      [ "$was" != fell ] || was=down
+      [ "$was" = $kind ] && [ $((room -= ${#name} + 3)) -ge 0 ] || continue
+      # Without updates nobody waits for one. What is down is down all the same.
+      [ $kind = down ] || [ "$UPDATE" = 1 ] || continue
+      case $kind in down) down+=",\"$name\"" ;; stale) stale+=",\"$name\"" ;; skipped) skipped+=",\"$name\"" ;; esac
+      why+="$name"$'\t'"$said"$'\n'
+    done
+  done
+  # With the second of now: the one of the last night may be from before the server started, and then nobody would believe that it is at work.
+  [ -z "$CHANGING" ] || { at="$(now)" word=busy moving="\"$CHANGING\""; }
+  # By it the screen sees that the program was cut off. The one that watches for us works on when we were killed.
+  [ "$word" != busy ] || { who_is $$ || who_is "$BASHPID"; keep pid "${who:-$$}"; } || return 1
+  case "$word" in
+    ok) [ -z "$stale" ] || word=stale; [ -z "$down" ] || word=down ;;
+    unknown) [ -z "$down" ] || word=down ;;
+    busy|off) ;;
+    *) [ -n "$down" ] || { rm -f "${STATE:?}/status.json"; return 0; }; at="$(now)" word=down ;;   # no night yet, only something done by hand
+  esac
+  freed="$(number freed)" since="$(number since)" first=0
+  [ "$word" = off ] || first="$(first_update)"
+  keep reasons "${why%$'\n'}" &&
+    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s}\n' \
+      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first")" && keep status.json "$line"
 }
 # What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
 # "last_night" of src/tidyhome reads it for the page, and the file "why" too: who changes their form changes it there as well.
 left_alone() { cat "$(state left-alone)" 2>/dev/null; }
 told() { # at|state -> what the last night wrote
   local s=""
-  read -r s 2>/dev/null < <(cat "$(state status.json)" 2>/dev/null)
+  { read -r s <"$STATE/status.json"; } 2>/dev/null
   case "$1" in
     at) [[ ! "$s" =~ \"at\":([0-9]{1,16}), ]] || echo "${BASH_REMATCH[1]}" ;;
     state) [[ ! "$s" =~ \"state\":\"([a-z]+)\" ]] || echo "${BASH_REMATCH[1]}" ;;
   esac
 }
+
+# --- the apps and their updates: what the nights remember of each, the file "apps". A line for each app:
+#   NAME<TAB>WORD<TAB>SINCE<TAB>CUT<TAB>SENTENCE
+# WORD   ok; failed; stale: failed for too long; skipped: cannot be updated, for a reason that lasts; down: it did not come back;
+#        fell: the same, and nobody was told yet
+# SINCE  since when it is so; of failed and stale the first failure. CUT: since when its registry is not reached, or 0. Both by CLOCK
+# Who updates calls the functions app_… and nothing else. NAME is its folder in $APPS, SENTENCE a plain one: no name, no path, no address.
+# After them "write_status again" tells the screen; app_moving, app_down and app_up do that themselves.
+STALE=$((14 * 86400 - 3600)) UNREACHED_FOR=$((3 * 86400 - 3600))   # a night may begin half an hour earlier than the one before
+RECORDS=() GONE=()
+read_records() { # RECORDS: the lines that can be read, of apps that are still here. GONE: names of those that are not and were down. 1: the file cannot be read
+  # Is the folder of the apps itself gone, nothing is forgotten. No other program reads it: one that is killed would look like a short list.
+  local name word since cut said
+  RECORDS=() GONE=()
+  [ -e "$STATE/apps" ] || return 0
+  [ -f "$STATE/apps" ] || return 1
+  while IFS=$'\t' read -r name word since cut said; do
+    named "$name" && [[ "$word" =~ ^(ok|failed|stale|skipped|fell|down)$ ]] && whole_numbers "$since" "$cut" || continue
+    [ -d "$APPS/$name" ] || [ ! -d "$APPS" ] || { [[ "$word" != @(fell|down) ]] || GONE+=("$name"); continue; }
+    RECORDS+=("$name"$'\t'"$word"$'\t'"$since"$'\t'"$cut"$'\t'"$said")
+  done 2>/dev/null <"$STATE/apps"
+}
+whole_numbers() { [[ "$1 $2" =~ ^(0|[1-9][0-9]{0,15})\ (0|[1-9][0-9]{0,15})$ ]]; }
+keep_records() { local text; printf -v text '%s\n' ${RECORDS[@]+"${RECORDS[@]}"}; keep apps "${text%$'\n'}"; }
+record() { # NAME WORD SINCE CUT SENTENCE. 1: it is not written, the list is as it was
+  local line said="${5:0:300}" others=()
+  named "$1" && whole_numbers "$3" "$4" && read_records || return 1
+  for line in ${RECORDS[@]+"${RECORDS[@]}"}; do [ "${line%%$'\t'*}" = "$1" ] || others+=("$line"); done
+  RECORDS=(${others[@]+"${others[@]}"} "$1"$'\t'"$2"$'\t'"$3"$'\t'"$4"$'\t'"${said//[[:cntrl:]]/ }")
+  keep_records
+}
+WORD="" SINCE=0 CUT=0
+recorded() { # APP -> WORD SINCE CUT; WORD is empty if nothing is known of it
+  local line name
+  WORD="" SINCE=0 CUT=0
+  read_records
+  for line in ${RECORDS[@]+"${RECORDS[@]}"}; do
+    [ "${line%%$'\t'*}" != "$1" ] || IFS=$'\t' read -r name WORD SINCE CUT _ <<<"$line"
+  done
+}
+forget() { # APP: nothing is known of it any more, until it is looked at again
+  local line others=()
+  read_records || return
+  for line in ${RECORDS[@]+"${RECORDS[@]}"}; do [ "${line%%$'\t'*}" = "$1" ] || others+=("$line"); done
+  RECORDS=(${others[@]+"${others[@]}"}); keep_records
+}
+is_down() { recorded "$1"; [[ "$WORD" = @(fell|down) ]]; }
+by_clock() { if [ "$CLOCK" != 0 ]; then echo "$CLOCK"; else ( read_clock; echo "$CLOCK" ); fi; }
+
+ONLY_ASKED=0   # 1: a person only wants to know something of an app. The list is for what the nights have found
+app_moving() { # [APP]: it is being changed now; without a name: no more. The screen says "Not now" to a restart meanwhile. WHY stays, and who cannot write goes on
+  local WHY="${WHY:-}" GONE=()
+  CHANGING="${1:-}"; [ -z "$CHANGING" ] || named "$CHANGING" || CHANGING=""
+  write_status again || write_status again blind || :
+}
+while_moving() { # APP COMMAND…: whatever stops, moves or starts an app runs in this. It may be part of a longer change, which goes on after it
+  local was="$CHANGING" rc=0
+  [ "$was" = "$1" ] || app_moving "$1"
+  "${@:2}" || rc=$?
+  [ "$was" = "$CHANGING" ] || app_moving "$was"
+  return $rc
+}
+app_done() { [ "$ONLY_ASKED" = 0 ] || return 0; ! is_down "$1" || app_up "$1"; record "$1" ok "$(by_clock)" 0 ""; }   # APP: it has the newest version it can have
+app_failed() { # APP SENTENCE [UNREACHED]: the update failed, with 1 because its registry was not reached
+  local since cut t
+  [ "$ONLY_ASKED" = 0 ] || return 0
+  t="$(by_clock)"
+  recorded "$1"; since=$SINCE cut=$CUT
+  case "$WORD" in fell|down) return ;; failed|stale) ;; *) since=$t cut=0 ;; esac   # down says more
+  [ "$since" -le "$t" ] || since=$t
+  if [ "${3:-0}" != 1 ]; then cut=0; elif [ "$cut" = 0 ] || [ "$cut" -gt "$t" ]; then cut=$t; fi
+  record "$1" failed "$since" "$cut" "$2"
+}
+app_skipped() { [ "$ONLY_ASKED" = 1 ] || is_down "$1" || record "$1" skipped "$(by_clock)" 0 "$2"; }   # APP SENTENCE: it cannot be updated, and that is no failure
+app_down() { # APP: it does not work, and the version before does not either. Told once. 1: that could not be written down
+  local title
+  is_down "$1" || record "$1" fell "$(by_clock)" 0 "it did not come back after an update" || {
+    # Who is on no list is not found by "tell_down": told all the same, now or never.
+    journal "That an app is down after an update could not be written down"
+    title="$(title_of "$1")"
+    send_word "$title is down after an update"; card_up "$1" "$title"
+    write_status again; return 1; }
+  sync "$STATE/apps" "$STATE" 2>/dev/null   # from here on a power cut can repeat the word, not lose it
+  write_status again   # the screen first: the word may take half a minute
+  tell_down
+}
+app_up() { # APP: one that was down works again. 1: that could not be written down, and nobody was told: the next night sees it anew
+  local word title
+  is_down "$1" || return 0
+  word="$WORD" title="$(title_of "$1")"
+  read_owed
+  if [ "$word" = fell ] || [ "${OWED[$1]:-}" = down ]; then owe "$1" ""; else owe "$1" up; fi   # who never heard that it was down needs no word
+  record "$1" ok "$(by_clock)" 0 "" || { journal "That an app works again could not be written down"; return 1; }
+  write_status again
+  [ "${OWED[$1]:-}" != up ] || ! send_word "$title works again" || owe "$1" ""
+  card_away "$1"
+}
+tell_down() { # the word goes out after it is on the disk, and is marked after that
+  local name word since cut said title line lines
+  read_records; lines=(${RECORDS[@]+"${RECORDS[@]}"})
+  for line in ${lines[@]+"${lines[@]}"}; do
+    IFS=$'\t' read -r name word since cut said <<<"$line"
+    [ "$word" = fell ] || continue
+    title="$(title_of "$name")"
+    read_owed
+    if [ "${OWED[$name]:-}" = up ]; then owe "$name" ""   # nobody heard that it worked in between: they know it as down
+    elif send_word "$title is down after an update"; then owe "$name" ""
+    else owe "$name" down; fi
+    card_up "$name" "$title"
+    record "$name" down "$since" "$cut" "$said"
+  done
+}
+# Words that did not go out, the file "owed": a line "NAME<TAB>down|up" for each. If the app that is down is the DNS server of the house,
+# the address cannot be found just then. So they are tried again at the end of every night, until they are sent or no longer true.
+# Seven nights in vain are enough, the third field counts them: an address that is gone for good would else be asked for ever. "down" keeps its
+# line then, for who never heard of it needs no word that it works again.
+declare -A OWED=() IN_VAIN=()
+read_owed() {
+  local name word nights
+  OWED=() IN_VAIN=()
+  while IFS=$'\t' read -r name word nights; do
+    named "$name" && [[ "$word" = @(down|up) ]] || continue
+    OWED[$name]=$word; [[ ! "$nights" =~ ^[1-7]$ ]] || IN_VAIN[$name]=$nights
+  done 2>/dev/null <"$STATE/owed"
+}
+owe() { # NAME down|up|"": which word is still to be sent
+  [ "${OWED[$1]:-}" != "$2" ] || return 0
+  unset "IN_VAIN[$1]"
+  if [ -n "$2" ]; then OWED[$1]=$2; else unset "OWED[$1]"; fi
+  keep_owed
+}
+keep_owed() {
+  local name text=""
+  for name in ${OWED[@]+"${!OWED[@]}"}; do text+="$name"$'\t'"${OWED[$name]}${IN_VAIN[$name]:+$'\t'${IN_VAIN[$name]}}"$'\n'; done
+  keep owed "${text%$'\n'}" && sync "$STATE/owed" "$STATE" 2>/dev/null   # a power cut must not send a word twice, nor lose one
+}
+send_owed() { # one try a night: an address that does not answer for the first word is not asked for the next
+  local name now silent=0 nights
+  [ -s "$STATE/owed" ] || return 0
+  [ -n "$NOTIFY_URL" ] || [ "$NOTIFY_WRONG" = 1 ] || { rm -f "${STATE:?}/owed"; return; }   # nobody wants to be told any more
+  read_records || return   # who is down is not known: nothing is said, and nothing forgotten
+  read_owed
+  for name in ${OWED[@]+"${!OWED[@]}"}; do
+    now=up; ! is_down "$name" || now=down
+    [ -d "$APPS/$name" ] || [ ! -d "$APPS" ] || now=gone
+    [ "$now" = "${OWED[$name]}" ] || { owe "$name" ""; continue; }
+    nights=$((${IN_VAIN[$name]:-0} + 1))
+    [ $nights -le 7 ] || continue
+    if [ $silent = 0 ]; then
+      if [ $now = down ]; then now="is down after an update"; else now="works again"; fi
+      if send_word "$(title_of "$name") $now" 1; then owe "$name" "" || return; continue; fi
+      silent=1
+    fi
+    IN_VAIN[$name]=$nights
+    if [ $nights = 7 ]; then
+      journal "$name: for seven nights no message about it went out, and none is tried any more"
+      [ "${OWED[$name]}" = down ] || unset "OWED[$name]" "IN_VAIN[$name]"
+    fi
+    keep_owed || return
+  done
+}
+forget_gone() { # apps that were down and were removed since: nobody waits for them. Before anything else writes the list, for then their names are lost
+  local name gone
+  read_records || return
+  [ ${#GONE[@]} != 0 ] || return 0
+  gone=("${GONE[@]}")
+  keep_records && write_status again
+  for name in "${gone[@]}"; do card_away "$name"; done
+}
+look_at_down() { # each night, without updates too: does one that was down work again? A person may have put it right
+  local WHY="" name line lines
+  forget_gone; read_records || return
+  lines=(${RECORDS[@]+"${RECORDS[@]}"})
+  for line in ${lines[@]+"${lines[@]}"}; do
+    name="${line%%$'\t'*}"
+    ! is_down "$name" || ! steady "$name" || app_up "$name"
+  done
+}
+steady() { # APP: all of it runs, none of it is ill, and a minute later it is the same without a new start. TIDYHOME_SECOND_LOOK: only for a test
+  local first
+  first="$(started "$1")" && [ -n "$first" ] && sleep "${TIDYHOME_SECOND_LOOK:-60}" && [ "$first" = "$(started "$1")" ]
+}
+started() { runs "$1" && own_boxes "$1" | jq -ce 'if all(.[]; (.State.Health.Status // "healthy") == "healthy") then map([.Id, .State.StartedAt]) | sort else empty end' 2>/dev/null; }
+grow_stale() { # who has failed for too long. Only on a night whose clock is sound
+  local i name word since cut said t
+  read_records && [ ${#RECORDS[@]} != 0 ] || return 0
+  t="$(by_clock)"; whole_numbers "$t" 0 || return 1
+  for i in "${!RECORDS[@]}"; do
+    IFS=$'\t' read -r name word since cut said <<<"${RECORDS[i]}"
+    [ "$word" = failed ] || continue
+    [ $((t - since)) -ge "$STALE" ] || { [ "$cut" != 0 ] && [ $((t - cut)) -ge "$UNREACHED_FOR" ]; } || continue
+    RECORDS[i]="$name"$'\t'stale$'\t'"$since"$'\t'"$cut"$'\t'"$said"
+  done
+  keep_records
+}
+only_down() { # updates are off: how the others stood would be old when they are on again
+  local line lines=()
+  [ -e "$STATE/apps" ] || return 0
+  read_records || return
+  for line in ${RECORDS[@]+"${RECORDS[@]}"}; do [[ "$line" != *$'\t'@(fell|down)$'\t'* ]] || lines+=("$line"); done
+  RECORDS=(${lines[@]+"${lines[@]}"}); keep_records
+}
+
+# Who is left out: by UPDATE_SKIP in settings.conf, or on the home screen, which keeps it as "skip" in the profile of its user.
+declare -A LEFT_OUT=()
+BY_SCREEN="it was left out on the home screen" BY_SETTINGS="UPDATE_SKIP in the settings leaves it out"
+SKIP_UNKNOWN=()   # names in UPDATE_SKIP that are no app here
+UNREAD=""   # a profile is there and cannot be read. Its user may have left out any app: then none is updated
+read_skips() { # [quiet]: without a line in the journal, for who only looks
+  local d text name list=() here=" " say=journal
+  LEFT_OUT=() SKIP_UNKNOWN=() UNREAD=""
+  [ "${1:-}" != quiet ] || say=:
+  for d in "$APPS"/*/; do d="${d%/}"; here+="${d##*/} "; done
+  # The profiles lie in /DATA, which apps can write to: no way out of it by a link, nothing endless, and only names of apps that are here count.
+  for d in "$PROFILES"/[0-9]*; do
+    [ -d "$d" ] && [ ! -L "$d" ] && { [ -e "$d/tidyhome.json" ] || [ -L "$d/tidyhome.json" ]; } || continue
+    text="" list=()
+    [ -L "$d/tidyhome.json" ] || [ ! -f "$d/tidyhome.json" ] || text="$(timeout 5 head -c 65537 "$d/tidyhome.json" 2>/dev/null | tr -d '\0')"
+    # shellcheck disable=SC2030  # only there bytes are counted and not letters
+    if [ -n "$text" ] && [ "$(LC_ALL=C; echo ${#text})" -le 65536 ] &&
+      text="$(jq -r 'if type == "object" and ((.skip // []) | type) == "array" then "read", ((.skip // [])[] | strings | select(contains("\n") | not)) else error("no") end' <<<"$text" 2>/dev/null)"; then
+      mapfile -t list <<<"$text"
+    else
+      # No name and no number of that user: this goes to the journal and to the screen that all of them see.
+      UNREAD="the saved settings of the home screen (layout, apps left out) cannot be read for one user of this server; to mend it each user changes something in them, which saves them anew"
+      $say "T${UNREAD#t}. If that does not help, look for a damaged tidyhome.json in the folders of $PROFILES: without that file the home screen has its usual layout, and no app is left out there"
+    fi
+    for name in ${list[@]+"${list[@]:1}"}; do ! named "$name" || [ ! -d "$APPS/$name" ] || LEFT_OUT["${name,,}"]="$BY_SCREEN"; done
+  done
+  # However a person parts the names or puts them in quotes, they mean the same: an app that they left out must not be updated.
+  text="$UPDATE_SKIP"
+  # At the end the quotes that phones and text programs make of them, and the blank that does not break.
+  for d in ',' ';' '"' "'" $'\xe2\x80\x9c' $'\xe2\x80\x9d' $'\xe2\x80\x9e' $'\xe2\x80\x98' $'\xe2\x80\x99' $'\xc2\xab' $'\xc2\xbb' $'\xc2\xa0'; do text="${text//"$d"/ }"; done
+  read -ra list <<<"$text"
+  for name in ${list[@]+"${list[@]}"}; do
+    if named "$name" && [[ "${here,,}" = *" ${name,,} "* ]]; then LEFT_OUT["${name,,}"]="$BY_SETTINGS"; else SKIP_UNKNOWN+=("${name//[[:cntrl:]]/}"); fi
+  done
+  [ ${#SKIP_UNKNOWN[@]} = 0 ] || $say "UPDATE_SKIP in settings.conf names what is no app here: ${SKIP_UNKNOWN[*]}"
+}
+still_wanted() { # APP, when its new version has been tried, which may have taken hours: 1: a person does not want it any more, or that cannot be told, and WHY says so
+  tidy_settings again
+  WHY="$DOUBT"; [ -z "$DOUBT" ] || return 1
+  WHY="updates were switched off in settings.conf while its new version was tried"; [ "$TIDY$UPDATE" = 11 ] || return 1
+  read_skips quiet
+  WHY="$UNREAD"; [ -z "$UNREAD" ] || { UNABLE="$UNREAD, so an app was not updated"; return 1; }   # it may have been the last one, and no other look would tell the night
+  ! left_out "$1"
+}
+left_out() { named "$1" && WHY="${LEFT_OUT["${1,,}"]:-}" && [ -n "$WHY" ]; }   # APP, after read_skips: is it? Then WHY says by whom
+
+# The first update comes a day after the first night that knows of updates (the mark "updates-since", by CLOCK), so that there is time
+# to switch it off. The second night may begin half an hour earlier than the first one did, and counts as a day later all the same.
+BEFORE_FIRST=$((86400 - 1800))
+first_update() { # when that night begins, for the screen; 0: that is over, or it is not known
+  local since t at
+  since="$(number updates-since)"
+  [ "$UPDATE" = 1 ] && [ "$TIDY" = 1 ] && [ -n "$since" ] || { echo 0; return; }
+  t=$((since + BEFORE_FIRST + $(now) - $(by_clock)))
+  at="$(date -d "$(date -d "@$t" +%F) $TIDY_AT" +%s 2>/dev/null)" || at=$t
+  [ "$at" -ge "$t" ] || at="$(date -d "$(date -d "@$((t + 86400))" +%F) $TIDY_AT" +%s 2>/dev/null)" || at=$t
+  if [ "$at" -gt "$(now)" ]; then echo "$at"; else echo 0; fi
+}
+
+# --- a word outside, when an app is down after an update, and when it works again. It holds the title of the app and nothing else
+OUT=""   # in the unit of the night, or in that of the start: where its output goes, and that is the journal
+to_unit() { # sets OUT. JOURNAL_STREAM alone does not tell: a terminal in the browser may come from a service, and then it is there too
+  local fd
+  exec {fd}>&1
+  if [ -n "${JOURNAL_STREAM:-}" ] && [ "$(stat -Lc %d:%i "/dev/fd/$fd" 2>/dev/null)" = "$JOURNAL_STREAM" ]; then OUT=$fd; else exec {fd}>&-; fi
+}
+journal() { # In a unit it is printed: "journalctl -u" knows a line of "logger" only if that program lives long enough to be asked whose it is
+  if [ -n "$OUT" ]; then printf '%s\n' "${1:0:300}" >&"$OUT"; else logger -t tidyhome-tidy -- "${1:0:300}" 2>/dev/null; fi
+  # What is found out about an app a person who waits for it reads too, in the same words.
+  [ "$READER" = 0 ] || [[ "$1" != *": "* ]] || { SAID+="$1"$'\n'; printf '  %s\n' "$1"; }
+}
+READER=0 SAID=""   # 1: a person waits, see "put_right_aloud"; what has been said to them
+title_of() { # APP -> the name that stands under its picture
+  local title
+  title="$(read_spec "$1" && jq -r '.["x-casaos"].title | if type == "object" then [.custom, .en_us, .en_US, .[]] else [.] end | map(strings | select(explode | any(. > 32))) | .[0] // empty' "$SPEC" 2>/dev/null)"
+  quote "${title%%$'\n'*}" "$1"
+}
+send_word() { # TEXT [TRIES] -> NOTIFY_URL, if there is one. 1: it did not go out. The address goes in on stdin: the list of processes is open to everybody on the server
+  local try code tries="${2:-2}"
+  [ -n "$NOTIFY_URL" ] || return "$NOTIFY_WRONG"
+  for ((try = 1; try <= tries; try++)); do
+    # Only 2xx is sent: an address that sends on to another one is not followed, and has not taken the text.
+    # "data-raw": of a text that begins with @ curl would else send the file of that name.
+    code="$(printf 'url = "%s"\ndata-raw = "%s"\n' "$NOTIFY_URL" "$1" |
+      curl -q -s -g --proto =http,https -m 10 -o /dev/null -w '%{http_code}' -A tidyhome -H "Content-Type: text/plain; charset=utf-8" -K - 2>/dev/null)"
+    [[ "$code" != 2[0-9][0-9] ]] || return 0
+    [ "$try" = "$tries" ] || sleep "${TIDYHOME_PAUSE:-3}"
+  done
+  journal "A message to NOTIFY_URL did not go out"
+  return 1
+}
+# ZimaOS's own notices: a card on its home screen, with a button to close it. Its interface is not a promised one, so whatever goes wrong here
+# is a line in the journal and nothing more. It takes a card from this server itself without a sign-in, and is never asked elsewhere.
+bus() { # METHOD PATH [BODY]
+  local at=""
+  read -r at 2>/dev/null < <(head -c 100 "$BUS" 2>/dev/null)
+  [[ "$at" = http://127.0.0.1:* && "${at#http://127.0.0.1:}" =~ ^([1-9][0-9]{0,4})/?$ ]] || return 1
+  curl -q -s -f -g --noproxy '*' --proto =http -m 5 -X "$1" -H "Content-Type: application/json" ${3+--data-raw "$3"} "http://127.0.0.1:${BASH_REMATCH[1]}/v2/message_bus$2" 2>/dev/null
+}
+# ZimaOS deletes every card whose id begins with the one it is given, and "_" fits any letter there. So not the name, but a sum of it.
+card_id() { echo "tidyhome:app-down:$(printf %s "$1" | sha256sum | cut -c1-16)"; }
+card_up() { # APP TITLE. ZimaOS says yes before it has kept the card, and may lose it all the same: so it is looked for, and asked for three times in all.
+  # TIDYHOME_CARD_PAUSE: other seconds between them only for a test
+  local id card try
+  id="$(card_id "$1")"
+  card="$(jq -cn --arg i "$id" --arg t "$2 is down after an update" '"/src/assets/img/welcome/appstore.svg" as $icon | {id: $i, cardType: "long-notice", renderType: "icon-text-notice",
+    content: {titleIcon: $icon, titleText: "TidyHome", bodyIconWithText: {icon: $icon, description: $t}}} | {"card:body": tojson}')" &&
+    for try in 1 2 3; do
+      if [ "$try" != 1 ]; then
+        [ -e "$BUS" ] && sleep "${TIDYHOME_CARD_PAUSE:-10}" || break
+        ! card_there "$id" || return 0   # kept late. Were it not seen, asking again would still give no second one: it has the same id
+      fi
+      bus POST /event/ysk/ysk:card:upsert "$card" >/dev/null && sleep 1 && card_there "$id" && return
+    done
+  journal "ZimaOS did not keep a notice about an app that is down"
+}
+# shellcheck disable=SC2016  # a variable of jq
+card_there() { bus GET /ysk | is_true --arg i "$1" 'any(.data[]?; .id == $i)'; }   # ID
+card_away() { bus DELETE "/ysk/$(card_id "$1")" >/dev/null || journal "ZimaOS did not take a notice away"; }   # APP
+cards_away() { bus DELETE /ysk/tidyhome: >/dev/null; }   # all of ours: for "uninstall"
 
 # The clock. What is deleted is deleted by its age, and a server knows an age only by its clock. So between two nights the
 # clock may not go back, and not far ahead either: either it is wrong, or the server was off for long. That night deletes
@@ -125,74 +562,432 @@ stopped() { # STEP WHAT: adds to REASON where the night ended
     clean_builds) at=" at the build cache" ;;
     clean_logs) at=" at the container logs" ;;
     clean_trash) at=" at the network trash" ;;
+    clean_copies) at=" at the copies of apps" ;;
   esac
   REASON="${REASON:+$REASON, and }it stopped$at, $2"
 }
 steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could not check something, REASON says which
-  local s b kind name sum rc why
+  local s b kind name sum rc why end ended="" broken=0 WHY=""
+  # How a step ended is its own last line. To wait for its process would be shorter, but while other programs start in the loop
+  # Bash 5.2 now and then answers -1 for a step that ended well. The word before the code is a new one each night: no name of a
+  # file, an image or an app can say it. Without that line the step was cut off.
+  end="end-$RANDOM-$RANDOM-$RANDOM"
   TOTAL=0 TAKEN=0 REASON=""
+  # A wrong answer of one of them could make a needed image, a file or a copy look old.
+  able "${CLEANING[@]}" || { REASON="$WHY, so nothing was deleted"; return 1; }
   for s in ${STEPS[@]+"${STEPS[@]}"}; do
-    sum=0 why=""
+    [ -z "$ended" ] || [[ "$s" = @(clean_copies|clean_fetched) ]] || continue
+    sum=0 why="" rc=""
     while IFS=$'\t' read -r b kind name; do
+      if [ "$b" = "$end" ]; then rc="$kind"; break; fi
       if [ "$b" = room ] && [[ "$kind" =~ ^-?[0-9]{1,15}$ ]]; then TAKEN=$((TAKEN + kind)); continue; fi
       if [ "$b" = why ]; then why="$kind"; continue; fi   # in words, if the step knows more than that it failed
       [[ "$b" =~ ^[0-9]{1,15}$ ]] || continue
       sum=$((sum + 10#$b))
       # A file may be called anything: what would speak to the terminal is taken out.
       printf '  %8s  %s  %s\n' "$(size "$((10#$b))")" "${kind//[[:cntrl:]]/}" "${name//[[:cntrl:]]/}"
-    done < <("$s")
-    wait $!; rc=$?
+    done < <("$s"; printf '%s\t%s\n' "$end" $?)
     TOTAL=$((TOTAL + sum))
     # After every step: a night that is cut off has still counted what it did.
-    [ "$DRY" = 1 ] || [ "$sum" = 0 ] || echo "$(($(number freed) + sum))" | keep freed ||
+    [ "$DRY" = 1 ] || [ "$sum" = 0 ] || keep freed "$(($(number freed) + sum))" ||
       { stopped "$s" "what was freed could not be written down"; return 1; }
-    [ "$rc" = 0 ] || {
-      [ "$s" != clean_builds ] || { REASON="the build cache could not be cleaned"; continue; }
-      stopped "$s" "${why:-something could not be checked there}"; return 1; }
+    [ "$rc" != 0 ] || continue
+    if [ "$s" = clean_builds ]; then REASON="the build cache could not be cleaned"; continue; fi
+    stopped "$s" "${why:-something could not be checked there}"; broken=1
+    [[ "$s" = @(clean_copies|clean_fetched) ]] || ended=1
   done
-  [ -z "$REASON" ] || { REASON="$REASON, the rest went on without it"; return 1; }
+  [ -n "$REASON" ] || return 0
+  [ $broken = 1 ] || REASON="$REASON, the rest went on without it"
+  return 1
 }
 
+clean_fetched() { # a step: images that were fetched for an update and that nobody wants any more. Also on a night in which no app was looked at
+  [ "$DRY" = 1 ] || unused ""
+  return 0
+}
+
+# --- the updates of a night
+LONGEST=$((4 * 3600))   # seconds after which a night begins with no other app
+WARM="${TIDYHOME_WARM:-900}"   # seconds since the start of the server before the first app is looked at. Another number only for a test
+BEGAN=0                 # when it began, see "ticks": the clock of the server may be set meanwhile
+LEFT=0                  # 1: a container may still be paused, or something of a rehearsal is there. Then no app is touched
+OPEN=0                  # 1: an update is still not finished, or what became of it is not known
+STILL_OPEN="an update of an app is still not finished"
+declare -A FRESH=()     # the apps with a new version of this night, and when they had been updated before; "-": not known
+declare -A FRESH_IS=()  # the number of that update, see "number_of"
+UNSEEN=""               # one of them could not be looked at once more: then it is no good night
+UNTRIED_YET="it could not be tried on a copy a short time ago"
+
+app_said() { # APP SENTENCE: a line in the journal, and one for the person who waits. In a unit both are the same place
+  journal "$1: $2"
+  [ -n "$OUT" ] || printf '  %s: %s\n' "$1" "$2"
+}
+own_docker() { # a folder for the programs of Docker, one for the whole run: the home folder of root is read-only on ZimaOS. It lies on the desk and goes with it
+  desk && { [ -d "$DESK/docker/buildx" ] || mkdir -m 700 "$DESK/docker/buildx" 2>/dev/null; } && export DOCKER_CONFIG="$DESK/docker" BUILDX_CONFIG="$DESK/docker/buildx"
+}
+begin_work() { # after the lock: from here on whatever ends this program leaves nothing paused, no rehearsal and no desk behind
+  trap 'let_go; for _ in 1 2 3; do clear_desk; [ -e "${LOCK:?}-apps" ] || break; done' EXIT   # a second signal may end the very "rm"
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  GUARDED=$BASHPID
+  clear_desk; own_docker
+}
+cut_off() { # 0: an update was, and something of it is still to be done
+  local dir
+  [ ! -e "$(state frozen)" ] || return 0
+  for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || return 0; done
+  return 1
+}
+# The programs that updates lean on. One that is gone, or that does not work after an update of ZimaOS, fails each night in the same way, and
+# much of that would look like a word about an app. So each is asked one small thing first whose answer is known.
+WAY_BACK=(cat cmp cp cut df du find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
+NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)
+CLEANING=(cat cut df du find grep head jq readlink realpath sed sort stat tail timeout tr awk)   # what the clean-up judges with. wc and gzip only prove a copy there, and it is not made without them
+UNABLE=""   # one of them does not work, or see UNREAD: then no app is updated in this night, or no other one, and this says why
+does() { # PROGRAM: it does what it is asked
+  # shellcheck disable=SC2031  # the one in a subshell above is meant to be gone here
+  local -x LC_ALL=C   # the programs must hear it too, or "stat" speaks the language of the server
+  local self="${BASH_SOURCE[0]}"
+  case "$1" in
+    awk) [ "$(awk -F '\t' -v n="b" '$1 == n { sub(/^x+/, "", $2); print $2 + 1 }' <<<$'a\tx1\nb\txx41')" = 42 ] ;;
+    cat) [ "$(cat <<<one)" = one ] ;;
+    cmp) cmp -s /dev/null /dev/null && ! cmp -s "$self" /dev/null ;;
+    curl) [ "$(curl -q -s -m 5 -o /dev/null -w ok http://127.0.0.1:1/)" = ok ] ;;   # nobody listens there, and curl has something to say all the same
+    cut) [ "$(cut -d: -f2 <<<a:b:c)" = b ] ;;
+    date) [ "$(date -d @86400 +%s)" = 86400 ] ;;
+    df) [[ "$(df -P -k /)" = *%\ */* ]] ;;
+    du) [ "$(du -s --inodes -- "$self")" = $'1\t'"$self" ] ;;
+    find) [ "$(find / -maxdepth 0 -type d)" = / ] ;;
+    grep) [ "$(grep -E '^b+$' <<<$'a\nbb')" = bb ] ;;
+    head) [ "$(head -c 2 <<<abc)" = ab ] ;;
+    jq) [ "$(jq -rn '[{a: 1}, {a: "x"}] | map(.a | tostring) | join("/")')" = 1/x ] ;;
+    realpath) [ "$(realpath -e /proc/..)" = / ] ;;
+    rsync) [[ "$(rsync --list-only -- "$self" </dev/null)" = *" ${self##*/}" ]] ;;
+    sed) [ "$(sed -n 's/^a\(.\)$/\1/p' <<<ab)" = b ] ;;
+    sha256sum) [[ "$(printf abc | sha256sum)" = ba7816bf8f01cfea* ]] ;;
+    sort) [ "$(sort -V <<<$'1.10\n1.9')" = $'1.9\n1.10' ] ;;
+    stat) [ "$(stat -c %F /)" = directory ] ;;
+    tail) [ "$(tail -n 1 <<<$'a\nb')" = b ] ;;
+    timeout) timeout 5 bash -c 'exit 7'; [ $? = 7 ] ;;
+    tr) [ "$(tr a b <<<a)" = b ] ;;
+    wc) [[ "$(printf ab | wc -c)" -eq 2 ]] ;;
+    *) type -P "$1" >/dev/null ;;   # what it does can only be seen by what it changes, and who calls it looks at that
+  esac 2>/dev/null
+}
+able() { # PROGRAM…: they are there and work. 1: one does not, and WHY names it
+  local i
+  for i; do does "$i" || { WHY="the program $i is missing or does not work as it must"; return 1; }; done
+}
+docker_answers() { timeout 15 docker ps -q >/dev/null 2>&1; }
+left_a_trace() { # 0: something of an update is there. As far as it can be seen without Docker
+  local at
+  for at in "$(state frozen)" "$COPIES"/{kept,aside}/* "$COPIES"/kept/.[A-Za-z0-9]* "$COPIES/try"; do [ ! -e "$at" ] && [ ! -L "$at" ] || return 0; done
+  wall_left
+}
+wall_left() { # the network of a rehearsal, and the wall around it. Both are gone after a restart of the server
+  [ ! -e "$SYS/class/net/$BRIDGE" ] || return 0
+  timeout 20 iptables -w 10 -S 2>/dev/null | grep -F "$BRIDGE" >/dev/null
+}
+data_there() { WHY="the folder /DATA is not there, or nothing is in it"; [ -n "$(ls -A "$ROOT/DATA" 2>/dev/null)" ] && WHY=""; }
+something_left() { cut_off || [ -e "$COPIES/try" ] || [ -L "$COPIES/try" ]; }   # that, or the copy of a rehearsal that was killed
+put_right() { # [SECONDS for what comes before the apps]: what an update that was cut off has left. First of all and whatever the settings say; it needs no network, and no clock that is right
+  local WHY="" UNREACHED=0 dir open=()
+  LEFT=0 OPEN=0 NO_DATA=""
+  data_there || NO_DATA="$WHY"   # whether something was cut off cannot be seen then
+  finish_rest "$@" || { LEFT=1; journal "Of an update that was cut off: $WHY"; }
+  for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || open+=("${dir##*/}"); done
+  # shellcheck disable=SC2119  # without a limit: neither unit has one either, and by hand a person waits
+  if ! able "${WAY_BACK[@]}"; then [ ${#open[@]} = 0 ] || { OPEN=1; journal "$STILL_OPEN: $WHY"; }
+  elif [ $LEFT = 1 ] && [ -n "${1:-}" ] && ! docker_answers; then finish_all 10 || OPEN=1   # it would wait for Docker once more
+  else finish_all || OPEN=1; fi   # it tells the list and the journal of each app
+  for dir in ${open[@]+"${open[@]}"}; do [ ! -e "$COPIES/kept/$dir/good" ] || unfinished "$dir" || { FRESH[$dir]=- FRESH_IS[$dir]="$(number_of "$dir")"; }; done
+}
+for_a_person() { # as "begin_work", for what changes an app: a lost connection ends nothing, and who breaks it off is told what that leaves
+  begin_work
+  trap '' HUP
+  trap '! cut_off || echo "Broken off in the middle. $(who_finishes), or now: $AGAIN finish"; exit 130' INT
+}
+who_finishes() { # an update that was cut off, if nobody does it by hand. A night does it with TIDY=0 too
+  if [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" = enabled ]; then echo "The next night or the next start of the server finishes it"
+  else echo "The next start of the server finishes it"; fi
+}
+put_right_aloud() { # the same for a person who waits. 1: something of it is still to be done
+  local dir app open=() READER=1 SAID=""
+  cut_off || return 0
+  echo "An update of an app was cut off. It is finished first, and that may take many minutes."
+  for_a_person
+  for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || open+=("${dir##*/}"); done
+  put_right 180   # Docker that is silent is not waited for longer: the one who waits would think it hangs
+  # "finish" has said what became of each: whether TidyHome or a person changed it, and what lies where. Only one it did not speak of is left.
+  for app in ${open[@]+"${open[@]}"}; do
+    if unfinished "$app"; then [[ "$SAID" = *"$COPIES/kept/$app"* ]] || echo "  $app: its last update is not finished. Its data from before are in $COPIES/kept/$app"
+    else [[ $'\n'"$SAID" = *$'\n'"$app: "* ]] || echo "  $app: its last update is finished"; fi
+  done
+  [ ! -e "$(state frozen)" ] || echo "  $(still_paused)"
+  ! cut_off
+}
+in_turn() { # the names of the apps, first the one whose last look is the longest ago
+  local dir app
+  marks_of looked
+  for dir in "$APPS"/*/; do
+    dir="${dir%/}" app="${dir##*/}"
+    ! named "$app" || [ ! -f "$dir/docker-compose.yml" ] || printf '%s\t%s\n' "${OLD[$app]:-0}" "$app"
+  done | LC_ALL=C sort -n | cut -f2
+}
+untried() { # APP: within the last week its present version could not be proved on a copy, or there was no whole copy. Else it would be fetched and paused each night
+  marks_of untried
+  [ -n "${OLD[$1]:-}" ] && [ $((CLOCK - OLD[$1])) -lt "$A_WEEK" ]
+}
+can_try() { since_when untried "$1" ""; }   # APP: that week is over, for it was tried
+waits_too_long() { # APP: its health check is waited for up to three times, twice on the copy and once in place, and that could go beyond the end of the night
+  local wait remain=$((LONGEST - $(ticks) + BEGAN))
+  [ $remain -gt 0 ] && [ $remain -lt $((3 * CHECK_WAIT)) ] || return 1
+  wait="$(read_spec "$1" && first_check "$(own_boxes "$1")")"
+  [ "${wait:-0}" -gt "$PATIENCE" ] && [ "$wait" -le "$CHECK_WAIT" ] && [ $((3 * wait)) -gt $remain ]   # later than that it is not waited for at all
+}
+update_apps() { # on a night with a clock that is right. All of it has a WHY of its own: that of the clock decides about the clean-up
+  local WHY="" UNREACHED=0 UNTRIED="" MOVED="" since app was rc list=()
+  UNABLE=""
+  [ "$UPDATE" != 1 ] || able "${NEEDED[@]}" || { UNABLE="$WHY, so no app was updated"; echo "No app is updated: $WHY."; return 0; }   # first of all: what follows reads files with them
+  since="$(number updates-since)"
+  # Written with UPDATE=0 too. One that lies ahead is of a clock that was wrong: the day begins anew.
+  if [ -z "$since" ] || [ "$since" -gt "$CLOCK" ]; then keep updates-since "$CLOCK"; since=$CLOCK; fi
+  [ "$UPDATE" = 1 ] || return 0
+  [ $((CLOCK - since)) -ge "$BEFORE_FIRST" ] || { echo "No app is updated yet: that begins a day after the first night of this version. To switch it off: UPDATE=0 in settings.conf."; return 0; }
+  [ -z "$DOUBT$NO_DATA" ] || { echo "No app is updated: ${DOUBT:-$NO_DATA}."; return 0; }
+  [ "$LEFT" = 0 ] || { echo "No app is updated: what an update has left could not be put right."; return 0; }
+  read_skips   # once with a line in the journal about names that are no app
+  [ -z "$UNREAD" ] || { UNABLE="$UNREAD, so no app was updated"; echo "No app is updated: $UNREAD."; return 0; }
+  mapfile -t list < <(in_turn)
+  [ ${#list[@]} = 0 ] || wait_warm
+  for app in ${list[@]+"${list[@]}"}; do
+    tidy_settings again
+    [ -z "$DOUBT" ] || { echo "No other app is updated: $DOUBT."; break; }
+    [ "$TIDY$UPDATE" = 11 ] || { echo "No other app is updated: switched off in settings.conf."; break; }
+    if waits_too_long "$app"; then app_said "$app" "it waits for the next night, for its own health check comes so late that this one could last for more than four hours"; continue; fi
+    if [ $(($(ticks) - BEGAN)) -ge "$LONGEST" ]; then app_said "$app" "it waits for the next night, this one has lasted for four hours"; continue; fi
+    read_skips quiet   # hours may have passed, and a person may have left it out meanwhile
+    [ -z "$UNREAD" ] || { UNABLE="$UNREAD, so from then on no app was updated"; echo "No other app is updated: $UNREAD."; break; }
+    if left_out "$app"; then app_skipped "$app" "$WHY"; app_said "$app" "$WHY"; continue; fi
+    if untried "$app"; then
+      recorded "$app"; [ -n "$WORD" ] || app_skipped "$app" "$UNTRIED_YET"
+      app_said "$app" "$UNTRIED_YET"; continue
+    fi
+    # Before the look: an app that ends the night each time must not be the first one each time.
+    since_when looked "$app" "$CLOCK" || { app_said "$app" "that it is looked at could not be written down"; continue; }
+    marks_of updated; was="${OLD[$app]:-}"
+    rc=0 UNTRIED="" MOVED=""
+    update_app "$app" || rc=$?
+    app_said "$app" "${WHY:-nothing is known of it}"
+    if [ "$UNTRIED" = 1 ]; then since_when untried "$app" "$CLOCK"; elif [ "$UNTRIED" = 0 ]; then can_try "$app"; fi
+    # Only "update_app" knows it. The mark of its update tells nothing: one that was lost begins anew without any update.
+    [ "$MOVED" != 1 ] || { FRESH[$app]="$was" FRESH_IS[$app]="$(number_of "$app")"; }
+  done
+}
+wait_warm() { # a night that makes up for a missed one begins with the server, while its apps still come up: they would look like broken ones
+  [ "$(ticks)" -lt "$WARM" ] || return 0
+  echo "The updates wait until the server has been up for $((WARM / 60)) minutes."
+  while [ "$(ticks)" -lt "$WARM" ]; do sleep 10 || return; done   # in small pieces: a signal is heard after each
+}
+last_look() { # a new version that has fallen since it was found good: its old one comes back while the night is still here to do it
+  local WHY="" UNREACHED=0 app rc
+  for app in ${FRESH[@]+"${!FRESH[@]}"}; do
+    rc=0 WHY=""
+    still_works "$app" "${FRESH_IS[$app]:-}" || rc=$?
+    [ $rc != 2 ] || OPEN=1
+    [ $rc != 4 ] || { UNSEEN="an app with a new version could not be looked at once more"; app_said "$app" "it was not looked at once more after its update: ${WHY:-$UNCLEAR}"; }
+    [ $rc = 1 ] || continue
+    WHY="${WHY:-$NOT_HERE}"
+    app_said "$app" "$WHY"
+    ! is_down "$app" || continue
+    app_failed "$app" "$WHY"
+    [ "${FRESH[$app]}" = - ] || since_when updated "$app" "${FRESH[$app]}"   # as after a change that did not work: the next version need not wait
+  done
+}
+skips_now() { # who is left out may have changed since each had its turn, and what the screen is told must be true for the second that stands with it
+  local WHY="" line lines dir app was said
+  tidy_settings again
+  [ "$UPDATE" = 1 ] && [ -z "$DOUBT" ] || return 0
+  read_skips quiet; [ -z "$UNREAD" ] || { UNABLE="${UNABLE:-$UNREAD, so it is not known which apps are left out now}"; return 0; }
+  read_records || return
+  lines=(${RECORDS[@]+"${RECORDS[@]}"})
+  for line in ${lines[@]+"${lines[@]}"}; do
+    IFS=$'\t' read -r app was _ _ said <<<"$line"
+    [ "$was" = skipped ] && [[ "$said" = "$BY_SCREEN" || "$said" = "$BY_SETTINGS" ]] && ! left_out "$app" || continue
+    forget "$app"
+  done
+  for dir in "$APPS"/*/; do
+    dir="${dir%/}" app="${dir##*/}"
+    [ ! -f "$dir/docker-compose.yml" ] || ! left_out "$app" || app_skipped "$app" "$WHY"
+  done
+}
+
+take_lock() { # SECONDS to wait for it. 1: somebody else has it
+  { exec 9>"$LOCK"; } 2>/dev/null && flock -w "$1" 9
+}
 tidy_run() {
+  local rc more=""
   { exec 9>"$LOCK"; } 2>/dev/null || { echo "Cannot write $LOCK: nothing was done." >&2; return 1; }
-  # An update holds the lock for seconds: the night waits for it and is not lost. TIDYHOME_WAIT: another time only for a test.
+  # An installation holds the lock for seconds, an update that is put right after the start of the server for half an hour perhaps: the
+  # night waits for it and is not lost. TIDYHOME_WAIT: another time only for a test.
   flock -n 9 || {
-    echo "Another night or an installation is at work: waiting for it, up to five minutes."
-    flock -w "${TIDYHOME_WAIT:-300}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
+    echo "Another night or an installation is at work: waiting for it, up to an hour."
+    flock -w "${TIDYHOME_WAIT:-3600}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
   }
-  if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY): nothing was done."; write_status off; return; fi
-  if orphan; then echo "The module of TidyHome was removed: nothing was done."; write_status off; return; fi
+  NIGHT=1 BEGAN="$(ticks)"
+  tidy_settings again   # it may have waited for an hour
+  begin_work
+  # From the very start the screen sees that somebody is at work, and by "pid" when nobody is any more. Can that not be written, "the_night" says so.
+  keep night "$(now) unknown" && keep why "it is still at work or was cut off" && write_status busy
+  forget_gone
+  ! cut_off || more=" else"
+  put_right
+  [ "$TIDY$UPDATE" = 11 ] || only_down
+  if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY): nothing$more was done."; nothing_done; return; fi
+  if orphan; then echo "The module of TidyHome was removed: nothing$more was done."; nothing_done; return; fi
+  # Without updates too: who waits for a word about an app that is down gets it, and it may work again.
+  tell_down; look_at_down
+  the_night; rc=$?
+  send_owed
+  return $rc
+}
+nothing_done() { NIGHT=0; rm -f "${STATE:?}/why"; write_status off; }
+the_night() {
+  local good=0 clock rest
   problem
-  rm -f "${STATE:?}"/*.new 2>/dev/null   # what a power cut left half written
+  clock="$WHY"   # the updates have a WHY of their own
+  # What a power cut left half written. An app may be called "x.new", and what is refused of it is no such thing.
+  for rest in "${STATE:?}"/*.new; do [[ "${rest##*/}" = refused-* ]] || rm -f "$rest" 2>/dev/null; done
   # The state first: a night that cannot remember what it did does nothing. And it is "unknown" until the end is reached:
   # a night cut off by a power loss must not leave the good word of the one before it.
   # Marks of an age without the clock they were made by could be from before a jump: they begin anew.
-  rm -f "${STATE:?}/left-alone" && { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || echo "$NOTE" | keep clock; } &&
-    { [ -n "$WHY" ] || [ -n "$(number since)" ] || { rm -f "${STATE:?}/freed" && now | keep since; }; } &&   # "freed since": both begin together
-    echo "${WHY:-it is still at work or was cut off}" | keep why && write_status unknown ||
-    { echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
-  if [ -n "$WHY" ]; then echo "Nothing was deleted: $WHY."; return; fi
+  rm -f "${STATE:?}/left-alone" && { [ "$COUNTED" = 1 ] || rm -f "${STATE:?}"/seen-*; } && { [ -z "$NOTE" ] || keep clock "$NOTE"; } &&
+    { [ -n "$clock" ] || [ -n "$(number since)" ] || { rm -f "${STATE:?}/freed" && keep since "$(now)"; }; } &&   # "freed since": both begin together
+    keep night "$(now) unknown" && keep why "${clock:-it is still at work or was cut off}" && write_status busy ||
+    { [ ! -e "$STATE/apps" ] || [ -f "$STATE/apps" ] || {   # the word of the night before must not stand there for ever
+        NIGHT=0; echo "What is remembered of the apps cannot be read: nothing was done." >&2
+        keep why "what is remembered of the apps cannot be read" && write_status unknown blind; return 1; }
+      echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
   DRY=0
-  if steps; then
+  if [ -z "$clock" ]; then
+    update_apps
+    tidy_settings again
+    [ "$TIDY" = 0 ] || [ -n "$DOUBT" ] || steps || good=1
+  fi
+  last_look
+  [ -n "$clock" ] || grow_stale   # after all that: "app_failed" says "failed" again of one that has been behind for long
+  skips_now
+  [ "$TIDY$UPDATE" = 11 ] || only_down
+  NIGHT=0
+  if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY) meanwhile: the rest was not done."; nothing_done; return; fi
+  # What the first look has found, or this one: an update of this very night may be open as well.
+  rest=""
+  if [ "$LEFT" != 0 ]; then rest="what an update has left could not be put right"; elif [ "$OPEN" != 0 ] || cut_off; then rest="$STILL_OPEN"; fi
+  [ -z "$NO_DATA" ] || rest="${rest:+$rest, and }$NO_DATA"
+  # One program, and both of it: said once.
+  if [ -n "$UNABLE" ] && [ "$REASON" = "${UNABLE%, so no app was updated}, so nothing was deleted" ]; then REASON="${REASON%nothing was deleted}no app was updated and nothing deleted" UNABLE="" good=1; fi
+  [ -z "$UNSEEN" ] || rest="${rest:+$rest, and }$UNSEEN"
+  [ -z "$UNABLE" ] || rest="${rest:+$rest, and }$UNABLE"
+  [ -z "$DOUBT" ] || rest="${rest:+$rest, and }$DOUBT, so from then on no app was updated and nothing deleted"
+  if [ -n "$clock" ]; then
+    echo "Nothing was deleted: $clock."
+    [ -z "$rest" ] || { echo "Not finished: $rest."; keep why "$clock, and $rest"; }
+    write_status unknown; return
+  fi
+  [ -z "$rest" ] || { good=1 REASON="${REASON:+$REASON, and }$rest"; }
+  if [ $good = 0 ]; then
     echo "Done: $(size "$TOTAL") freed."
-    now | keep last && write_status ok
+    keep last "$(now)" && rm -f "${STATE:?}/why" && write_status ok   # that file tells the screen that a night did not end well, also when an app is down
   else
     echo "Not finished: $REASON. $(size "$TOTAL") freed."
-    echo "$REASON" | keep why && write_status unknown
+    keep why "$REASON" && write_status unknown
   fi
 }
+tidy_finish() { # by hand too. Soon after the start of the server, by tidyhome-finish.service: an app that stands still in the middle of an update does not wait for the night
+  local WHY="" end
+  end=$(($(ticks) + 1800))
+  # In the unit it tries again for half an hour: Docker may take its time, and the disk with /DATA may come late. Before it is there nobody
+  # can see whether something was cut off.
+  until can_finish; do
+    if [ -n "$OUT" ] && [ "$(ticks)" -lt "$end" ]; then sleep 60 && continue; fi
+    journal "Whether an update was cut off, and what it has left: not looked after, $WHY"
+    [ -n "$OUT" ] || echo "Nothing was done: $WHY."
+    if take_lock 0; then not_finished; else [ -n "$OUT" ]; fi; return   # who has the lock writes the status itself
+  done
+  something_left || return 0
+  take_lock "${TIDYHOME_WAIT:-3600}" || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
+  something_left || return 0   # who had the lock has done it
+  begin_work
+  forget_gone
+  if [ -n "$OUT" ]; then put_right   # in the unit the journal has it already
+  elif cut_off; then put_right_aloud
+  elif finish_rest 180; then echo "What a trial of an update had left is cleared away."
+  else echo "What a trial of an update has left could not be cleared away: $WHY." >&2; return 1; fi
+  if cut_off; then not_finished; else write_status again; fi
+}
+can_finish() { # 1: not yet, and WHY says why
+  data_there || return 1
+  WHY="Docker does not answer"; ! something_left || timeout 30 docker ps -q >/dev/null 2>&1 || return 1
+  WHY=""
+}
+not_finished() { # the screen and "check" say it, unless all is switched off. The return code is for a person: in the unit it is no failure
+  local word said="$STILL_OPEN"
+  cut_off || said="whether an update of an app was cut off could not be seen"
+  read -r _ word < <(last_word)
+  if [ "${word:-}" = off ]; then write_status again; else keep why "$said" && write_status unknown; fi
+  [ -n "$OUT" ]
+}
+tidy_rest() { # after the end of every night, however it came, by ExecStopPost in its unit: after a KILL an app may be paused, and a rehearsal runs on.
+  # In 80 seconds at most, less than the unit allows. Whoever has the lock looks after that himself; what is not done now the next night does.
+  local WHY=""
+  take_lock 20 || return 0
+  finish_rest 60 || journal "Of an update that was cut off: $WHY"
+  # After a KILL nobody has taken the name of the app away.
+  ! grep -qs '"moving":"' "$(state status.json)" || app_moving
+  clear_desk
+}
 
+why_not() { # APP: a night would not look for a new version of it, and WHY says why. As "update_apps" asks it, but for all that needs a registry
+  local MOVERS ENDS
+  if left_out "$1"; then return 0; fi
+  if untried "$1"; then WHY="$UNTRIED_YET"; return 0; fi
+  ! may_move "$1"
+}
+dry_updates() { # asks no registry: whether there is a new version only the night finds out
+  local WHY="" app since list=()
+  # All for which a night updates none, in its order
+  [ "$TIDY" = 1 ] || { echo "No app would be updated: switched off in settings.conf (TIDY)."; return 0; }
+  ! orphan || { echo "No app would be updated: the module of TidyHome was removed."; return 0; }
+  [ "$UPDATE" = 1 ] || { echo "No app would be updated: switched off in settings.conf (UPDATE)."; return 0; }
+  able "${NEEDED[@]}" && data_there || { echo "No app would be updated: $WHY."; return 0; }
+  # A desk of its own: without the lock a night may be at work, and that one is not to be touched.
+  local LOCK="$LOCK-dry-$$"
+  trap clear_desk EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  read_skips quiet
+  [ -z "$UNREAD" ] || { echo "No app would be updated: $UNREAD."; clear_desk; trap - EXIT HUP INT TERM; return 0; }
+  echo "Updates of apps:"
+  since="$(number updates-since)"
+  [ -n "$since" ] && [ "$since" -le "$CLOCK" ] && [ $((CLOCK - since)) -ge "$BEFORE_FIRST" ] || echo "  They begin a day after the first night of this version. After that:"
+  mapfile -t list < <(in_turn)
+  [ ${#list[@]} != 0 ] || echo "  There is no app here."
+  for app in ${list[@]+"${list[@]}"}; do
+    if why_not "$app"; then echo "  $app is left alone: $WHY"; else echo "  $app: a new version would be looked for"; fi
+  done
+  clear_desk
+  trap - EXIT HUP INT TERM   # from here on LOCK is the real one again, and its desk may be that of a night
+}
 tidy_dry() { # writes nothing, not even its own state
-  problem
-  [ -z "$WHY" ] || { echo "Nothing would be deleted: $WHY."; return 0; }
+  tidy_settings again
+  problem; [ -z "$DOUBT" ] || WHY="$DOUBT"
+  [ -z "$WHY" ] || { echo "Nothing would be deleted, and no app updated: $WHY."; return 0; }
   DRY=1
+  dry_updates
   echo "Would be deleted:"
   steps || echo "Not finished: $REASON."
   echo "Together: $(size "$TOTAL"). Nothing was changed."
 }
 
 tidy_on() {
-  local text
+  local text word
   ! orphan || { echo "The module of TidyHome was removed: the night service is not switched on." >&2; return 1; }
   # The hour stands in the unit itself: systemd shows it, and nothing has to wake up to look at the settings.
   text="$(sed "s/^OnCalendar=.*/OnCalendar=*-*-* $TIDY_AT:00/" "$HERE/$TIDY_TIMER")" && [ -n "$text" ] &&
@@ -200,20 +995,137 @@ tidy_on() {
     systemctl daemon-reload && systemctl enable --quiet "$TIDY_TIMER" && systemctl restart "$TIDY_TIMER" || {
       systemctl disable --now "$TIDY_TIMER" 2>/dev/null; rm -f "${UNITS:?}/${TIDY_TIMER:?}"; systemctl daemon-reload
       echo "systemd did not take the timer: the night service is not on." >&2; return 1; }
-  [ "$(told state)" != off ] || rm -f "${STATE:?}/status.json"
+  # The word "off" goes. What the list holds of apps that are down is told until the next night has looked at them.
+  read -r _ word < <(last_word)
+  # Not if somebody has the lock: the first night may have begun with the timer, and what the screen reads is written by who is at work.
+  [ "$word" != off ] || [ "$TIDY" != 1 ] || ! take_lock 0 || { rm -f "${STATE:?}"/{status.json,night,why}; write_status again; }
   echo "The night service is on: every night within half an hour after $TIDY_AT."
   [ "$TIDY" = 1 ] || echo "But settings.conf says TIDY=0: it will do nothing."
 }
 
 tidy_off() {
+  local WHY=""
   systemctl disable --now "$TIDY_TIMER" 2>/dev/null
-  systemctl stop "$TIDY_SERVICE" 2>/dev/null
-  flock -w "${TIDYHOME_WAIT:-60}" "$LOCK" true || { echo "A night is still at work. Try again in a minute." >&2; return 1; }
+  systemctl stop "$TIDY_SERVICE" "$TIDY_FINISH" 2>/dev/null
   [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" != enabled ] || { echo "systemd did not switch the timer off." >&2; return 1; }
+  take_lock "${TIDYHOME_WAIT:-60}" || {
+    echo "The timer is off, no other night begins. But a night is still at work, or an installation, or somebody tries an app or takes one back. In a minute, once more: $AGAIN off" >&2; return 1; }
   # Without this mark systemd does not make up for the missed night at the moment of "on".
   rm -f "${STAMP:?}"
   write_status off
+  # A night that was stopped in the middle of a change leaves the app standing still, and no other night will come.
+  put_right_aloud || { echo "The night service is off, but an update is not finished. The next start of the server tries it again, or now: $AGAIN finish" >&2; return 1; }
   echo "The night service is off. The home screen stays as it is. Back: $AGAIN on"
+  data_there || echo "But whether an update of an app was cut off cannot be seen: $WHY. When it is back, the next start of the server looks, or this: $AGAIN finish"
+}
+
+without_docker() { # for who wants to remove TidyHome. A server whose Docker is gone must be able to get rid of it, and what that leaves behind is said
+  echo "  Docker does not answer$1. Start it, or restart the server, then run this again." >&2
+  [ ! -e "$COPIES" ] || echo "  If Docker is gone for good: move $COPIES to another place, then run this again. Do not delete it: the newest data of an app may lie only there, and an app that an update has stopped stays stopped until Docker is back." >&2
+}
+gone_for_good() { # Docker is silent, an app is still marked as paused, and a person has moved the copies away, as "without_docker" says: then nothing is
+  # left to do here. "tidy_leave" has asked before whether /DATA itself is only out of sight
+  [ -e "$(state frozen)" ] && [ ! -e "$COPIES" ] && [ ! -L "$COPIES" ] && ! wall_left && ! docker_answers
+}
+tidy_leave() { # [--data-is-lost], for "uninstall", which holds the lock as its number 9 and hands it on. 1: something of an update is left, and nothing may
+  # be removed; 2: that cannot be seen, for the disk with /DATA is not there, and nobody has said that it will not come back
+  local dir WHY=""
+  [ "/proc/self/fd/9" -ef "$LOCK" ] && flock -n 9 || { echo "This is a part of: sudo /etc/tidyhome/tidyhome uninstall" >&2; return 1; }
+  data_there || [ "${1:-}" = --data-is-lost ] || {
+    echo "  Whether an update of an app was cut off cannot be seen: $WHY. Bring that disk back, or restart the server, then run this again." >&2
+    echo "  If its data are lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost" >&2
+    return 2; }
+  if gone_for_good; then
+    echo "  Docker does not answer, and $COPIES is not there any more: TidyHome goes without finishing that update."
+    echo "  $(still_paused)"
+    return 0
+  fi
+  if cut_off; then
+    put_right_aloud || {
+      docker_answers || { without_docker ""; return 1; }
+      for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || { echo "  Put that app right, or move the folder named above out of $COPIES." >&2; break; }; done
+      return 1; }
+  else   # a rehearsal, or the rest of a copy that was being deleted
+    begin_work
+    # Afterwards nobody would be there to take away its containers and the rules of the firewall.
+    if docker_answers; then
+      finish_rest 180 || { echo "  What a trial of an update has left could not be cleared away: $WHY." >&2; return 1; }
+      # shellcheck disable=SC2119
+      finish_all
+    elif left_a_trace; then   # without one a broken Docker is no reason to stay
+      without_docker ", so what updates of apps have left here cannot be looked after"
+      return 1
+    fi
+  fi
+  # What was kept or set aside are data of apps: they stay. Only empty folders go.
+  { [ -d "$COPIES" ] && copies_ready; } || return 0
+  for dir in "$COPIES"/aside/* "$COPIES"/{aside,kept,gone} "$COPIES"; do [ ! -d "$dir" ] || [ -L "$dir" ] || rmdir -- "$dir" 2>/dev/null; done
+  return 0
+}
+
+# --- by hand, for one app
+known_app() { # APP: it is here. Else its right name can be read
+  local list
+  ! named "$1" || [ ! -f "$APPS/$1/docker-compose.yml" ] || return 0
+  list="$(in_turn | LC_ALL=C sort | paste -sd ' ' -)"
+  echo "There is no app \"${1//[[:cntrl:]]/}\" here. The apps: ${list:-none}" >&2
+  return 1
+}
+at_once() { # the lock, without waiting for it: a night may take hours
+  take_lock 0 || { echo "A night is at work, or an installation, or somebody tries an app or takes one back. Nothing was done; try again later. How it is: $AGAIN" >&2; return 1; }
+}
+choice() { # APP -> IMAGE, the one a night would take for it now. What it needs is fetched. 1: there is none, and WHY says why. The list of the apps is not told
+  local moving tag running id rc=0 ONLY_ASKED=1 SPENT="" IMAGES="" VERSION="" ID="" BUILT="" SAYS="" AWAY="" KEYS=()
+  IMAGE=""
+  read_clock; [ -z "$WHY" ] || return 1   # it decides what is refused and what has to wait
+  runs "$1" && faithful "$1" && called_right "$1" || return 1
+  moving="$(movers "$1")" || { WHY="${moving#*$'\t'}"; return 1; }
+  moving="${moving%%$'\n'*}"
+  IMAGE="$(named_image "$moving")" && running="$(runs_on "$1" "$(movers "$1")")" && [ -n "$IMAGE" ] && [ -n "$running" ] || { WHY="$SILENT"; return 1; }
+  id="$(awk -F '\t' -v m="$moving" '$1 == m { print $2 }' <<<"$running")"
+  tag=latest; if [[ "${IMAGE##*/}" == *:* ]]; then tag="${IMAGE##*:}"; fi
+  if floating "$tag"; then newer_digest "$1" "${IMAGE%":$tag"}:$tag" "$id" "$running" || rc=$?
+  else newer_tag "$1" "$IMAGE" "$id" || rc=$?; fi
+  # The image that was chosen stays: the night will want it.
+  [ $rc = 0 ] || { tag="$WHY"; unused "${SPENT:+$1}"; WHY="$tag"; return 1; }
+  IMAGE="$(awk -F '\t' -v m="$moving" '$1 == m { print $2 }' <<<"$IMAGES")"
+}
+stop_try() { # Ctrl+C or a signal: else the copy would lie there until the next night, and nobody would be told what became of the app
+  trap : HUP INT TERM
+  echo "Stopped. What was tried is cleared away; the app itself stays as it was."
+  let_go
+  finish_rest 60 || echo "Not all of it could be cleared away: $WHY. Once more: $AGAIN finish"
+}
+tidy_try() { # APP [IMAGE]: the return codes of "try_app". 2 also if there is nothing to try
+  local WHY="" UNREACHED=0 IMAGE="${2:-}" images service name rc=0
+  known_app "$1" && at_once || return 2
+  begin_work
+  trap 'stop_try >/dev/null 2>&1; exit 129' HUP; trap 'stop_try; exit 130' INT; trap 'stop_try; exit 143' TERM
+  finish_rest || { echo "It could not be tried: $WHY."; return 2; }
+  ! unfinished "$1" || { echo "It could not be tried: its last update was cut off and is not finished. To finish it now: $AGAIN finish"; return 2; }
+  able "${NEEDED[@]}" || { echo "Nothing was tried: $WHY. The app was not touched."; return 2; }
+  if [ -z "$IMAGE" ]; then
+    echo "Looking for the version that a night would take."
+    choice "$1" || { echo "Nothing was tried: ${WHY:-$SILENT}. The app was not touched. To try a version of your choice: $AGAIN try $1 IMAGE"; return 2; }
+  fi
+  images="$(next_images "$1" "$IMAGE")" && read_spec "$1" || { images="${images#*$'\t'}"; echo "Nothing was tried: ${images:-$SILENT}. The app was not touched."; return 2; }
+  echo "What would be updated:"
+  while IFS=$'\t' read -r service name; do echo "  $service: from $(named_image "$service") to $name"; done <<<"$images"
+  echo "It is tried on a copy of the app's data. For that the app is paused for a moment; nothing of it is changed. This may take half an hour."
+  UNTRIED=""
+  try_app "$1" "$IMAGE" || rc=$?
+  # Its present version has proved itself on a copy: the nights need not wait for the end of the week.
+  [ "$UNTRIED" != 0 ] || { read_clock; ! untried "$1" || can_try "$1"; }
+  return $rc
+}
+tidy_back() { # APP [--yes]: the return codes of "back_app"
+  local WHY="" UNREACHED=0 rc=0
+  known_app "$1" && at_once || return 2
+  for_a_person
+  finish_rest && able "${WAY_BACK[@]}" || { echo "It is not possible to go back: $WHY. Nothing was changed."; return 2; }
+  back_app "$1" "${2:-}" || rc=$?
+  [ $rc = 2 ] || write_status again
+  return $rc
 }
 
 ago() { # SECONDS
@@ -221,7 +1133,7 @@ ago() { # SECONDS
   elif [ "$1" -lt 172800 ]; then echo "$(($1 / 3600)) h ago"; else echo "$(($1 / 86400)) days ago"; fi
 }
 tidy_line() { # a sentence for "check", and a line for each reason why something was left alone. People paste it into public issues: no names
-  local at why="" left
+  local at why="" left word
   if orphan; then echo "starts nothing, its module was removed"; return; fi
   [ -f "$UNITS/$TIDY_TIMER" ] || { echo "not installed"; return; }
   [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" = enabled ] || { echo "switched off. Back: $AGAIN on"; return; }
@@ -229,24 +1141,70 @@ tidy_line() { # a sentence for "check", and a line for each reason why something
   [ "$TIDY" = 1 ] || { echo "does nothing, settings.conf says so (TIDY)"; return; }
   [ "$(systemctl is-failed "$TIDY_SERVICE" 2>/dev/null)" != failed ] || { echo "on, but its last run failed. Why: sudo journalctl -u $TIDY_SERVICE"; return; }
   [ ! -d "$STATE" ] || [ -r "$STATE" ] || { echo "on. How the last night went: $AGAIN status"; return; }
-  at="$(told at)"
+  read -r at word < <(last_word)
   [ -n "$at" ] || { [ -e "$(state status.json)" ] && echo "on, but how the last night went could not be told" || echo "on, no night yet"; return; }
   at="$(ago $(($(now) - at)))"
   left="$(left_alone | while IFS=$'\t' read -r _ why; do printf '.\n%s' "$why"; done)"
-  case "$(told state)" in
+  case "$word" in
     unknown) read -r why 2>/dev/null < <(cat "$(state why)" 2>/dev/null); echo "on, the last night ($at) did not come to its end: ${why:-something could not be checked}$left" ;;
     off) echo "on, the last night ($at) did nothing" ;;
     ok) echo "on, the last night ($at) went well$left" ;;
+    down) echo "on, no night yet" ;;   # that word is no night's: only the list spoke, after "on" or after something done by hand
     *) echo "on, but how the last night ($at) went could not be told" ;;
   esac
 }
-tidy_status() {
-  local since next
+many() { if [ "$1" = 1 ]; then echo "1 $2"; else echo "$1 $3"; fi; }   # NUMBER ONE MORE
+on_duty() { ! orphan && [ "$TIDY" = 1 ] && [ "$(systemctl is-enabled "$TIDY_TIMER" 2>/dev/null)" = enabled ]; }   # else no night comes
+updates_told() { # sentences for "check" about the updates of apps, one a line, without names; 1: an app is down
+  local line down=0 good=0 not=0 which="$AGAIN status"
+  [ -f "$UNITS/$TIDY_TIMER" ] && { [ ! -d "$STATE" ] || [ -r "$STATE" ]; } && on_duty || return 0   # "tidy_line" says it
+  read_records
+  for line in ${RECORDS[@]+"${RECORDS[@]}"}; do
+    line="${line#*$'\t'}"
+    case "${line%%$'\t'*}" in fell|down) down=$((down + 1)) ;; ok|failed) good=$((good + 1)) ;; stale|skipped) not=$((not + 1)) ;; esac
+  done
+  if [ $down = 1 ]; then echo "1 app is down after an update and did not come back. Which one: $which"
+  elif [ $down != 0 ]; then echo "$down apps are down after an update and did not come back. Which ones: $which"; fi
+  read_skips quiet
+  if [ "$UPDATE" != 1 ]; then echo "Updates of apps: off, settings.conf says so (UPDATE)."
+  elif [ $((good + not + down)) = 0 ]; then echo "Updates of apps: no app was looked at yet."
+  else
+    echo "Updates of apps: $(many $good "updates itself" "update themselves"), $(many $not "does not" "do not")$([ $not = 0 ] && echo . || echo ". Which and why: $which")"
+  fi
+  [ ${#SKIP_UNKNOWN[@]} = 0 ] || echo "UPDATE_SKIP in settings.conf: $(many ${#SKIP_UNKNOWN[@]} "name is" "names are") no app here. An app is named there as its folder in ZimaOS is."
+  [ "$NOTIFY_WRONG" = 0 ] || echo "NOTIFY_URL in settings.conf is not an address TidyHome can use: no message goes out."
+  [ $down = 0 ]
+}
+tidy_status() { # 1: an app is down
+  local since next name word was said line at path down=0
   echo "Night service: $(tidy_line)"
   since="$(number since)" next="$(systemctl show -p NextElapseUSecRealtime --value "$TIDY_TIMER" 2>/dev/null)"
   [ -z "$since" ] || echo "Freed since $(date -d "@$since" +%F): $(size "$(($(number freed) + 0))")"
   [ -z "$next" ] || echo "The next night: $next"
+  updates_told || down=1
+  name="$(sed -n 's/^.*"state":"busy","moving":"\([^"]*\)".*$/\1/p' "$(state status.json)" 2>/dev/null)"
+  [ -z "$name" ] || ! at_work $(($(now) - $(told at) + 0)) || echo "Being updated now: $name"
+  RECORDS=(); ! on_duty || read_records
+  for word in down fell stale skipped; do
+    for line in ${RECORDS[@]+"${RECORDS[@]}"}; do
+      IFS=$'\t' read -r name was _ _ said <<<"$line"
+      [ "$was" = $word ] || continue
+      case $word in
+        fell|down) echo "  $name is down: $said" ;;
+        stale) echo "  $name could not be updated for a long time: $said" ;;
+        skipped) echo "  $name is not updated: $said" ;;
+      esac
+    done
+  done
+  # Written by a way back, see src/tidy-move.sh. "clean_copies" deletes such a folder after 30 days.
+  while IFS=$'\t' read -r name at path; do
+    ! named "$name" || ! whole_numbers "$at" 0 || [ ! -d "$path" ] || echo "  What $name wrote since $(date -d "@$at" +%F) is not in it any more. It is in $path"
+  done < <(cat "$(state set-aside)" 2>/dev/null)
+  [ -z "$NOTIFY_URL" ] || echo "If an app is down after an update, a message goes to $(cut -d/ -f1-3 <<<"$NOTIFY_URL")"   # the rest of the address may be a secret
+  return $down
 }
+
+usage() { echo "usage: tidyhome tidy [run|--dry-run|on|off|status|finish|try APP [IMAGE]|back APP [--yes]]" >&2; exit 2; }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0   # read by the tests
 tidy_settings
@@ -254,8 +1212,14 @@ tidy_settings
 # anybody's app. Set here, for whoever starts it by hand has no unit that would.
 echo 1000 2>/dev/null >/proc/self/oom_score_adj
 case "${1:-status}" in
-  line) tidy_line ;;   # for "tidyhome check"
+  line) tidy_line ;;   # for "tidyhome check", and this:
+  updates) updates_told ;;
+  no-cards) cards_away ;;   # for "tidyhome uninstall"
   --dry-run) root "$1"; tidy_dry ;;
-  run|on|off|status) root "${1:-status}"; "tidy_${1:-status}" ;;
-  *) echo "usage: tidyhome tidy [run|--dry-run|on|off|status]" >&2; exit 2 ;;
+  finish|rest) root "$1"; to_unit; "tidy_$1" ;;   # for the units
+  run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
+  leave) root "$1"; tidy_leave "${2:-}" ;;   # for "tidyhome uninstall"
+  try) [ $# = 2 ] || [ $# = 3 ] || usage; NO_ROOT=2 root "$@"; tidy_try "${@:2}" ;;
+  back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; NO_ROOT=2 root "$@"; tidy_back "${@:2}" ;;
+  *) usage ;;
 esac

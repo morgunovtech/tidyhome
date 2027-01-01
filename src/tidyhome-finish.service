@@ -1,0 +1,22 @@
+[Unit]
+Description=tidyhome: finishes an update of an app that a power cut has broken off (unofficial)
+Documentation=https://github.com/morgunovtech/tidyhome
+# An older TidyHome put over this one leaves this unit behind, and knows no "finish". It has no such file, so the unit does nothing then, and
+# that is no error.
+ConditionPathExists=/etc/tidyhome/tidy-move.sh
+After=docker.service
+
+[Service]
+# Once after each start of the server. Mostly there is nothing to finish and it ends at once. If there is, an app may stand still, and it
+# does not wait for the night. "simple": the start of the server does not wait for it.
+Type=simple
+ExecStart=/bin/bash /etc/tidyhome/tidy finish
+# How it is stopped: as the night service, see tidyhome-tidy.service.
+KillMode=control-group
+TimeoutStopSec=90
+ExecStopPost=-/bin/bash /etc/tidyhome/tidy rest
+OOMScoreAdjust=1000
+SyslogIdentifier=tidyhome-tidy
+
+[Install]
+WantedBy=multi-user.target

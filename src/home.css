@@ -582,6 +582,27 @@ html[data-gs-size="l"] {
 .gs-got:hover {
   background: #fff;
 }
+/* The word about the updates has a second way out, and on a phone a row for both. */
+.gs-choice {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.gs-choice > :first-child {
+  flex: 1 1 14rem;
+}
+.gs-ways {
+  display: flex;
+  gap: 0.5rem;
+}
+.gs-quiet {
+  border: 1px solid #ece7dd40;
+  background: none;
+  color: #ece7dd;
+}
+.gs-quiet:hover {
+  border-color: #ff6a2e;
+  background: none;
+}
 .gs-got:focus-visible {
   outline: 2px solid #ff6a2e;
   outline-offset: 2px;
@@ -1025,6 +1046,41 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
   column-gap: 1rem;
 }
+/* An app and its updates: the reason stands under its name, not under the box. */
+.gs-window .gs-kept {
+  display: block;
+}
+.gs-kept bdi,
+.gs-reason {
+  overflow-wrap: anywhere;
+}
+.gs-kept .gs-check > span {
+  min-width: 0;
+}
+.gs-window .gs-kept .gs-check {
+  box-sizing: border-box;
+  align-items: flex-start;
+  padding: 0.35rem 0;
+}
+.gs-window .gs-kept .gs-check input {
+  margin-top: 0.05rem;
+}
+.gs-window .gs-reason {
+  margin: -0.35rem 0 0.5rem 1.65rem;
+}
+/* What a tick means here: it has to be seen with the boxes. */
+.gs-window .gs-ask {
+  margin-top: 0.8rem;
+  color: #ece7dd;
+  font-size: inherit;
+  font-weight: 600;
+}
+.gs-window .gs-reason:empty {
+  display: none;
+}
+.gs-check:has(:disabled) {
+  cursor: default;
+}
 .gs-window p + button {
   margin-top: 0.6rem;
 }
@@ -1110,7 +1166,7 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   padding: 0.6rem 1.5rem;
   background: #14130f;
 }
-.gs-window .gs-status > button {
+.gs-window .gs-status button {
   margin-left: 1rem;
   color: #ff6a2e;
 }
@@ -1121,6 +1177,7 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   color: inherit;
 }
 .gs-window .gs-notsaved {
+  display: block;
   color: #ff7a70;
 }
 /* The panel of a tile, in the shape of that window. On a phone it lies at the bottom, under the thumb, and the tile above it stays in sight. */
@@ -1184,6 +1241,8 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   color: #b9b4aa;
 }
 .gs-row > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
   text-align: right;
 }
 .gs-acts {

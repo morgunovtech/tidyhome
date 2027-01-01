@@ -14,8 +14,9 @@ note() { echo "$1" >&2; }
 leave() { # images|logs|trash SENTENCE: what this night leaves alone, and why. It is repeated in public issues: no names, no full stop
   note "$2."
   [ "$DRY" = 0 ] || return 0
-  grep -qxF "$1"$'\t'"$2" "$(state left-alone)" 2>/dev/null ||
-    { cat "$(state left-alone)" 2>/dev/null; printf '%s\t%s\n' "$1" "$2"; } | keep left-alone
+  local text=""
+  [ ! -e "$(state left-alone)" ] || text="$(cat "$(state left-alone)" 2>/dev/null)" || return 1
+  [[ $'\n'"$text"$'\n' = *$'\n'"$1"$'\t'"$2"$'\n'* ]] || keep left-alone "${text:+$text$'\n'}$1"$'\t'"$2"
 }
 dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGUMENTS…: Docker that hangs must not hold the night
 
@@ -24,9 +25,14 @@ dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGU
 # The seconds are those of CLOCK, which leaves out the days the clock of the server jumped over: a jump makes nothing old.
 declare -gA OLD=() NEW=()
 SEEN=0
+# How a program ended whose output is read in a loop: what it prints is followed by "end" and its code. Nothing else begins so:
+# a mark and a size begin with a digit, a path with "/", and a name cannot begin a new entry. Empty: it was cut off.
+# Why not by waiting for it: "steps" in src/tidy.
+ENDED=""
 read_marks() { # from stdin -> OLD. A mark that cannot be right is no mark: the thing is new again, and that only delays
   local at key
   while IFS=$'\t' read -r at key; do
+    [ "$at" != end ] || ENDED="$key"
     [[ "$at" =~ ^[1-9][0-9]{0,15}$ ]] && [ -n "$key" ] && [ "$at" -ge "$RELEASED" ] && [ "$at" -le "$CLOCK" ] || continue
     [ "${OLD[$key]:-0}" -ge "$at" ] || OLD[$key]=$at
   done
@@ -39,14 +45,16 @@ recall() { # NAME -> OLD
 recall_packed() { # NAME -> OLD. A list that is damaged or cut short is no list, not even its good lines: gzip knows only at its end
   OLD=() NEW=()
   [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1.gz")" ] || return 0
-  { read_marks; } < <(gzip -dc <"$(state "seen-$1.gz")" 2>/dev/null)
-  wait $! || OLD=()
+  ENDED=""
+  read_marks < <(gzip -dc <"$(state "seen-$1.gz")" 2>/dev/null; printf 'end\t%s\n' $?)
+  [ "$ENDED" = 0 ] || OLD=()
 }
 seen() { SEEN="${OLD[$1]:-$CLOCK}"; NEW[$1]=$SEEN; }   # KEY -> SEEN, the second it was first seen. A variable: a subshell could not remember
 marks() { local key; for key in "${!NEW[@]}"; do printf '%s\t%s\n' "${NEW[$key]}" "$key"; done; }
 remember() { # NAME: what was seen this time takes the place of the marks before; always before anything is deleted
   [ "$DRY" = 0 ] || return 0
-  marks | keep "seen-$1"
+  local text
+  text="$(marks)" && keep "seen-$1" "$text"
 }
 blocks() { echo $((($1 + 4095) / 4096 * 4096)); }   # BYTES -> what a file of this size takes on the disk
 LOST=""
@@ -80,7 +88,7 @@ described() { # container|image -> all of them in JSON. One may go away between 
     if [ "$1" = image ]; then ids="$(dock 60 image ls -aq --no-trunc)"; else ids="$(dock 60 ps -aq --no-trunc)"; fi || return 1
     [ -n "$ids" ] || { echo '[]'; return 0; }
     mapfile -t list < <(sort -u <<<"$ids")
-    out="$(dock 120 "$1" inspect "${list[@]}")" && jq -e --argjson n "${#list[@]}" 'length == $n' <<<"$out" >/dev/null 2>&1 &&
+    out="$(dock 120 "$1" inspect "${list[@]}")" && [ "$(jq --argjson n "${#list[@]}" 'length == $n' <<<"$out" 2>/dev/null)" = true ] &&
       { printf '%s\n' "$out"; return 0; }
   done
   return 1
@@ -94,11 +102,13 @@ MOMENT='def moment: (.[0:10] + "T" + .[11:19] + "Z" | fromdateiso8601) as $t | .
     elif endswith("Z") or endswith("UTC") then $t else error("no zone") end;'
 
 words() { # everything in the files of the apps that may be the name of an image, a word a line; 1: they cannot be read
-  local f
+  local f kept="${COPIES:-$ROOT/DATA/.tidyhome}/kept"
   shopt -s nullglob dotglob
   for f in "$APPS" "$APPS"/*/; do ls -A "$f" >/dev/null 2>&1 || return 1; done
   # The copies beside docker-compose.yml count too: they are what an app goes back to.
-  for f in "$APPS"/*/docker-compose.yml*; do cat "$f" 2>/dev/null || return 1; echo; done | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n'
+  # So do the images of the copies that are kept from before an update (src/tidy-move.sh): each by its name and by its number.
+  [ ! -e "$kept" ] || ls -A "$kept" >/dev/null 2>&1 || return 1
+  for f in "$APPS"/*/docker-compose.yml* "$kept"/*/images; do cat "$f" 2>/dev/null || return 1; echo; done | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n'
 }
 
 # Reads words, then images as "id size made tags digests pulled" with tabs; "-" for nothing. Prints "id size tags name" for the
@@ -158,8 +168,7 @@ clean_images() {
   containers="$(described container)" && images="$(described image)" || return 1
   # No words at all are right only if no app runs from there: else this is not the folder it should be.
   words="$(set -o pipefail; words)" && { [ -n "${words//[[:space:]]/}" ] ||
-    jq -e 'any(.[]; (.Config.Labels["com.docker.compose.project.working_dir"] // "") | startswith("/var/lib/casaos/apps/")) | not' \
-      <<<"$containers" >/dev/null 2>&1; } ||
+    is_true 'any(.[]; (.Config.Labels["com.docker.compose.project.working_dir"] // "") | startswith("/var/lib/casaos/apps/")) | not' <<<"$containers"; } ||
     { spare_images "the folder of the apps, /var/lib/casaos/apps, could not be checked"; return; }
   containers="$(jq -r '.[] | if (.Image | type) == "string" then .Image, (.Config.Image // "-") else error("no image") end' <<<"$containers" 2>/dev/null)" &&
     images="$(jq -r "$MOMENT"' def some: if length == 0 then "-" else join(" ") end;
@@ -181,7 +190,8 @@ clean_images() {
       # Without -f: Docker itself refuses what a container needs by now. That is no error, the image just stays.
       if [[ "$tags" = *" "* ]]; then   # by its id Docker deletes no image with several names; by its names, if they are still its own
         read -ra list <<<"$tags"
-        dock 60 image inspect "${list[@]}" | jq -e --arg i "$id" --argjson n "${#list[@]}" 'length == $n and all(.[]; .Id == $i)' >/dev/null 2>&1 || continue
+        # Not by "jq -e": when Docker says nothing at all, version 1.6 says yes.
+        [ "$(dock 60 image inspect "${list[@]}" | jq --arg i "$id" --argjson n "${#list[@]}" 'length == $n and all(.[]; .Id == $i)' 2>/dev/null)" = true ] || continue
       else list=("$id"); fi
       out="$(dock 300 rmi "${list[@]}")"; rc=$?
       [ "$rc" != 124 ] || return 1
@@ -193,11 +203,11 @@ clean_images() {
 }
 
 bytes() { # words like 1.5MB, one a line -> their sum in bytes
-  LC_ALL=C awk '{ n = $1 + 0; sub(/^[0-9.]+/, "", $1); p = index("bkmgt", tolower(substr($1, 1, 1))); if (p) s += n * 1000 ^ (p - 1) } END { printf "%.0f\n", s }'
+  LC_ALL=C awk '{ n = $1 + 0; sub(/^[0-9.]+/, "", $1); p = $1 == "" ? 0 : index("bkmgt", tolower(substr($1, 1, 1))); if (p) { while (--p) n *= 1000; s += n } } END { printf "%.0f\n", s }'
 }
 clean_builds() { # what Docker keeps to build faster, unused for seven days
   # "builder prune" is done by a plugin of Docker, buildx, which makes a folder for itself in the home folder of root. On
-  # ZimaOS that is read-only and the plugin gives up, so it gets one of its own beside the lock: the night can write there.
+  # ZimaOS that is read-only and the plugin gives up, so it gets the one that the night has for the programs of Docker.
   local days out sum
   days=$((7 + $(raised 7)))
   if [ "$DRY" = 1 ]; then
@@ -205,13 +215,11 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
       out="$(jq -r --argjson t $((NOW - days * 86400)) "$MOMENT"' (. // [])[] | select((.InUse | tostring) == "false")
         | select(((.LastUsedAt // "") | if . == "" then null else . end) // .CreatedAt | try (moment < $t) catch false) | .Size' <<<"$out" 2>/dev/null)" || return 1
   else
-    # The folder goes also when Docker fails, hangs or the night is stopped, even while it is being made. systemd then sends its
-    # signal twice: the first one waits for Docker to end, the second must not stop the "rm". When Docker refuses, a line
-    # of what it says goes to the journal only, for it may name a folder: the first that is no warning, in plain letters and cut.
-    out="$(own=""; trap 'trap "" TERM INT HUP; [ -z "$own" ] || rm -rf "$own"' EXIT; trap 'exit 1' TERM INT HUP
-      own="$(mktemp -d "${LOCK%.lock}-buildx.XXXXXX" 2>/dev/null)" || exit 1
-      BUILDX_CONFIG="$own" timeout 600 docker builder prune -af --filter "until=$((days * 24))h" </dev/null 2>"$own/.said" && exit
-      LC_ALL=C tr -c '\n -~' ' ' <"$own/.said" | awk 'NF { $1 = $1; if (said == "" || !/^WARN/) said = $0; if (!/^WARN/) exit }
+    # When Docker refuses, a line of what it says goes to the journal only, for it may name a folder: the first that is no
+    # warning, in plain letters and cut.
+    own_docker || return 1
+    out="$(timeout 600 docker builder prune -af --filter "until=$((days * 24))h" </dev/null 2>"$DESK/.said" && exit
+      LC_ALL=C tr -c '\n -~' ' ' <"$DESK/.said" | awk 'NF { $1 = $1; if (said == "" || !/^WARN/) said = $0; if (!/^WARN/) exit }
         END { if (said != "") print "Docker said: " substr(said, 1, 120) }' >&2; exit 1)" || return 1
     out="$(awk '/^Total/ { t = $NF } END { print t }' <<<"$out")"
   fi
@@ -410,9 +418,12 @@ sweep() { # f|d HOME NUMBER PATH...: the files or empty folders with these paths
       # What somebody took away meanwhile is no trouble. What a disk that does not answer hides looks the same to Bash.
       [ "${#lost[@]}" = 0 ] || absent "${lost[@]}" || blind=1
       [ "${#names[@]}" != 0 ] || continue
-      while IFS= read -r -d '' file; do sizes+=("${file%% *}") found+=("${file#* }")
-      done < <(find "${names[@]}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +)
-      wait $! || vanished "${names[@]}" || blind=1
+      ENDED=""
+      while IFS= read -r -d '' file; do
+        case "$file" in "end "*) ENDED="${file#end }" ;; *) sizes+=("${file%% *}") found+=("${file#* }") ;; esac
+      done < <(find "${names[@]}" -maxdepth 0 "${tests[@]}" -exec "$stat" --printf '%s %n\0' {} +; printf 'end %s\0' $?)
+      [ -n "$ENDED" ] || found=()   # the last one may be half a name
+      [ "$ENDED" = 0 ] || vanished "${names[@]}" || blind=1
       [ "${#found[@]}" != 0 ] || continue
       here "$key" "$number" || { if stat -c %d . >/dev/null 2>&1; then away=1; else blind=1; fi; break; }
       failed=0; [ "$DRY" = 1 ] || "${remove[@]}" -- "${found[@]}" 2>/dev/null || failed=1
@@ -483,18 +494,23 @@ clean_trash() {
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
     [ $? = 1 ] || { rc=1; break; }
     recall_packed "files-${ids[i]}"
+    ENDED=""
     while IFS= read -r -d '' file; do
+      case "$file" in "end "*) ENDED="${file#end }"; continue ;; esac
       seen "${file@Q}"   # size, date and path: another file under the same name is a new one
       file="${file#* }"
       [ $((CLOCK - SEEN)) -lt "$seconds" ] || old+=("${file#"$trash"}")
-    done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +)
-    wait $! || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; look_anew; continue; }
+    done < <(find "$trash" -xdev -type f -exec "$stat" --printf '%s/%Y %n\0' {} +; printf 'end %s\0' $?)
+    [ "$ENDED" = 0 ] || { rc=1; note "The trash on ${at//[[:cntrl:]]/?} could not be looked through."; look_anew; continue; }
     # Without these marks nobody would know tomorrow what is new: this trash waits for a night with room, the others do not.
     remember_packed "files-${ids[i]}" || { leave trash "The network trash of a disk is left alone: $LOST" || { rc=1; break; }; continue; }
     [ "${due[i]}" = 1 ] || continue
     # To look through a big trash takes time. So the disk is looked at anew right before something is deleted.
     changed "$at" "${devs[i]}" "${ids[i]}" "${numbers[i]}" && continue
     [ $? = 1 ] || { rc=1; break; }
+    # So may a person have protected a disk meanwhile: what was read before the clean-up does not hold any more.
+    [ "$DRY" = 1 ] || [ "$(stat -Lc '%i %s %Z' -- "$HERE/settings.conf" 2>/dev/null)" = "$RESTED" ] ||
+      { leave trash "The network trash is left alone: settings.conf was changed meanwhile" || rc=1; break; }
     out="$(sweep f "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "old files"
     read -r sum n <<<"$out"
     if [ "${n:-0}" != 0 ]; then
@@ -502,9 +518,12 @@ clean_trash() {
       printf '%s\ttrash\t%s (%s %s)\n' "$sum" "${at//[[:cntrl:]]/?}" "$n" "$file"
     fi
     [ -d "$trash" ] || continue   # somebody may have taken the whole trash away meanwhile
-    old=()
-    while IFS= read -r -d '' file; do old+=("${file#"$trash"}"); done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0)
-    wait $! || swept 1 "folders left empty"
+    old=() ENDED=""
+    while IFS= read -r -d '' file; do
+      case "$file" in "end "*) ENDED="${file#end }" ;; *) old+=("${file#"$trash"}") ;; esac
+    done < <(find "$trash" -mindepth 1 -xdev -type d -empty -cmin +60 -print0; printf 'end %s\0' $?)
+    [ -n "$ENDED" ] || old=()
+    [ "$ENDED" = 0 ] || swept 1 "folders left empty"
     [ "${READONLY[$at]:-1}" = 0 ] || continue   # "swept" has looked anew: the disk can only be read now, or is gone
     out="$(sweep d "${homes[i]}" "${numbers[i]}" ${old[@]+"${old[@]}"})" || swept $? "folders left empty"
     read -r _ n <<<"$out"   # a folder has a size of its own, but that is no file of anybody: it counts as nothing

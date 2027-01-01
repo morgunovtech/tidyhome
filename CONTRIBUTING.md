@@ -26,15 +26,16 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 ## What a change must keep
 
 1. **The stock screen comes back** when the service stops, breaks or is removed, to the byte.
-2. **No file of ZimaOS is written**, no port is opened, nothing is sent anywhere.
+2. **No file of ZimaOS's own system is written**, no port is opened, nothing is sent anywhere but the questions to the registries of the apps, and the message the owner has asked for (`NOTIFY_URL`). An update of an app writes only what belongs to that app.
 3. **It costs nothing unseen.** Files of the kernel every 2 seconds, programs every 10 seconds or more seldom, nothing while nobody is looking, but for the one run at night. No sleeping disk is woken.
 4. **What a server does not have is not offered.** What could not be checked is grey, never green.
 5. **Colour only when something must be done.**
 6. **No dependencies**: Bash and the tools ZimaOS ships, plain JavaScript and CSS.
-7. **What could not be checked is not deleted.** What the night deletes stands in the README, and a dry run shows it. No containers, no volumes, nothing of `/DATA/AppData`. Every new thing that goes needs a test of what must stay beside it.
-8. **Nothing hidden**: no minified code, no downloads at run time, no text from the server put into the page as HTML.
+7. **What could not be checked is not deleted.** What the night deletes stands in the README, and a dry run shows it. The clean-up deletes no containers, no volumes, nothing of `/DATA/AppData`. Every new thing that goes needs a test of what must stay beside it.
+8. **No app is changed without a way back.** First a whole copy of its data and a trial on it, then the change. What cannot be copied is left alone. A new step needs a test that pulls the plug after it.
+9. **Nothing hidden**: no minified code, no downloads at run time but the images of the owner's own apps, no text from the server put into the page as HTML.
 
-`src/tidyhome`, `src/tidy`, `src/tidy-clean.sh` and `install.sh` run as root on other people's servers. Changes there are read line by line and tried on a real ZimaOS before a release.
+`src/tidyhome`, `src/tidy`, `src/tidy-*.sh` and `install.sh` run as root on other people's servers. Changes there are read line by line and tried on a real ZimaOS before a release.
 
 ## Trying it
 
@@ -44,9 +45,12 @@ DEMO=alarm node demo/serve.mjs   # the same server in trouble; also "unknown" an
 node tests/ui.mjs            # the screen in a real Chrome
 bash tests/figures.test.sh   # the words about disks, UPS, backup
 bash tests/tidy.test.sh      # the night service
+bash tests/registry.test.sh  # which version comes next
+bash tests/apps.test.sh      # what an app is made of, and whether it works
+bash tests/awk.test.sh       # the programs of awk under BusyBox, mawk and gawk
 ```
 
-The whole life of an install needs a throw-away Linux: [tests/README.md](tests/README.md). GitHub runs all of it on every pull request, and red checks are not merged.
+The whole life of an install and the updates of apps need a throw-away Linux: [tests/README.md](tests/README.md). GitHub runs them on every pull request, and red checks are not merged. Two things are apart: the tests on a real ZimaOS in a virtual machine run only if something changes that decides about them (the paths stand in [vm.yml](.github/workflows/vm.yml)), and the hundred updates killed at random moments are started by hand.
 
 Pictures in issues and pull requests: take them from the demo, or look twice for names, addresses and disks of your own.
 

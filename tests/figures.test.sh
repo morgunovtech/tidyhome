@@ -4,7 +4,7 @@
 # shellcheck disable=SC2016,SC2034,SC1091
 set -u
 cd "$(dirname "$0")/.." || exit 1
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)" || exit 1; trap 'rm -rf "$T"' EXIT
 export TIDYHOME_SYS="$T/sys" TIDYHOME_RUN="$T/run" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_WWW="$T/www" TIDYHOME_OS="$T/os" TIDYHOME_STATE="$T/state" PATH="$T/bin:$PATH"
 mkdir -p "$T/bin" "$T/run" "$T/state" "$T/sys/block/sda/queue" "$T/sys/block/nvme0n1/queue" "$T/sys/block/mmcblk0/device" "$T/sys/block/md0/md"
 echo 1 >"$T/sys/block/sda/queue/rotational"; echo 0 >"$T/sys/block/nvme0n1/queue/rotational"
@@ -109,6 +109,9 @@ if stat -c %Y . >/dev/null 2>&1; then
   ago() { touch -d "$1 seconds ago" "$2"; stat -c %Y "$2"; }
   is "a backup that has never ended" "$(backup)" "$(told 0 null null false 0)"
   forget; is "a backup at rest" "$(backup)" "$(told 1000000 null null false 0)"
+  at="$(ago -600 "$T/stamp")"; echo 64 >"$T/pct"; is "the clock was set back by ten minutes after the last good end: what is written now is a new run" "$(backup)" "$(told "$at" 64 null false 0)"
+  forget; touch -d "1 year" "$T/stamp"; is "set back by a year: how old the last good end is nobody knows" "$(backup)" "$(told null null null false 0)"
+  echo 64 >"$T/pct"; is "and a backup under way is told" "$(backup)" "$(told null 64 null false 0)"; forget
   echo "64.2%" >"$T/pct"; is "a backup under way" "$(backup)" "$(told 1000000 64 null false 0)"
   ago 60 "$T/pct" >/dev/null; at="$(ago 0 "$T/stamp")"
   is "a good end after the last number: it is over, whatever the number" "$(backup)" "$(told "$at" null null false 0)"
@@ -170,6 +173,7 @@ is "two images are two Macs" "$(PROC="$T/proc" macs)" 2
 mkdir "$T/here"; ln -s "$PWD"/src/* "$T/here/"
 limits() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; addition | grep -o 'FULL = "[0-9,]*"'); }
 is "the limits of a full disk reach the page" "$(limits FULL_FREE=500)" 'FULL = "75,90,500"'
+is "so they do from a file with the mark of Windows before its first line" "$(limits $'\xef\xbb\xbfFULL_FREE=500\r')" 'FULL = "75,90,500"'
 is "a limit that is not a number is not taken" "$(limits 'FULL_FREE=1e3')" 'FULL = "75,90,200"'
 is "a long name comes whole" "$(quote 'WD Elements Backup A' Disk)" "WD Elements Backup A"
 # "Files moving": every disk that holds data, each once. sda1 is a plain disk, sdb a part of md0, sdc1 a USB disk.
@@ -244,12 +248,66 @@ is "and still JSON after the cut" "$(json "$night")" 1
 rm "$T/state/left-alone"; printf '%s\n' 'the "clock" went \back' >"$T/state/why"
 is "why it is not known how the night went" "$(tells 60 unknown | sed 's/.*"since":7,//')" '"left":[],"why":"the \"clock\" went \\back"}'
 is "the reason of an earlier night is not told with a good one" "$(tells 60 ok | sed 's/.*"since":7,//')" '"left":[],"why":""}'
+is "an app is down, and the night did not end well either" "$(tells 60 down | sed 's/.*"since":7,//')" '"left":[],"why":"the \"clock\" went \\back"}'
 rm "$T/state/why"; is "not known, and no reason" "$(tells 60 unknown | sed 's/.*"since":7,//')" '"left":[],"why":""}'
-# The writer itself: what it writes is what is read here.
-for i in ok busy down stale off unknown; do
-  bash -c '. src/tidy; EPOCHSECONDS=$2 TRASH_DAYS=90; write_status "$1"' _ $i "$EPOCHSECONDS" >/dev/null 2>&1
-  is "as src/tidy writes it: $i" "$(asked | sed 's/"at":[0-9]*,//')" "{\"state\":\"$i\",\"moving\":null,\"down\":[],\"stale\":[],\"skipped\":[],\"freed\":0,\"since\":0,\"days\":90,\"left\":[],\"why\":\"\"}"
-done
+# The writer itself: what it writes is what is read here. "first": the first night that updates, as the screen may tell it once.
+mkdir -p "$T/root/var/lib/casaos/apps"/{one,two,three,four}
+writes() { # WORDS OF write_status, then anything to do before it
+  TIDYHOME_ROOT="$T/root" bash -c '. src/tidy; EPOCHSECONDS=$2 TRASH_DAYS=90; eval "$3"; write_status $1' _ "$1" "$EPOCHSECONDS" "${2:-}" >/dev/null 2>&1
+  asked | sed 's/"at":[0-9]*,//'
+}
+wrote() { echo "{\"state\":\"$1\",\"moving\":$2,\"down\":[$3],\"stale\":[$4],\"skipped\":[$5],\"freed\":0,\"since\":0,\"days\":90,\"update\":${7:-1},\"first\":0,\"left\":[],\"why\":\"\"${6:+,\"reasons\":{$6\}}}"; }
+for i in ok off unknown; do is "as src/tidy writes it: $i" "$(writes $i)" "$(wrote $i null "" "" "")"; done
+printf 'one\tskipped\t5\t0\tits data are in a volume\nthree\tstale\t5\t0\tit "says" no\ntwo\tdown\t5\t0\tit did not come back\nfour\tok\t5\t0\t\ngone\tdown\t5\t0\tx\n' >"$T/state/apps"
+why='"two":"it did not come back","three":"it \"says\" no","one":"its data are in a volume"'
+is "what became of the apps, and why: down comes first" "$(writes ok)" "$(wrote down null '"two"' '"three"' '"one"' "$why")"
+is "one that is down is said, however the night went" "$(writes unknown | cut -c1-45) $(json "$(asked)")" '{"state":"down","moving":null,"down":["two"], 1'
+is "switched off: nothing is looked after, so nobody is called down" "$(writes off)" "$(wrote off null "" "" "")"
+is "UPDATE=0: only what is down" "$(writes ok 'UPDATE=0')" "$(wrote down null '"two"' "" "" '"two":"it did not come back"' 0)"
+sed -i '/^two/d' "$T/state/apps"
+is "one is behind" "$(writes ok | cut -c1-16) $(writes unknown | cut -c1-18)" '{"state":"stale" {"state":"unknown"'
+sed -i '/^three/d' "$T/state/apps"
+is "one that cannot be updated is no fault" "$(writes ok)" "$(wrote ok null "" "" '"one"' '"one":"its data are in a volume"')"
+# An app is being updated: as long as the program that says so is there. "pid" says which one: its number, when it began, and after which start
+# of the server. The clock has no say in it: after a power cut it is often set right in the middle of the work.
+up="$T/uptime"; mkdir -p "$up/sys/kernel/random" "$up/77"; echo one-start >"$up/sys/kernel/random/boot_id"; echo "60.12 5.0" >"$up/uptime"
+program() { echo "77 ($1) ${2:-S} 1 77 77 0 -1 4194560 900 0 0 0 1 2 0 0 20 0 1 0 ${3:-4000} 9000000 900 18446744073709551615" >"$up/77/stat"; }   # NAME [STATE [TICKS]]
+program tidy; busy='"state":"busy","moving":"one"'; cut='"state":"unknown","moving":null'
+now_is() { PROC="$up" asked | grep -oE '"state":"[a-z]*","moving":(null|"[^"]*")|^null$|^\{"update":1\}$'; }
+aged() { sed -i "s/\"at\":[0-9]*/\"at\":$((EPOCHSECONDS - $1))/" "$T/state/status.json"; }
+writes busy CHANGING=one >/dev/null; is "the writer says which program it is" "$(sed -E 's/^[1-9][0-9]* [0-9]+ [0-9a-f-]{36}$/all three/' "$T/state/pid")" "all three"
+echo "77 4000 one-start" >"$T/state/pid"
+is "an app is being updated: which one" "$(now_is) $(json "$(PROC="$up" asked)")" "$busy 1"
+for i in 300 31536000 -31536000; do aged $i; is "the clock was set right by $i seconds meanwhile: it is still at work" "$(now_is)" "$busy"; done
+aged 60
+for i in 'a b' 'a) S 1 (b' '(x)' $'a\n) Z 1'; do program "$i"; is "the name of a program may be anything: $(printf %q "$i")" "$(now_is)" "$busy"; done
+program tidy S 4001; is "another program has its number by now" "$(now_is)" "$cut"
+program tidy Z; is "it was ended, and nobody has fetched it yet" "$(now_is)" "$cut"
+program tidy; echo another-start >"$up/sys/kernel/random/boot_id"; is "the server started anew, and another one began at the same moment of it" "$(now_is) $(json "$(PROC="$up" asked)")" "$cut 1"
+echo one-start >"$up/sys/kernel/random/boot_id"; : >"$up/77/stat"; is "nothing can be read of it" "$(now_is)" "$cut"
+rm "$up/77/stat"; is "the program was ended in the middle of it: nobody is at work" "$(now_is)" "$cut"
+aged 200000; is "and that was more than two days ago: no news, but updates are on" "$(now_is)" '{"update":1}'
+program tidy; rm "$up/sys/kernel/random/boot_id"; aged 60; is "which start it was cannot be seen now" "$(now_is)" "$cut"
+echo "77 4000" >"$T/state/pid"; is "nor could it be then" "$(now_is)" "$busy"
+# An earlier build of 1.4.0 wrote the number alone: there the age counts.
+echo 77 >"$T/state/pid"; is "the number alone, and as old as the server allows" "$(now_is)" "$busy"
+aged 61; is "the number alone: the server started anew since" "$(now_is) $(json "$(PROC="$up" asked)")" "$cut 1"
+echo "900000.12 5.0" >"$up/uptime"; aged 172000; is "the number alone: it is not that long ago" "$(now_is)" "$busy"
+aged 173000; is "the number alone: two days are too long" "$(now_is)" '{"update":1}'
+aged 60; rm -r "$up/77"; is "the number alone: it has ended" "$(now_is)" "$cut"
+rm "$T/state/pid"; is "no such file, as 1.3.2 left it: nobody knows which program it was" "$(now_is)" "$cut"
+rm -r "$up"
+for i in ok unknown stale down; do is "three days ago and updates are on, so the page knows that it does not know: $i" "$(tells 259200 $i "" '30,"update":1,"first":0')" '{"update":1}'; done
+is "three days ago, and updates are off" "$(tells 259200 ok "" '30,"update":0,"first":0')" null
+is "three days ago, and all is off" "$(short "$(tells 259200 off "" '30,"update":1,"first":0')" | cut -c1-21)" '{"at":N,"state":"off"'
+# More apps than any server has: the line stays one that is read, and what is in it is whole.
+for i in {1..400}; do mkdir "$T/root/var/lib/casaos/apps/an-app-with-a-long-name-$i"; printf 'an-app-with-a-long-name-%s\tskipped\t5\t0\tits "data" are in a volume\n' "$i"; done >"$T/state/apps"
+writes ok >"$T/many"; is "four hundred apps that are not updated: still read, still JSON" "$(json "$(asked)") $([ "$(grep -o an-app "$T/many" | wc -l)" -gt 200 ] && echo many)" "1 many"
+printf '%s\n' $'a b\tx' $'"x\ty' $'good\ta "b" \\c' $'bad\xff\tx' $'../x\ty' >"$T/state/reasons"
+is "reasons: only plain names of folders" "$(tells 60 ok | grep -o '"reasons".*')" '"reasons":{"good":"a \"b\" \\c"}}'
+rm -rf "${T:?}/state"/{apps,reasons,night} "${T:?}/root"
+for i in '"update":2,"first":0' '"update":1' '"first":0' '"update":1,"first":007' '"update":1,"first":0,"x":1'; do is "not the line of 1.4.0: $i" "$(tells 60 ok "" "30,$i")" null; done
+is "the line of 1.4.0" "$(tells 60 ok "" '30,"update":1,"first":1798700000' | sed 's/.*"days"/"days"/')" '"days":30,"update":1,"first":1798700000,"left":[],"why":""}'
 rm -f "$T/state/status.json"
 
 # Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.
@@ -316,9 +374,26 @@ if [ -n "${EPOCHREALTIME:-}" ] && command -v sqlite3 >/dev/null; then
     is "lsblk gives no answer: whether a USB disk is free is not known" "$(value usb)" '"unknown"'
   }
   service
+  # The clock is set between two looks: files that are being copied do not stand still for it
+  jump() { # two looks, ten seconds apart and a year by the clock, and what the page is told of the files that are written between them
+    eval "$(declare -f live | grep '^ *local ')"
+    local PROC="$T/proc"; begin; memory 0 0 0; echo "100.00 1" >"$PROC/uptime"; turn
+    unset EPOCHREALTIME; EPOCHREALTIME="$(($(date +%s) + 31536000)).000000"; n=5; memory 48828 0 0; echo "110.00 1" >"$PROC/uptime"; turn; value moving
+  }
+  is "the clock is set forward while files are copied: they are seen" "$(jump)" 19999948
+  rm "$T/proc/uptime"
+  # Jellyfin has run for so many seconds, and by the clock of its start it began then; a video was begun by that clock or by the one of now
+  up="$T/up"; mkdir -p "$up/4712"; echo "90000.00 1" >"$up/uptime"; rm -rf "$J/data"; mkdir "$J/data"; sqlite3 "$J/data/jellyfin.db" 'CREATE TABLE ActivityLogs (Id INTEGER PRIMARY KEY, Type TEXT, UserId TEXT, ItemId TEXT, DateCreated TEXT)'
+  seen() { # SECONDS it has run, its START and that of the video as sqlite3 reads them
+    echo "4712 (jellyfin) S 1 $(printf '0 %.0s' {1..17})$(((90000 - $1) * 100)) 0" >"$up/4712/stat"; sqlite3 "$J/data/jellyfin.db" 'DELETE FROM ActivityLogs'; plays VideoPlayback film "$3"
+    PROC="$up" watching "4712|$(sqlite3 :memory: "SELECT datetime('now', '$2')")|$J"
+  }
+  is "the clock was not touched: a viewer, one from before its start, one of 13 hours ago" "$(seen 300 '-300 seconds' '-60 seconds') $(seen 300 '-300 seconds' '-400 seconds') $(seen 50000 '-50000 seconds' '-13 hours')" "1 0 0"
+  is "set forward by ten minutes or a year in the middle of a video: it is seen" "$(seen 300 '-900 seconds' '-700 seconds') $(seen 300 '-31536300 seconds' '-31536100 seconds')" "1 1"
+  is "set back before a video: it is seen" "$(seen 300 '+300 seconds' '-60 seconds') $(seen 300 '+31536000 seconds' '-60 seconds')" "1 1"
   # The clock is set back by five hours while nobody looks: all that was written is from the future then.
   back() ( # how many times the figures were made, for one page that looked once
-    seats() { :; }; stays() { :; }; begin() { n=1; }; k=0; turn() { echo >>"$T/turned"; figures='{"n":1}'; }
+    seats() { :; }; still_ours() { :; }; begin() { n=1; }; k=0; turn() { echo >>"$T/turned"; figures='{"n":1}'; }
     nap() {
       case $((++k)) in
         3) seen=$((EPOCHSECONDS + 18000)); touch -d '5 hours' "$RUN/health" "$RUN/figures"; touch -d '5 hours' "$RUN/rest" ;;
