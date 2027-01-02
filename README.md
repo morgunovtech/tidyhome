@@ -60,7 +60,8 @@ Docker images nobody has needed for 7 days, old build cache, logs over 100 MB, a
 - **Is anything wrong?** One line above the apps says it, the most urgent first. When all is well, the line is not there.
 - **How much room is left?** Every disk has its own figure, not one for all.
 - **Can I restart it now, or unplug the USB disk?** It looks at RAID work, backups, updates, files being moved and people watching Jellyfin, and says yes or what is in the way.
-- **Did my backup run? Is the server on battery?** Both have a widget, if you have them.
+- **Did my backup run? Is the server on battery?** Both have a widget, if you have them. The one of the backup shows the last seven nights.
+- **What has the night done?** Which apps have a new version, and how much room it has freed. While it works, what it is at.
 
 It is the home screen you know, with your apps, your wallpaper and your login. You can move, join and remove the widgets. [More about the screen](docs/GUIDE.md#the-home-screen)
 
@@ -123,7 +124,7 @@ If it came as a module, then also `sudo zpkg remove tidyhome`. The stock screen 
 
 ## Privacy
 
-Nothing is collected and nothing is sent to the author. At night the server asks the registries of your apps for new versions. If you set `NOTIFY_URL` or `REPORT_URL`, that address gets the messages or the report. If you choose a city, your browser asks open-meteo.com for the weather. [In detail](docs/GUIDE.md#privacy)
+Nothing is collected and nothing is sent to the author. At night the server asks the registries of your apps for new versions. If you set `NOTIFY_URL` or `REPORT_URL`, that address gets the messages or the report. If you choose a city, your browser asks open-meteo.com for the weather and the air, or iqair.com for the air if you give it a key of yours. If you set `INTERNET_CHECK`, the server asks that address whether it answers. [In detail](docs/GUIDE.md#privacy)
 
 ## More
 

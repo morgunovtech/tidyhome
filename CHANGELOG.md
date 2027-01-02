@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.8.0 — 2027-01-04
+
+**Each figure of the home screen now has a scale of its own.** Until now everything was a ring.
+
+- **Disks and RAM:** what is free in large figures, and a bar. The mark on the bar of a disk shows from where on the screen speaks up.
+- **CPU and Network:** the figure of now, and a line of the last ten minutes. It begins when you open the page.
+- **UPS** is a battery. **Backup** shows the last seven nights; they fill up one by one after the update.
+- **Safe to restart, Safe to unplug:** a lamp for each. Steady green is yes, a slow flicker is not now, an empty one is "could not check". It does not flicker if your system asks for less motion.
+- A ring is left where something runs to its end: a copy, a rebuild, the night.
+
+**More in them**
+
+- **Weather:** larger, with the name of the city and the quality of the air. Without a key that is the figure of a model and says so; with a free key of IQAir it is measured by the stations of your city. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#weather-and-air)
+- **Tidy** says what it is at while it works, and in the morning which apps have a new version and how much room it has freed. In its panel: how old the last Time Machine copy is. It has a new icon.
+- **"No internet"** on the widget Network, if you name an address to ask: `INTERNET_CHECK=` in `/etc/tidyhome/settings.conf`. Off until you do. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#is-there-a-way-out-to-the-internet)
+
+**New addresses:** if you have chosen a city, your browser now also asks `air-quality-api.open-meteo.com`, and `api.airvisual.com` if you put in a key.
+
 ## 1.7.0 — 2027-01-03
 
 Nothing changes for you in this version. Inside, TidyHome is now made of parts that do not lean on each other, so that a later version can let you choose the ones you want.

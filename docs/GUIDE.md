@@ -435,17 +435,37 @@ Not another dashboard: a tidier, more telling screen laid over the stock one.
 
 **More information: the things a NAS is asked about**
 
-- **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature.
+- **Every disk, not one figure.** Built-in storage, RAID, internal and USB disks, each with its free space and temperature. The bar shows how full it is, the mark on it from where the screen speaks up.
 - **Disks that need you say so.** A failing SMART test, unreadable sectors, a worn SSD, overheating, an array without a disk or being rebuilt.
 - **What needs you, in one line above the grid**, the most urgent first. When all is well the line is not there.
-- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, an app update under way, files being moved, people watching Jellyfin and the UPS, and says what is in the way. A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
+- **"Safe to restart" and "Safe to unplug USB".** Before a restart it looks at RAID work, system updates, Time Machine, your backup, an app update under way, files being moved, people watching Jellyfin and the UPS, and says what is in the way. The lamp beside each: steady green is yes, a slow flicker like that of a hard disk at work is not now, an empty one is "could not check". A disk that is missing or failing gives a warning. What could not be checked is named and gives no green light. It does not know about other apps, such as Plex. Files being moved are told from 1 MB/s written, by any program and not only by a copy, or 5 MB/s read; what is slower is not seen, unless it is a backup you [set up](#optional-backup-limits).
 - **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
-- **Backup:** when your last one ended well, red when it is late, and a ring with the progress while it runs. "Backup 64 %" also makes "Safe to restart" say "Not now".
-- **Network:** speed now, traffic since the start, the speed of the link.
+- **Backup:** when your last one ended well, red when it is late, the last seven nights, and a ring with the progress while it runs. A night is filled if a copy has ended well since the night before; it is empty if none has, and only an outline if nobody looked. The night service looks, so the week fills up night by night after the update. "Backup 64 %" also makes "Safe to restart" say "Not now".
+- **Network:** speed now and in the last ten minutes, traffic since the start, the speed of the link. Like that of the CPU, the line begins when you open the page: the server keeps no history. If you [name an address to ask](#is-there-a-way-out-to-the-internet), it also says "No internet".
+- **Tidy:** how the last night went, which apps have a new version since, how much room it has freed, and how old the last Time Machine copy is, of several Macs the oldest. While the night works, what it is at.
 - **Apps that do not answer** are marked on their tile.
-- **CPU** with heat and watts, **RAM** with what is free. Weather beside the clock, if you choose a city.
+- **CPU** with heat and watts, **RAM** with what is free. Weather and the quality of the air beside the clock, if you [choose a city](#weather-and-air).
+
+<a name="weather-and-air"></a>
+**Weather and air**
+
+Choose a city in the settings of the home screen. The weather comes from [Open-Meteo](https://open-meteo.com/). The air is the US index (AQI), up to 50 is good; the figure turns orange above 150 and red above 200.
+
+- **Without a key** it is worked out by a model of the European programme Copernicus (CAMS), not measured in your city. So it says "model", and can be far from what a station beside you shows, above all in a city with smog in winter.
+- **With a key of [IQAir](https://www.iqair.com/)** it is measured by the stations of your city. Make an account there, ask for a key of the free plan "Community", and put it into the settings of the home screen. It is kept in your ZimaOS profile, and your browser sends it to `api.airvisual.com` and nobody else. If IQAir does not answer, or refuses the key, the figure of the model stands there and says so.
+
+<a name="is-there-a-way-out-to-the-internet"></a>
+**Is there a way out to the internet?**
+
+The server knows by itself only whether it is connected to your router. To see also whether the internet behind it is there, name an address in `/etc/tidyhome/settings.conf`:
+
+```
+INTERNET_CHECK=https://example.com/
+```
+
+While somebody has the home screen open, the server asks it every 2 minutes for the head of its page. Any answer will do. If none comes twice in a row, the widget Network says "No internet". That address sees the one of your server, so take one you trust, such as your own site. Without this line nobody is asked.
 
 **More flexible: your order, not a page builder**
 
@@ -481,7 +501,7 @@ Not another dashboard: a tidier, more telling screen laid over the stock one.
 **Fast**
 
 - The browser does less than a third of the work of the stock screen: 130–160 ms of processor time in 30 seconds against 480–540 ms ([how it was measured](MEASUREMENTS.md)).
-- The code and the fonts are part of the page. The only other site the page ever asks is open-meteo.com, for the weather, and only if you choose a city. What the night service asks is under [Privacy](#privacy).
+- The code and the fonts are part of the page. The only other sites the page ever asks are open-meteo.com, for the weather and the air, and only if you choose a city, and airvisual.com of IQAir, only if you give it a key. What the night service asks is under [Privacy](#privacy).
 
 | Settings | On a phone |
 |---|---|
@@ -505,8 +525,9 @@ A weekly job in this repository looks for a new ZimaOS and opens an issue. It wo
 - If you set `NOTIFY_URL`, that address gets the title of an app that is down after an update, and once more when it works again; and a sentence about a disk, an array or a Time Machine copy that is not well, with the name of it as the screen shows it, and one when that is over. Nothing else: no serial number, no path, no address.
 - If you set `REPORT_URL`, that address gets [the report](#a-report-to-tofsdevops) each hour: the name of the server, and sentences about the last night, the apps that are down after an update or were not updated for a long time, the disks, the arrays, the Time Machine copies, the copy of the settings and the battery, with their names as the screen shows them. No serial number, no address; no path either, but the folder of an app that has no name.
 - With `SETTINGS_COPY` the settings of the server, with the passwords in them, lie on one more disk of yours. They go nowhere else.
-- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, and the reasons why images, logs or trash were left alone. Those reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own. Of the app updates they do name the apps: which one is being updated, which is down, which could not be updated for long, which is left alone, and why. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](../tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
-- If you choose a city, your browser asks open-meteo.com for the weather. Without a city nobody is asked.
+- **The figures are for who is signed in to ZimaOS**: load, memory, traffic, the names and health of disks, the state of the UPS, the time of the last backup, system updates and Time Machine copies under way, the names of apps that do not answer, the number of Jellyfin viewers; and of the night: when the last one was and how it went (done, off, or not finished and why), how much it has freed and since when, what it is at, when the last Time Machine copy was made, in which of the last seven nights your backup had ended well, and the reasons why images, logs or trash were left alone. Those reasons name no app, image or disk, and no folders but ZimaOS's and TidyHome's own. Of the app updates they do name the apps: which one is being updated, which have a new version since the last night, which is down, which could not be updated for long, which is left alone, and why. Every user of ZimaOS sees them, not only an administrator. Without a sign-in ZimaOS refuses them: [a test](../tests/vm-page.mjs) asks a real one. Up to version 1.1 anyone who could open the address of the server could read them.
+- If you choose a city, your browser asks `api.open-meteo.com` for the weather and `air-quality-api.open-meteo.com` for the air, and `geocoding-api.open-meteo.com` while you look for the city. Without a city nobody is asked. If you put in a key of IQAir, your browser asks `api.airvisual.com` for the air instead. They see the address of your browser and where the city lies. The key lies in your ZimaOS profile, where you and an administrator of the server can read it.
+- If you set `INTERNET_CHECK`, the server asks that address every 2 minutes while the home screen is open, for the head of its page alone.
 
 ## How it works
 
