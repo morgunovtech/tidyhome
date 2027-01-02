@@ -12,6 +12,16 @@ Not measured: the work of the graphics chip, other browsers, a phone. The page i
 
 **The same for 1.2.0** (30 December 2026). Only a comparison with 1.1.0, on the stand-in page of `demo/`, headless Chromium on Linux, a window of 1440 × 900, 25 seconds after 8 of settling, all four at the same time: 73 and 100 ms with 1.1.0, 83 and 94 ms with 1.2.0. No difference that this can show. The table above was not measured again on the real page.
 
+**The same for 1.8.0** (2 January 2027). The real page of ZimaOS 1.8.1 again, measured as in the table above, but with four browsers at the same time. The last column is 1.8.0 on battery while it copies: a lamp flickers then.
+
+| Run | Stock screen | 1.7.0 | 1.8.0 | 1.8.0, a lamp flickers |
+|---|---|---|---|---|
+| 1 | 375 ms | 149 ms | 137 ms | 221 ms |
+| 2 | 365 ms | 175 ms | 154 ms | 209 ms |
+| 3 | 338 ms | 139 ms | 167 ms | 234 ms |
+
+The new scales cost nothing that this can show. The stock screen took less than in December, and why is not known: so the guide says "less than half", no longer "less than a third".
+
 **Contrast** (`node tests/ui.mjs` counts it anew every time). The least contrast of a word with its card on a white wallpaper is 4.5 to 1 or more; in 1.1.0 it was 2.3 to 1. Cards of ZimaOS itself, the clock and the names of the apps are not in it.
 
 **The work of the server** (29 December 2026). Processor time of the service on a ZimaBoard 2 with ZimaOS 1.8.1 and nine containers, from the counter of its systemd unit: 1.17 % of one core with the screen open (45 seconds, the server otherwise quiet), up to 1.7 % during a Time Machine copy, 0.07 % with nobody looking (30 seconds). The process itself takes 5 MB of memory. This is work on top of what ZimaOS does itself.

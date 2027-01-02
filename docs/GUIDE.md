@@ -500,7 +500,7 @@ While somebody has the home screen open, the server asks it every 2 minutes for 
 
 **Fast**
 
-- The browser does less than a third of the work of the stock screen: 130–160 ms of processor time in 30 seconds against 480–540 ms ([how it was measured](MEASUREMENTS.md)).
+- The browser does less than half the work of the stock screen: 137–167 ms of processor time in 30 seconds against 338–375 ms. While a lamp flickers it is 209–234 ms ([how it was measured](MEASUREMENTS.md)).
 - The code and the fonts are part of the page. The only other sites the page ever asks are open-meteo.com, for the weather and the air, and only if you choose a city, and airvisual.com of IQAir, only if you give it a key. What the night service asks is under [Privacy](#privacy).
 
 | Settings | On a phone |
