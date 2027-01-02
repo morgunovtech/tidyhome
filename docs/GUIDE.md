@@ -547,11 +547,11 @@ So read them before you trust them, Bash files with comments:
 - [`src/tidy-move.sh`](../src/tidy-move.sh): the change and the way back
 - [`src/modules`](../src/modules): what each part of the table is called and which files belong to it
 
-**If a file of TidyHome is missing or damaged**, install TidyHome again. That brings all its files back, keeps your settings and changes nothing of your apps. If `sudo /etc/tidyhome/tidyhome check` answers nothing, or only with an error such as "No such file" or "command not found", it is the program itself that is lost, and the cure is the same.
+**If a file of TidyHome is missing or damaged**, install TidyHome again. That brings all its files back, keeps your settings and changes nothing of your apps. If `sudo /etc/tidyhome/tidyhome check` answers nothing, or only with an error such as "No such file" or "command not found", it is the program itself that is lost: then no night begins either, and the cure is the same.
 
 Until then it depends on the file:
 
-- **Any file but those of the night**, such as `home.js`: at most the screen is spoilt or stays away. The night goes on as before.
+- **A file of the screen**, such as `home.js`: at most the screen is spoilt or stays away. The night goes on as before.
 - **A file of the night**, which are `tidy`, `tidy-*.sh` and their lists in `modules`: no app is updated and nothing is deleted. `check` says so. The night still does what it has the files for: it looks at the disks, copies the settings, finishes an update that was cut off. Without `tidy`, `tidy-common.sh` or `tidy-disks.sh` it does not begin.
 
 With a file of the night lost, these commands are careful too:
