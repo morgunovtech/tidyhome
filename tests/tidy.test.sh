@@ -2091,8 +2091,8 @@ is "once each, though two users have the folder" "$(json '[.items[] | select(.ki
 rm -r "$R/media/TM"/{Pro,Old,New,Left,Odd}.sparsebundle
 mac Air -2; is "a copy from the future is not believed" "$(looked)" "?   Air: when its last Time Machine copy was finished cannot be seen"
 mac Air 2; printf '%s\n' '/dev/sdc /media/TM ext4 rw 0 0' >>"$T/proc/mounts"; sed -i '/Work/d' "$T/proc/mounts"; looked >/dev/null
-is "a file on a disk that is awake" "$(night eval 'lies_asleep /media/TM/a/b' >/dev/null)" 1
-asleep_now sdc; is "a file on a disk that sleeps, and one beside it" "$(night eval 'lies_asleep /media/TM/a/b' >/dev/null) $(night eval 'lies_asleep /media/TMs/a' >/dev/null)" "0 1"
+is "a file on a disk that is awake" "$(night eval 'lies_asleep /media/TM/a/b')" 1
+asleep_now sdc; is "a file on a disk that sleeps, and one beside it" "$(night eval 'lies_asleep /media/TM/a/b') $(night eval 'lies_asleep /media/TMs/a')" "0 1"
 rm -r "$R/media/TM/Air.sparsebundle"; is "the disk sleeps: what was seen last" "$(json '[.items[] | select(.kind == "mac") | .name], .unknown')" '["Air"]
 []'
 rm -r "$T/health.run"; is "it sleeps and nothing was seen yet" "$(json '.unknown')" '["macs"]'
@@ -2128,11 +2128,11 @@ at $((4 * DAY)); good -86400; is "a good end that lies ahead: not known" "$(week
 at $((6 * DAY)); good 108000; is "after a night without a look: a copy of the day before is not of this one" "$(week)" "1,0,1,0,null,null,0"
 printf 'x\n2026-13\t1\t5\n\t\t\n' >>"$S/backup-days"; at $((7 * DAY)); good 60; is "lines that are none do no harm" "$(week)" "0,1,0,null,null,0,1"
 for i in {8..30}; do at $((i * DAY)); good 60; week >/dev/null; done; is "a month: seven nights, and not more is kept than two weeks" "$(week) $(wc -l <"$S/backup-days" | tr -d ' ')" "1,1,1,1,1,1,1 14"
+was="$(cat "$S/backup-days")"; : >"$H/settings.conf"; at $((31 * DAY)); week >/dev/null; is "settings.conf is empty: nobody has said that there is no backup any more" "$(cat "$S/backup-days")" "$was"
+echo "BACKUP_STAMP=$T/stamp" >"$H/settings.conf"; good 60; is "its disk sleeps: nobody wakes it, and this night is not known" "$(night eval 'lies_asleep() { [ "$1" = "$BACKUP_STAMP" ]; }; age() { echo "$EPOCHSECONDS"; : >"$T/woken"; }; look_at_backup' >/dev/null; cut -d' ' -f2 "$S/backup-week"; ls "$T/woken" 2>/dev/null)" "1,1,1,1,1,1,null"
 if command -v jq >/dev/null; then
   TIDYHOME_NOW=$EPOCHSECONDS; good 60; night eval 'look_at_backup; backup' >/dev/null; is "the screen reads what the night has written" "$(jq -c '.week[6]' "$T/said")" 1
 else echo "skip  the week as the screen reads it: it needs jq"; fi
-was="$(cat "$S/backup-days")"; : >"$H/settings.conf"; at $((31 * DAY)); week >/dev/null; is "settings.conf is empty: nobody has said that there is no backup any more" "$(cat "$S/backup-days")" "$was"
-echo "BACKUP_STAMP=$T/stamp" >"$H/settings.conf"; good 60; is "its disk sleeps: nobody wakes it, and this night is not known" "$(night eval 'lies_asleep() { [ "$1" = "$BACKUP_STAMP" ]; }; age() { echo "$EPOCHSECONDS"; : >"$T/woken"; }; look_at_backup' >/dev/null; cut -d' ' -f2 "$S/backup-week"; ls "$T/woken" 2>/dev/null)" "1,1,1,1,1,1,null"
 echo TIDY=1 >"$H/settings.conf"; at $((32 * DAY)); is "no backup is set up any more: nothing is kept of it" "$(week) $(find "$S" -name "backup*")" "none "
 }
 group_health() {
