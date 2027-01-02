@@ -80,7 +80,8 @@ jobs:
           unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
           mkdir from-tar && tar -xzf dist/tidyhome.tar.gz -C from-tar
           sudo unsquashfs -q -d from-module dist/tidyhome.raw
-          for f in modules $(bash src/tidyhome files); do   # root runs these at night, and the screen is made of them
+          files="$(bash src/tidyhome files)"   # in the list of "for" its exit code would be lost
+          for f in modules $files; do   # root runs these at night, and the screen is made of them
             diff -r "src/$f" "from-tar/$f"; diff -r "src/$f" "from-module/usr/share/tidyhome/src/$f"
           done
           test -x from-tar/tidyhome

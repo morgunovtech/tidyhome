@@ -47,6 +47,12 @@ fresh; rm "$HERE/tidy-docker.sh"
 is "a file that is missing is named" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "tidy-docker.sh is missing."
 : >"$HERE/tidy-docker.sh"; is "an empty one is no better" "$(night_files >/dev/null; echo $?)" 1
 is "and is not one of those to load" "$(night_files | grep -c docker)" 0
+spoilt_files() { fresh; sed "$1" src/modules/docker >"$HERE/modules/docker"; }   # HOW
+spoilt_files 's/^files=.*/& tidy-trash.sh/'
+is "a file that two parts name is loaded once, and it is said" "$(night_files | grep -c trash; night_files >/dev/null; echo $?)" $'1\n1'
+fresh; rm "$HERE"/fonts/*; is "a folder with nothing in it is no folder" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "fonts is missing."
+fresh; rm "$HERE/home.js"; mkdir "$HERE/home.js"; : >"$HERE/home.js/x"
+is "a folder in the place of a file is no file" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "home.js is missing."
 fresh; echo 'files=../../tmp/x' >>"$HERE/modules/docker"; is "nothing from another folder" "$(night_files | grep -c /)" 0
 is "two lines of the same name: it cannot be read" "$(modules | grep -c docker; of_module docker files; echo $?)" $'0\n1'
 spoilt() { fresh; sed "$1" src/modules/docker >"$HERE/modules/docker"; modules | grep -c docker; }   # HOW: 0, it is not believed

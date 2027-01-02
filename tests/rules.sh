@@ -62,7 +62,15 @@ named="$({ sed -n 's/^CORE="\(.*\)"$/\1/p' src/tidyhome; for i in src/modules/*;
 for i in src/*; do
   [ "$i" = src/modules ] || [ "$(grep -cxF "${i#src/}" <<<"$named")" = 1 ] || no "$i is not named exactly once in CORE of src/tidyhome and in src/modules"
 done
-for i in $named; do [ -e "src/$i" ] || no "src/$i is named in CORE of src/tidyhome or in src/modules, and is not there"; done
+for i in $named; do
+  [ "${i#*/}" = "$i" ] || no "$i is named in CORE of src/tidyhome or in src/modules, and lies in another folder"
+  [ -e "src/$i" ] || no "src/$i is named in CORE of src/tidyhome or in src/modules, and is not there"
+done
+# They are loaded and shown in this order: each has a place, and no two the same one.
+cards=(src/modules/*)
+orders="$(for i in src/modules/*; do of "${i##*/}" order; done)"
+! grep -vxE '[1-9][0-9]{0,2}' <<<"$orders" && [ "$(sort -u <<<"$orders" | wc -l)" -eq ${#cards[@]} ] && [ "$(wc -l <<<"$orders")" -eq ${#cards[@]} ] ||
+  no "not each part in src/modules has one number of its own in \"order\""
 defaults="$(sed -n '/^by_default() {/,/}$/p' src/tidy | tr -d '";' | tr ' ' '\n')"
 for i in src/modules/*; do
   i="${i##*/}"; key="$(of "$i" key)" missing="$(of "$i" missing)" needs="$(of "$i" needs)"
@@ -72,6 +80,8 @@ for i in src/modules/*; do
   row="| \`$i\` | $(of "$i" name) | $(of "$i" says) | $(of "$i" risk) | $(or_dash "$key" "\`$key\`") | $(or_dash "$missing" "$missing") | $(or_dash "$needs" "$needs") |"
   [ "$(grep -cxF "$row" docs/GUIDE.md)" = 1 ] || no "docs/GUIDE.md does not have this row once: $row"
 done
+# shellcheck disable=SC2016  # the marks of the table
+[ "$(grep -cE '^\| `[a-z]+` \|([^|]*\|){6}$' docs/GUIDE.md)" -eq ${#cards[@]} ] || no "docs/GUIDE.md tells of a part that is not in src/modules"
 # shellcheck disable=SC2016  # the words of the file
 grep -F 'cp -R "$SRC/tidyhome"' install.sh | grep -F '"$SRC/modules"' | grep -qF '"$SRC"/tidy-*.sh' || no "install.sh does not copy all files of the night"
 [ $bad = 0 ] && echo "ok    the rules"

@@ -60,7 +60,7 @@ settings() {
 # as text, never run. What belongs to all of them, and to the night itself, stands here.
 CORE="tidyhome tidy tidy-common.sh tidy-disks.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service"
 read_module() { # NAME: its lines, into "said" of the caller. 1: it cannot be read, whole and in one sense; 2: no part is called so (a copy an editor has left)
-  local LC_ALL=C k v line name='[A-Za-z0-9][A-Za-z0-9._-]*'
+  local LC_ALL=C k v line plain='[A-Za-z0-9][A-Za-z0-9._-]*'
   said=()
   [[ "$1" =~ ^[a-z]+$ ]] || return 2
   [ -f "$HERE/modules/$1" ] && [ -r "$HERE/modules/$1" ] || return 1
@@ -71,7 +71,7 @@ read_module() { # NAME: its lines, into "said" of the caller. 1: it cannot be re
     said[$k]="$v"
   done <"$HERE/modules/$1"
   for k in name says risk files order; do [ -n "${said[$k]:-}" ] || return 1; done
-  [[ "${said[files]}" =~ ^$name(\ $name)*$ && "${said[order]}" =~ ^[1-9][0-9]{0,2}$ ]]   # names only: nothing from another folder
+  [[ "${said[files]}" =~ ^$plain(\ $plain)*$ && "${said[order]}" =~ ^[1-9][0-9]{0,2}$ ]]   # names only: nothing from another folder
 }
 modules() { # the names of the parts, in their order. 1: there are none, or one cannot be read; the others are named all the same
   local file name answer=0 row=(); local -A said
@@ -86,13 +86,16 @@ of_module() { # NAME KEY: what stands there. 1: no such line, or it cannot be re
   local -A said
   read_module "$1" && [ -n "${said[$2]+x}" ] && printf '%s\n' "${said[$2]}"
 }
-night_files() { # what the night reads of the parts, in their order. 1: a part cannot be read, or one of these files is not there or empty; the others are named
-  local name names file answer=0; local -A said
+night_files() { # what the night reads of the parts, in their order. 1: a part cannot be read, or one of these files is not there, empty or
+  # named by two parts; the others are named, each once
+  local name names file seen=" " answer=0; local -A said
   names="$(modules)" || answer=1
   for name in $names; do
     read_module "$name" || answer=1
     for file in ${said[files]:-}; do
       [[ "$file" = tidy-*.sh ]] || continue
+      [[ "$seen" != *" $file "* ]] || { answer=1; continue; }
+      seen+="$file "
       if [ -f "$HERE/$file" ] && [ -s "$HERE/$file" ]; then echo "$file"; else answer=1; fi
     done
   done
@@ -108,7 +111,8 @@ files() { # all that has to be there before it is installed or packed. 1: someth
   [ "$all" != "$CORE" ] || [ $answer = 1 ] || { echo "modules is missing." >&2; answer=1; }
   for name in $all; do
     echo "$name"
-    [ -d "$HERE/$name" ] || [ -s "$HERE/$name" ] || { echo "$name is missing." >&2; answer=1; }
+    # A folder has no dot in its name, and something in it.
+    if [ -d "$HERE/$name" ]; then [[ "$name" != *.* && -n "$(ls -A "$HERE/$name")" ]]; else [ -s "$HERE/$name" ]; fi || { echo "$name is missing." >&2; answer=1; }
   done
   # A part whose file in "modules" is not there at all is known by what it has left.
   [ $answer = 0 ] || return 1
