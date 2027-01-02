@@ -101,7 +101,8 @@ async function desktop() {
   const scales = await t.js(`[...document.querySelectorAll("[data-gs-tile] :is(.gs-ring, .gs-bar, .gs-graph, .gs-battery)")].map((e) => e.className)`);
   ok(scales?.length > 5 && !/gs-(warn|bad|grey)/.test(scales.join()), "nothing is wrong: no scale has a colour, and 82 % with 700 GB free is not wrong", scales);
   ok(await t.js(`!document.querySelector("[data-gs-tile] .gs-ring")`), "nothing runs to an end: no ring");
-  ok(await t.js(`["cpu", "net"].every((id) => /L/.test(document.querySelector('[data-gs-tile="' + id + '"] .gs-trend').getAttribute("d")) || JSON.parse(sessionStorage.getItem("gs-past"))[id === "net" ? "rx" : id].length === 1)`), "the processor and the network have a line that begins when the page is opened");
+  // An answer is drawn with the next tick, so it may already be kept and not yet be seen.
+  ok(await t.until(`["cpu", "net"].every((id) => /L/.test(document.querySelector('[data-gs-tile="' + id + '"] .gs-trend').getAttribute("d")) || JSON.parse(sessionStorage.getItem("gs-past"))[id === "net" ? "rx" : id].length === 1)`), "the processor and the network have a line that begins when the page is opened", await t.js(`[sessionStorage.getItem("gs-past"), ...["cpu", "net"].map((id) => document.querySelector('[data-gs-tile="' + id + '"] .gs-trend')?.getAttribute("d"))]`));
   ok(await t.js(`document.querySelectorAll('[data-gs-tile="backup"] .gs-week > *').length === 7 && document.querySelectorAll('[data-gs-tile="backup"] .gs-made').length === 6`), "the backup: its last seven nights, one of them without a copy");
   ok(await t.js(`/↓[\\s\\S]*↑/.test(document.querySelector('[data-gs-tile="net"]').textContent) && getComputedStyle(document.querySelector(".gs-go"), "::after").opacity === "0"`), "at rest: the arrows wait for the pointer");
   ok(!(await t.js(`!!document.querySelector('[data-gs-tile="backup"] .gs-ring')`)), "a backup at rest: no ring");
