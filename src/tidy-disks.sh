@@ -51,8 +51,14 @@ health_look() { # fills ITEMS, FOUND and NOT_SEEN
   look_at_macs
   if_there look_at_copy
   look_at_battery
+  parts_lost
 }
-copy_look() { ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; if_there look_at_copy; }   # the same with HEALTH=0, for the report: only the copy of the settings
+parts_lost() { # somebody has asked for these two, and the file that looks at them is missing or damaged: what was told of them is not over, only not seen
+  [ -n "$NOT_WHOLE" ] || return 0
+  [ "$VERIFY" != 1 ] || declare -F verified >/dev/null || NOT_SEEN+=" checks"
+  [ -z "$SETTINGS_COPY" ] && [ "$COPY_WRONG" != 1 ] || declare -F look_at_copy >/dev/null || NOT_SEEN+=" copy"
+}
+copy_look() { ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; if_there look_at_copy; parts_lost; }   # the same with HEALTH=0, for the report: only the copy of the settings
 look_at_places() { # LINES of "storage": arrays and what is on them, and the other disks
   local d kind type opts at name of id words levels used free all bs room n more
   while IFS=$'\t' read -r d kind type opts at name; do
@@ -344,6 +350,8 @@ unseen_text() { # WORD of NOT_SEEN
     files) echo "Which disks are in use could not be seen" ;;
     disks) echo "The disks could not be asked how they are" ;;
     macs) echo "A folder for Time Machine could not be looked at: it is not there, or its disk sleeps and is not woken" ;;
+    checks) echo "How the last full check of the disks ended could not be seen: a file of TidyHome is missing" ;;
+    copy) echo "Whether there is a copy of the settings could not be seen: a file of TidyHome is missing" ;;
   esac
 }
 well_part() { # ASPECT FIGURE
@@ -360,3 +368,5 @@ well_part() { # ASPECT FIGURE
     mac) if [ "$2" = never ]; then echo "its first Time Machine copy is being made"; elif [ "$2" = 0 ]; then echo "its last Time Machine copy is less than a day old"; else echo "its last Time Machine copy is $(many "$2" day days) old"; fi ;;
   esac
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

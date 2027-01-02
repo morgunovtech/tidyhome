@@ -1,6 +1,6 @@
 #!/bin/bash
 # How an app is updated: a copy of its data, a try of the new version on that copy, the change itself, and the way back.
-# Read by src/tidy after src/tidy-registry.sh (which version there is) and src/tidy-apps.sh (what an app is made of). The folder for the
+# Read by src/tidy after src/tidy-apps.sh (what an app is made of). Only "try_app" needs src/tidy-registry.sh, which comes later. The folder for the
 # copies and what guards it (COPIES, copies_ready, wipe, free_at), and the limits (GIVE_UP, ticks, left), are of src/tidy-common.sh.
 # Functions only. What became of an app is told by app_done, app_failed, app_skipped, app_down, app_up and app_moving of src/tidy.
 #
@@ -689,3 +689,5 @@ try_app() { # APP [IMAGE]: the rehearsal alone. 0: it works; 1: it does not; 2: 
   wipe "$COPIES/try"; clear_desk
   return $rc
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

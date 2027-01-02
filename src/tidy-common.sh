@@ -212,6 +212,9 @@ runs() { # APP: every container of it is there and runs. An update must not star
 
 # --- small questions and answers that more than one part has
 inside() { [[ "$1/" = "${2%/}/"* ]]; }   # PATH FOLDER: is it the folder itself or something in it
+registry_tag() { local LC_ALL=C; [ ${#1} -le 128 ] && [[ "$1" == [A-Za-z0-9_]* && "$1" != *[!A-Za-z0-9._-]* ]]; }   # no =~: that takes 3 s for 30000
+# A tag that is no whole version (29, 16.2, latest) is fetched anew. Here, for what finishes an update asks it too, and needs no registry.
+floating() { local LC_ALL=C; registry_tag "$1" && ! [[ "$1" =~ [0-9]+\.[0-9]+\.[0-9]+ ]]; }
 SILENT="Docker does not answer"
 UNCLEAR="what is there cannot be told"         # a program that was asked has failed: that decides nothing about an app
 is_true() { # [OPTION…] QUESTION, JSON on stdin. 1: no; 2: jq has said neither. "jq -e" is no judge: for an empty answer version 1.6 says yes
@@ -233,6 +236,15 @@ copies_ready() { # [PATH in it]: it is a folder of root alone, on the disk it sh
   for place in ${PLACES[@]+"${PLACES[@]}"}; do ! inside "$ROOT$place" "$real/${COPIES##*/}" || return 1; done
   WHY=""
 }
+# The signs of an update that was cut off. They stand here, for who has lost the files that would finish it must not go over them: see "left_open" in src/tidy.
+unfinished() { [ -e "$COPIES/kept/$1/started" ] && { [ ! -e "$COPIES/kept/$1/good" ] || [ -e "$COPIES/kept/$1/back" ]; }; }
+cut_off() { # 0: an update was, and something of it is still to be done
+  local dir
+  [ ! -e "$(state frozen)" ] || return 0
+  for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || return 0; done
+  return 1
+}
+data_there() { WHY="the folder /DATA is not there, or nothing is in it"; [ -n "$(ls -A "$ROOT/DATA" 2>/dev/null)" ] && WHY=""; }
 wipe() { # PATH in $COPIES goes, with all that is in it. WHY stays as it is
   local WHY
   [ "$1" != "$COPIES" ] && copies_ready "$1" && timeout "$(left 3600)" rm -rf --one-file-system -- "$1" 2>/dev/null && [ ! -e "$1" ] && [ ! -L "$1" ]
@@ -253,3 +265,5 @@ left() { # SECONDS -> as many, or fewer if finish_rest was given less time. Neve
 
 # The programs that the way back of an app leans on. The copy of the settings asks for them too, see src/tidy-copy.sh.
 WAY_BACK=(cat cmp cp cut df du find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

@@ -171,3 +171,5 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
     left="$one" its=its   # from here on not all of them stay
   done <<<"$list"
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

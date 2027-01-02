@@ -937,7 +937,7 @@ night_back() { # nothing was removed, so the nights go on, and so does who was t
   [ "$finish" != active ] || systemctl start tidyhome-finish.service
 }
 uninstall() { # [--data-is-lost]
-  local rc=0 night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  local rc=0 unjudged="" night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
   trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
@@ -951,7 +951,9 @@ uninstall() { # [--data-is-lost]
   { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
   # An app must not be left in the middle of an update when nobody is there any more to finish it.
-  [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" leave "${1:-}" || rc=$?
+  # 3: with a file of TidyHome lost nobody can tell what the copies are, and nothing was seen that holds this up.
+  if [ -f "$HERE/tidy" ]; then bash "$HERE/tidy" leave "${1:-}" || rc=$?; else rc=3; fi
+  [ $rc != 3 ] || rc=0 unjudged=1
   [ $rc = 0 ] || {
     night_back
     if [ $rc = 2 ]; then echo "Nothing was removed." >&2; else echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." >&2; fi
@@ -979,7 +981,9 @@ uninstall() { # [--data-is-lost]
   rm -rf /etc/tidyhome
   rm -rf /run/tidyhome-tidy.lock /run/tidyhome-tidy.lock-* /run/tidyhome-verify.lock /run/tidyhome-health
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
-  [ ! -e "$copies" ] || echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."
+  if [ ! -e "$copies" ]; then :
+  elif [ -n "$unjudged" ]; then echo "$copies stays. Do not delete it: a file of TidyHome was missing, so nobody could tell whether the newest data of an app lie only there. Installed again and then removed, TidyHome can tell."
+  else echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."; fi
   while IFS=$'\t' read -r where at; do
     case "$where" in
       here) echo "The copy of the settings of this server stays in $at. There are passwords and keys in it. When you do not need it any more, delete it yourself." ;;

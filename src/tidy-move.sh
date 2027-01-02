@@ -130,7 +130,6 @@ mark() { # NAME TEXT: a mark in $KEPT, whole and on the disk, or not there
   WHY="its copy cannot be written to"; return 1
 }
 unmark() { copies_ready "$KEPT" && rm -f "${KEPT:?}/$1" 2>/dev/null && sync "$KEPT" 2>/dev/null && return; WHY="its copy cannot be written to"; return 1; }   # NAME
-unfinished() { [ -e "$COPIES/kept/$1/started" ] && { [ ! -e "$COPIES/kept/$1/good" ] || [ -e "$COPIES/kept/$1/back" ]; }; }
 folder_in() { # PATH in $COPIES: is made, with those above it
   local at="$COPIES" part parts
   IFS=/ read -ra parts <<<"${1#"$COPIES/"}"
@@ -1160,3 +1159,5 @@ clean_copies() {
     printf '%s\tcopy\t%s\n' $((size * 1024)) "$name"
   done
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

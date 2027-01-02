@@ -9,7 +9,6 @@
 #                                 A refused one takes all before it with it; "=TAG" is passed over alone. "<=TAG" refuses all up to TAG with the major number of TAG. A new major version is only a
 #                                 candidate: some lists hold old tags with the number of something else (14.3.9 beside 5.3.2,
 #                                 five years older), so the caller compares the dates of the images and refuses such a line so
-#   floating TAG                  0: the tag is no version, it is fetched anew
 #   big_step IMAGE OLD NEW        0: this step has to wait a week, and STEP is what to remember it by: "29", or "1.2" where a minor one counts
 #   far_apart OLD NEW             0: more than one major number lies between them
 # tags, digest_of and layers_of return 1 when they do not know, with WHY, a sentence without names and without a full stop, and UNREACHED:
@@ -64,7 +63,6 @@ registry_image() { # IMAGE[:TAG] -> REG_HOST REG_NAME REG_TAG, read the way Dock
     { registry_gave_up 0 "the name of its image is not one TidyHome can read"; return 1; }
   REG_HOST="$host" REG_NAME="$image"
 }
-registry_tag() { local LC_ALL=C; [ ${#1} -le 128 ] && [[ "$1" == [A-Za-z0-9_]* && "$1" != *[!A-Za-z0-9._-]* ]]; }   # no =~: that takes 3 s for 30000
 
 registry_ask() { # GET|HEAD HOST PATH [TOKEN] -> REG_STATUS REG_SAID REG_BODY. The only place that speaks to anybody
   local LC_ALL=C url="https://$2$3" only="=https" wait=$((REG_END - $(ticks))) how=(-D -) line key code="" end
@@ -204,8 +202,7 @@ layers_of() { # IMAGE[:TAG|@DIGEST] -> "digest<TAB>bytes" for each layer of the 
 }
 
 # --- versions. The version in a tag is its first number of three or more parts. A shorter one (29, 16.2) is a line somebody
-# chose to stay on, so such a tag is fetched anew and never turned into another.
-floating() { local LC_ALL=C; registry_tag "$1" && ! [[ "$1" =~ [0-9]+\.[0-9]+\.[0-9]+ ]]; }
+# chose to stay on, so such a tag is fetched anew and never turned into another: "floating" of src/tidy-common.sh tells them apart.
 
 # Of the same form is a tag whose letters are the same. So are the numbers before the version (pg14-1.2.3 is for the data of a
 # PostgreSQL 14), and behind it those that belong to a word (pg16, cuda12, php8.2, python3): another one is another flavour.
@@ -342,3 +339,5 @@ far_apart() { # OLD NEW, like those of big_step. Where one of them says nothing 
   [ ${#old} -le 15 ] && [ ${#SERIES} -le 15 ] || return 0
   [ $((SERIES - old)) -gt 1 ] || [ $((old - SERIES)) -gt 1 ]
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

@@ -16,24 +16,29 @@ set -u
 # The settings, the module, the root check: one copy of each, in the screen's file. Sourced, it only defines them, and HERE.
 # shellcheck source=src/tidyhome
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tidyhome"
+declare -F uninstall >/dev/null || { echo "TidyHome is not whole: install it again." >&2; exit 1; }   # its last function
 # What several parts of the night use, and how the disks are. Without the first the night cannot even say what it leaves alone,
-# without the second how the disks are: it does not begin.
+# without the second how the disks are: it does not begin. A file that was cut off between two functions reads without an error: the last line of
+# each sets READ_TO_END, and where it stays empty the rest is missing.
+READ_TO_END=""
 # shellcheck source=src/tidy-common.sh
-. "$HERE/tidy-common.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
+. "$HERE/tidy-common.sh" && [ "$READ_TO_END" = 1 ] || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
+READ_TO_END=""
 # shellcheck source=src/tidy-disks.sh
-. "$HERE/tidy-disks.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
+. "$HERE/tidy-disks.sh" && [ "$READ_TO_END" = 1 ] || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
 # What belongs to the parts, in the order of their cards in src/modules. What is not there is left out, and then the night does neither of the
 # two things that cannot be taken back: see "problem". What an update that was cut off has left is still finished, if its own files are there.
 # Not in a function: "declare" there would keep the arrays of these files to itself. And all of them now, none later: an installation may
 # put another version in this place while this program is at work.
-NOT_WHOLE="" LAME=""
+NOT_WHOLE="" LAME="" DAMAGED=""
 PIECES="$(night_files)" || NOT_WHOLE="TidyHome is not whole, it has to be installed again"
 for PIECE in $PIECES; do
   [[ " $LAME " != *" $PIECE "* ]] || continue
+  READ_TO_END=""
   # shellcheck source=/dev/null
-  . "$HERE/$PIECE" && continue
+  . "$HERE/$PIECE" && [ "$READ_TO_END" = 1 ] && continue
   # It was cut off or is damaged: as if it were not there, and what leans on it neither.
-  NOT_WHOLE="TidyHome is not whole, it has to be installed again" LAME+=" $(behind "$PIECE")"
+  NOT_WHOLE="TidyHome is not whole, it has to be installed again" LAME+=" $(behind "$PIECE")" DAMAGED+=" $PIECE"
   # shellcheck disable=SC2046  # names of functions
   unset -f $(sed -n 's/^ *\([a-z_][a-z_0-9]*\)() .*/\1/p' "$HERE/$PIECE")
 done
@@ -740,7 +745,7 @@ tidy_run() {
   # From the very start the screen sees that somebody is at work, and by "pid" when nobody is any more. Can that not be written, "the_night" says so.
   keep night "$(now) unknown" && keep why "it is still at work or was cut off" && write_status busy
   forget_gone
-  ! there_and cut_off || more=" else"
+  ! cut_off || more=" else"
   if_there put_right
   [ "$TIDY$UPDATE" = 11 ] || only_down
   if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY): nothing$more was done."; nothing_done; return; fi
@@ -790,7 +795,7 @@ the_night() {
   if [ "$TIDY" = 0 ]; then echo "Switched off in settings.conf (TIDY) meanwhile: the rest was not done."; nothing_done; return; fi
   # What the first look has found, or this one: an update of this very night may be open as well.
   rest=""
-  if [ "$LEFT" != 0 ]; then rest="what an update has left could not be put right"; elif [ "$OPEN" != 0 ] || there_and cut_off; then rest="$STILL_OPEN"; fi
+  if [ "$LEFT" != 0 ]; then rest="what an update has left could not be put right"; elif [ "$OPEN" != 0 ] || cut_off; then rest="$STILL_OPEN"; fi
   [ -z "$NO_DATA" ] || rest="${rest:+$rest, and }$NO_DATA"
   # One program, and both of it: said once.
   if [ -n "$UNABLE" ] && [ "$REASON" = "${UNABLE%, so no app was updated}, so nothing was deleted" ]; then REASON="${REASON%nothing was deleted}no app was updated and nothing deleted" UNABLE="" good=1; fi
@@ -867,8 +872,35 @@ tidy_off() {
   write_status off; if_there health_off
   # A night that was stopped in the middle of a change leaves the app standing still, and no other night will come.
   if_there put_right_aloud || { echo "The night service is off, but an update is not finished. The next start of the server tries it again, or now: $AGAIN finish" >&2; return 1; }
+  declare -F tidy_leave >/dev/null || ! left_open || { echo "The night service is off, but an update is not finished." >&2; return 1; }
   echo "The night service is off. The home screen stays as it is. Back: $AGAIN on"
-  if_there data_there || echo "But whether an update of an app was cut off cannot be seen: $WHY. When it is back, the next start of the server looks, or this: $AGAIN finish"
+  if ! declare -F tidy_leave >/dev/null; then nobody_can_tell
+  else data_there || echo "But whether an update of an app was cut off cannot be seen: $WHY. When it is back, the next start of the server looks, or this: $AGAIN finish"
+  fi
+}
+# --- for who has lost a file of the updates. That an update was cut off can still be seen, by the signs "cut_off" goes by. Finish it only those files can
+left_open() { # 1: there is nothing of the kind. Else it says of what, and the way out
+  local dir name
+  cut_off || return 1
+  for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || echo "  ${dir##*/}: its last update is not finished. Its data from before are in $dir"; done
+  if [ -e "$(state frozen)" ]; then
+    name="$(tail -n 1 "$(state frozen)" 2>/dev/null)"; { named "$name" && [[ ! "$name" =~ ^[0-9a-f]{64}$ ]]; } || name="An app"
+    echo "  $name was paused for an update, and may be so still. This shows it: sudo docker ps --filter status=paused. This wakes it: sudo docker unpause NAME"
+  fi
+  echo "  A file of TidyHome that would finish it is missing. Install TidyHome again: that changes nothing of your apps, and then it finishes the update by itself."
+} >&2
+nobody_can_tell() { echo "  Whether an update of an app was cut off cannot be told: a file of TidyHome is missing. If $COPIES is there, do not delete it: the newest data of an app may lie only there." >&2; }
+leave_open() { # [--data-is-lost]: "tidy_leave" of who has lost it, with the same codes. 3: nothing holds up the removal, but nobody could judge what the copies are
+  if [ "${1:-}" != --data-is-lost ]; then
+    data_there || {
+      echo "  Whether an update of an app was cut off cannot be seen: $WHY. Bring that disk back, or restart the server, then run this again." >&2
+      echo "  If its data are lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost" >&2
+      return 2; }
+    ! left_open || {
+      echo "  Only if the data of that app are lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost" >&2
+      return 1; }
+  fi
+  nobody_can_tell; return 3
 }
 
 ago() { # SECONDS
@@ -960,7 +992,9 @@ tidy_settings
 echo 1000 2>/dev/null >/proc/self/oom_score_adj
 # These four are for "check" and "uninstall", which say it in their own way: the last night tells why it deleted nothing.
 [ -z "$NOT_WHOLE" ] || [[ "${1:-}" = @(line|updates|health-line|no-cards) ]] ||
-  echo "TidyHome is not whole: install it again. Until then no app is updated and nothing is deleted." >&2
+  { echo "TidyHome is not whole: install it again. Until then no app is updated and nothing is deleted."
+    files 2>&1 >/dev/null | grep -E '^(tidy-|modules)' | sed 's/^/  /'   # which one: of the others some are only in the download
+    for PIECE in $DAMAGED; do echo "  $PIECE is damaged."; done; } >&2
 # The command of a part that is not there ends with 1 and without another word.
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check", and this:
@@ -970,14 +1004,17 @@ case "${1:-status}" in
   --dry-run) root "$1"; tidy_dry ;;
   verify|report|copy) [ $# = 1 ] || { [ $# = 2 ] && [ "$*" = "report --show" ]; } || usage; root "$@"; [ "$1" = copy ] || [ $# = 2 ] || to_unit; there_and "tidy_$1" "${@:2}" ;;
   verify-rest) root "$1"; to_unit; there_and verify_works || { { exec 7>"$VERIFY_LOCK"; } 2>/dev/null && flock -n 7 && if_there tidy_verify_rest; } ;;   # for its unit
-  copy-at) if declare -F copies_at >/dev/null; then copies_at; else printf 'unknown\t\n'; fi ;;   # for "tidyhome uninstall"
+  copy-at) declare -F copies_at >/dev/null || printf 'unknown\t\n'; if_there copies_at ;;   # for "tidyhome uninstall"
   finish|rest) root "$1"; to_unit; there_and "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
   health) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --json ]; } || usage; NO_ROOT=2 root "$@"; there_and tidy_health "${2:-}" ;;
-  leave) root "$1"   # for "tidyhome uninstall". Who has lost a file must be able to get rid of the rest
-    declare -F tidy_leave >/dev/null || echo "  Whether an update of an app was cut off cannot be seen. If $COPIES is there, do not delete it: the newest data of an app may lie only there." >&2
-    if_there tidy_leave "${2:-}" ;;
-  try) [ $# = 2 ] || [ $# = 3 ] || usage; NO_ROOT=2 root "$@"; [ -z "$NOT_WHOLE" ] || exit 1; there_and tidy_try "${@:2}" ;;
-  back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; NO_ROOT=2 root "$@"; [ -z "$NOT_WHOLE" ] || exit 1; there_and tidy_back "${@:2}" ;;
+  leave) root "$1"; if declare -F tidy_leave >/dev/null; then if_there tidy_leave "${2:-}"; else leave_open "${2:-}"; fi ;;   # for "tidyhome uninstall"
+  try) [ $# = 2 ] || [ $# = 3 ] || usage; NO_ROOT=2 root "$@"
+    [ -z "$NOT_WHOLE" ] || { echo "Nothing was tried, and the app was not touched." >&2; exit 1; }
+    there_and tidy_try "${@:2}" ;;
+  back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; NO_ROOT=2 root "$@"
+    # The way out of a bad update needs the files of the updates, all of them, and no others. "update_app" is in the last one.
+    declare -F update_app >/dev/null || { echo "Nothing was changed: a file that this needs is missing." >&2; exit 1; }
+    there_and tidy_back "${@:2}" ;;
   *) usage ;;
 esac

@@ -185,3 +185,5 @@ verify_line() { # for "status"
   next="$(systemctl show -p NextElapseUSecRealtime --value "$VERIFY_TIMER" 2>/dev/null)"
   if [ -n "$next" ]; then echo "The next full check of the disks: $next"; else echo "The full check of the disks: its timer does not run. Try: $AGAIN on"; fi
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

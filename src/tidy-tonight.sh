@@ -1,9 +1,9 @@
 #!/bin/bash
 # Which apps are updated in a night, one after the other, and what a person can ask for one of them: "tidyhome tidy finish", "try" and "back".
-# Read by src/tidy after src/tidy-move.sh, which puts right what an update that was cut off has left, and before src/tidy-choose.sh, which looks for
-# the new version of one app: should that one be missing, what was cut off is still finished. src/tidy calls these:
+# Read by src/tidy after src/tidy-move.sh, which puts right what an update that was cut off has left, and before src/tidy-registry.sh and src/tidy-choose.sh, which
+# look for the new version of one app: should one of these be missing, what was cut off is still finished. src/tidy calls these:
 #   put_right, put_right_aloud    what an update that was cut off has left, first of all in a night; the second for a person who waits
-#   cut_off, data_there           is there something of the kind, and can that be seen at all
+#                                 Is there something of the kind, and can that be seen at all? cut_off and data_there of src/tidy-common.sh
 #   update_apps, last_look        the updates, and a last look at the apps that got one
 #   clean_fetched                 a step of the clean-up, see STEPS
 #   dry_updates                   for "--dry-run": which apps a night would look at. It changes nothing
@@ -22,12 +22,6 @@ app_said() { # APP SENTENCE: a line in the journal, and one for the person who w
   journal "$1: $2"
   [ -n "$OUT" ] || printf '  %s: %s\n' "$1" "$2"
 }
-cut_off() { # 0: an update was, and something of it is still to be done
-  local dir
-  [ ! -e "$(state frozen)" ] || return 0
-  for dir in "$COPIES"/kept/*; do ! unfinished "${dir##*/}" || return 0; done
-  return 1
-}
 docker_answers() { timeout 15 docker ps -q >/dev/null 2>&1; }
 left_a_trace() { # 0: something of an update is there. As far as it can be seen without Docker
   local at
@@ -38,7 +32,6 @@ wall_left() { # the network of a rehearsal, and the wall around it. Both are gon
   [ ! -e "$SYS/class/net/$BRIDGE" ] || return 0
   timeout 20 iptables -w 10 -S 2>/dev/null | grep -F "$BRIDGE" >/dev/null
 }
-data_there() { WHY="the folder /DATA is not there, or nothing is in it"; [ -n "$(ls -A "$ROOT/DATA" 2>/dev/null)" ] && WHY=""; }
 something_left() { cut_off || [ -e "$COPIES/try" ] || [ -L "$COPIES/try" ]; }   # that, or the copy of a rehearsal that was killed
 put_right() { # [SECONDS for what comes before the apps]: what an update that was cut off has left. First of all and whatever the settings say; it needs no network, and no clock that is right
   local WHY="" UNREACHED=0 dir open=()
@@ -336,3 +329,5 @@ tidy_back() { # APP [--yes]: the return codes of "back_app"
   [ $rc = 2 ] || write_status again
   return $rc
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

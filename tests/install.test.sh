@@ -262,7 +262,13 @@ sed -i 's/exit 1/{ kill -9 $PPID; exit 1; }/' /tmp/gs-bin/mv   # the power goes:
 t "an update breaks off" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
 rm -r /tmp/gs-bin
 t "the old version lies beside" test ! -e $DIR -a -f $DIR.old/state/mark
-t "a broken update is healed" bash install.sh --yes
+# What a power cut right after it leaves: the new files are on the disk before they take the place of the old ones, and that is before those go.
+mkdir /tmp/gs-bin
+# shellcheck disable=SC2016  # for the shell it starts
+printf '#!/bin/bash\necho "$*$([ ! -d %s.new ] || echo ", new is beside")$([ ! -d %s.old ] || echo ", old is beside")" >>/tmp/gs-synced\nexit 1\n' $DIR $DIR >/tmp/gs-bin/sync; chmod +x /tmp/gs-bin/sync
+t "a broken update is healed, and a \"sync\" that fails holds nothing up" env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+t "the new files go to the disk first, and their place before the old ones are deleted" test "$(grep -F -e "$DIR.new" -e "/etc, old" /tmp/gs-synced | paste -sd '|')" = "-f $DIR.new, new is beside|/etc, old is beside"
+rm -r /tmp/gs-bin /tmp/gs-synced
 t "the state came through" kept
 t "the settings are still there" test -f $DIR/settings.conf
 rm $DIR/settings.conf
@@ -293,6 +299,23 @@ t "and one on a disk that is not connected" grep -q 'may still lie on a disk tha
 t "it has not deleted it" rmdir /media/Kept/.tidyhome/settings /media/Kept/.tidyhome /media/Kept
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" empty
+# A file of it is lost. What only that file could tell is said, and not guessed; what holds it up is only what can be seen of an update.
+K=/DATA/.tidyhome; had_copies="$(ls -d $K 2>/dev/null)"
+bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-copy.sh
+t "uninstall without the file of the copy of the settings" $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "and it says that nobody knows where such a copy lies" grep -q '^Whether a copy of the settings of this server, with passwords and keys in it, .* cannot be told: a file of TidyHome was missing' /tmp/gs-on
+t "nothing is left of it" empty
+bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-move.sh; mkdir -p $K/kept/web; echo 1 >$K/kept/web/started; echo web >$S/frozen
+t "an update is not finished, and the file that would finish it is lost: uninstall is refused" not $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "it names the folder, and installing again as the way out" bash -c "grep -q '$K/kept/web' /tmp/gs-on && grep -q 'Install TidyHome again' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
+t "it does not ask anybody to delete the copies" not grep -q 'delete that folder yourself' /tmp/gs-on
+t "all is still there, and the timer" bash -c "[ -f $G ] && [ -f $K/kept/web/started ] && systemctl is-active $N.timer"
+t "who gives the data up gets out" $G uninstall --data-is-lost; cp /tmp/gs-out /tmp/gs-on; t "and nothing is left of it" empty
+t "and is told not to delete what nobody could judge" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
+rm -r $K/kept; bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-move.sh; mkdir -p $K/kept/web; echo 1 | tee $K/kept/web/started >$K/kept/web/good
+t "an update that came to its end does not hold it up" $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "nor is its copy given free" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
+rm -r $K; [ -z "$had_copies" ] || mkdir -m 700 $K
 # An unknown page from the start: all is there, only the screen waits.
 a="$(find $WWW/assets -name 'Home-*.js' | head -1)"; mount --bind /tmp/home.js "$a"
 bash install.sh --yes >/tmp/gs-on 2>&1; t "an unknown page: installs, no error" test $? = 0

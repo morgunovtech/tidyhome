@@ -17,7 +17,7 @@ Exit code 0: there is an answer, whatever stands in it. Anything else: there is 
 
 `state` is `ok`, `warn`, `bad` or `unknown`. **`unknown` is not `ok`.** `words` say why, and there may be several. New words may come with a new version: go by `state`.
 
-`unknown` at the end names what could not even be listed: `files`, `disks`, `macs`. Something may be missing in `items` then. An item that you know and that is not there, in an answer without `unknown`, is not on the server now.
+`unknown` at the end names what could not even be listed: `files`, `disks`, `macs`, and, if a file of TidyHome is missing, `checks` (the full check) and `copy` (the copy of the settings). Something may be missing in `items` then. An item that you know and that is not there, in an answer without `unknown`, is not on the server now.
 
 | `kind` | One for each | `words` | Figures |
 |---|---|---|---|

@@ -212,12 +212,14 @@ if [ -d "$DIR/state" ]; then
   { chown -R root:root "$NEW/state" && chmod -R u=rwX,go= "$NEW/state"; } 2>/dev/null || unwritten
   [ "$whole" -le "$spare" ] || anew=1
 fi
+timeout 60 sync -f "$NEW" 2>/dev/null || true   # after a power cut the names of files may be there and what is in them not
 # The swap is short and is not broken off in the middle.
 trap '' HUP INT TERM
 ! systemctl is-active --quiet tidyhome.service || stopped=1
 systemctl stop tidyhome.service 2>/dev/null || true
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old" 2>/dev/null || stop "the installed version could not be moved aside. Nothing was changed."
 mv "$NEW" "$DIR" 2>/dev/null || stop "the new files could not be put in their place. Nothing was changed."
+timeout 60 sync "${DIR%/*}" 2>/dev/null || true   # before the old ones go
 NEW=""; rm -rf "$DIR.old"
 [ "$anew" = 0 ] || say "   There is little free room in /etc: the waiting time of the files in the network trash starts anew."
 trap - HUP INT TERM

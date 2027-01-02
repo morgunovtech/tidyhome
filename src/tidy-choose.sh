@@ -1,6 +1,6 @@
 #!/bin/bash
 # Whether an app gets another version tonight, and which one: what must be so before it, the version, the waiting, the download.
-# Read by src/tidy after src/tidy-update.sh; functions only. Whoever calls it holds the lock, has called finish_rest and read_clock,
+# Read by src/tidy after src/tidy-registry.sh, the last of the updates; functions only. Whoever calls it holds the lock, has called finish_rest and read_clock,
 # and keeps the WHY of the clock for itself.
 #   update_app APP    0: it has the newest version it can have now; 1: it has not. WHY says in both cases what became of it, a sentence
 #                     like all others here: no name, no full stop. The list of the apps has been told. MOVED is 1 if a new version was put
@@ -9,7 +9,7 @@
 # Of src/tidy-move.sh it needs
 #   move APP IMAGES   0: the new version works; 1: the old one is back, the new one refused; 2: not known yet; 3: neither works;
 #                     4: nothing was changed
-#   unfinished APP    0: it is in the middle of a change
+#   unfinished APP    0: it is in the middle of a change (this one is of src/tidy-common.sh)
 #   refuse APP VERSION [always], refused APP VERSION, refusals APP (those that hold now, a line each), and their file refused-APP, where "always<TAB>VERSION" is one a person has sent back
 # VERSION is a tag. Where the tag moves it is what the tag pointed at, "sha256:…". The number of the image is refused as well, for the
 # same image may be had under another digest: a registry gives a new one when only an image for another processor changes.
@@ -411,3 +411,5 @@ turned_down() { # APP: its new version does not work here
   for key in "${KEYS[@]}"; do refuse "$1" "$key" || journal "$1: that a version is refused could not be written down"; done
   WHY="$said"; fails "$1"
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

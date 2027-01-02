@@ -117,6 +117,8 @@ unseen() { # what was told and is not there tonight (a USB disk that was unplugg
       [ "$aspect" != mac ] || [[ "$NOT_SEEN" != *macs* ]] || continue
       [[ "$aspect" = @(mac|disk) ]] || [[ "$NOT_SEEN" != *files* ]] || continue
       [ "$aspect" != disk ] || [[ "$NOT_SEEN" != *disks* ]] || continue
+      [[ "$aspect" != @(scrub|check) ]] || [[ "$NOT_SEEN" != *checks* ]] || continue
+      [ "$aspect" != copy ] || [[ "$NOT_SEEN" != *copy* ]] || continue
       limit=$FORGOTTEN owed=-
       [ "$was" = ok ] || { cards+=("$key"); was=ok well=0; }
       well=$((well + 1)); set_health "$key" "$aspect" "$worst" ok "$figure" "$well" - 0 "$name"
@@ -226,3 +228,5 @@ health_line() { # for "check" and "status": without names, people paste it into 
   say+=" ($(ago $(($(now) - at))))"
   if [ "$faults$unknown" = 00 ]; then echo "Health of the disks: $say."; else echo "Health of the disks: $say. Which: $AGAIN health"; fi
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

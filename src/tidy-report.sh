@@ -57,7 +57,7 @@ report_made() { # the JSON of the report
       esac
     done <<<"$FOUND"
     for name in $(tr ' ' '\n' <<<"$NOT_SEEN" | sort -u); do
-      of=Disks; [ "$name" != macs ] || of="Time Machine"; part "$of" unknown "$(unseen_text "$name")"
+      of=Disks; case "$name" in macs) of="Time Machine" ;; copy) of="Copy of the settings" ;; esac; part "$of" unknown "$(unseen_text "$name")"
     done
   fi
   for name in "${PARTS[@]}"; do
@@ -108,3 +108,5 @@ report_line() { # for "status"
     elif [ "$said" = ok ]; then echo ", the last one $(ago $(($(now) - at)))"
     else echo ". The last one did not go out: $(report_why "$said")"; fi)"
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

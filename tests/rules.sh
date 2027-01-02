@@ -52,22 +52,111 @@ twice="$(grep -hoE '^ *[a-z_][a-z_0-9]*\(\)' src/tidyhome src/tidy src/tidy-*.sh
 # A part may be missing, so it calls nothing of another one. What several of them need lies in the core: src/tidyhome, src/tidy, src/tidy-common.sh and
 # src/tidy-disks.sh, and that calls a part only by "if_there" and "there_and". The line STEPS=(…) names functions of parts: "steps" looks whether they
 # are there. "words" are no calls here: "here" is a variable of awk, the others are text, or commands behind "case" in src/tidy.
+# Looked for is a name where a command can stand: at the start of a line, behind ; & | ( { ! ` ), behind a word of the shell as "then", behind A=1. Out of
+# its reach is a call by a variable ("$step") and a name that is handed to somebody as an argument (timeout 5 name): these it does not find.
 # shellcheck disable=SC2016  # a program of awk
-across="$(awk -v words=" here nothing put back finish tidy_health tidy_leave tidy_try tidy_back untold " '
+crossing='
   function of_file(f) { sub(/.*\//, "", f); return (f in brings) ? brings[f] : "core" }
   pass == 1 { if (sub(/^files=/, "")) { m = FILENAME; sub(/.*\//, "", m); n = split($0, f, " "); for (i = 1; i <= n; i++) brings[f[i]] = m }; next }
   pass == 2 { if (match($0, /^[a-z_][a-z_0-9]*\(\)/)) whose[substr($0, 1, RLENGTH - 2)] = of_file(FILENAME); next }
   /^ *#|^STEPS=\(/ { next }
   { here = of_file(FILENAME); t = $0
-    sub(/(  +|\{ )# .*$/, "", t); gsub(/\047[^\047]*\047/, "", t); gsub(/@\([^()]*\)|\(\([^()]*/, "", t); sub(/^ *[a-z_|-]+\)/, "", t)
-    gsub(/(^|[;&|({!`]|[^a-z_](then|do|else|elif|if|while|until|heard)) */, "&\001", t)
-    if (here != "core") gsub(/[^a-z_](if_there|there_and) */, "&\001", t)
+    sub(/(  +|\{ )# .*$/, "", t)
+    while (match(t, /trap +(\047[^\047]*\047|"[^"]*")/)) {   # what stands there is run, and no text
+      w = substr(t, RSTART, RLENGTH); sub(/^trap +./, "", w); t = substr(t, 1, RSTART - 1) "; " substr(w, 1, length(w) - 1) " ;" substr(t, RSTART + RLENGTH) }
+    gsub(/[A-Za-z]\047[st] /, " ", t)   # the one in "it is not so" when it is written short: no quotation begins there
+    gsub(/\047[^\047]*\047/, "", t); gsub(/@\([^()]*\)|\(\([^()]*/, "", t); gsub(/\$\{/, "$", t); gsub(/=\(\)/, "=", t)
+    sub(/^ *("[^"()$]*"|[^ ()"$])+\)/, "", t); gsub(/(;;| in) *("[^"()$]*"|[^ ()"$])+\)/, "; ", t)   # what "case" compares with
+    gsub(/[;&|({!`)]/, "&\001", t); t = "\001" t
+    # One after the other: each of these leaves the next word where a command can stand.
+    while (gsub(/\001 *(then|do|else|elif|if|while|until|heard|trap) +/, "\001", t) || gsub(/\001 *[A-Za-z_][A-Za-z_0-9]*=("[^"]*"|[^ "\001])* +/, "\001", t) ||
+      (here != "core" && gsub(/\001 *(if_there|there_and) +/, "\001", t))) ;
     n = split(t, part, "\001")
-    for (i = 2; i <= n; i++) if (match(part[i], /^[a-z_][a-z_0-9]*/)) {
-      w = substr(part[i], 1, RLENGTH)
-      if (substr(part[i], RLENGTH + 1) ~ /^([ ;)|&}]|$)/ && (w in whose) && whose[w] != here && whose[w] != "core" && index(words, " " w " ") == 0)
-        print FILENAME ":" FNR ": " here " calls " w " of " whose[w] } }' pass=1 src/modules/* pass=2 src/tidyhome src/tidy src/tidy-*.sh pass=3 src/tidyhome src/tidy src/tidy-*.sh)"
-[ -z "$across" ] || no "a part calls another one, which may not be there: $across"
+    for (i = 2; i <= n; i++) if (match(part[i], /^ *[a-z_][a-z_0-9]*/)) {
+      w = substr(part[i], 1, RLENGTH); sub(/^ */, "", w)
+      if (substr(part[i], RLENGTH + 1) ~ /^([ ;)|&}"<>`]|$)/ && (w in whose) && whose[w] != here && whose[w] != "core" && index(words, " " w " ") == 0)
+        print FILENAME ":" FNR ": " here " calls " w " of " whose[w] } }'
+across() { # FOLDER AWK…: the calls in its src
+  ( cd "$1" && shift && "$@" -v words=" here nothing put back finish tidy_health tidy_leave tidy_try tidy_back untold " "$crossing" \
+    pass=1 src/modules/* pass=2 src/tidyhome src/tidy src/tidy-*.sh pass=3 src/tidyhome src/tidy src/tidy-*.sh ) || echo "it could not be looked at"; }
+found="$(across . awk)"
+[ -z "$found" ] || no "a part calls another one, which may not be there: $found"
+# The same rule over a small made-up tree: each line of "calls" has to be found, and none of "fine". With each awk there is here, for all are in use somewhere.
+made="$(mktemp -d)" || exit 1
+mkdir -p "$made/src/modules"; echo 'files=tidy-health.sh' >"$made/src/modules/health"; echo 'files=tidy-trash.sh tidy-more.sh' >"$made/src/modules/trash"
+printf '%s\n' 'health_off() {' '  :' '}' >"$made/src/tidy-health.sh"; echo 'tell() { :; }' >"$made/src/tidy"; : >"$made/src/tidyhome"
+cat >"$made/src/tidy-trash.sh" <<'X'
+health_off
+  health_off || return
+! health_off
+a || health_off
+a && health_off "$1"
+x="$(health_off)"
+x=$(health_off | wc -l)
+health_off >/dev/null
+health_off 2>&1
+( health_off )
+{ health_off; }
+if true; then health_off; fi
+for i in a; do health_off; done
+if health_off; then :; fi
+if ! health_off; then :; fi
+while health_off; do :; done
+until health_off; do :; done
+else health_off
+then health_off
+  elif health_off; then
+*) health_off ;;
+  "a") health_off ;;
+  x1) health_off ;;
+  a|"b c") health_off ;;
+  case "$1" in a) health_off ;; esac
+  case "$1" in a) : ;; b) health_off ;; esac
+trap health_off EXIT
+trap 'health_off' EXIT
+trap "health_off" EXIT
+trap 'a; health_off; exit 1' INT; a
+A=1 health_off
+A="b c" B= health_off
+if A=1 health_off; then :; fi
+echo "it is ZimaOS's own"; health_off; echo 'x'
+if_there health_off
+a; there_and health_off && b
+x=`health_off`
+X
+cat >"$made/src/tidy-more.sh" <<'X'
+# health_off
+a   # then health_off
+echo health_off
+echo "health_off"
+echo 'a; health_off'
+health_off=1
+x=health_off
+health_offer
+tell health_off
+more() { tell; }
+[ "$a" = health_off ]
+case "$1" in health_off) a ;; esac
+  health_off) a ;;
+echo "$health_off ${health_off}"
+X
+want="$(grep -n . "$made/src/tidy-trash.sh" | cut -d: -f1 | sed 's/^/trash:/' | xargs)"
+for i in awk mawk gawk "busybox awk"; do
+  command -v "${i%% *}" >/dev/null || continue
+  # shellcheck disable=SC2086  # a program, and perhaps a word for it
+  found="$(across "$made" $i 2>&1 | sed -E 's/^src\/tidy-([a-z]*)\.sh:([0-9]*): trash calls health_off of health$/\1:\2/' | sort -t: -k1,1 -k2,2n | xargs)"
+  [ "$found" = "$want" ] || no "the rule about calls is wrong with \"$i\" (each line of its own test, and no other): $(diff <(tr ' ' '\n' <<<"$want") <(tr ' ' '\n' <<<"$found") | grep '^[<>]' | xargs)"
+done
+# The core may ask for a part by the door alone.
+printf '%s\n' 'if_there health_off' 'if there_and health_off; then health_off; fi' >"$made/src/tidy"
+[ "$(across "$made" awk | grep -c '^src/tidy:')" = 1 ] || no "the rule about calls does not know the door of the core"
+rm -r "$made"
+# The loader in src/tidy sees by the last line of a file that it has read all of it. A file that was cut off between two functions reads well otherwise.
+# shellcheck disable=SC2016  # the line as it stands there
+for i in src/tidy-*.sh; do
+  [ "$(tail -n 1 "$i")" = ': "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing' ] && [ "$(grep -c READ_TO_END "$i")" = 1 ] ||
+    no "$i does not end with the line by which src/tidy knows that it was read to its end"
+done
 # A wrong name behind the door would be a part that is never there, and nobody would hear of it.
 # shellcheck disable=SC2013,SC2016  # names, one a line; and one that src/tidy writes with its $
 for i in $(grep -hvE '^ *#|^(if_there|there_and)\(\)' src/tidyhome src/tidy src/tidy-*.sh | sed 's/  *# .*//' | grep -oE '\b(if_there|there_and) +"?[a-z_$][a-z_0-9$]*' | sed 's/.* "*//' | sort -u); do

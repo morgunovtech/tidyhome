@@ -270,3 +270,5 @@ clean_trash() {
   esac
   return $((rc | stuck))
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

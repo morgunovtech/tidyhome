@@ -3,7 +3,7 @@
 # folders must be copied so that the way back is whole. It only reads; the updates themselves are not here.
 # Read by src/tidy after src/tidyhome and src/tidy-common.sh. PROC and plain are of the first, LOCK of src/tidy. Of src/tidy-common.sh it
 # uses ROOT, APPS, dock, described and mounts, and how an app is read and runs: desk, DESK, read_spec, compose, own_boxes, holds, runs,
-# WORDS and is_true. "floating" is of src/tidy-registry.sh.
+# WORDS, is_true and floating.
 #
 # APP is always the name of a folder in $APPS. One rule for all of it: what cannot be told is a no.
 # A no has a reason, a plain sentence without a name, a path or an address, and without a full stop:
@@ -1099,3 +1099,5 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
     nap_short
   done
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing
