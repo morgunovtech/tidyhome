@@ -177,3 +177,5 @@ tidy_copy() { # by hand
   echo "$COPY_FILES files with the settings of this server were copied to $SETTINGS_COPY/.tidyhome/settings"
   echo "Passwords and keys are among them: that folder is open to root only. To see whether it is whole: cd there as root, then sha256sum -c --quiet SHA256SUMS"
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

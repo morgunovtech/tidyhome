@@ -35,7 +35,7 @@ bash install.sh --dry-run >/tmp/gs-on; t "a dry run says who brings updates" gre
 # Who agrees reads first what goes, when, and what never does. The numbers are those of the code, not of this test.
 plan() { bash install.sh --dry-run 2>&1 | tr -s ' \n' ' '; }
 says() { [[ "$(plan)" == *"$1"* ]]; }
-mb() { echo $(($(grep -oE "\b$1=[0-9]+" src/tidy-clean.sh | head -1 | cut -d= -f2) / 1000000)); }
+mb() { echo $(($(grep -ohE "\b$1=[0-9]+" src/tidy-common.sh src/tidy-docker.sh | head -1 | cut -d= -f2) / 1000000)); }
 t "the numbers are read from the code" test "$(mb LOG_MAX) $(mb LOG_KEPT)" = "100 10"
 t "the plan: when" says "Every night, from 04:30 on:"
 t "the plan: images and build cache" says "Docker images that nothing here has needed for 7 days, and build cache as old"
@@ -55,6 +55,27 @@ t "installs" bash install.sh --yes
 t "check says it is on" $G check
 $G check >/tmp/gs-on; t "check: how it was installed, and that nobody looks" test "$(grep -cE 'Installed with install.sh|nobody is looking now' /tmp/gs-on)" = 2
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
+# What each part says of itself is there for everybody: "check" is asked without root too.
+t "the files of the parts can be read by everybody, and changed by nobody else" test "$(stat -c %a $DIR/modules $DIR/modules/updates | xargs)" = "755 644"
+# shellcheck disable=SC2016  # for the shell it starts
+parts() { "$@" bash -c '. /etc/tidyhome/tidyhome; modules; night_files; of_module updates name; echo $?' 2>&1; }
+t "who is not root reads the same of them" test "$(parts runuser -u nobody --)" = "$(parts env)" -a "$(parts env | tail -1)" = 0
+night_said() { "$@" $G check | grep '^Night service:'; }
+t "and hears the same of the night service" test "$(night_said runuser -u nobody --)" = "$(night_said env)" -a -n "$(night_said env)"
+# A file of a part is missing from what is to be installed.
+mkdir /tmp/gs-part; cp -R install.sh src /tmp/gs-part/; rm /tmp/gs-part/src/modules/docker; was="$(stat -c %i $DIR) $(cd $DIR && find . -type f -exec sha256sum {} + | sort)"
+t "a part is missing: it is not installed" not bash /tmp/gs-part/install.sh --yes
+cp /tmp/gs-out /tmp/gs-on; t "a part is missing: says what, and nothing else" test "$(cat /tmp/gs-on)" = "Not installed: tidy-docker.sh belongs to no part: a file in modules is missing."
+t "a part is missing: what was installed is as it was" test "$(stat -c %i $DIR) $(cd $DIR && find . -type f -exec sha256sum {} + | sort)" = "$was" -a ! -e $DIR.new
+cp src/modules/docker /tmp/gs-part/src/modules/
+for i in tidy tidy-trash.sh tidyhome; do   # cut off between two functions: the rest still reads as a program
+  head -n "$(grep -n '^}$' src/$i | tail -n 2 | head -n 1 | cut -d: -f1)" src/$i >/tmp/gs-part/src/$i
+  t "$i is cut off: it can be read" bash -n /tmp/gs-part/src/$i; t "$i is cut off: it is not installed" not bash /tmp/gs-part/install.sh --yes
+  cp /tmp/gs-out /tmp/gs-on; t "$i is cut off: says so, and nothing else" test "$(cat /tmp/gs-on)" = "Not installed: $i is damaged."
+  cp src/$i /tmp/gs-part/src/$i
+done
+t "a part is cut off: what was installed is as it was" test "$(stat -c %i $DIR) $(cd $DIR && find . -type f -exec sha256sum {} + | sort)" = "$was" -a ! -e $DIR.new
+rm -r /tmp/gs-part
 t "the night service starts with the server" systemctl is-enabled $N.timer
 t "and waits for the night" systemctl is-active $N.timer
 more="tidyhome-verify.timer tidyhome-report.timer"   # the full check of the disks and the report
@@ -249,7 +270,13 @@ sed -i 's/exit 1/{ kill -9 $PPID; exit 1; }/' /tmp/gs-bin/mv   # the power goes:
 t "an update breaks off" not env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
 rm -r /tmp/gs-bin
 t "the old version lies beside" test ! -e $DIR -a -f $DIR.old/state/mark
-t "a broken update is healed" bash install.sh --yes
+# What a power cut right after it leaves: the new files are on the disk before they take the place of the old ones, and that is before those go.
+mkdir /tmp/gs-bin
+# shellcheck disable=SC2016  # for the shell it starts
+printf '#!/bin/bash\necho "$*$([ ! -d %s.new ] || echo ", new is beside")$([ ! -d %s.old ] || echo ", old is beside")" >>/tmp/gs-synced\nexit 1\n' $DIR $DIR >/tmp/gs-bin/sync; chmod +x /tmp/gs-bin/sync
+t "a broken update is healed, and a \"sync\" that fails holds nothing up" env PATH="/tmp/gs-bin:$PATH" bash install.sh --yes
+t "the new files go to the disk first, and their place before the old ones are deleted" test "$(grep -F -e "$DIR.new" -e "/etc, old" /tmp/gs-synced | paste -sd '|')" = "-f $DIR.new, new is beside|/etc, old is beside"
+rm -r /tmp/gs-bin /tmp/gs-synced
 t "the state came through" kept
 t "the settings are still there" test -f $DIR/settings.conf
 rm $DIR/settings.conf
@@ -280,6 +307,60 @@ t "and one on a disk that is not connected" grep -q 'may still lie on a disk tha
 t "it has not deleted it" rmdir /media/Kept/.tidyhome/settings /media/Kept/.tidyhome /media/Kept
 t "uninstall: ZimaOS's own page to the byte" test "$(sum)" = "$before"
 t "uninstall: no files, no service, no layouts, no mounts, no night" empty
+# A file of it is lost. What only that file could tell is said, and not guessed; what holds it up is only what can be seen of an update.
+K=/DATA/.tidyhome; had_copies="$(ls -d $K 2>/dev/null)"
+bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-copy.sh
+t "uninstall without the file of the copy of the settings" $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "and it says that nobody knows where such a copy lies" grep -q '^Whether a copy of the settings of this server, with passwords and keys in it, .* cannot be told: a file of TidyHome was missing' /tmp/gs-on
+t "nothing is left of it" empty
+bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-move.sh; [ -d $S ] || mkdir -m 700 $S; mkdir -p $K/kept/web; echo 1 >$K/kept/web/started; echo web >$S/frozen
+t "an update is not finished, and the file that would finish it is lost: uninstall is refused" not $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "it names the folder, and installing again as the way out" bash -c "grep -q '$K/kept/web' /tmp/gs-on && grep -q 'Install TidyHome again' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
+t "it does not ask anybody to delete the copies" not grep -q 'delete that folder yourself' /tmp/gs-on
+t "all is still there, and the timer" bash -c "[ -f $G ] && [ -f $K/kept/web/started ] && systemctl is-active $N.timer"
+t "who gives the data up gets out" $G uninstall --data-is-lost; cp /tmp/gs-out /tmp/gs-on; t "and nothing is left of it" empty
+t "and hears once more which app may still be paused" test "$(grep -c '^  web was paused for an update, and may be so still' /tmp/gs-on)" = 1
+t "and is told not to delete what nobody could judge" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
+rm -r $K/kept; bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-move.sh; mkdir -p $K/kept/web; echo 1 | tee $K/kept/web/started >$K/kept/web/good
+t "an update that came to its end does not hold it up" $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "nor is its copy given free" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
+# The night service itself is gone, empty, or cut off where the rest still reads as a program: one case. Nobody can look, so the removal goes through and says so.
+for i in "gone" "empty" "cut off between two functions" "cut off in a function"; do
+  bash install.sh --yes >/dev/null 2>&1; [ -d $S ] || mkdir -m 700 $S; mkdir -p $K/kept/web; echo 1 >$K/kept/web/started; rm -f $K/kept/web/good; echo web >$S/frozen
+  case "$i" in
+    gone) rm $DIR/tidy ;;
+    empty) : >$DIR/tidy ;;
+    *between*) head -n "$(grep -n '^}$' src/tidy | sed -n 20p | cut -d: -f1)" src/tidy >$DIR/tidy; t "the night service is $i: it can be read" bash -n $DIR/tidy ;;
+    *) head -n "$(($(grep -n '^}$' src/tidy | sed -n 20p | cut -d: -f1) - 1))" src/tidy >$DIR/tidy; t "the night service is $i: it cannot be read" not bash -n $DIR/tidy ;;
+  esac
+  t "the night service is $i: uninstall goes through" $G uninstall; cp /tmp/gs-out /tmp/gs-on; t "the night service is $i: nothing is left of it" empty
+  t "the night service is $i: says that it could not look" grep -q '^  Whether an update of an app was cut off cannot be told' /tmp/gs-on
+  t "the night service is $i: nobody is asked to delete the newest data" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on && [ -f $K/kept/web/started ]"
+  t "the night service is $i: the app that may be paused is named" grep -q '^  web was paused for an update, and may be so still' /tmp/gs-on
+  t "the night service is $i: nor does it keep silent about the copy of the settings" grep -q '^Whether a copy of the settings of this server' /tmp/gs-on
+done
+# The look itself is killed, as when memory has run out: that says nothing of the files, and the next time it may come to its end.
+rm -r $K; bash install.sh --yes >/dev/null 2>&1
+# shellcheck disable=SC2016  # for the program it is put into
+sed -i '1a [ "${1:-}" != leave ] || kill -9 $$' $DIR/tidy; echo >>$DIR/tidy   # an empty line at the end is no damage
+t "the look is killed: uninstall is refused" not $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "the look is killed: why, and what to do" grep -q 'was broken off itself.*Nothing was removed\. Run this again\.$' /tmp/gs-on
+t "the look is killed: not a word of a damaged file" not grep -qE 'damaged|Install TidyHome again|data-is-lost' /tmp/gs-on
+t "the look is killed: all is still there, and the timer" bash -c "[ -f $G ] && systemctl is-active $N.timer"
+sed -i 2d $DIR/tidy; t "and the next time it goes through, with an empty line at the end of the night service" $G uninstall; cp /tmp/gs-out /tmp/gs-on; t "and nothing is left of it" empty
+t "and it could look" not grep -q 'cannot be told' /tmp/gs-on
+mkdir -p $K/kept/web; echo 1 >$K/kept/web/started
+# What all of the night leans on is lost: it cannot look either, but it can say so. Installed again, it can.
+for i in common disks; do
+  bash install.sh --yes >/dev/null 2>&1; if [ $i = common ]; then rm $DIR/tidy-$i.sh; else sed -i '$d' $DIR/tidy-$i.sh; fi
+  t "without tidy-$i.sh: uninstall is refused" not $G uninstall; cp /tmp/gs-out /tmp/gs-on
+  t "without tidy-$i.sh: it claims nothing about an update" not grep -q 'Something of an update' /tmp/gs-on
+  t "without tidy-$i.sh: why, and both ways out" bash -c "grep -q 'is missing or damaged.*Nothing was removed.*Install TidyHome again' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
+  t "without tidy-$i.sh: all is still there, and the timer" bash -c "[ -f $G ] && systemctl is-active $N.timer"
+  t "without tidy-$i.sh: who gives the data up gets out" $G uninstall --data-is-lost; cp /tmp/gs-out /tmp/gs-on; t "without tidy-$i.sh: nothing is left of it" empty
+  t "without tidy-$i.sh: nobody is asked to delete what could not be judged" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
+done
+rm -r $K; [ -z "$had_copies" ] || mkdir -m 700 $K
 # An unknown page from the start: all is there, only the screen waits.
 a="$(find $WWW/assets -name 'Home-*.js' | head -1)"; mount --bind /tmp/home.js "$a"
 bash install.sh --yes >/tmp/gs-on 2>&1; t "an unknown page: installs, no error" test $? = 0
@@ -292,6 +373,7 @@ umount "$a"; $G uninstall >/dev/null
 mkdir $DIR; cp -R src/tidyhome src/home.js src/home.css src/fonts $DIR/; echo FULL_WARN=60 >$DIR/settings.conf
 cp src/tidyhome.service /etc/systemd/system/; systemctl daemon-reload; $G on >/dev/null
 t "over a version without it" bash install.sh --yes
+t "what the parts say of themselves, which it had not, is there now" diff -r src/modules $DIR/modules
 t "its settings are kept" grep -q FULL_WARN=60 $DIR/settings.conf
 t "and the night service is on" systemctl is-active $N.timer
 # Back to such a version: the units stay, and do nothing.
@@ -441,6 +523,73 @@ t "waited for its end" test -e /tmp/gs-night
 t "no night can begin while the files are removed" test -e /tmp/gs-locked
 /bin/rm -rf /tmp/gs-night /tmp/gs-locked /tmp/gs-bin
 t "and left nothing" empty
+# The way back to the release before the parts, 1.6.0: it finds all that a night of this version remembers, under the same names, and goes on with it.
+B="${TIDYHOME_BEFORE:-}"   # a folder with the files of that release, see tests/README.md
+if [ -z "$B" ]; then echo "skip  THE WAY BACK TO 1.6.0 IS NOT TESTED: TIDYHOME_BEFORE names no folder with that release, see tests/README.md"
+else
+  # shellcheck disable=SC2329  # "t" calls it
+  night_of() { # FOLDER of a release: installed, with all switched on that leaves something in the state, and one night
+    bash "$1/install.sh" --yes && printf 'VERIFY=1\nSETTINGS_COPY=/media/Films\n' >"$DIR/settings.conf" && mkdir -p /DATA/.trash/smb/Share && echo x >/DATA/.trash/smb/Share/old && systemctl start "$N.service"
+  }
+  programs() { (cd $DIR && find . -path ./state -prune -o -print | sort); }
+  remembered() { (cd $S && find . -type f -exec sha256sum {} + | sort -k2); }
+  ages() { (cd $S && tail -n +1 since updates-since verify-since seen-disks && zcat seen-files-*); }   # since when something is so: what begins anew here waits for weeks once more
+  t "the release before is there" test "$(bash "$B/src/tidyhome" version)" = 1.6.0
+  t "1.6.0: a night" night_of "$B"; t "1.6.0: it went well" state ok
+  names="$(ls -A $S)" had="$(programs)"; echo "      $(xargs <<<"$names")"
+  t "1.6.0: it remembers something of each kind" test "$(grep -cE '^(since|updates-since|verify-since|seen-disks|seen-files-.*\.gz|copy-places|health)$' <<<"$names")" -ge 7
+  $G uninstall >/dev/null 2>&1; rm -rf /media/Films/.tidyhome; t "1.6.0: nothing is left of it" empty
+  t "this version on the same bench: a night" night_of .; t "this version: it went well" state ok
+  t "the state has the same names" diff <(echo "$names") <(ls -A $S)
+  # What only apps, a full check of a disk and a copy that was made leave there, in the form this version writes it. Both must say the same of it.
+  mkdir -p /var/lib/casaos/apps/{web,films,notes}; T=$EPOCHSECONDS
+  # shellcheck disable=SC1091,SC2034  # its own file, and its functions read these
+  ( . $DIR/tidy; tidy_settings; set -e
+    RECORDS=(); record web down $((T - 7200)) 0 "it does not answer as it did before"; record films skipped $((T - 7200)) 0 "its data are in a volume"
+    record notes stale $((T - 9 * 86400)) 0 "its registry was not reached"; write_status ok
+    keep verify "$(health_key scrub one)"$'\tscrub\t'$((T - 86400))$'\tmended\t3\n'"$(health_key check two)"$'\tcheck\t'$((T - 86400))$'\tok\t-'
+    keep copy $((T - 3600))$'\t'$((T - 3600))$'\t-\t/media/Films' ); t "marks of apps, checks and a copy are laid" test $? = 0
+  # shellcheck disable=SC1091,SC2034,SC2329  # the file of the version that is on, and what its functions read
+  told_of() { # all that is said of them, without the second of now and the number of the version
+    $G tidy status | grep -v '^The next'; $G check | tail -n +2
+    ( . $DIR/tidy; tidy_settings; now() { echo "$T"; }; ITEMS="" FOUND=""; verified scrub one sda One; verified check two md0 Two; look_at_copy; echo "$ITEMS"; echo "$FOUND" )
+    $G figures | jq -c .tidy
+  }
+  told="$(told_of 2>&1)"; printf '%s\n' "$told" | sed 's/^/      /'
+  t "this version tells of each of them" test "$(grep -cE '^  web is down: it does not answer|^  films is not updated: its data|^  notes could not be updated|^1 app is down|^The settings of this server were copied|"found":3|"kind":"check"|"reasons":\{.*"films":"its data' <<<"$told")" -ge 8
+  was="$(remembered)"; t "1.6.0 over it" bash "$B/install.sh" --yes
+  t "1.6.0 is on" test "$($G version)" = 1.6.0
+  t "the state is the same to the byte" diff <(echo "$was") <(remembered)
+  t "and it says the same of the apps, the checks and the copy" diff <(echo "$told") <(told_of 2>&1)
+  rm -r /var/lib/casaos/apps/{web,films,notes}
+  t "no file of this version is left beside it" diff <(echo "$had") <(programs)
+  t "nor one of those that 1.6.0 has not" test -z "$(ls -d $DIR/modules $DIR/tidy-{common,disks,docker,trash,tonight}.sh 2>/dev/null)"
+  was="$(ages)"; t "1.6.0: the next night" systemctl start $N.service; t "1.6.0: it goes on well" state ok
+  t "and no time of waiting begins anew" diff <(echo "$was") <(ages)
+  t "1.6.0 takes itself away" $G uninstall; rm -rf /media/Films/.tidyhome /DATA/.trash; t "and leaves nothing" empty
+fi
+# The program itself is damaged or lost: to install again is the cure, and nothing of what the owner has set or the nights have seen goes with it.
+bash install.sh --yes >/dev/null 2>&1; printf 'UPDATE_SKIP=web\nTRASH_DAYS=60\n' >$DIR/settings.conf; chmod 600 $DIR/settings.conf
+systemctl start $N.service; mine() { (cd $DIR && stat -c '%a %n' settings.conf state && find settings.conf state -type f -exec sha256sum {} + | sort -k2); }; was="$(mine)"
+for i in "cut off in a function" "cut off between two functions" "full of zeros" "empty" "lost"; do
+  # In another file that takes its place, for the service still reads the old one.
+  case "$i" in
+    *"in a"*) head -n "$(($(grep -n '^uninstall() ' src/tidyhome | cut -d: -f1) + 5))" src/tidyhome >/tmp/gs-half; t "tidyhome is $i: it cannot be read" not bash -n /tmp/gs-half ;;
+    *between*) head -n "$(($(grep -n '^uninstall() ' src/tidyhome | cut -d: -f1) - 1))" src/tidyhome >/tmp/gs-half ;;
+    *zeros) head -c "$(stat -c %s src/tidyhome)" /dev/zero >/tmp/gs-half ;;
+    *) : >/tmp/gs-half ;;
+  esac
+  if [ "$i" = lost ]; then rm $G; else mv /tmp/gs-half $G; fi
+  t "tidyhome is $i: it is installed again" bash install.sh --yes; cp /tmp/gs-out /tmp/gs-on
+  t "tidyhome is $i: it says what is replaced, and nothing of Bash's" bash -c "grep -q 'A damaged version is replaced, its settings stay' /tmp/gs-on && ! grep -qE 'line [0-9]+:|cannot execute|syntax' /tmp/gs-on"
+  t "tidyhome is $i: the settings and the state are the same to the byte" diff <(echo "$was") <(mine)
+  t "tidyhome is $i: all is well after it" $G check; t "tidyhome is $i: the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
+done
+t "and it goes away whole" $G uninstall; t "to ZimaOS's own page" test "$(sum)" = "$before"; t "and leaves nothing behind" empty
+for i in notes tidy state; do   # one name that anybody may use is no sign of ours
+  mkdir $DIR; if [ $i = state ]; then mkdir $DIR/state; else echo mine >$DIR/$i; fi
+  t "a stranger's folder with $i in it is refused" not bash install.sh --yes; t "and is as it was" test "$(ls -A $DIR)" = $i; rm -r $DIR
+done
 # As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
 M=/usr/share/tidyhome
 mkdir $M; cp -R src install.sh $M/; bash src/tidyhome version >$M/VERSION; cp module/tidyhome-module.service /run/systemd/system/; systemctl daemon-reload

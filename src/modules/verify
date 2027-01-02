@@ -1,0 +1,9 @@
+# A part of TidyHome: what it is and what belongs to it. Lines NAME=VALUE, read as text and never run.
+name=Full disk check
+says=reads every disk twice a month and compares what it finds
+risk=reads disks for hours
+key=VERIFY
+missing=0
+files=tidy-verify.sh tidyhome-verify.service tidyhome-verify.timer
+needs=btrfs or an array, and Disk alerts
+order=6

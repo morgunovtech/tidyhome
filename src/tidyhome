@@ -15,7 +15,7 @@
 #                        uninstall --data-is-lost: also without /DATA, when that disk is lost for good
 # For the service only: lay, live, bare.
 set -u
-VERSION=1.6.0
+VERSION=1.7.0
 # The versions of ZimaOS it was tried on. On another one it looks for every mark it relies on (known_page).
 TESTED="1.8.1"
 
@@ -54,6 +54,93 @@ settings() {
       ONLY_TESTED) [[ ! "$v" =~ ^[01]$ ]] || ONLY_TESTED=$v ;;
     esac
   done <"$HERE/settings.conf"
+}
+
+# --- the parts of TidyHome. Each has a file in the folder "modules" that says what it is and what belongs to it, in lines NAME=VALUE: read
+# as text, never run. What belongs to all of them, and to the night itself, stands here.
+CORE="tidyhome tidy tidy-common.sh tidy-disks.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service"
+read_module() { # NAME: its lines, into "said" of the caller. 1: it cannot be read, whole and in one sense; 2: no part is called so (a copy an editor has left)
+  local LC_ALL=C k v line plain='[A-Za-z0-9][A-Za-z0-9._-]*'
+  said=()
+  [[ "$1" =~ ^[a-z]+$ ]] || return 2
+  [ -f "$HERE/modules/$1" ] && [ -r "$HERE/modules/$1" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}" k="${line%%=*}" v="${line#*=}"
+    [[ "$line" = *=* && "$k" =~ ^[a-z]+$ ]] || continue
+    [ -z "${said[$k]+x}" ] || return 1   # two lines of one name: which one counts?
+    said[$k]="$v"
+  done <"$HERE/modules/$1"
+  for k in name says risk files order; do [ -n "${said[$k]:-}" ] || return 1; done
+  [[ "${said[files]}" =~ ^$plain(\ $plain)*$ && "${said[order]}" =~ ^[1-9][0-9]{0,2}$ ]]   # names only: nothing from another folder
+}
+modules() { # the names of the parts, in their order. 1: there are none, or one cannot be read; the others are named all the same
+  local file name answer=0 row=(); local -A said
+  for file in "$HERE"/modules/*; do
+    name="${file##*/}"; read_module "$name"
+    case $? in 0) row[said[order]]+="$name"$'\n' ;; 1) answer=1 ;; esac
+  done
+  printf %s "${row[@]}"
+  [ ${#row[@]} != 0 ] && return $answer
+}
+of_module() { # NAME KEY: what stands there. 1: no such line, or it cannot be read
+  local -A said
+  read_module "$1" && [ -n "${said[$2]+x}" ] && printf '%s\n' "${said[$2]}"
+}
+night_files() { # what the night reads of the parts, in their order. 1: a part cannot be read or its card is gone, or one of these files is not there,
+  # empty or named by two parts. Of each part only what stands before such a file is named, for what comes after it leans on it. Each once
+  # TIDYHOME_ONLY: these parts and no others, only for a test
+  local name names file seen=" " answer=0; local -A said
+  names="$(modules)" || answer=1
+  [ -z "${TIDYHOME_ONLY+x}" ] || names="$TIDYHOME_ONLY" answer=0
+  for name in $names; do
+    read_module "$name" || answer=1
+    for file in ${said[files]:-}; do
+      [[ "$file" = tidy-*.sh ]] || continue
+      [[ "$seen" != *" $file "* ]] && [ -f "$HERE/$file" ] && [ -s "$HERE/$file" ] || { answer=1; break; }
+      seen+="$file "; echo "$file"
+    done
+  done
+  [ -n "${TIDYHOME_ONLY+x}" ] || [ -z "$(nobodys "$CORE$seen" "$HERE"/tidy-*.sh)" ] || answer=1
+  return $answer
+}
+behind() { # FILE of a part -> the files that are named after it there
+  local name; local -A said
+  for name in $(modules); do
+    read_module "$name" && [[ " ${said[files]} " = *" $1 "* ]] || continue
+    name=" ${said[files]} "; echo "${name#*" $1 "}"
+  done
+}
+nobodys() { # NAMES FILE…: those of these files that are not among the names. A part whose card is not there at all is known by what it has left
+  local file
+  for file in "${@:2}"; do [ ! -e "$file" ] || [[ " $1 " = *" ${file##*/} "* ]] || echo "${file##*/}"; done
+}
+last_line() { awk 'NF { line = $0 } END { print line }' "$1"; }   # FILE: its last one with something in it, for an editor may leave empty ones behind it
+# shellcheck disable=SC2016  # the last line as it stands there
+entire() { # FILE of the night, or any other: 1, its end is missing. See READ_TO_END in src/tidy, and NIGHT_ENDS
+  case "$1" in
+    tidy) night_whole ;;
+    tidy-*.sh) [[ "$(last_line "$HERE/$1")" = ': "${READ_TO_END:=1}"'* ]] ;;
+  esac
+}
+files() { # all that has to be there before it is installed or packed, and no program of the night cut off. 1: something is not, and what is said on stderr
+  local file name all="$CORE" answer=0; local -A said
+  for file in "$HERE"/modules/*; do
+    read_module "${file##*/}"
+    [ $? != 1 ] || { echo "modules/${file##*/} cannot be read." >&2; answer=1; }
+  done
+  for name in $(modules); do read_module "$name" && all+=" ${said[files]}"; done
+  [ "$all" != "$CORE" ] || [ $answer = 1 ] || { echo "modules is missing." >&2; answer=1; }
+  for name in $all; do
+    echo "$name"
+    # A folder has no dot in its name, and something in it.
+    if [ -d "$HERE/$name" ]; then [[ "$name" != *.* && -n "$(ls -A "$HERE/$name")" ]]; else [ -s "$HERE/$name" ]; fi || { echo "$name is missing." >&2; answer=1; continue; }
+    entire "$name" || { echo "$name is damaged." >&2; answer=1; }
+  done
+  [ $answer = 0 ] || return 1
+  for name in $(nobodys "$all" "$HERE"/tidy-*.sh "$HERE"/*.service "$HERE"/*.timer); do
+    echo "$name belongs to no part: a file in modules is missing." >&2; answer=1
+  done
+  return $answer
 }
 
 # --- the page
@@ -195,7 +282,7 @@ ASK_DISK='(.temperature.current // 0) as $t
    elif raw([197, 198]) > 0 then "sectors"
    elif (.nvme_smart_health_information_log.percentage_used // 0) >= 100 then "worn"
    elif $t >= $hot then "hot" else "ok" end) + " \($t) \(.power_on_time.hours // 0) \(raw([5])) \(raw([197, 198])) \($test)"'
-examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000", and behind that for src/tidy-health.sh
+examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000", and behind that for src/tidy-disks.sh
   # the hours it has run, the sectors it has moved elsewhere, those it cannot read, its own test, and a sum that tells the disk from another one.
   # A sleeping disk is not woken: its last answer stays, with its time. Not that of a disk that had the same letter before.
   local path d out line old new="" hot asked more who file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first
@@ -778,8 +865,10 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
   elif [ -f "/etc/systemd/system/$UNIT" ]; then echo "Installed with install.sh: a new version comes with a new install.sh."
   else echo "Not installed."; fi
   [ ! -e "$HERE/settings.conf" ] || [ -r "$HERE/settings.conf" ] || echo "settings.conf is closed to this user, so what it says is not counted here. With it: sudo /etc/tidyhome/tidyhome check"
-  if [ -f "$HERE/tidy" ]; then
-    late="$(bash "$HERE/tidy" line 2>/dev/null)"
+  # 1: a file is lost that it cannot begin without. What else is lost of the night, "updates" says.
+  late=""; if night_whole; then late="$(bash "$HERE/tidy" line 2>/dev/null)"; else false; fi
+  if [ $? = 1 ]; then echo "$NOT_ALL_THERE Until then no app is updated and nothing is deleted."
+  else
     # Without the full stop behind a command: it is there to be copied.
     case "$late" in "") late="does not answer." ;; *"tidy on"|*"tidy status"|*.service) ;; *) late="$late." ;; esac
     echo "Night service: $late"
@@ -858,8 +947,18 @@ night_back() { # nothing was removed, so the nights go on, and so does who was t
   [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer tidyhome-verify.timer tidyhome-report.timer
   [ "$finish" != active ] || systemctl start tidyhome-finish.service
 }
+# For who has lost a file of the night service, or all of it. What can still be told, and what nobody can.
+NIGHT_ENDS="# The last line: by it src/tidyhome knows that nothing of this file is missing."
+NOT_ALL_THERE="TidyHome is not whole: install it again."
+night_whole() { bash -n "$HERE/tidy" 2>/dev/null && [ "$(last_line "$HERE/tidy")" = "$NIGHT_ENDS" ]; }   # empty or cut off between two functions it would be silent, as if all were well
+nobody_can_tell() { echo "  Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. If $1 is there, do not delete it: the newest data of an app may lie only there." >&2; }   # THE FOLDER OF THE COPIES
+may_be_paused() { # THE MARK "frozen": numbers of containers, and in its last line the name of the app
+  local LC_ALL=C name
+  name="$(tail -n 1 "$1" 2>/dev/null)"; [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && ! "$name" =~ ^[0-9a-f]{64}$ ]] || name="An app"
+  echo "  $name was paused for an update, and may be so still. This shows it: sudo docker ps --filter status=paused. This wakes it: sudo docker unpause NAME"
+} >&2
 uninstall() { # [--data-is-lost]
-  local rc=0 night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  local rc=0 unjudged="" blind="" night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
   trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
@@ -873,11 +972,23 @@ uninstall() { # [--data-is-lost]
   { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
   # An app must not be left in the middle of an update when nobody is there any more to finish it.
-  [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" leave "${1:-}" || rc=$?
+  # 3: with a file of TidyHome lost nobody can tell what the copies are, and nothing was seen that holds this up. 4: it could not even look.
+  # Any other code is none of its own: it was killed, and says nothing about the files.
+  if night_whole; then bash "$HERE/tidy" leave "${1:-}" || rc=$?; else blind=1; fi
+  [ "$rc ${1:-}" != "4 --data-is-lost" ] || blind=1
+  [ -z "$blind" ] || { rc=3; nobody_can_tell "$copies"; }
+  [ $rc != 3 ] || rc=0 unjudged=1
   [ $rc = 0 ] || {
     night_back
-    if [ $rc = 2 ]; then echo "Nothing was removed." >&2; else echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." >&2; fi
+    case $rc in
+      1) echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." ;;
+      2) echo "Nothing was removed." ;;
+      4) echo "Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. Nothing was removed. Install TidyHome again, that changes nothing of your apps, then run this again."
+        echo "Only if the data of your apps are lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost" ;;
+      *) echo "The look whether an update of an app was cut off was broken off itself, perhaps because memory ran out. Nothing was removed. Run this again." ;;
+    esac >&2
     return 1; }
+  [ -z "$unjudged" ] || [ ! -e /etc/tidyhome/state/frozen ] || may_be_paused /etc/tidyhome/state/frozen   # the mark goes, and with it who would wake it
   trap '' INT TERM   # a few seconds from here to the end, and half of it is no good state
   screen="$(systemctl is-enabled "$UNIT" 2>/dev/null)"
   systemctl disable --now "$UNIT" 2>/dev/null
@@ -887,7 +998,7 @@ uninstall() { # [--data-is-lost]
     night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
   for rc in tidyhome-tidy.timer tidyhome-verify.timer tidyhome-report.timer tidyhome-finish.service; do systemctl disable "$rc" 2>/dev/null; done
   [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" no-cards 2>/dev/null   # our notices on ZimaOS's own screen
-  [ ! -f "$HERE/tidy" ] || settings="$(bash "$HERE/tidy" copy-at 2>/dev/null)"
+  if [ -n "$blind" ]; then settings=unknown; else settings="$(bash "$HERE/tidy" copy-at 2>/dev/null)"; fi
   rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-{tidy,verify,report}.{service,timer} /etc/systemd/system/tidyhome-finish.service
   rm -f /var/lib/systemd/timers/stamp-tidyhome-{tidy,verify,report}.timer
   systemctl daemon-reload
@@ -901,10 +1012,13 @@ uninstall() { # [--data-is-lost]
   rm -rf /etc/tidyhome
   rm -rf /run/tidyhome-tidy.lock /run/tidyhome-tidy.lock-* /run/tidyhome-verify.lock /run/tidyhome-health
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
-  [ ! -e "$copies" ] || echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."
+  if [ ! -e "$copies" ]; then :
+  elif [ -n "$unjudged" ]; then echo "$copies stays. Do not delete it: a file of TidyHome was missing or damaged, so nobody could tell whether the newest data of an app lie only there. Installed again and then removed, TidyHome can tell."
+  else echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."; fi
   while IFS=$'\t' read -r where at; do
     case "$where" in
       here) echo "The copy of the settings of this server stays in $at. There are passwords and keys in it. When you do not need it any more, delete it yourself." ;;
+      unknown) echo "Whether a copy of the settings of this server, with passwords and keys in it, lies on one of its disks cannot be told: a file of TidyHome was missing or damaged. It would be in a folder .tidyhome there." ;;
       away) echo "A copy of the settings of this server, with passwords and keys in it, may still lie on a disk that is not connected now, in $at" ;;
     esac
   done <<<"$settings"
@@ -920,9 +1034,11 @@ case "${1:-}" in
   uninstall) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --data-is-lost ]; } || { echo "usage: $0 uninstall [--data-is-lost]   (only if /DATA is lost for good)" >&2; exit 2; }; root "$@"; "$@" ;;
   figures) root figures; RUN="$(mktemp -d)"; trap 'rm -rf "$RUN"' EXIT; live once ;;
   lay|live|bare) "$1" ;;
-  tidy) shift; exec bash "$HERE/tidy" "$@" ;;
+  tidy) shift; night_whole || { echo "$NOT_ALL_THERE" >&2; exit 1; }   # cut off or empty it would say nothing, as if all were well
+    exec bash "$HERE/tidy" "$@" ;;
   system) v="$(zimaos)"; echo "ZimaOS ${v:-(version not found)}$(tested "$v" && echo ", the version TidyHome is made for" || echo ", not tested yet with this version")" ;;
   why) refusal ;;   # for install.sh: why the page would not be laid
   version) echo "$VERSION" ;;
+  files) files ;;   # for install.sh, scripts/pack.sh and the tests
   *) echo "usage: $0 check|on|off|tidy|figures|uninstall"; exit 2 ;;
 esac

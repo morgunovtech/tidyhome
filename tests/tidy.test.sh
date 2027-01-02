@@ -3,7 +3,7 @@
 # Needs no Docker and no ZimaOS, and root for one part only (real mounts in the trash; without root it says "skip"); Bash 5, flock and GNU tools. Its life under a real systemd: tests/install.test.sh.
 # The checks are in groups, each with a folder of its own, run side by side: as many at once as there are CPUs. Each group's output is kept whole
 # and printed in the order of the list at the end. Only some of them: bash tests/tidy.test.sh GROUP…
-# shellcheck disable=SC2016,SC2034,SC1091,SC2030,SC2031,SC2011
+# shellcheck disable=SC2016,SC2034,SC1091,SC2030,SC2031,SC2011,SC2329  # src/tidy reads and calls what is made up here
 set -u
 cd "$(dirname "$0")/.." || exit 1
 { [ -n "${EPOCHREALTIME:-}" ] && command -v flock >/dev/null; } || { echo "skip  the night service: it needs Bash 5 and flock"; exit 0; }
@@ -15,6 +15,7 @@ mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; ch
 H="$T/home" S="$T/home/state" DAY=86400
 mkdir -p "$T/bin" "$T/units" "$T/module" "$T/proc" "$H"; echo "5000.1 1" >"$T/proc/uptime"
 cp src/tidyhome src/tidy src/tidy-*.sh src/tidyhome-*.service src/tidyhome-*.timer "$H/"
+cp -R src/modules "$H/"
 R="$T/root" D="$T/docker.has"; mkdir -p "$R/DATA/AppData"   # a night without /DATA is no good one
 export TIDYHOME_REST=0 TIDYHOME_BUS="$T/bus.url" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_VERIFY_STAMP="$T/verify.stamp" TIDYHOME_VERIFY_LOCK="$T/verify.lock" TIDYHOME_VERIFY_PACE=0 TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
 # Docker: at first it only answers or does not; for the cleaners it has images and containers in two files.
@@ -81,7 +82,9 @@ night() { # the script anew, as at every start; prints the exit code
   rm -f "$T/steps" "$T/docker.asked" "$T/systemctl.asked"
   # shellcheck disable=SC2206
   # The updates have the groups "order" and "hand"; to all others they would only write lines about apps that are made up, and ask the made-up programs.
-  ( . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || { update_apps() { :; }; dry_updates() { :; }; able() { :; }; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
+  # ONLY: the night has these parts and no others. Who is called and is not there is written down.
+  ( [ -z "${ONLY+x}" ] || export TIDYHOME_ONLY="$ONLY"; command_not_found_handle() { echo "$1" >>"$T/unknown"; return 127; }
+    . "$H/tidy"; STEPS=($steps); [ -n "${updates:-}" ] || { update_apps() { :; }; dry_updates() { :; }; able() { :; }; }; tidy_settings; "$@" ) >"$T/said" 2>&1; echo $?
 }
 of() { grep -oE "\"$1\":(\"[a-z]*\"|[0-9]+|null)" "$S/status.json" | head -1 | cut -d: -f2 | tr -d '"'; }
 called() { [ ! -e "$T/steps" ] || tr '\n' ' ' <"$T/steps"; }
@@ -1433,7 +1436,7 @@ begin; night app_down one >/dev/null; night app_done two >/dev/null; cp "$S/apps
 for i in awk cat sort grep sed jq; do printf '%s\n' '#!/bin/bash' 'kill -9 $$' >"$T/bin/$i"; done; chmod +x "$T/bin"/{awk,cat,sort,grep,sed,jq}
 night app_done three >/dev/null; night only_down >/dev/null; night grow_stale >/dev/null; night write_status again >/dev/null
 rm "$T/bin"/{awk,cat,sort,grep,sed,jq}; is "programs are killed: what is down is still down" "$(one_of one) $(of state)" "down it did not come back after an update down"
-is "and nobody writes a list from a pipe" "$(grep -cE '[^|]\| *keep\b' src/tidy src/tidy-clean.sh | xargs)" "src/tidy:0 src/tidy-clean.sh:0"
+is "and nobody writes a list from a pipe" "$(grep -cE '[^|]\| *keep\b' src/tidy src/tidy-common.sh src/tidy-docker.sh src/tidy-trash.sh | xargs)" "src/tidy:0 src/tidy-common.sh:0 src/tidy-docker.sh:0 src/tidy-trash.sh:0"
 
 # --- the state cannot be written
 begin; : >"$T/journal"; mkdir "$S/apps.new"; night app_down one >/dev/null; rc="$(night app_down one)"; rmdir "$S/apps.new"
@@ -1787,7 +1790,7 @@ is "it is told to stop: all is put back, no other app, no desk" "$rc $(tail -n 1
 is "and the status is not a good one" "$(of state) $(cat "$S/why")" "busy it is still at work or was cut off"
 }
 
-group_hand() { # what a person asks for an app. The rehearsal and the way back themselves have tests/update.test.sh and tests/move.test.sh
+hand_tools() { # the pieces of an update, made up: each only writes down that it was called
 updates=1; docks; COPIED="$T/copies"; export TIDYHOME_COPIES="$COPIED"
 printf '%s\n' '#!/bin/bash' 'echo "${*:4}" >>"$T/journal"' >"$T/bin/logger"; chmod +x "$T/bin/logger"
 cat >"$T/pieces" <<'X'
@@ -1816,7 +1819,11 @@ did() { hour "$@" >/dev/null; called; }
 files_of() { ( cd "$1" 2>/dev/null && find . -type f ! -name pid -exec sha256sum {} + | LC_ALL=C sort ); }
 anew() { rm -rf "${S:?}" "$COPIED" "$T"/*.does "$T"/{rest.fails,journal,docker.silent} "$H/settings.conf"; mkdir -p "$R/DATA/AppData"; docks; for i in a b; do app "$i" </dev/null; done; at "$DAY"; mkdir -p "$S"; echo "$base" >"$S/updates-since"; echo "$((base + DAY)) 0 0 0" >"$S/clock"; night write_status ok >/dev/null; }
 cut_up() { mkdir -p "$COPIED/kept/a"; : >"$COPIED/kept/a/started"; }
+leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave "$@" ); }
 steps=clean_one
+}
+group_hand() { # what a person asks for an app. The rehearsal and the way back themselves have tests/update.test.sh and tests/move.test.sh
+hand_tools
 
 # --- the words of the command
 anew
@@ -1889,7 +1896,6 @@ anew; cut_up; echo 'rm -r "$COPIES/kept/a"; journal "a: its last update was cut 
 is "off: TidyHome itself has put it right: not a word of a hand, nor of data that are nowhere" "$(hour tidy_off) $(says '^  a: ') $(says '^  a: its last update was cut off, and the version before is there$') $(says 'by hand') $(says aside)" "0 1 1 0 0"
 anew; flock "$T/lock" sleep 3 & sleep 0.5; is "off: somebody is at work: the timer is off already, and it says so" "$(TIDYHOME_WAIT=1 hour tidy_off) $(says '^The timer is off.*once more: .* tidy off$')" "1 1"; wait
 anew; cut_up; is "off: it cannot be finished: off all the same, and where the data are" "$(hour tidy_off) $(of state) $(says "$COPIED/kept/a$")" "1 off 1"
-leave() { ( exec 9>"$T/lock"; flock 9; hour tidy_leave "$@" ); }
 is "leave: not finished: nothing may go" "$(leave) $(says "$COPIED/kept/a$") $(says 'move the folder named above')" "1 1 1"
 anew; echo - >"$S/frozen"; : >"$T/rest.fails"; is "leave: an app is still paused: no folder is spoken of, for none was named" "$(leave) $(says 'An app may still be paused, but which one cannot be told any more\..*sudo docker unpause NAME\.') $(says 'folder named above')" "1 1 0"
 anew; printf '%064d\n%s\n' 7 a >"$S/frozen"; : >"$T/rest.fails"; : >"$T/docker.silent"; mkdir -p "$COPIED/try"
@@ -2244,7 +2250,8 @@ verify_server; on_day 2027-02-22; array_check 0 interrupted; full >/dev/null; is
 verify_server; on_day 2027-02-22; echo 'echo idle >"$T/sys/block/md0/md/sync_action"; echo 0 >"$T/sys/block/md0/md/mismatch_cnt"' >"$T/tick"; full >/dev/null; is "the kernel does not say how it ended" "$(lasts)" '["check,md0,warn,unfinished,null,false","scrub,md0,unknown,,null,false"]'
 verify_server; on_day 2027-02-22; md 1 idle; full >/dev/null; is "with a disk missing there is nothing to compare" "$(lasts) $(cat "$T/sys/block/md0/md/sync_action")" '["check,md0,warn,unfinished,null,false","scrub,md0,unknown,,null,false"] idle'
 verify_server; on_day 2027-02-08; md 1 recover; rm -f "${T:?}/ticks"
-echo 'echo x >>"$T/ticks"; [ "$(wc -l <"$T/ticks")" -lt 3 ] || { echo idle >"$T/sys/block/md0/md/sync_action"; echo 0 >"$T/sys/block/md0/md/degraded"; }' >"$T/tick"; full >/dev/null
+# Once, and not at each tick from then on: it would be written anew while "btrfs" reads it, and be empty for that moment
+echo 'echo x >>"$T/ticks"; [ "$(wc -l <"$T/ticks")" != 3 ] || { echo idle >"$T/sys/block/md0/md/sync_action"; echo 0 >"$T/sys/block/md0/md/degraded"; }' >"$T/tick"; full >/dev/null
 is "a spare copy is being made: the check waits for it" "$(cat "$T/btrfs.array") $(lasts)" 'idle ["check,md0,unknown,,null,false","scrub,md0,ok,,0,false"]'
 
 # The kernel begins where a check that was broken off has left sync_min, and what lies before it is not read: made up here as the real one was seen to do it
@@ -2288,6 +2295,7 @@ verify_server; on_day 2027-02-05; night verify_since >/dev/null; on_day 2027-03-
 on_day 2027-03-25; is "never done, and both days have gone by" "$(lasts) $(faults | grep ever)" '["check,md0,warn,overdue,null,false","scrub,md0,warn,overdue,null,false"] Family: no full check of it was ever finished
 Family: no full check of it was ever finished'
 on_day 2027-02-08; full >/dev/null; on_day 2027-03-25; is "the last one is old" "$(faults | grep 'days old')" "Family: its last full check is 45 days old"
+rm -f "$S/verify-since"; night tidy_run >/dev/null; is "a whole night notes since when it is wanted" "$(cat "$S/verify-since")" "$TIDYHOME_NOW"
 echo VERIFY=0 >"$H/settings.conf"; night verify_since >/dev/null; is "nobody wants it any more: nothing is said of it" "$(lasts) $(here "$S/verify-since")" "[] 0"
 verify_server; on_day 2027-04-08; full >/dev/null; on_day 2027-02-08; is "done in the future: the clock was wrong" "$(lasts | grep -o 'scrub[^"]*')" "scrub,md0,unknown,,null,false"
 printf 'x\n\t\t\t\n%s\tscrub\tx\tok\t0\n' "$(cut -f1 "$S/verify")" >"$S/verify.1"; mv "$S/verify.1" "$S/verify"; is "nonsense in the file: nobody knows" "$(lasts | grep -o 'scrub[^"]*') $(full)" "scrub,md0,unknown,,null,false 0"
@@ -2460,7 +2468,163 @@ echo "NOTIFY_URL=$job" >"$H/settings.conf"; is "the address of a job for message
 echo "NOTIFY_URL=http://127.0.0.1:$port/topic" >"$H/settings.conf"; night send_word 'with "marks" and a \ in it' >/dev/null; is "a text with marks arrives as it is" "$(word)" 'with "marks" and a \ in it'
 }
 
-ALL="many_files told health verify copy battery report health_looks finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
+all_due() { # a server with everything that a part looks at, and at the 30th day an old image, a build cache, a large log and a file in the trash that are due
+  trash_setup; verify_tools; copy_server
+  sed -i '1a [ "$1" != --printf ] || exec "$STAT" "$@"' "$T/bin/stat"   # names with zero bytes between them: as they are
+  steps="clean_images clean_builds clean_logs clean_trash clean_copies clean_fetched" updates=1
+  sed -i '\| /DATA |d' "$T/proc/mounts"; disk a /DATA ext4; file 31 /DATA/.trash/smb/s/a; : >"$T/kernel.says"
+  printf '%s\n' VERIFY=1 SETTINGS_COPY=/media/Family REPORT_URL=http://127.0.0.1:1/api/heartbeat/tok-en/homebox >"$H/settings.conf"
+  rm -rf "${T:?}/logs" "$T/c"; log 2 101000000; listed; { image 1 x:1 x 2026-01-01T00:00:00Z; image 5 nobody/x:1 nobody/x 2026-01-01T00:00:00Z; } | jq -s . >"$D/image.json"
+  jq -n --arg o "$(ago 8)" '[{Size: "5MB", InUse: "false", CreatedAt: $o, LastUsedAt: $o}]' >"$D/df.json"
+  # Until then nothing else is due: the log is a small one, and the image is first seen nine days before.
+  truncate -s 100 "$T"/logs/*/*-json.log; steps="${steps#* }"; nights 0 18; steps="clean_images $steps"; nights 21 27; at $((30 * DAY)); truncate -s 101000000 "$T"/logs/*/*-json.log; echo 5MB >"$D/cache"
+  mkdir "$T/due"; cp -a "$S" "$D" "$T/logs" "$R" "$T/due/"
+}
+due_again() { rm -rf "${S:?}" "${D:?}" "${T:?}/logs" "${R:?}"; cp -a "$T"/due/* "$T/"; mv "$T/state" "$S"; }
+deleted() { # [WORDS]: a night, after these words, and what of it is gone then
+  due_again; night eval "${1:-}"$'\n'tidy_run >/dev/null
+  { [[ " $(left) " = *" 5 "* ]] || echo images; ! grep -q '^builder prune' "$T/docker.asked" 2>/dev/null || echo builds; [ "$(logged)" != 0 ] || echo logs
+    [ -e "$R/DATA/.trash/smb/s/a" ] || echo trash; } | xargs
+}
+# shellcheck disable=SC2086,SC2094  # commands of two words and more; and docker.asked is read after the command that writes it
+group_alone() { # each part without the others, and what happens when one is missing though it should be there
+need_jq "the parts alone" || return 0
+command -v sqlite3 >/dev/null && command -v rsync >/dev/null || { echo "skip  the parts alone: they need sqlite3 and rsync"; return 0; }
+all_due
+is "all parts: what is due goes" "$(deleted)" "images builds logs trash"
+rm -f "$T/unknown"
+for m in "" health updates docker trash verify report copy; do
+  for what in tidy_run tidy_dry tidy_status tidy_line updates_told tidy_on tidy_off tidy_rest; do
+    ONLY="$m" night $what >/dev/null; grep -E 'unbound variable|command not found' "$T/said" >>"$T/unknown"
+  done
+  is "${m:-nothing} alone: nobody is called who is not there" "$(sort -u "$T/unknown" 2>/dev/null)" ""; rm -f "$T/unknown"
+done
+is "no part at all: nothing is deleted, and it is a good night" "$(ONLY="" deleted) $(of state)" " ok"
+is "the trash alone deletes no image and no log" "$(ONLY=trash deleted)" "trash"
+is "Docker alone leaves the trash" "$(ONLY=docker deleted)" "images builds logs"
+
+# --- a part is missing, or damaged
+words="TidyHome is not whole, it has to be installed again" looks='update_apps() { : >"$T/looked"; }'
+marks_in() { find "$1" -maxdepth 1 -name 'seen-*' | wc -l; }   # FOLDER
+whole() { rm -rf "$H/modules" "$H"/tidy "$H"/tidy-*.sh; cp src/tidy src/tidy-*.sh "$H/"; cp -R src/modules "$H/"; }
+half() { { head -c $(($(stat -c %s "$H/$1") / 2)) "$H/$1"; echo ' $(('; } >"$T/half"; mv "$T/half" "$H/$1"; }   # FILE: cut off in the middle of a line
+marks="$(marks_in "$T/due/state")"
+is "whole: the apps are looked at" "$(rm -f "$T/looked"; deleted "$looks") $(here "$T/looked")" "images builds logs trash 1"
+spoilt() { # WHAT COMMAND: after it no night deletes or updates anything
+  whole; ( cd "$H" && eval "$2" ); rm -f "$T/looked"
+  is "$1: nothing is deleted, no app is looked at, and why" "$(deleted "$looks")|$(here "$T/looked")|$(of state)|$(cat "$S/why")" "|0|unknown|$words"
+  is "$1: and the marks of the age of things stay" "$(marks_in "$S")" "$marks"
+  due_again; is "$1: a dry run says so too" "$(night tidy_dry) $(grep -c "^Nothing would be deleted, and no app updated: $words\.$" "$T/said")" "0 1"
+}
+[ "$marks" -gt 1 ] || is "there are marks to lose" "$marks" "more than one"
+spoilt "an empty card" ': >modules/trash'
+spoilt "a card that is gone" 'rm modules/trash'
+spoilt "no card at all" 'rm -r modules'
+spoilt "an empty file" ': >tidy-trash.sh'
+spoilt "a file that is gone" 'rm tidy-docker.sh'
+spoilt "a file that was cut off" 'half tidy-docker.sh'
+spoilt "what finishes an update is gone" 'rm tidy-tonight.sh'
+spoilt "the last one was cut off" 'half tidy-copy.sh'
+# Cut off where the rest still reads as a program: only its last line tells that it is not whole.
+between() { n="$(grep -n '^}$' "$H/$1" | sed -n "$2p" | cut -d: -f1)"; head -n "$n" "$H/$1" >"$T/half"; mv "$T/half" "$H/$1"; }   # FILE NUMBER: cut off behind this function
+in_a_remark() { # FILE: cut off within the last line of its own that is only a comment
+  n="$(grep -n '^#' "$H/$1" | tail -n 1 | cut -d: -f1)"; { head -n $((n - 1)) "$H/$1"; sed -n "${n}p" "$H/$1" | head -c 20; } >"$T/half"; mv "$T/half" "$H/$1"; }
+readable() { bash -n "$H/$1" && ! tail -n 1 "$H/$1" | grep -q READ_TO_END; }   # FILE: else the test would prove nothing
+spoilt "cut off between two functions" 'between tidy-trash.sh 1; readable tidy-trash.sh || touch "$T/no-test"'
+spoilt "cut off in a comment" 'in_a_remark tidy-choose.sh; readable tidy-choose.sh || touch "$T/no-test"'
+spoilt "only its last line is missing" 'sed -i "\$d" tidy-copy.sh; readable tidy-copy.sh || touch "$T/no-test"'
+is "these three can still be read as programs" "$(here "$T/no-test")" 0
+for i in common disks; do
+  whole; between "tidy-$i.sh" 3; readable "tidy-$i.sh" || is "tidy-$i.sh can still be read" no yes
+  is "without the end of tidy-$i.sh the night does not begin" "$(bash "$H/tidy" line 2>&1; echo $?)" $'TidyHome is not whole: install it again.\n1'
+done
+whole; between tidyhome 8
+is "nor without that of the file of the screen" "$(bash "$H/tidy" line 2>&1; echo $?)" $'TidyHome is not whole: install it again.\n1'; cp src/tidyhome "$H/"
+
+# --- what a person gives, in a night service that is not whole
+told="TidyHome is not whole: install it again. Until then no app is updated and nothing is deleted."
+gives() { bash "$H/tidy" "$@" >"$T/said" 2>"$T/told"; echo "$? $(grep -cxF "$told" "$T/told") $(grep -cE 'unbound variable|command not found|syntax error' "$T/told")"; }
+whole; due_again; for i in line updates health-line no-cards status health copy-at "--dry-run"; do gives $i >/dev/null; is "whole, \"$i\": not a word about it" "$(grep -c 'not whole' "$T/told" "$T/said" | cut -d: -f2 | xargs)" "0 0"; done
+if [ "$EUID" = 0 ]; then
+  rm "$H/tidy-copy.sh"; due_again
+  for i in line updates health-line no-cards; do is "\"$i\" is for other programs: it says nothing of it" "$(gives $i | cut -d' ' -f2-)" "0 0"; done
+  is "the others say it once, and go on" "$(gives status) $(gives --dry-run) $(gives health | cut -d' ' -f2-)" "0 1 0 0 1 0 1 0"
+  is "where the copy of the settings lies nobody can tell" "$(gives copy-at) $(cat "$T/said")" $'0 1 0 unknown\t'
+  is "its command ends with an error" "$(gives copy)" "1 1 0"
+  for i in "try one" "try one x:1"; do : >"$T/docker.asked"; is "\"$i\": no app is touched, and that is said" "$(gives $i) $(cat "$T/docker.asked" "$T/said") $(grep -c '^Nothing was tried, and the app was not touched' "$T/told")" "1 1 0  1"; done
+  # The way out of a bad update: it needs the files of the updates and no others.
+  is "\"back one\" works without the copy of the settings" "$(gives back one) $(cat "$T/said")" "2 1 0 There is no version of one to go back to: a copy is kept for seven days after an update."
+  is "the file that is missing is named" "$(grep -cx '  tidy-copy.sh is missing.' "$T/told") $(grep -c '^  ' "$T/told")" "1 1"
+  whole; between tidy-trash.sh 1; : >"$H/tidy-report.sh"; gives status >/dev/null
+  is "and so are an empty one and one that is damaged" "$(grep '^  ' "$T/told")" $'  tidy-report.sh is missing.\n  tidy-trash.sh is damaged.'
+  whole; rm "$H"/tidy-{health,verify,report}.sh
+  for i in health verify "report --show" report; do is "\"$i\" without its part" "$(gives $i)" "1 1 0"; done
+  is "after a full check that is not there: nothing" "$(gives verify-rest)" "0 1 0"
+  whole; rm "$H/tidy-tonight.sh"; due_again
+  for i in finish "try one" "back one"; do is "\"$i\" without its part" "$(gives $i)" "1 1 0"; done
+  is "\"back\" says that nothing was changed" "$(gives back one >/dev/null; grep -c '^Nothing was changed' "$T/told")" 1
+  going() { ( exec 9>"$T/lock"; flock 9; gives leave "$@" ); }
+  unseen="Whether an update of an app was cut off cannot be told" copies="$T/copies"; export TIDYHOME_COPIES="$copies"; rm -rf "$copies" "$S/frozen"
+  is "without it nothing holds up the removal, and what nobody can see is said" "$(going) $(grep -c "$unseen" "$T/told")" "3 1 0 1"
+  is "\"off\" says the same" "$(gives off) $(grep -c "$unseen" "$T/told")" "0 1 0 1"
+  # What can be seen without those files does hold it up, as it does in a whole TidyHome that cannot finish.
+  way="sudo /etc/tidyhome/tidyhome uninstall --data-is-lost"
+  held() { is "$1: it holds up the removal, and the folder and the ways out are named" "$(going) $(grep -cF "$copies/kept/web" "$T/told") $(grep -c 'Install TidyHome again' "$T/told") $(grep -cF "$way" "$T/told")" "1 1 0 1 1 1"
+    is "$1: \"off\" is off, and says so" "$(gives off) $(grep -cF "$copies/kept/web" "$T/told")" "1 1 0 1"; }
+  mkdir -p "$copies/kept/web"; : >"$copies/kept/web/started"; held "an update that was cut off"
+  : >"$copies/kept/web/good"; is "one that came to its end does not" "$(going)" "3 1 0"
+  : >"$copies/kept/web/back"; held "a way back that was cut off"
+  is "the night says it too" "$(night tidy_run >/dev/null; grep -c 'still not finished' "$S/why")" 1
+  is "who says that the data are lost gets out" "$(going --data-is-lost)" "3 1 0"
+  rm -r "$copies"; printf '%064d\nweb\n' 1 >"$S/frozen"
+  is "an app that may still be paused is named" "$(going) $(grep -c '  web was paused for an update' "$T/told")" "1 1 0 1"
+  rm "$S/frozen"; mv "$R/DATA" "$R/gone"
+  is "the disk with /DATA is not there: as in a whole TidyHome" "$(going) $(grep -cF "$way" "$T/told")" "2 1 0 1"; is "and lost for good" "$(going --data-is-lost)" "3 1 0"; mv "$R/gone" "$R/DATA"
+  whole; rm "$H/tidy-copy.sh"; is "the file of a neighbour holds up nothing" "$(going)" "0 1 0"; unset TIDYHOME_COPIES
+  is "nor the end of a night" "$(gives rest)" "0 1 0"
+  # For "uninstall" that is an answer of its own, and not the one that something of an update is left.
+  for i in common disks; do whole; rm "$H/tidy-$i.sh"; is "without tidy-$i.sh: \"leave\" could not look, and the others end as ever" "$(going | cut -d' ' -f1) $(gives status | cut -d' ' -f1) $(gives run | cut -d' ' -f1)" "4 1 1"; done
+else echo "skip  the commands of a person: they need root"; fi
+
+# --- an update that was cut off
+whole; hand_tools; anew; rm "$H"/tidy-{docker,trash,health}.sh; cut_up
+is "an update that was cut off is finished all the same" "$(did tidy_finish)" "rest 180 all "
+is "in the night too" "$(did tidy_run)" "rest all "
+rm -r "$COPIED"; is "and nothing holds up the removal" "$(leave)" 0
+for n in choose registry; do whole; anew; cut_up; : >"$H/tidy-$n.sh"; is "what finds a new version is not needed for it: $n" "$(did tidy_finish)" "rest 180 all "; done
+is "a tag is told from a version without it" "$(night eval 'floating latest && ! floating 1.2.3')$(cat "$T/said")" 0
+for i in apps update move; do
+  whole; : >"$H/tidy-$i.sh"
+  is "half of what finishes an update is not asked: $i" "$(night eval 'declare -F put_right tidy_finish') $(cat "$T/said")" "1 "
+done
+whole; half tidy-move.sh
+is "nor when one of its files was cut off" "$(night eval 'declare -F finish_all put_right') $(grep -v 'line [0-9]*:' "$T/said")" "1 "
+whole; unset TIDYHOME_COPIES
+
+# --- a fault of a disk was told, and the next night has lost the part that looks at it: it is not over
+command -v python3 >/dev/null || { echo "skip  three nights: they need python3"; return 0; }
+with_server || return 1
+steps="" updates=""; bus
+knows() { night tidy_run >/dev/null; echo "$(cut -f2- "$S/health" | tr '\t' ' ')|$(cut -d' ' -f2- "$S/health-last")|$(word)|$(cards)"; }
+three_nights() { # PART WHAT IS TOLD, AND HOW MANY FAULTS AND UNKNOWN THINGS IN A WHOLE NIGHT, AND WITHOUT THE PART
+  whole; rm -f "$S"/health*; echo "NOTIFY_URL=http://127.0.0.1:$port/topic" >>"$H/settings.conf"
+  curl -s -o /dev/null -X DELETE "http://127.0.0.1:$port/v2/message_bus/ysk/tidyhome:"; rm -f "$T/heard"
+  is "$1: a fault is told" "$(knows)" "$2|$3|$5|$5"
+  rm "$H/tidy-$1.sh"; TIDYHOME_NOW=$((TIDYHOME_NOW + DAY)); is "$1, the part is missing: it stays as it was, counts as unknown, and no word goes out" "$(knows)" "$2|$4||$5"
+  is "$1, the part is missing: who asks is told" "$(night tidy_health >/dev/null; grep -c "^  ?   $6: a file of TidyHome is missing" "$T/said") $(json .unknown)" "1 [\"$7\"]"
+  whole; TIDYHOME_NOW=$((TIDYHOME_NOW + DAY)); is "$1, the part is there again: it is not told once more" "$(knows)" "$2|$3||$5"
+}
+verify_server; on_day 2027-02-08; scrub 3 csum=5 0 5; full >/dev/null; rm -f "$T/kernel.says"; : >"$T/kernel.says"
+w="$(night tidy_health >/dev/null; sed -n 's/^  !   //p' "$T/said")"
+three_nights verify "scrub damaged damaged 5 0 - 0 Family" "1 1" "0 1" "$w" "How the last full check of the disks ended could not be seen" checks
+copy_server; : >"$T/no-rights"; echo 'SETTINGS_COPY=/media/Work' >"$H/settings.conf"; night copy_settings >/dev/null; w="$(night tidy_health >/dev/null; sed -n 's/^  !   //p' "$T/said")"
+three_nights copy "copy uncopied uncopied never 0 - 0 The copy of the settings" "1 0" "0 1" "$w" "Whether there is a copy of the settings could not be seen" copy
+# Who has not asked for them misses nothing.
+echo VERIFY=0 >"$H/settings.conf"; rm "$H"/tidy-{verify,copy}.sh; is "neither was asked for: nothing is unknown" "$(json .unknown)" "[]"
+whole
+}
+
+ALL="alone many_files told health verify copy battery report health_looks finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
 # A group that is not in the list would never run, and one without its function would check nothing.
 there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
 [ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }

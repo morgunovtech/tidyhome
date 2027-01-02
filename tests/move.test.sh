@@ -87,7 +87,23 @@ cut_case() { # STEP VERSION OUTCOME [SECOND STEP]: OUTCOME is old or new
   gone "$n"
 }
 group_begin() { side_by_side cut_case "half 1.1.0 old" "copied 1.1.0 old" "started 1.1.0 old tags-back" "filed 1.1.0 old file-back" "changed 1.1.0 old woken"; }
-group_finish() { side_by_side cut_case "created 1.1.0 old tags-back" "torn 1.1.0 old file-back" "bare 1.1.0 old tags-back" "up 1.1.0 new good" "good 1.1.0 new"; }
+group_finish() { side_by_side cut_case "created 1.1.0 old tags-back" "torn 1.1.0 old file-back" "bare 1.1.0 old tags-back" "up 1.1.0 new good" "good 1.1.0 new"
+  side_by_side lame_case lame; }
+# shellcheck disable=SC2329  # "side_by_side" calls it
+lame_case() { # the files that only find a new version are lost: the real files finish an update without them, from a cut before and one after the data have moved
+  local n="$1" old
+  installed "$n" || { is "$n: a machine" no yes; return; }
+  has "$n" 1.1.0; old="$(in_it "$n" data_sum)"
+  stop_at "$n" torn move_to 1.1.0
+  in_it "$n" sh -c 'cd /etc/tidyhome && cp tidy-choose.sh tidy-registry.sh /DATA/ && : >tidy-choose.sh && : >tidy-registry.sh'
+  is "$n: the night ends it" "$(night "$n" night 2>&1)" yes
+  is "$n: the old version works, with its data" "$(in_it "$n" version_now) $(in_it "$n" data_sum) $(night "$n" marks_left)" "1.0.0 $old none"
+  is "$n: and no new one is put in place" "$(night "$n" 'problem; echo "$WHY"')" "TidyHome is not whole, it has to be installed again"
+  in_it "$n" sh -c 'cp /DATA/tidy-choose.sh /DATA/tidy-registry.sh /etc/tidyhome/'; stop_at "$n" up move_to 1.1.0
+  in_it "$n" sh -c 'cd /etc/tidyhome && : >tidy-choose.sh && : >tidy-registry.sh'
+  is "$n: the plug is pulled after the change: the command of a person ends that" "$(in_it "$n" bash /etc/tidyhome/tidy finish 2>&1 | grep -cE 'unbound|not found') $(in_it "$n" version_now) $(night "$n" marks_left)" "0 1.1.0 probe:good,started"
+  gone "$n"
+}
 group_back() {
   side_by_side cut_case "back 1.6.0 old half-back" "halted 1.6.0 old copied-back" "half-back 1.6.0 old halted" "copied-back 1.6.0 old half-back" \
     "data-back 1.6.0 old file-back" "file-back 1.6.0 old tags-back" "tags-back 1.6.0 old woken" "woken 1.6.0 old file-back" "buried 1.6.0 old" "up 1.6.0 old buried"

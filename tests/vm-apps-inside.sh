@@ -413,7 +413,7 @@ plug() { # NAME: the change of one app, and in the middle of it the plug
   kill $pid 2>/dev/null; says <"$S/said"; diary "$dir" "$(cat $S/victim.at)" | says
 }
 finish() { echo "THE END: $bad"; sync; systemctl poweroff; exit; }
-unfinished() { local k="$COPIES/kept/$1"; [ -e "$k/started" ] && { [ ! -e "$k/good" ] || [ -e "$k/back" ]; }; }   # FOLDER, as src/tidy-move.sh has it
+unfinished() { local k="$COPIES/kept/$1"; [ -e "$k/started" ] && { [ ! -e "$k/good" ] || [ -e "$k/back" ]; }; }   # FOLDER, as src/tidy-common.sh has it
 settled() { ! unfinished "$1" && [ ! -e $STATE/frozen ] && flock -n /run/$N.lock true; }   # FOLDER
 
 first() {

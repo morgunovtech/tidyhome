@@ -2,7 +2,7 @@
 # What an app is and what of it must come back, src/tidy-apps.sh: bash tests/apps.test.sh
 # Docker is made up, folders and files are real ones. The last part asks a real Docker, as root; without one it says "skip".
 # Needs Bash 5, jq and GNU tools.
-# shellcheck disable=SC2016,SC2034,SC1091,SC2015,SC2030,SC2031,SC2059
+# shellcheck disable=SC2016,SC2034,SC1091,SC2015,SC2030,SC2031,SC2059,SC2329  # src/tidy calls what is made up here
 set -u
 cd "$(dirname "$0")/.." || exit 1
 { [ -n "${EPOCHREALTIME:-}" ] && command -v flock jq >/dev/null; } || { echo "skip  what an app is: it needs Bash 5, flock and jq"; exit 0; }

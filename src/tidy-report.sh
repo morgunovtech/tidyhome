@@ -4,10 +4,7 @@
 # when no report comes any more: so a server that is down is told of too, which no message from the server itself can do.
 # Not the same as NOTIFY_URL: to the bot any plain text that comes to this address means "all is well", a message about a fault too.
 # It holds the names of disks, arrays, Macs and apps, and the name of this server; no address, no serial number, no path.
-# shellcheck disable=SC2034  # for "tidy_on" and "tidy_off"
-REPORT_TIMER=tidyhome-report.timer REPORT_SERVICE=tidyhome-report.service
-
-declare -A PART_LEVEL=() PART_TEXT=() PART_GOOD=() PART_COUNT=()
+declare -gA PART_LEVEL=() PART_TEXT=() PART_GOOD=() PART_COUNT=()
 PARTS=("Night service" Apps Arrays Disks "Room on the disks" "Files on btrfs" "Time Machine" "Copy of the settings" "UPS battery")   # no more than the 16 lines the bot takes
 worse_of() { # LEVEL LEVEL
   local l
@@ -46,7 +43,7 @@ report_made() { # the JSON of the report
   fi
   # The disks. Without them the copy of the settings is still looked at: nothing else would tell that there is none
   if [ "$HEALTH" = 1 ] || [ -n "$SETTINGS_COPY" ] || [ "$COPY_WRONG" = 1 ]; then
-    if [ "$HEALTH" = 1 ]; then health_look; else ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; look_at_copy; fi
+    if [ "$HEALTH" = 1 ]; then health_look; else copy_look; fi
     while IFS=$'\t' read -r _ aspect word figure name; do
       case "$aspect" in
         array|check) of=Arrays ;; disk|there|write) of=Disks ;; room) of="Room on the disks" ;; btrfs|scrub) of="Files on btrfs" ;;
@@ -60,7 +57,7 @@ report_made() { # the JSON of the report
       esac
     done <<<"$FOUND"
     for name in $(tr ' ' '\n' <<<"$NOT_SEEN" | sort -u); do
-      of=Disks; [ "$name" != macs ] || of="Time Machine"; part "$of" unknown "$(unseen_text "$name")"
+      of=Disks; case "$name" in macs) of="Time Machine" ;; copy) of="Copy of the settings" ;; esac; part "$of" unknown "$(unseen_text "$name")"
     done
   fi
   for name in "${PARTS[@]}"; do
@@ -111,3 +108,5 @@ report_line() { # for "status"
     elif [ "$said" = ok ]; then echo ", the last one $(ago $(($(now) - at)))"
     else echo ". The last one did not go out: $(report_why "$said")"; fi)"
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

@@ -1,18 +1,17 @@
 #!/bin/bash
 # What an app of ZimaOS is, for its updates: which of its images move together, whether it runs as its files say, and which
 # folders must be copied so that the way back is whole. It only reads; the updates themselves are not here.
-# Read by src/tidy after src/tidyhome and src/tidy-clean.sh: PROC, plain, ROOT, APPS, LOCK, dock, described and mounts are theirs.
-# "floating" is of src/tidy-registry.sh.
+# Read by src/tidy after src/tidyhome and src/tidy-common.sh. PROC and plain are of the first, LOCK of src/tidy. Of src/tidy-common.sh it
+# uses ROOT, APPS, dock, described and mounts, and how an app is read and runs: desk, DESK, read_spec, compose, own_boxes, holds, runs,
+# WORDS, is_true and floating.
 #
 # APP is always the name of a folder in $APPS. One rule for all of it: what cannot be told is a no.
 # A no has a reason, a plain sentence without a name, a path or an address, and without a full stop:
-#   runs, faithful, read_spec, lies, looked   return 1 and set WHY. Not to be called in a subshell, or WHY is lost there
+#   faithful, lies, looked                    return 1 and set WHY. Not to be called in a subshell, or WHY is lost there
 #   spec, main_of, movers, data_of            print what they are asked for. If they return 1, they print only
 #                                             "why<TAB>sentence":  list="$(data_of "$app")" || WHY="${list#*$'\t'}"
 #
-# What an app is made of holds passwords. It is kept in $DESK, a folder in memory only root can open, and is printed by
-# "spec" alone: never put that into a journal or into the arguments of a program. clear_desk takes the folder away; it is
-# for the beginning of a night, so that nothing old is believed, and for its end.
+# What an app is made of holds passwords, see $DESK in src/tidy-common.sh: what "spec" prints goes into no journal and no arguments.
 # In what Compose prints every $ is doubled, for Compose reads it again: "said" in jq gives the value itself.
 # On ZimaOS find is the one of BusyBox, and jq may be built without regular expressions.
 #
@@ -29,33 +28,13 @@
 # shellcheck disable=SC2016  # $ in single quotes: variables of jq and of the shell that find starts
 LARGE="${TIDYHOME_LARGE:-$((5000000000 / 1024))}"   # KB: a folder outside /DATA/AppData up to this size is copied
 LOOK="${TIDYHOME_LOOK:-120}"                        # seconds to look through one folder. Both: other values only for a test
-DESK="" SPEC="" REAL=""
+REAL=""
 
-cannot() { printf 'why\t%s\n' "$1"; return 1; }   # SENTENCE: the no of a function that prints
 APART="its settings on the disk are not those it runs with" NAMELESS="its docker-compose.yml names a value that is not known"
 NO_DEVICE="a device its docker-compose.yml names is not there" OTHER_DEVICES="it has other devices than its docker-compose.yml names"
 BOTH_GIVE="its .env sets a name that ZimaOS fills in too, so it cannot be told which one counts" ENV_UNREAD="its .env cannot be read"
 
 # --- the app as Compose reads it
-desk() { # DESK: where the specs of this night lie. One fixed name: whoever works here holds the lock, so nobody else does
-  DESK="${LOCK:?}-apps"
-  [ -d "$DESK" ] || mkdir -m 700 "$DESK" 2>/dev/null || return 1
-  [ ! -L "$DESK" ] && [ -O "$DESK" ] && { [ -d "$DESK/docker" ] || mkdir -m 700 "$DESK/docker" 2>/dev/null; }
-}
-clear_desk() { rm -rf "${LOCK:?}-apps"; }
-# In the file of an app from its store ZimaOS leaves names, $PUID, $PGID, $TZ, and fills them in when it makes the containers. Read without
-# them the file says something else than what runs, and an app made anew with an empty PUID loses the rights to its own data. So
-# Compose gets the same values each time it is called for an app, to judge, to try, to change and to go back. They lie in $DESK/APP.values,
-# and in the copy an app goes back to. ZimaOS 1.8.1 gives everyone these; whether they are right for an app says "faithful".
-GIVEN=(PUID=1000 PGID=1000 DefaultUserName=admin DefaultPassword=casaos)
-is_zone() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_+/-]{0,63}$ ]]; }   # WORD: it can be the name of a time zone
-server_zone() { # -> the time zone of the server. ZimaOS reads it from this link too; /etc/timezone says another one there
-  local at
-  at="$(readlink -- "$ROOT/etc/localtime" 2>/dev/null)" && [[ "$at" = */zoneinfo/* ]] && is_zone "${at##*/zoneinfo/}" && echo "${at##*/zoneinfo/}"
-}
-give() { # APP [ZONE]: from now on these are its values. Without a time zone Compose says of a file that names it that it is not set, and that is a no
-  ( umask 077; printf '%s\n' "${GIVEN[@]}" ${2:+"TZ=$2"} >"$DESK/$1.values" ) 2>/dev/null
-}
 sets_given() { # APP: 0: the .env in its folder sets one of these names too, or that cannot be told, and WHY says it. For Compose what it is given counts more
   # than .env, but which one ZimaOS took when it made the app nobody knows. 1: there is none, or it sets other names only
   # Compose takes "export NAME=", blanks around everything, ":" for "=", a name alone, and goes on reading behind a value in quotes. So the
@@ -75,16 +54,6 @@ sets_given() { # APP: 0: the .env in its folder sets one of these names too, or 
   done <<<"${text#"$bom"}"
   WHY=""; return 1
 }
-by_compose() { # SECONDS APP ARGUMENTS…: the one way Compose is called for an app, to read it and to start it. What it says on stderr is the caller's
-  # Nothing of our own environment gets in, or a $HOME in the file would become ours. DOCKER_CONFIG: the home folder of root is read-only on ZimaOS.
-  local docker values
-  docker="$(type -P docker)" && desk || return 1
-  [ -s "$DESK/$2.values" ] || give "$2" "$(server_zone)" || return 1
-  mapfile -t values <"$DESK/$2.values" && [ "${#values[@]}" != 0 ] || return 1
-  ( cd "$APPS/$2" 2>/dev/null && exec timeout "$1" env -i "${values[@]}" AppID="$2" DOCKER_CONFIG="$DESK/docker" "$docker" compose "${@:3}" </dev/null )
-}
-compose() { by_compose "$1" "$2" -f "$APPS/$2/docker-compose.yml" "${@:3}"; }   # the same for its own file. "-f": no compose.yaml or docker-compose.override.yml beside it is read
-named() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 SHARED="another app or container uses the same tag of its image"
 shares_tag() { # APP IMAGES, one in a line: is one of them a tag that is fetched anew, and has another folder that name too, in a container, be it a stopped
   # one, or only in its file? An update moves the tag, and the other one would get the new version unasked. 1: no; 2: that is not known, and WHY says why
@@ -112,22 +81,6 @@ in_a_file() { # APP IMAGES: the same of the files, for an app that was taken dow
   WHY=""; [ -n "$unseen" ] || return 1
   WHY="whether another app uses the same tag of its image cannot be told: the docker-compose.yml$unseen cannot be read"; return 2
 }
-read_spec() { # APP -> SPEC, the file with its compose as JSON. Read once, and again only when a file of the app or its values have changed
-  local dir="$APPS/$1" is
-  SPEC="" WHY="its docker-compose.yml cannot be read"
-  named "$1" && [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$dir/docker-compose.yml" ] && [ ! -L "$dir/docker-compose.yml" ] && desk || return 1
-  is="$(stat -c '%i %s %y %z' "$dir/docker-compose.yml")" && is+=" and $(stat -c '%i %s %y %z' "$dir/.env" 2>/dev/null)"
-  [ -s "$DESK/$1.values" ] || give "$1" "$(server_zone)" || return 1
-  is+=" with $(cat "$DESK/$1.values")"
-  # What the files were is written last, so half an answer never counts as one.
-  [ "$(cat "$DESK/$1.is" 2>/dev/null)" = "$is" ] || (
-    umask 077
-    : >"$DESK/$1.is" && compose 60 "$1" config --format json >"$DESK/$1.json" 2>"$DESK/$1.said" &&
-      is_true '(.name | type) == "string" and (.services | type) == "object" and (.services | length) > 0' "$DESK/$1.json" &&
-      printf '%s\n' "$is" >"$DESK/$1.is"
-  ) || return 1
-  SPEC="$DESK/$1.json" WHY=""
-}
 spec() { read_spec "$1" || { cannot "$WHY"; return; }; cat "$SPEC"; }
 apps() { # the names of all apps that Compose can read; 1: the folder of the apps is not there
   local dir
@@ -138,18 +91,6 @@ apps() { # the names of all apps that Compose can read; 1: the folder of the app
   done
 }
 
-# Words of jq for what follows. "image": an address in its parts, so that two ways to write the same one are equal.
-# The images Docker Hub calls its own come from many hands: there each name is a publisher ("by") of its own.
-WORDS='def said: split("$$") | join("$");
-  def clean: "/" + (split("/") | map(select(. != "" and . != ".")) | join("/"));
-  def labelled(n): (.Config.Labels // {})["com.docker.compose." + n];
-  def image: split("@") as $a | ($a[0] | split("/")) as $p
-    | (if ($p | length) > 1 and ($p[0] | (contains(".") or contains(":") or . == "localhost")) then $p else ["docker.io"] + $p end)
-    | (if .[0] == "index.docker.io" or .[0] == "registry-1.docker.io" or .[0] == "registry.hub.docker.com" then .[0] = "docker.io" else . end)
-    | (if .[0] == "docker.io" and length == 2 then [.[0], "library", .[1]] else . end)
-    | (.[-1] | split(":")) as $l
-    | {repo: (.[:-1] + [$l[0]] | join("/")), tag: ($l[1] // (if $a[1] then "" else "latest" end)), digest: ($a[1] // "")}
-    | .by = (.repo | split("/") | if .[0] == "docker.io" and .[1] == "library" then join("/") else .[:2] | join("/") end);'
 # Docker and Compose quote the command of an app when it cannot be started, and there may be a password in it. So only what comes before the
 # first quoted word is written down, and nothing of a line that has eight characters in a row from a value of the settings: a password may stand
 # in an address, a list or an argument with blanks. Both are made plain in the same way before, a blank for each byte that is not ASCII.
@@ -222,23 +163,6 @@ movers() { # APP -> the services whose image moves, the main one first: those of
 }
 
 # --- the app as it runs
-own_boxes() { # APP, after read_spec -> its containers in JSON, those too that only bear its name
-  local all
-  all="$(described container)" && jq -c --arg dir "$APPS/$1" --slurpfile s "$SPEC" "$WORDS"'
-    [.[] | select(labelled("project.working_dir") == $dir or labelled("project") == $s[0].name)]' <<<"$all" 2>/dev/null
-}
-holds() { # SENTENCE PROGRAM CONTAINERS APP: is it so of the containers ($mine), with the spec in $s? 1: no, and WHY is the sentence, or
-  # that it cannot be told
-  is_true --arg dir "$APPS/$4" --slurpfile s "$SPEC" "$WORDS"' $s[0] as $s | . as $mine | '"$2" <<<"$3" && return
-  [ $? = 1 ] && WHY="$1" || WHY="$UNCLEAR"
-  return 1
-}
-runs() { # APP: every container of it is there and runs. An update must not start what a person stopped
-  local mine
-  read_spec "$1" || return 1
-  mine="$(own_boxes "$1")" || { WHY="Docker does not answer"; return 1; }
-  holds "it is switched off" 'all($s.services | keys[]; . as $n | any($mine[]; labelled("service") == $n)) and all($mine[]; .State.Status == "running")' "$mine" "$1"
-}
 made_of() { # CONTAINERS -> the same, each with the settings of the image it was made from as .Made. 1: one of the images is gone; 2: jq has failed
   local ids images
   ids="$(jq -r 'length, (.[].Image // "-")' <<<"$1" 2>/dev/null)" && [ -n "$ids" ] || return 2
@@ -337,7 +261,6 @@ own_data() { # KIND -> the folders, as the app sees them, that a new version may
 }
 
 # --- the data
-inside() { [[ "$1/" = "${2%/}/"* ]]; }   # PATH FOLDER: is it the folder itself or something in it
 own_place() { # TARGET KIND: may its own data lie there? It is one of these folders, holds one or lies in one
   local t
   for t in $(own_data "$2"); do ! inside "$1" "$t" && ! inside "$t" "$1" || return 0; done
@@ -642,12 +565,10 @@ TRIAL=tidyhome-try                           # the project of a rehearsal
 FELL="one of its containers has stopped or was started again"
 NO_PROOF="there is no way to tell whether it works"
 DIFFERS="it does not answer as it did before"
-SILENT="Docker does not answer"
-UNCLEAR="what is there cannot be told"         # a program that was asked has failed: that decides nothing about an app
 UNCHECKED="its own health check has not spoken yet"
 WORKED=""                                    # the lines "box" of an app that "works" has called good: what has started since then has fallen
 
-# Each limit is one of "ticks" (tidy-update.sh), not of $SECONDS, which moves with the clock.
+# Each limit is one of "ticks" (tidy-common.sh), not of $SECONDS, which moves with the clock.
 nap_short() { if [ "$PATIENCE" -lt 60 ]; then sleep 1; else sleep 5; fi; }
 within() { # SECONDS -> the same, or fewer if a look must be over before that: at the second UNTIL of "ticks", set by whoever looks
   local n="$1" rest
@@ -779,9 +700,6 @@ count_books() { # FOLDER of the library of Calibre -> how many books its databas
 }
 broke() { # CODE SAID: a program that was to say something ended so. Did it fail itself? It was killed, never ran, or ended well and said nothing
   [ "$1" -ge 125 ] || { [ "$1" = 0 ] && [ -z "$2" ]; }
-}
-is_true() { # [OPTION…] QUESTION, JSON on stdin. 1: no; 2: jq has said neither. "jq -e" is no judge: for an empty answer version 1.6 says yes
-  case "$(jq "$@" 2>/dev/null)" in true) ;; false) return 1 ;; *) return 2 ;; esac
 }
 is_yes() { # WORD, what a program of awk has said: "yes", or 1 for "no". 2: neither, so awk has failed, and by its code alone nobody could tell that from a no
   case "$1" in yes) ;; no) return 1 ;; *) WHY="$UNCLEAR"; return 2 ;; esac
@@ -1181,3 +1099,5 @@ works() { # APP PLACE OLD [still]: 0, or 1 and 2 with WHY. Its containers were m
     nap_short
   done
 }
+
+: "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing

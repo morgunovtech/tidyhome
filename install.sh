@@ -29,7 +29,9 @@ case "${1:-}" in ""|--yes|--dry-run) ;; *) stop "unknown option $1. There are --
 # An update that broke off halfway: the old version is taken back first.
 [ -e "$DIR" ] || [ ! -d "$DIR.old" ] || mv "$DIR.old" "$DIR"
 if [ -e "$DIR" ] || [ -L "$DIR" ]; then
-  { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ "$(stat -c %u "$DIR")" = 0 ] && [ -f "$DIR/tidyhome" ]; } ||
+  { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ "$(stat -c %u "$DIR")" = 0 ] &&
+    # Its program may be the very file that is lost: then by a name nobody else gives, or by two that only together are ours.
+    { [ -f "$DIR/tidyhome" ] || [ -f "$DIR/tidyhome-tidy.service" ] || { [ -f "$DIR/tidy" ] && [ -d "$DIR/state" ]; }; }; } ||
     stop "$DIR exists and is not an earlier TidyHome. Move it away first."
 fi
 # What it leaves out must stay left out: without the file the night would take every app and every disk.
@@ -58,8 +60,10 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-health.sh tidy-verify.sh tidy-copy.sh tidy-report.sh home.js home.css fonts \
-  tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service tidyhome-verify.service tidyhome-verify.timer tidyhome-report.service tidyhome-report.timer; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+# What has to be there, the program itself knows. Without it nobody can be asked.
+[ -s "$SRC/tidyhome" ] || stop "tidyhome is missing."
+missing="$(bash "$SRC/tidyhome" files 2>&1 >/dev/null)" || stop "${missing//$'\n'/ }"
+[ -n "$(bash "$SRC/tidyhome" version)" ] || stop "tidyhome is damaged."   # cut off before its last lines it answers nothing, and that is no error
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
@@ -67,7 +71,12 @@ why="$(bash "$SRC/tidyhome" why)" || true
 # why in "check" and looks again at every start.
 [ "$why" != "this is not ZimaOS" ] || stop "$why. Nothing was changed."
 
-had=""; [ ! -d "$DIR" ] || had="$(bash "$DIR/tidyhome" version)"
+# The installed one may be damaged or lost, and this is the cure: what it answers counts only if it is a version.
+had=""
+if [ -d "$DIR" ]; then
+  had="$(bash "$DIR/tidyhome" version 2>/dev/null)" || had=""
+  if [[ "$had" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then had="Version $had"; else had="A damaged version"; fi
+fi
 new="$(bash "$SRC/tidyhome" version)"
 # Who brings the next version, and what changes in that now.
 if [ "$SRC" = "$MODULE/src" ]; then
@@ -106,7 +115,7 @@ say "   ${why:-The home screen is one that TidyHome knows}."
 [ -z "$why" ] || say "   The rest is installed all the same; the home screen stays ZimaOS's own until TidyHome knows it."
 say ""
 say "2. What will be done"
-say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
+say "   ${had:+$had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
 say "   A second one updates your apps and tidies up at night, apart from the screen: tidyhome-tidy.timer"
 say "   A third one ends, at a start of the server, what a power cut has broken off: tidyhome-finish.service"
@@ -169,7 +178,7 @@ unwritten() { stop "the new files could not be written to $NEW; perhaps the disk
 trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
 { rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
-  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-*.sh "$SRC"/tidyhome-{tidy,verify,report}.{service,timer} "$SRC/tidyhome-finish.service" "$NEW/"; } 2>/dev/null || unwritten
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/modules" "$SRC/tidy" "$SRC"/tidy-*.sh "$SRC"/tidyhome-{tidy,verify,report}.{service,timer} "$SRC/tidyhome-finish.service" "$NEW/"; } 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
 { chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten
@@ -211,12 +220,14 @@ if [ -d "$DIR/state" ]; then
   { chown -R root:root "$NEW/state" && chmod -R u=rwX,go= "$NEW/state"; } 2>/dev/null || unwritten
   [ "$whole" -le "$spare" ] || anew=1
 fi
+timeout 60 sync -f "$NEW" 2>/dev/null || true   # after a power cut the names of files may be there and what is in them not
 # The swap is short and is not broken off in the middle.
 trap '' HUP INT TERM
 ! systemctl is-active --quiet tidyhome.service || stopped=1
 systemctl stop tidyhome.service 2>/dev/null || true
 [ ! -d "$DIR" ] || mv "$DIR" "$DIR.old" 2>/dev/null || stop "the installed version could not be moved aside. Nothing was changed."
 mv "$NEW" "$DIR" 2>/dev/null || stop "the new files could not be put in their place. Nothing was changed."
+timeout 60 sync "${DIR%/*}" 2>/dev/null || true   # before the old ones go
 NEW=""; rm -rf "$DIR.old"
 [ "$anew" = 0 ] || say "   There is little free room in /etc: the waiting time of the files in the network trash starts anew."
 trap - HUP INT TERM

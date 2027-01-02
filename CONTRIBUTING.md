@@ -35,6 +35,8 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 8. **No app is changed without a way back.** First a whole copy of its data and a trial on it, then the change. What cannot be copied is left alone. A new step needs a test that pulls the plug after it.
 9. **Nothing hidden**: no minified code, no downloads at run time but the images of the owner's own apps, no text from the server put into the page as HTML.
 
+A part calls only what is common (src/tidyhome, src/tidy, src/tidy-common.sh, src/tidy-disks.sh) and its own. The core calls a part only with if_there and there_and. A new part is a file in src/modules, and its functions, and its place in the order of the night in src/tidy. What a person or systemd sees of it is named there too: a command in the list at the end and in `usage`, a line of `tidy status` in `tidy_status`, a setting in `by_default` and `tidy_settings`, a timer in `tidy_on` and `tidy_off`. Units of systemd are also named in install.sh and in `uninstall`. Each src/tidy-*.sh ends with the line by which the loader knows that it was read to its end; tests/rules.sh checks that line and the border between the parts.
+
 `src/tidyhome`, `src/tidy`, `src/tidy-*.sh` and `install.sh` run as root on other people's servers. Changes there are read line by line and tried on a real ZimaOS before a release.
 
 ## Trying it
@@ -45,6 +47,7 @@ DEMO=alarm node demo/serve.mjs   # the same server in trouble; also "unknown" an
 node tests/ui.mjs            # the screen in a real Chrome
 bash tests/figures.test.sh   # the words about disks, UPS, backup
 bash tests/tidy.test.sh      # the night service
+bash tests/modules.test.sh   # the parts of the night service, and one that is missing
 bash tests/registry.test.sh  # which version comes next
 bash tests/apps.test.sh      # what an app is made of, and whether it works
 bash tests/awk.test.sh       # the programs of awk under BusyBox, mawk and gawk
