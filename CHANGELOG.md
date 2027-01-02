@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.0 — 2027-01-02
+## 1.7.0 — 2027-01-03
 
 Nothing changes for you in this version. Inside, TidyHome is now made of parts that do not lean on each other, so that a later version can let you choose the ones you want.
 
