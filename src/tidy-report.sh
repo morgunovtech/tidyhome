@@ -4,9 +4,6 @@
 # when no report comes any more: so a server that is down is told of too, which no message from the server itself can do.
 # Not the same as NOTIFY_URL: to the bot any plain text that comes to this address means "all is well", a message about a fault too.
 # It holds the names of disks, arrays, Macs and apps, and the name of this server; no address, no serial number, no path.
-# shellcheck disable=SC2034  # for "tidy_on" and "tidy_off"
-REPORT_TIMER=tidyhome-report.timer REPORT_SERVICE=tidyhome-report.service
-
 declare -A PART_LEVEL=() PART_TEXT=() PART_GOOD=() PART_COUNT=()
 PARTS=("Night service" Apps Arrays Disks "Room on the disks" "Files on btrfs" "Time Machine" "Copy of the settings" "UPS battery")   # no more than the 16 lines the bot takes
 worse_of() { # LEVEL LEVEL
@@ -46,6 +43,7 @@ report_made() { # the JSON of the report
   fi
   # The disks. Without them the copy of the settings is still looked at: nothing else would tell that there is none
   if [ "$HEALTH" = 1 ] || [ -n "$SETTINGS_COPY" ] || [ "$COPY_WRONG" = 1 ]; then
+    # shellcheck disable=SC2034  # ITEMS is read by "look_at_copy" and what it calls, of src/tidy-disks.sh and src/tidy-copy.sh
     if [ "$HEALTH" = 1 ]; then health_look; else ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; look_at_copy; fi
     while IFS=$'\t' read -r _ aspect word figure name; do
       case "$aspect" in

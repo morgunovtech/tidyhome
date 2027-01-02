@@ -7,14 +7,10 @@
 # either day. btrfs puts right what it has a second good copy of, by itself; an array is only compared. Nothing else is changed.
 # How each ended stands in the file "verify" of the state, and src/tidy-health.sh tells it like any other fault of a disk. A check that was broken
 # off proves nothing: it is never called well.
-VERIFY_SERVICE=tidyhome-verify.service VERIFY_TIMER=tidyhome-verify.timer
-# shellcheck disable=SC2034  # for "tidy_off"
-VERIFY_STAMP="${TIDYHOME_VERIFY_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-verify.timer}"   # these two: another place only for a test
-VERIFY_LOCK="${TIDYHOME_VERIFY_LOCK:-/run/tidyhome-verify.lock}"   # not the lock of the night: that one cannot wait for hours
 VERIFY_PACE="${TIDYHOME_VERIFY_PACE:-5}"   # seconds between two looks at the work of the kernel. Fewer only for a test
 VERIFY_LATE=$((40 * 86400))   # an older check was left out once
 
-# The file "verify", a line for each thing: KEY ASPECT AT WORD FIGURE [CUT], parted by tabs. KEY is the one of src/tidy-health.sh.
+# The file "verify", a line for each thing: KEY ASPECT AT WORD FIGURE [CUT], parted by tabs. KEY is the one of src/tidy-disks.sh.
 # WORD  ok; mended, btrfs has put right all FIGURE errors; damaged, FIGURE errors are left; differ, in FIGURE sectors the copies are not the
 #       same; unfinished, it says nothing
 # CUT   when a newer check did not come to its end. That proves nothing, so a fault that was found before stays until a whole check says otherwise

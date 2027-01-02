@@ -79,7 +79,7 @@ jobs:
           unsquashfs -cat dist/tidyhome.raw usr/share/tidyhome/install.sh | cmp - install.sh
           mkdir from-tar && tar -xzf dist/tidyhome.tar.gz -C from-tar
           sudo unsquashfs -q -d from-module dist/tidyhome.raw
-          for f in tidyhome tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-health.sh tidy-verify.sh tidy-copy.sh tidy-report.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service tidyhome-verify.service tidyhome-verify.timer tidyhome-report.service tidyhome-report.timer; do   # root runs these at night
+          for f in tidyhome tidy tidy-common.sh tidy-disks.sh tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-health.sh tidy-verify.sh tidy-copy.sh tidy-report.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service tidyhome-verify.service tidyhome-verify.timer tidyhome-report.service tidyhome-report.timer; do   # root runs these at night
             cmp "src/$f" "from-tar/$f"; cmp "src/$f" "from-module/usr/share/tidyhome/src/$f"
           done
           test -x from-tar/tidyhome

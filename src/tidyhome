@@ -195,7 +195,7 @@ ASK_DISK='(.temperature.current // 0) as $t
    elif raw([197, 198]) > 0 then "sectors"
    elif (.nvme_smart_health_information_log.percentage_used // 0) >= 100 then "worn"
    elif $t >= $hot then "hot" else "ok" end) + " \($t) \(.power_on_time.hours // 0) \(raw([5])) \(raw([197, 198])) \($test)"'
-examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000", and behind that for src/tidy-health.sh
+examine() { # what each disk says of itself and when it said so, into $RUN/health: "sda ok 38 1767000000", and behind that for src/tidy-disks.sh
   # the hours it has run, the sectors it has moved elsewhere, those it cannot read, its own test, and a sum that tells the disk from another one.
   # A sleeping disk is not woken: its last answer stays, with its time. Not that of a disk that had the same letter before.
   local path d out line old new="" hot asked more who file="$RUN/health.$RANDOM"   # a disk just plugged in may start a second look beside the first

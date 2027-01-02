@@ -1,6 +1,7 @@
 #!/bin/bash
 # How an app is updated: a copy of its data, a try of the new version on that copy, the change itself, and the way back.
-# Read by src/tidy after src/tidy-registry.sh (which version there is) and src/tidy-apps.sh (what an app is made of).
+# Read by src/tidy after src/tidy-registry.sh (which version there is) and src/tidy-apps.sh (what an app is made of). The folder for the
+# copies and what guards it (COPIES, copies_ready, wipe, free_at), and the limits (GIVE_UP, ticks, left), are of src/tidy-common.sh.
 # Functions only. What became of an app is told by app_done, app_failed, app_skipped, app_down, app_up and app_moving of src/tidy.
 #
 # Whoever calls them holds the lock, and calls finish_rest before anything else. All of them set WHY as those of
@@ -20,8 +21,7 @@
 #   whole         an empty file: the copy is complete, and nobody has written to it since. A rehearsal takes this mark away, and only
 #                 "take" gives it back, after it has compared every byte
 # shellcheck disable=SC2016  # $ in single quotes: variables of jq and of another shell
-COPIES="${TIDYHOME_COPIES:-$ROOT/DATA/.tidyhome}"   # beside the data, for /etc has no room. Both: other values only for a test
-SPARE="${TIDYHOME_SPARE:-$((3000000000 / 1024))}"   # KB that stay free on that disk for everybody else
+SPARE="${TIDYHOME_SPARE:-$((3000000000 / 1024))}"   # KB that stay free on the disk of the copies for everybody else. Another number only for a test
 SPARE_FILES="${TIDYHOME_SPARE_FILES:-50000}"        # the same for the number of files, where a disk has a limit for it
 COPYING=3600 STILL=120                              # seconds: for all of a copy, and for the part of it while the app is paused
 MEMORY=$((512 * 1024))                              # KB that stay free beside a second copy of the app
@@ -29,38 +29,16 @@ OURS=tidyhome.rehearsal                             # the label by which a rehea
 BRIDGE=tidyhome-try0                                # the name of its network card on the server, which the wall is built around
 NO_ROOM="there is not enough free room for a copy of its data" NO_MEMORY="there is not enough free memory to try it"
 NOTHING_TO_COMPARE="its present version does not work on a copy, so there is nothing to compare with"
-BUSY="" HALF="" LOW="" LOW_ON="" WATCHER="" TRYING="" GUARDED="" GIVE_UP="" FOLDERS="" ANSWER="" ALOUD=0 UNTRIED=""
+BUSY="" HALF="" LOW="" LOW_ON="" WATCHER="" TRYING="" GUARDED="" FOLDERS="" ANSWER="" ALOUD=0 UNTRIED=""
 declare -A REVIVED=()                               # how often a container of the rehearsal was started again
 
 # Our own files in $DESK begin with a dot, for there each app has files with its name.
 aloud() { [ "$ALOUD" = 0 ] || echo "$1"; }   # SENTENCE: for the person who waits
 
 # --- the place for the copies
-copies_ready() { # [PATH in it]: it is a folder of root alone, on the disk it should be on, and no link leads out of it on the way to
-  # PATH. Asked before every write and every delete there: /DATA, where it lies, is open to apps.
-  local top="${COPIES%/*}" at="${1:-$COPIES}" real place
-  WHY="the folder for the copies is not as it was made"
-  [[ "$at/" = "$COPIES/"* && "$at/" != */../* && "$at/" != */./* && "$at" != *//* ]] && real="$(realpath -e -- "$top" 2>/dev/null)" && [ -d "$real" ] || return 1
-  [ -e "$COPIES" ] || [ -L "$COPIES" ] || mkdir -m 700 -- "$COPIES" 2>/dev/null || return 1
-  [ "$(realpath -m -- "$at" 2>/dev/null)" = "$real${at#"$top"}" ] || return 1
-  # The first of four figures is only the group that a folder may hand down to those made in it.
-  [[ "$(LC_ALL=C stat -c '%u %a %F' -- "$COPIES" 2>/dev/null)" =~ ^0\ [0-7]?700\ directory$ ]] && [ "$(stat -c %d -- "$COPIES")" = "$(stat -c %d -- "$real")" ] && mounts || return 1
-  for place in ${PLACES[@]+"${PLACES[@]}"}; do ! inside "$ROOT$place" "$real/${COPIES##*/}" || return 1; done
-  WHY=""
-}
-wipe() { # PATH in $COPIES goes, with all that is in it. WHY stays as it is
-  local WHY
-  [ "$1" != "$COPIES" ] && copies_ready "$1" && timeout "$(left 3600)" rm -rf --one-file-system -- "$1" 2>/dev/null && [ ! -e "$1" ] && [ ! -L "$1" ]
-}
-free_at() { # PATH -> how many KB are free on its disk
-  local said
-  said="$(timeout 10 df -P -k -- "$1" 2>/dev/null)" && [[ "$said" =~ \ ([0-9]{1,15})\ +[0-9]+%\ +/[^$'\n']*$ ]] && echo $((10#${BASH_REMATCH[1]}))
-}
 files_at() { # PATH -> how many files its disk has room for; nothing where there is no such limit
   timeout 10 stat -f -c '%c %d' -- "$1" 2>/dev/null | awk '$1 > 0 { print $2 }'
 }
-# $SECONDS of Bash moves with the clock: a limit would come an hour late when somebody sets it back. So each "end" here is one of these
-ticks() { local up; read -r up _ <"$PROC/uptime"; echo "${up%%.*}"; }   # -> seconds since the server was started
 booted() { awk '$1 == "btime" { print $2 }' "$PROC/stat" 2>/dev/null; }   # -> when the server was started, by its clock of now
 clock_moved() { # BOOTED before: the clock was set since then. By a second that number moves by itself. Not known is moved
   local now
@@ -104,12 +82,6 @@ let_go() {
   [ -z "$CHANGING" ] || [ "$BASHPID" != $$ ] || app_moving
   # Who still has something to do goes on doing it without us, see "watch".
   [ -n "$TRYING" ] || [ -e "$(state frozen)" ] || unwatch
-}
-left() { # SECONDS -> as many, or fewer if finish_rest was given less time. Never 0, for that is "no limit" to timeout
-  local most="$1"
-  [ -z "$GIVE_UP" ] || [ $((GIVE_UP - $(ticks))) -ge "$most" ] || most=$((GIVE_UP - $(ticks)))
-  [ "$most" -gt 0 ] || most=1
-  echo "$most"
 }
 late() { [ -n "$GIVE_UP" ] && [ "$(ticks)" -ge "$GIVE_UP" ]; }
 BAD_MARK="an app may still be paused, but which one cannot be told any more. This shows it: sudo docker ps --filter status=paused. This wakes it: sudo docker unpause NAME"
@@ -510,7 +482,7 @@ HARMLESS='[$images | split("\n")[] | split("\t") | select(length == 3)] as $want
       and ($h.IpcMode // "" | . != "host" and (startswith("container:") | not)) and ($h.RestartPolicy.Name // "no" | . == "no" or . == "")
       and all(.Mounts[]?; if .Type == "bind" then (.Source | startswith($copy + "/")) or (.RW == false and (.Source as $f | any($given[]; . == $f)))
         elif .Type == "volume" then (.Name | length) == 64 else .Type == "tmpfs" end))'
-trial() { # SECONDS ARGUMENTS…: Compose for the rehearsal, as "compose" of src/tidy-apps.sh does it for an app. 2: it ran out of time
+trial() { # SECONDS ARGUMENTS…: Compose for the rehearsal, as "compose" of src/tidy-common.sh does it for an app. 2: it ran out of time
   local docker rc=0
   docker="$(type -P docker)" || return 1
   ( cd "$DESK" && exec timeout "$1" env -i DOCKER_CONFIG="$DESK/docker" "$docker" compose -p "$TRIAL" -f "$DESK/.try.json" "${@:2}" </dev/null >/dev/null 2>"$DESK/.try.said" ) || rc=$?

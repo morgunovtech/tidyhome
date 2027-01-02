@@ -58,7 +58,7 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-health.sh tidy-verify.sh tidy-copy.sh tidy-report.sh home.js home.css fonts \
+for f in tidyhome tidyhome.service tidy tidy-common.sh tidy-disks.sh tidy-clean.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-health.sh tidy-verify.sh tidy-copy.sh tidy-report.sh home.js home.css fonts \
   tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service tidyhome-verify.service tidyhome-verify.timer tidyhome-report.service tidyhome-report.timer; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
 
 # Would the page be laid? Asked before anything is touched.

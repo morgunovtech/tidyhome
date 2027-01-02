@@ -22,7 +22,7 @@
 #   fetched        "APP<TAB>IMAGE": fetched for that app and not in use yet; "APP<TAB>IMAGE<TAB>used": it has been since. No image without a line here
 #                  is ever removed by this file
 # The seconds are those of CLOCK. When the file of the clock is lost the first two go with it: then both waits begin anew.
-# shellcheck disable=SC2016,SC2034,SC2154  # $ in single quotes: variables of jq; NEW is for src/tidy-clean.sh, and CLOCK is of src/tidy
+# shellcheck disable=SC2016,SC2034,SC2154  # $ in single quotes: variables of jq; NEW is for src/tidy-common.sh, and CLOCK is of src/tidy
 A_WEEK=$((7 * 86400 - 3600))   # a night may begin half an hour earlier than the one a week before
 FETCHING=1200                  # seconds for all images of an app
 DOWNLOADS=3                    # a night, for one app

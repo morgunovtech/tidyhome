@@ -10,7 +10,7 @@ for i in curl jq python3; do command -v "$i" >/dev/null || { echo "skip  the reg
 [ -n "${EPOCHREALTIME:-}" ] || { echo "skip  the registries: it needs Bash 5"; exit 0; }
 . src/tidy-registry.sh
 # shellcheck disable=SC2034  # for "ticks"
-PROC=/proc; eval "$(grep '^ticks() ' src/tidy-update.sh)"   # what its limits go by
+PROC=/proc; eval "$(grep '^ticks() ' src/tidy-common.sh)"   # what its limits go by
 bad=0
 ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1${2:+: $2}"; bad=1; }

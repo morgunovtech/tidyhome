@@ -949,7 +949,7 @@ spoilt() { # APP, after "data-back" and as_kept: 0: the new version has run sinc
 
 # --- what was broken off
 finish_all() { # [SECONDS]
-  # shellcheck disable=SC2034  # read by "left" and "late" of src/tidy-update.sh
+  # shellcheck disable=SC2034  # read by "left" of src/tidy-common.sh and "late" of src/tidy-update.sh
   local dir app rc=0 GIVE_UP="${1:+$(($(ticks) + ${1:-0}))}"
   on_guard
   [ -e "$COPIES" ] || [ -L "$COPIES" ] || return 0

@@ -16,6 +16,11 @@ set -u
 # The settings, the module, the root check: one copy of each, in the screen's file. Sourced, it only defines them, and HERE.
 # shellcheck source=src/tidyhome
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tidyhome"
+# What several parts of the night use, and how the disks are. Without these two the night cannot even say what it leaves alone: it does not begin.
+# shellcheck source=src/tidy-common.sh
+. "$HERE/tidy-common.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
+# shellcheck source=src/tidy-disks.sh
+. "$HERE/tidy-disks.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
 # What a night deletes. Without this file the steps are not found, and the night ends at the first of them.
 # shellcheck source=src/tidy-clean.sh
 . "$HERE/tidy-clean.sh"
@@ -30,7 +35,7 @@ set -u
 . "$HERE/tidy-move.sh"
 # shellcheck source=src/tidy-choose.sh
 . "$HERE/tidy-choose.sh"
-# How the disks are, and who is told of it. It changes nothing on them.
+# Who is told of the health of the disks, and when. It changes nothing on them.
 # shellcheck source=src/tidy-health.sh
 . "$HERE/tidy-health.sh"
 # What a person has to ask for in settings.conf: the full check of the disks, a copy of the settings on another disk, a report each hour.
@@ -42,6 +47,10 @@ set -u
 . "$HERE/tidy-report.sh"
 
 TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer TIDY_FINISH=tidyhome-finish.service
+VERIFY_SERVICE=tidyhome-verify.service VERIFY_TIMER=tidyhome-verify.timer   # the full check of the disks, src/tidy-verify.sh
+REPORT_TIMER=tidyhome-report.timer REPORT_SERVICE=tidyhome-report.service   # the report, src/tidy-report.sh
+VERIFY_STAMP="${TIDYHOME_VERIFY_STAMP:-/var/lib/systemd/timers/stamp-tidyhome-verify.timer}"   # these two: another place only for a test
+VERIFY_LOCK="${TIDYHOME_VERIFY_LOCK:-/run/tidyhome-verify.lock}"   # not the lock of the night: that one cannot wait for hours
 UNITS="${TIDYHOME_UNITS:-/etc/systemd/system}"    # these five: another place only for a test
 STATE="${TIDYHOME_STATE:-/etc/tidyhome/state}"    # only for root: names of apps are nobody else's business
 LOCK="${TIDYHOME_LOCK:-/run/tidyhome-tidy.lock}"  # not in /run/tidyhome: that folder goes with the screen
@@ -676,7 +685,6 @@ cut_off() { # 0: an update was, and something of it is still to be done
 }
 # The programs that updates lean on. One that is gone, or that does not work after an update of ZimaOS, fails each night in the same way, and
 # much of that would look like a word about an app. So each is asked one small thing first whose answer is known.
-WAY_BACK=(cat cmp cp cut df du find grep head jq mkdir mv readlink realpath rm rmdir rsync sed sort stat sync tail timeout tr awk)   # for the version before no other is needed
 NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)
 CLEANING=(cat cut df du find grep head jq readlink realpath sed sort stat tail timeout tr awk)   # what the clean-up judges with. wc and gzip only prove a copy there, and it is not made without them
 UNABLE=""   # one of them does not work, or see UNREAD: then no app is updated in this night, or no other one, and this says why

@@ -4,44 +4,12 @@
 # Each prints "bytes<TAB>kind<TAB>name" for what it deleted (with DRY=1: would delete, and then nothing is changed) and
 # returns 1 when something could not be checked. It looks for nothing in volumes, folders of apps or anywhere outside .trash/smb;
 # what somebody moves out of there while it works is spoken of at "sweep".
+# ROOT, APPS, WEEK, and what other parts of the night use too (what is left alone, the marks of "since when", the room, Docker, the mounts)
+# are of src/tidy-common.sh.
 # On ZimaOS find is the one of BusyBox: no -printf, no -newermt. Its jq may be built without regular expressions.
-# shellcheck disable=SC2154  # NOW, CLOCK, SKIPPED, JUMPED, COUNTED: the clock of src/tidy
-ROOT="${TIDYHOME_ROOT:-}"   # another place only for a test
-APPS="$ROOT/var/lib/casaos/apps"
-WEEK=$((7 * 86400))         # how long nobody must need an image; the build cache has the same week
+# shellcheck disable=SC2154  # NOW, CLOCK, COUNTED: the clock of src/tidy
 
-note() { echo "$1" >&2; }
-leave() { # images|logs|trash SENTENCE: what this night leaves alone, and why. It is repeated in public issues: no names, no full stop
-  note "$2."
-  [ "$DRY" = 0 ] || return 0
-  local text=""
-  [ ! -e "$(state left-alone)" ] || text="$(cat "$(state left-alone)" 2>/dev/null)" || return 1
-  [[ $'\n'"$text"$'\n' = *$'\n'"$1"$'\t'"$2"$'\n'* ]] || keep left-alone "${text:+$text$'\n'}$1"$'\t'"$2"
-}
-dock() { timeout "$1" docker "${@:2}" </dev/null 2>/dev/null; }   # SECONDS ARGUMENTS…: Docker that hangs must not hold the night
-
-# --- since when something is so. Files seen-NAME, a line "second<TAB>key" for each thing.
-# Those of the network trash, one for each file there, are packed: seen-files-NUMBER.gz.
-# The seconds are those of CLOCK, which leaves out the days the clock of the server jumped over: a jump makes nothing old.
-declare -gA OLD=() NEW=()
-SEEN=0
-# How a program ended whose output is read in a loop: what it prints is followed by "end" and its code. Nothing else begins so:
-# a mark and a size begin with a digit, a path with "/", and a name cannot begin a new entry. Empty: it was cut off.
-# Why not by waiting for it: "steps" in src/tidy.
-ENDED=""
-read_marks() { # from stdin -> OLD. A mark that cannot be right is no mark: the thing is new again, and that only delays
-  local at key
-  while IFS=$'\t' read -r at key; do
-    [ "$at" != end ] || ENDED="$key"
-    [[ "$at" =~ ^[1-9][0-9]{0,15}$ ]] && [ -n "$key" ] && [ "$at" -ge "$RELEASED" ] && [ "$at" -le "$CLOCK" ] || continue
-    [ "${OLD[$key]:-0}" -ge "$at" ] || OLD[$key]=$at
-  done
-}
-recall() { # NAME -> OLD
-  OLD=() NEW=()
-  [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1")" ] || return 0
-  read_marks <"$(state "seen-$1")"
-}
+# --- the marks of the network trash, one for each file there, are packed: seen-files-NUMBER.gz. The rest of the marks: src/tidy-common.sh.
 recall_packed() { # NAME -> OLD. A list that is damaged or cut short is no list, not even its good lines: gzip knows only at its end
   OLD=() NEW=()
   [ "$COUNTED" = 1 ] && [ -f "$(state "seen-$1.gz")" ] || return 0
@@ -49,14 +17,6 @@ recall_packed() { # NAME -> OLD. A list that is damaged or cut short is no list,
   read_marks < <(gzip -dc <"$(state "seen-$1.gz")" 2>/dev/null; printf 'end\t%s\n' $?)
   [ "$ENDED" = 0 ] || OLD=()
 }
-seen() { SEEN="${OLD[$1]:-$CLOCK}"; NEW[$1]=$SEEN; }   # KEY -> SEEN, the second it was first seen. A variable: a subshell could not remember
-marks() { local key; for key in "${!NEW[@]}"; do printf '%s\t%s\n' "${NEW[$key]}" "$key"; done; }
-remember() { # NAME: what was seen this time takes the place of the marks before; always before anything is deleted
-  [ "$DRY" = 0 ] || return 0
-  local text
-  text="$(marks)" && keep "seen-$1" "$text"
-}
-blocks() { echo $((($1 + 4095) / 4096 * 4096)); }   # BYTES -> what a file of this size takes on the disk
 LOST=""
 remember_packed() { # NAME: the same for a list that may be long. 1: it was not written, the old one is as it was, and LOST says why
   local list size room old
@@ -77,39 +37,8 @@ remember_packed() { # NAME: the same for a list that may be long. 1: it was not 
     marks | gzip -c >"$list.new" && gzip -t <"$list.new" && [ "$(wc -c <"$list.new")" -eq "$size" ] &&
       sync "$list.new" && mv -f "$list.new" "$list" ) 2>/dev/null || { rm -f "$list.new" 2>/dev/null; return 1; }
 }
-raised() { # DAYS -> how many more to ask for where an age is told by dates and not by marks: after a jump dates look older than they are
-  if [ "$JUMPED" -gt 0 ] && [ $((NOW - JUMPED)) -lt $(($1 * 86400)) ]; then echo $(((SKIPPED + 86399) / 86400)); else echo 0; fi
-}
 
 # --- Docker
-described() { # container|image -> all of them in JSON. One may go away between the two questions: then both are asked once more
-  local ids out list _
-  for _ in 1 2; do
-    if [ "$1" = image ]; then ids="$(dock 60 image ls -aq --no-trunc)"; else ids="$(dock 60 ps -aq --no-trunc)"; fi || return 1
-    [ -n "$ids" ] || { echo '[]'; return 0; }
-    mapfile -t list < <(sort -u <<<"$ids")
-    out="$(dock 120 "$1" inspect "${list[@]}")" && [ "$(jq --argjson n "${#list[@]}" 'length == $n' <<<"$out" 2>/dev/null)" = true ] &&
-      { printf '%s\n' "$out"; return 0; }
-  done
-  return 1
-}
-# A date of Docker in seconds: "2026-05-02T00:00:00.5+05:00", "2026-12-30 10:42:33.4 +0000 UTC". No zone: an error, not a guess.
-# shellcheck disable=SC2016  # $t is a variable of jq
-MOMENT='def moment: (.[0:10] + "T" + .[11:19] + "Z" | fromdateiso8601) as $t | .[19:]
-  | (index("+") // index("-")) as $i
-  | if $i then .[$i:] | split(":") | join("") | (.[1:3] | tonumber) * 3600 + (.[3:5] | tonumber) * 60
-      | if . == 0 then $t else . as $o | $t - $o end
-    elif endswith("Z") or endswith("UTC") then $t else error("no zone") end;'
-
-words() { # everything in the files of the apps that may be the name of an image, a word a line; 1: they cannot be read
-  local f kept="${COPIES:-$ROOT/DATA/.tidyhome}/kept"
-  shopt -s nullglob dotglob
-  for f in "$APPS" "$APPS"/*/; do ls -A "$f" >/dev/null 2>&1 || return 1; done
-  # The copies beside docker-compose.yml count too: they are what an app goes back to.
-  # So do the images of the copies that are kept from before an update (src/tidy-move.sh): each by its name and by its number.
-  [ ! -e "$kept" ] || ls -A "$kept" >/dev/null 2>&1 || return 1
-  for f in "$APPS"/*/docker-compose.yml* "$kept"/*/images; do cat "$f" 2>/dev/null || return 1; echo; done | LC_ALL=C tr -cs 'A-Za-z0-9._/:@$-' '\n'
-}
 
 # Reads words, then images as "id size made tags digests pulled" with tabs; "-" for nothing. Prints "id size tags name" for the
 # images that nobody needs, or the one word "untold". A word too many only keeps an image, so all words of a file count.
@@ -228,14 +157,6 @@ clean_builds() { # what Docker keeps to build faster, unused for seven days
 }
 
 LOG_MAX=100000000 LOG_KEPT=10000000
-# What must stay free where the state lies, after a copy of a log, the marks of the trash and an update (install.sh):
-# the settings of the whole system are written to the same place.
-STATE_ROOM=50000000
-free_room() { # bytes that are free where the state lies, or will lie; 1: not known. "df -P -k" is the form that BusyBox has too
-  local where="$STATE" said
-  [ -d "$where" ] || where="${where%/*}"
-  said="$(timeout 10 df -P -k "$where" 2>/dev/null)" && [[ "$said" =~ \ ([0-9]{1,15})\ +[0-9]+%\ +/[^$'\n']*$ ]] && echo $((10#${BASH_REMATCH[1]} * 1024))
-}
 packed_end() { # PATH NAME: the last 10 MB of the log become log-NAME.gz; 1 if it is not proved that they lie there
   local copy; copy="$(state "log-$2.gz")"
   [ -d "$STATE" ] || mkdir -m 700 "$STATE" 2>/dev/null || return 1
@@ -280,36 +201,8 @@ clean_logs() { # a log over 100 MB is emptied; its last 10 MB stay beside the st
 }
 
 # --- the network trash: .trash/smb on /DATA and on the disks in /media, where Samba puts what was deleted over the network
-asleep() { # DEVICE: it sleeps, and the night must not wake it. The question itself wakes no disk
-  local d out rc
-  command -v smartctl >/dev/null || return 1
-  while read -r d; do
-    out="$(timeout 20 smartctl -n standby -H -A -j "/dev/$d" </dev/null 2>/dev/null)"; rc=$?
-    [ "$rc" != 124 ] && [[ "$out" != *STANDBY* && "$out" != *SLEEP* ]] || return 0
-  done < <(members "${1#/dev/}")
-  return 1
-}
-uuid() { # DEVICE -> the number of what is on it: another disk in the same place is another disk
-  local l
-  for l in "$ROOT"/dev/disk/by-uuid/*; do
-    [ "$(readlink -f "$l")" != "$1" ] || { l="${l##*/}"; [[ ! "$l" =~ ^[A-Za-z0-9-]+$ ]] || echo "$l"; return; }
-  done
-}
-declare -gA DEVICE=() READONLY=() SKIP=()
-PLACES=() WRONG="" BAD=""
-mounts() { # what is mounted where -> PLACES and by place DEVICE and READONLY. Of two in one place the later one is seen
-  local dev at options _
-  DEVICE=() READONLY=() PLACES=()
-  [ -r "$PROC/mounts" ] || return 1
-  while read -r dev at _ options _; do
-    at="$(plain "$at")"
-    [ -n "$at" ] || continue
-    [ -n "${DEVICE[$at]:-}" ] || if [ "$at" = /DATA ]; then PLACES=("$at" ${PLACES[@]+"${PLACES[@]}"}); else PLACES+=("$at"); fi
-    [[ "$dev" != /dev/* ]] || dev="$(readlink -f "$dev")"
-    DEVICE[$at]="${dev:-none}" READONLY[$at]=0
-    [[ ",$options," != *,ro,* ]] || READONLY[$at]=1
-  done <"$PROC/mounts"
-}
+declare -gA SKIP=()
+WRONG="" BAD=""
 skips() { # TRASH_SKIP -> SKIP by device; a folder stands for its whole disk. 1: one of the paths is a mistake, and WRONG says which
   local s top at best list part found
   SKIP=() WRONG=""
@@ -465,6 +358,7 @@ clean_trash() {
   since="$(number since)" days="$(raised "$TRASH_DAYS")"
   limit="+$((TRASH_DAYS - 1 + days))"   # find counts whole days, and + is "more than"
   recall disks
+  # shellcheck disable=SC2004,SC2034  # OLD and NEW are arrays by name, of src/tidy-common.sh, which reads NEW
   for key in "${!OLD[@]}"; do NEW[$key]="${OLD[$key]}"; done   # a disk that is not here today is not forgotten
   for at in ${PLACES[@]+"${PLACES[@]}"}; do
     dev="${DEVICE[$at]}" trash="$ROOT$at/.trash/smb"
