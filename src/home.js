@@ -1887,7 +1887,7 @@ var GS = (function () {
         rows: [
           t.state === "busy" && ["Now", t.moving ? "updating " + app(t.moving) : doing(t) || "at work"],
           news && t.at > 0 && ["Last night", clock(t.at)],
-          news && t.updated && t.updated.length > 0 && ["Updated", t.updated.map(app).join(", ")],
+          news && t.updated && t.updated.length > 0 && ["Updated", t.updated.map(function (id) { return app(id); }).join(", ")],
           news && t.took > 0 && ["Freed that night", size(t.took)],
           news && ["Freed" + (t.since > 0 ? " since " + (day(new Date(t.since * 1000)) || "today") : ""), freed(t.freed)],
         ],

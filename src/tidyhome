@@ -37,7 +37,7 @@ OPEN=$WWW/images/bg-ota-default.jpg
 MARK='<style id="tidyhome">'
 
 # --- settings: only these names, only these values; the file is read, never run
-BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 JELLYFIN=1 ONLY_TESTED=0
+BACKUP_STAMP="" BACKUP_PROGRESS="" BACKUP_HOURS=36 FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 JELLYFIN=1 ONLY_TESTED=0 INTERNET_CHECK=""
 settings() {
   local k="" v=""
   [ -f "$HERE/settings.conf" ] && [ -r "$HERE/settings.conf" ] || return 0
@@ -52,8 +52,13 @@ settings() {
       FULL_FREE) [[ ! "$v" =~ ^[1-9][0-9]{0,5}$ ]] || FULL_FREE=$v ;;
       JELLYFIN) [[ ! "$v" =~ ^[01]$ ]] || JELLYFIN=$v ;;
       ONLY_TESTED) [[ ! "$v" =~ ^[01]$ ]] || ONLY_TESTED=$v ;;
+      INTERNET_CHECK) ! web_address "${v//[[:space:]]/}" || INTERNET_CHECK="${v//[[:space:]]/}" ;;
     esac
   done <"$HERE/settings.conf"
+}
+web_address() { # http or https, a plain name of a host, a path. No password in front of the host, nothing that means something else to the program that sends
+  local LC_ALL=C
+  [ ${#1} -le 500 ] && [[ "$1" =~ ^https?://[A-Za-z0-9][A-Za-z0-9.-]*(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~/?=\&%+@:,-]*)?$ ]]
 }
 
 # --- the parts of TidyHome. Each has a file in the folder "modules" that says what it is and what belongs to it, in lines NAME=VALUE: read
@@ -343,16 +348,29 @@ fullness() { # USED in per cent, FREE in bytes -> full, filling or nothing. The 
   if [ "$1" -ge "$FULL_CRIT" ]; then [ $tight = 1 ] && echo full || echo filling
   elif [ $tight = 1 ] && [ "$1" -ge "$FULL_WARN" ]; then echo filling; fi
 }
+tight() { # SIZE in bytes -> from how many per cent on "fullness" says filling or full: the mark on the bar of the disk
+  local at=$((100 - FULL_FREE * 100000000000 / $1))
+  [ "$at" -ge "$FULL_WARN" ] || at=$FULL_WARN
+  [ "$at" -le "$FULL_CRIT" ] || at=$FULL_CRIT
+  echo "$at"
+}
+synced() { # the folder "md" of an array -> how far its check or rebuild is, in per cent; null: not known
+  local did=0 total=0 _
+  { read -r did _ total <"$1/sync_completed"; } 2>/dev/null
+  [[ "$did $total" =~ ^[0-9]{1,16}\ [1-9][0-9]{0,15}$ ]] && echo $((did * 100 / total)) || echo null
+}
 disk() { # device, folder, kind, name
-  local all free bs used=null room=0 silent=true word="" temp=0 asked=0 list
+  local all free bs used=null room=0 silent=true word="" temp=0 asked=0 list mark=null state pct=null
   # A disk that does not answer (a cable, a sleeping box) must not hold the rest.
   if read -r all free bs < <(timeout 3 stat -f -c '%b %a %S' "$2" 2>/dev/null) && [ "${all:-0}" -gt 0 ]; then
-    used=$(((all - free) * 100 / all)) room=$((free * bs)) silent=false
+    used=$(((all - free) * 100 / all)) room=$((free * bs)) silent=false mark="$(tight $((all * bs)))"
   fi
+  state="$(array "$1")"
+  [ "$state" != rebuild ] || pct="$(synced "$SYS/block/$1/md")"
   mapfile -t list < <(members "$1")
   read -r word temp asked < <(health "${list[@]}")
-  printf '{"kind":"%s","name":"%s","used":%s,"free":%d,"silent":%s,"room":"%s","state":"%s","health":"%s","temp":%d,"asked":%d}' \
-    "$3" "$(quote "$4" Disk)" "$used" "$room" "$silent" "$(fullness $used $room)" "$(array "$1")" "$word" "${temp:-0}" "${asked:-0}"
+  printf '{"kind":"%s","name":"%s","used":%s,"free":%d,"silent":%s,"room":"%s","state":"%s","health":"%s","temp":%d,"asked":%d,"mark":%s,"pct":%s}' \
+    "$3" "$(quote "$4" Disk)" "$used" "$room" "$silent" "$(fullness $used $room)" "$state" "$word" "${temp:-0}" "${asked:-0}" "$mark" "$pct"
 }
 storage() { # the system's own disk and everything mounted under /media, once each, a line for each: DEVICE KIND TYPE OPTIONS FOLDER NAME, parted by tabs.
   # An array that is not mounted is named too: then TYPE, OPTIONS and FOLDER are "-". A tab in a name stands as \011 in /proc/mounts.
@@ -396,7 +414,7 @@ age() { # when a file was last changed; 0: it is not there; null: no answer in t
   [[ "$said" =~ ^[0-9]+$ ]] && echo "$said" || echo null
 }
 backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age") and how the copy goes
-  local at end wrote said now pct=null stuck=null lost=false blind=false was=0 run=0 seen=0 good=""
+  local at end wrote said now pct=null stuck=null lost=false blind=false was=0 run=0 seen=0 good="" week=null looked=0 nights=""
   [ -n "$BACKUP_STAMP" ] || { echo null; return; }
   now=$EPOCHSECONDS at="$(age "$BACKUP_STAMP")" end="$at"
   if [ -n "$BACKUP_PROGRESS" ]; then
@@ -433,7 +451,10 @@ backup() { # null without BACKUP_STAMP; else the last good end ("at", as in "age
   fi
   # A good end that lies ahead, for the clock was set back: how old it is nobody knows, and the page would not tell when it is too old.
   [ "$at" = null ] || [ "$at" -le $((now + 3600)) ] || at=null
-  printf '{"at":%s,"hours":%d,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%d}' "$at" "$BACKUP_HOURS" "$pct" "$stuck" "$lost" "$blind" "$was"
+  # Whether the last seven nights brought a copy, as "look_at_backup" of src/tidy has noted it: only that very form, and not when no night has looked for two days.
+  { read -r looked nights <"$STATE/backup-week"; } 2>/dev/null
+  if [[ "$looked $nights" =~ ^[1-9][0-9]{0,11}\ ([01]|null)(,([01]|null)){6}$ ]] && [ $((now - looked)) -le 172800 ] && [ $((looked - now)) -le 3600 ]; then week="[$nights]"; fi
+  printf '{"at":%s,"hours":%d,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%d,"week":%s}' "$at" "$BACKUP_HOURS" "$pct" "$stuck" "$lost" "$blind" "$was" "$week"
 }
 tiles() { # two lines: the apps that do not answer, by the name of their tile, and where to ask Jellyfin (see "jellyfin").
   # null: could not be asked, which is not the same as "all is well".
@@ -503,8 +524,8 @@ last_night() { # sets "night": what the night service wrote last, and why it lef
   s="${s%$'\n'}"
   name='"([^"\\[:cntrl:]]|\\(["\\/bfnrt]|u[0-9a-fA-F]{4}))*"' num='(0|[1-9][0-9]{0,15})'
   names="\[($name(,$name)*)?\]"
-  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3})(,\"update\":[01],\"first\":$num(,\"health\":[01])?)?)?\}$"
-  # Without "days" it is of a version before 1.3.2, without "update" of one before 1.4.0, without "health" of one before 1.6.0: after an update the last night is still told.
+  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3})(,\"update\":[01],\"first\":$num(,\"health\":[01](,\"step\":\"[a-z]{0,20}\",\"updated\":$names,\"took\":$num,\"macs\":$num)?)?)?)?\}$"
+  # Without "days" it is of a version before 1.3.2, without "update" of one before 1.4.0, without "health" of one before 1.6.0, without "step" of one before 1.8.0: after an update the last night is still told.
   [[ "$s" =~ $line ]] || return 0
   state="${BASH_REMATCH[2]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
   whole "$s" || s="${s//[^ -~]/?}"   # the night matters more than the letters of a name
@@ -690,16 +711,13 @@ ota() { # an update of ZimaOS: idle, busy (being installed) or unknown (no answe
   case "$(timeout 3 busctl get-property de.pengutronix.rauc / de.pengutronix.rauc.Installer Operation 2>/dev/null)" in *'"idle"'*) echo idle ;; *'"'*) echo busy ;; *) echo unknown ;; esac
 }
 jobs_now() { # a check or a rebuild of an array, an update of ZimaOS ($1), in fixed words. Fails if an array gave no answer.
-  local out="" k v md did total lost=0 _
+  local out="" k md lost=0
   for md in "$SYS"/block/md*/md; do
     # An array without a spare copy (RAID 0) has no such file; one that did not start has none either.
     [ -e "$md/sync_action" ] || { ! unstarted "$md" || lost=1; continue; }
     { read -r k <"$md/sync_action"; } 2>/dev/null || { lost=1; continue; }
     case "$k" in check|repair) k=check ;; recover|resync|reshape) k=rebuild ;; *) continue ;; esac
-    did=0 total=0
-    { read -r did _ total <"$md/sync_completed"; } 2>/dev/null
-    { [ "$((total + 0))" -gt 0 ] && v=$((did * 100 / total)); } 2>/dev/null || v=null
-    out+="${out:+,}{\"k\":\"$k\",\"at\":0,\"pct\":$v}"
+    out+="${out:+,}{\"k\":\"$k\",\"at\":0,\"pct\":$(synced "$md")}"
   done
   [ "$1" != busy ] || out+="${out:+,}{\"k\":\"system\",\"at\":0,\"pct\":null}"
   echo "$out"; return $lost
@@ -711,12 +729,26 @@ gateway() { # the network card of the default route, without a process
     [ "$to" = 00000000 ] && { [ -z "$best" ] || [ "$metric" -lt "$best" ]; } && best=$metric dev=$i
   done <"$PROC/net/route"
 }
-internet() { # the default route, the speed of the cable in Mbit/s, the bytes since the start
-  local link=0 up=false
+reach() { # does the address of INTERNET_CHECK answer: "SECOND 1|0" into $RUN/internet. Any answer counts, a refusal too: it came from outside
+  # Asked twice, or one lost packet would be told as "No internet". Nobody waits for it.
+  # What is neither an answer nor a way that is shut (the program is not here, a fault in TLS) is not known, and nothing is written down.
+  local word=0 _
+  for _ in 1 2; do
+    printf 'url = "%s"\n' "$INTERNET_CHECK" | curl -q -s -g -I --proto =http,https -m 8 -o /dev/null -A tidyhome -K - 2>/dev/null
+    case $? in 0) word=1; break ;; 5|6|7|28|35|52|56) ;; *) return ;; esac
+  done
+  echo "$EPOCHSECONDS $word" >"$RUN/internet.new" && mv -f "$RUN/internet.new" "$RUN/internet"
+}
+internet() { # the default route, the speed of the cable in Mbit/s, the bytes since the start; "out": whether INTERNET_CHECK answers, null: not asked
+  local link=0 up=false at=0 word="" out=null
+  if [ -n "$INTERNET_CHECK" ]; then
+    { read -r at word <"$RUN/internet"; } 2>/dev/null
+    [[ "$at $word" =~ ^[1-9][0-9]{0,11}\ [01]$ ]] && [ $((EPOCHSECONDS - at)) -le 300 ] && [ "$at" -le $((EPOCHSECONDS + 60)) ] && { [ "$word" = 1 ] && out=true || out=false; }
+  fi
   [ -z "$dev" ] || up=true
   { read -r link <"$SYS/class/net/$dev/speed"; } 2>/dev/null
   [[ "$link" =~ ^[0-9]+$ ]] || link=0
-  printf '{"up":%s,"link":%d,"rx":%d,"tx":%d}' "$up" "$link" "$rx" "$tx"
+  printf '{"up":%s,"link":%d,"rx":%d,"tx":%d,"out":%s}' "$up" "$link" "$rx" "$tx" "$out"
 }
 moved() { # bytes read and written so far: by all the disks that hold data together, each once, then by the USB disks alone.
   # A program writes into memory, and Linux takes that to the disk in bursts, up to half a minute apart: by the disks alone a
@@ -757,6 +789,7 @@ turn() { # one look at the server; prints the line of figures. The caller's vari
   # Once more 10 seconds later: by then the disks have told how they are.
   [ $((n % 60)) != 0 ] && [ "$n" != "$fresh" ] && [ "$n" != $((fresh + 5)) ] || slow="\"disks\":[$(disks)]"
   [ $((n % 10)) != 0 ] || gateway
+  if [ -n "$INTERNET_CHECK" ] && [ $((n % 60)) = 0 ]; then reach & fi
   [ $((n % 5)) != 0 ] || copy="\"backup\":$(backup)"
   [ $((n % 5)) != 0 ] || last_night
   # The second turn too: two looks at the disks tell whether they are busy. Every 10 seconds, because

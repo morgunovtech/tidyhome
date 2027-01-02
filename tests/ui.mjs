@@ -762,7 +762,7 @@ const NIGHTS = [
   ["at work, an hour before the 30 days", { state: "busy", since: ago(MONTH - 3600) }, /^Tidy ?at work$/, "no", /^$/, /at work[\s\S]*Nothing leaves the network trash before (tonight|\d)/],
   ["it clears the trash", { state: "busy", step: "trash" }, /^Tidy ?network trash$/, "no", /^$/, /Now\s+network trash/],
   ["a step of a later version", { state: "busy", step: "constructor" }, /^Tidy ?at work$/, "no", /^$/, /Now\s+at work/],
-  ["what it did that night", { update: 1, step: "", updated: ["demo5", "demo3"], took: 3.1e8, macs: ago(7200) }, DONE, "ok", /^$/, /Updated\s+Music, Photos\s+Freed that night\s+310 MB/],
+  ["what it did that night", { update: 1, step: "", updated: ["demo5", "demo3"], took: 3.1e8, macs: ago(7200) }, DONE, "ok", /^$/, /Updated\s+Music, Photos\s+Freed that night\s+0\.3 GB/],
   ["HTML in a name", { update: 1, state: "down", down: [HTML] }, /<img src=x.* is down$/, "bad", /<img src=x/, /<img src=x onerror="window\.hurt=1">/],
   ["HTML in a reason", { state: "unknown", why: HTML, left: [HTML] }, /Not finished$/, "warn", /not finished/, /<img src=x onerror="window\.hurt=1">[\s\S]*<img src=x onerror="window\.hurt=1">/],
 ];

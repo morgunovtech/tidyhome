@@ -62,6 +62,8 @@ rm "$T/sys/block/md0/md/degraded"; mkdir "$T/sys/block/md0/md/degraded"
 is "an array that gives no answer is not an array in order" "$(array md0)" unknown
 rmdir "$T/sys/block/md0/md/degraded"; echo 0 >"$T/sys/block/md0/md/degraded"
 echo recover >"$T/sys/block/md0/md/sync_action"
+synced_is() { echo "$1" >"$T/sys/block/md0/md/sync_completed"; synced "$T/sys/block/md0/md"; rm "$T/sys/block/md0/md/sync_completed"; }
+is "how far a rebuild is" "$(synced_is "50 / 200") $(synced_is none) $(synced_is "5 / 0") $(synced "$T/nowhere")" "25 null null null"
 is "a rebuild is a job" "$(jobs_now idle && echo read)" '{"k":"rebuild","at":0,"pct":null}'$'\n'read
 rm "$T/sys/block/md0/md/sync_action"
 is "an array without a spare copy (RAID 0) has no such work" "$(jobs_now idle && echo read)" $'\n'read
@@ -104,7 +106,7 @@ is "there was none before either" "$(ups 0 null)" null
 if stat -c %Y . >/dev/null 2>&1; then
   is "no backup set up" "$(backup)" null
   BACKUP_STAMP="$T/stamp" BACKUP_PROGRESS="$T/pct"
-  told() { printf '{"at":%s,"hours":36,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%s}' "$1" "$2" "$3" "$4" "${6:-false}" "$5"; }   # at, pct, stuck, lost, was, blind
+  told() { printf '{"at":%s,"hours":36,"pct":%s,"stuck":%s,"lost":%s,"blind":%s,"was":%s,"week":%s}' "$1" "$2" "$3" "$4" "${6:-false}" "$5" "${7:-null}"; }   # at, pct, stuck, lost, was, blind, week
   forget() { rm -f "$RUN/backup" "$T/pct"; touch -d @1000000 "$T/stamp"; }
   ago() { touch -d "$1 seconds ago" "$2"; stat -c %Y "$2"; }
   is "a backup that has never ended" "$(backup)" "$(told 0 null null false 0)"
@@ -150,7 +152,14 @@ if stat -c %Y . >/dev/null 2>&1; then
     is "nor lsblk the rest" "$(PATH="$T/hung:$PATH" usb_disks || echo "no answer")" "no answer"
     is "all that within seconds" "$([ $((SECONDS - t0)) -lt 15 ] && echo yes)" yes
   else echo "skip  a hung disk: there is no timeout here"; fi
-  forget; BACKUP_STAMP="" BACKUP_PROGRESS=""
+  forget
+  week() { printf '%s %s\n' "$((EPOCHSECONDS - $1))" "$2" >"$STATE/backup-week"; backup | sed 's/.*"week"://; s/}$//'; }
+  is "the week of the backup" "$(week 3600 1,0,null,1,1,1,0)" "[1,0,null,1,1,1,0]"
+  is "no night has looked for two days: not the last seven" "$(week 180000 1,1,1,1,1,1,1)" null
+  is "a week from the future" "$(week -7200 1,1,1,1,1,1,1)" null
+  for i in 1,1,1,1,1,1 1,1,1,1,1,1,1,1 1,1,1,1,1,1,2 '1,1,1,1,1,1,1],"x":[1' ''; do is "no week: $i" "$(week 60 "$i")" null; done
+  rm "$STATE/backup-week"
+  BACKUP_STAMP="" BACKUP_PROGRESS=""
 else echo "skip  the backup: this stat is not GNU's"; fi
 # Time Machine: one image has many pieces open, and two Macs have two images.
 mkdir -p "$T/proc/7/fd" "$T/sys/fs/cgroup"
@@ -181,6 +190,30 @@ is "so they do from a file with the mark of Windows before its first line" "$(li
 is "a limit that is not a number is not taken" "$(limits 'FULL_FREE=1e3' 300000000000)" ""
 is "almost full, and filling with much free" "$(limits FULL_CRIT=80 1000) $(limits FULL_CRIT=80 300000000000)" "full filling"
 is "a disk that does not answer is not full" "$(fullness null 0)" ""
+# The mark on the bar of a disk is where "fullness" begins to speak.
+mark() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; at="$(tight "$2")"; echo "$at $(fullness $((at - 1)) $(($2 * (101 - at) / 100)))|$(fullness "$at" $(($2 * (100 - at) / 100 - 1)))"); }   # SETTINGS SIZE
+is "the mark of a small disk: where it fills up" "$(mark "" 500000000000)" "75 |filling"
+is "of a large one: later, for much is free there" "$(mark "" 1000000000000)" "80 |filling"
+is "of a very large one: where it is almost full" "$(mark "" 12000000000000)" "90 |full"
+is "the settings move it" "$(mark $'FULL_WARN=60\nFULL_FREE=900' 2000000000000)" "60 |filling"
+# Is there a way out: only who has set INTERNET_CHECK asks, and what is not known is neither yes nor no.
+outside() { dev=eth0 rx=1 tx=2; internet | grep -o '"out":[a-z]*'; }
+asks() { # WHAT CURL DOES [ADDRESS]
+  printf '#!/bin/bash\necho "$*" >>"%s/curl.asked"; cat >>"%s/curl.asked"; %s\n' "$T" "$T" "$1" >"$T/bin/curl"; chmod +x "$T/bin/curl"; rm -f "$RUN/internet" "$T/curl.asked"
+  INTERNET_CHECK="${2:-https://example.com/}"; reach; outside
+}
+is "no address is set: nobody has been asked" "$(INTERNET_CHECK=""; echo "$EPOCHSECONDS 0" >"$RUN/internet"; outside)" '"out":null'
+is "it answers" "$(asks 'exit 0')" '"out":true'
+is "asked once, by the address alone" "$(grep -c '^url = "https://example.com/"$' "$T/curl.asked") $(grep -c -- '^-q .*-I ' "$T/curl.asked")" "1 1"
+is "one lost question is no fault" "$(asks "[ -e '$T/twice' ] || { : >'$T/twice'; exit 28; }")" '"out":true'
+for i in 6 7 28; do is "nothing comes back: $i" "$(asks "exit $i") $(grep -c ^url "$T/curl.asked")" '"out":false 2'; done
+for i in 2 60 127; do is "that says nothing about the way out: $i" "$(asks "exit $i")" '"out":null'; done
+is "an answer of six minutes ago is none" "$(asks 'exit 0' >/dev/null; echo "$((EPOCHSECONDS - 360)) 1" >"$RUN/internet"; INTERNET_CHECK=x; outside)" '"out":null'
+is "nor is one from tomorrow, nor half a line" "$(INTERNET_CHECK=x; echo "$((EPOCHSECONDS + 86400)) 0" >"$RUN/internet"; outside; echo "$EPOCHSECONDS" >"$RUN/internet"; outside)" $'"out":null\n"out":null'
+taken() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; echo "$INTERNET_CHECK"); }
+is "the address in the settings" "$(taken 'INTERNET_CHECK = https://example.com:8443/a?b=c')" "https://example.com:8443/a?b=c"
+for i in 'ftp://example.com/' 'https://me:word@example.com/' 'example.com' 'https://example.com/"x' 'file:///etc/passwd' ''; do is "not an address to ask: $i" "$(taken "INTERNET_CHECK=$i")" ""; done
+rm -f "$T/bin/curl" "$RUN/internet"; INTERNET_CHECK=""
 is "a long name comes whole" "$(quote 'WD Elements Backup A' Disk)" "WD Elements Backup A"
 # "Files moving": every disk that holds data, each once. sda1 is a plain disk, sdb a part of md0, sdc1 a USB disk.
 mkdir -p "$T/sys/class/block" "$T/sys/devices"
@@ -262,7 +295,7 @@ writes() { # WORDS OF write_status, then anything to do before it
   TIDYHOME_ROOT="$T/root" bash -c '. src/tidy; EPOCHSECONDS=$2 TRASH_DAYS=90; eval "$3"; write_status $1' _ "$1" "$EPOCHSECONDS" "${2:-}" >/dev/null 2>&1
   asked | sed 's/"at":[0-9]*,//'
 }
-wrote() { echo "{\"state\":\"$1\",\"moving\":$2,\"down\":[$3],\"stale\":[$4],\"skipped\":[$5],\"freed\":0,\"since\":0,\"days\":90,\"update\":${7:-1},\"first\":0,\"health\":${8:-1},\"left\":[],\"why\":\"\"${6:+,\"reasons\":{$6\}}}"; }
+wrote() { echo "{\"state\":\"$1\",\"moving\":$2,\"down\":[$3],\"stale\":[$4],\"skipped\":[$5],\"freed\":0,\"since\":0,\"days\":90,\"update\":${7:-1},\"first\":0,\"health\":${8:-1},\"step\":\"\",\"updated\":[],\"took\":0,\"macs\":0,\"left\":[],\"why\":\"\"${6:+,\"reasons\":{$6\}}}"; }
 for i in ok off unknown; do is "as src/tidy writes it: $i" "$(writes $i)" "$(wrote $i null "" "" "")"; done
 printf 'one\tskipped\t5\t0\tits data are in a volume\nthree\tstale\t5\t0\tit "says" no\ntwo\tdown\t5\t0\tit did not come back\nfour\tok\t5\t0\t\ngone\tdown\t5\t0\tx\n' >"$T/state/apps"
 why='"two":"it did not come back","three":"it \"says\" no","one":"its data are in a volume"'
@@ -317,6 +350,14 @@ for i in '"update":2,"first":0' '"update":1' '"first":0' '"update":1,"first":007
 is "the line of 1.4.0" "$(tells 60 ok "" '30,"update":1,"first":1798700000' | sed 's/.*"days"/"days"/')" '"days":30,"update":1,"first":1798700000,"left":[],"why":""}'
 for i in '"health":2' '"health":' '"x":1' '"health":1,"health":1'; do is "not the line of 1.6.0: $i" "$(tells 60 ok "" "30,\"update\":1,\"first\":0,$i")" null; done
 for i in 0 1; do is "the line of 1.6.0, it looks at the disks: $i" "$(tells 60 ok "" "30,\"update\":1,\"first\":0,\"health\":$i" | sed 's/.*"first"/"first"/')" "\"first\":0,\"health\":$i,\"left\":[],\"why\":\"\"}"; done
+new='"step":"trash","updated":["a-b","c"],"took":31,"macs":1798700000'
+since() { tells 60 busy "" "30,\"update\":1,\"first\":0,\"health\":1,$1" | sed 's/.*"health":1,//'; }
+is "the line of 1.8.0: what the night is at, and what it has done" "$(since "$new")" "$new,\"left\":[],\"why\":\"\"}"
+is "at no step, and nothing done" "$(since '"step":"","updated":[],"took":0,"macs":0')" '"step":"","updated":[],"took":0,"macs":0,"left":[],"why":""}'
+for i in '"step":"<b>"' '"step":trash' '"took":-1' '"took":007' '"macs":null' '"updated":["a" "b"]' '"updated":"a"' '"step":"abcdefghijklmnopqrstu"'; do
+  k="${i%%:*}"; is "not the line of 1.8.0: $i" "$(since "$(sed -E "s/$k:(\"[^\"]*\"|\[[^]]*\]|[0-9]+)/${i//\//\\/}/" <<<"$new")")" null
+done
+is "one of the four is missing" "$(since '"step":"trash","updated":[],"took":31')" null
 rm -f "$T/state/status.json"
 
 # Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.

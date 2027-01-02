@@ -224,6 +224,14 @@ look_at_macs() {
   { printf '%s' "$new" >"$RUN/macs.new" && mv -f "$RUN/macs.new" "$RUN/macs"; } 2>/dev/null
   while IFS= read -r line; do [ -z "$line" ] || judge_mac "$line" "$open" "$old"; done <<<"$new"
 }
+mac_copies() { # when the last finished copy was made, of several Macs the oldest of theirs; 0: none is known. As the last look saw it
+  local last oldest=0 _
+  while IFS=$'\t' read -r _ _ last _; do
+    [[ "$last" =~ ^[1-9][0-9]{0,11}$ ]] || continue
+    [ "$oldest" != 0 ] && [ "$last" -ge "$oldest" ] || oldest=$last
+  done 2>/dev/null <"$RUN/macs"
+  echo "$oldest"
+}
 place_of() { # PATH -> the folder of the disk it lies on, by its name alone
   local b best=""
   for b in ${PLACES[@]+"${PLACES[@]}"}; do [[ "$1/" != "${b%/}/"* ]] || [ ${#b} -le ${#best} ] || best="$b"; done

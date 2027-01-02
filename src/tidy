@@ -75,7 +75,7 @@ DRY=0
 # --- settings: the same file and the same way as in tidyhome, read and never run
 # shellcheck disable=SC2034  # TRASH_DAYS and TRASH_SKIP are for a step
 by_default() { FULL_WARN=75 FULL_CRIT=90 FULL_FREE=200 TIDY=1 TIDY_AT=04:30 TRASH_DAYS=30 TRASH_SKIP="" UPDATE=1 UPDATE_SKIP="" HEALTH=1 NOTIFY_URL="" NOTIFY_WRONG=0 NOTIFY_JOB=0
-  VERIFY=0 SETTINGS_COPY="" COPY_WRONG=0 REPORT_URL="" REPORT_WRONG=0; }
+  VERIFY=0 SETTINGS_COPY="" COPY_WRONG=0 REPORT_URL="" REPORT_WRONG=0 BACKUP_STAMP=""; }
 by_default
 # shellcheck disable=SC2034
 tidy_settings() { # [again]: for a night, which lasts for hours: what a person has written meanwhile counts. But what it says may protect an app or a
@@ -102,6 +102,7 @@ tidy_settings() { # [again]: for a night, which lasts for hours: what a person h
       FULL_WARN) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_WARN=$v ;;
       FULL_CRIT) [[ ! "$v" =~ ^[1-9][0-9]?$ ]] || FULL_CRIT=$v ;;
       FULL_FREE) [[ ! "$v" =~ ^[1-9][0-9]{0,5}$ ]] || FULL_FREE=$v ;;
+      BACKUP_STAMP) [[ "$v" != /* ]] || BACKUP_STAMP=$v ;;   # for the week on its tile, as in "settings" of src/tidyhome
       UPDATE_SKIP) UPDATE_SKIP="${UPDATE_SKIP:+$UPDATE_SKIP,}$v" ;;
       NOTIFY_URL)
         NOTIFY_URL="${v//[[:space:]]/}" NOTIFY_WRONG=0 NOTIFY_JOB=0
@@ -149,11 +150,6 @@ at_rest() { # CONF: what stands in settings.conf. 1: it cannot be believed, and 
   return 1
 }
 
-web_address() { # http or https, a plain name of a host, a path. No password in front of the host, nothing that means something else to the program that sends
-  local LC_ALL=C
-  [ ${#1} -le 500 ] && [[ "$1" =~ ^https?://[A-Za-z0-9][A-Za-z0-9.-]*(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~/?=\&%+@:,-]*)?$ ]]
-}
-
 # --- what is remembered from night to night
 now() { echo "${TIDYHOME_NOW:-$EPOCHSECONDS}"; }
 state() { echo "$STATE/$1"; }
@@ -178,12 +174,13 @@ last_word() {
   elif [ -n "$(told at)" ]; then echo "$(told at) $(told state)"; fi   # of a version before 1.4.0
 }
 NIGHT=0   # 1: this program is a night, and has not come to its end
+STEP=""   # what the night is at, a word of small letters: the page has its own words for it
 CHANGING=""   # the app that is being stopped, moved or started right now, whoever does it: see app_moving
 write_status() { # ok|off|unknown: how the night went; "unknown blind", "again blind": and the list of the apps cannot be read. busy: a night is at work. again: the night is as it was, the apps are not
   # As long as an app is being changed it says "busy" and which one, whatever the word is.
   # "last_night" of src/tidyhome lets only this very line pass to the screen, and reads the files "reasons" and "pid": who changes
   # their form changes it there as well.
-  local at word="$1" moving=null who="" freed since first line kind name was said down="" stale="" skipped="" why="" room=6000 RECORDS=()
+  local at word="$1" moving=null who="" freed since first line kind name was said down="" stale="" skipped="" why="" room=6000 RECORDS=() updated="" took macs=0 step=""
   at="$(now)"
   case "$word" in
     ok|off|unknown) keep night "$at $word" || return 1 ;;
@@ -207,6 +204,12 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
       why+="$name"$'\t'"$said"$'\n'
     done
   done
+  # What has got a new version this night, and has it still.
+  while IFS= read -r name; do
+    for line in ${RECORDS[@]+"${RECORDS[@]}"}; do
+      [[ "$line" != "$name"$'\t'ok$'\t'* ]] || [ $((room -= ${#name} + 3)) -lt 0 ] || updated+=",\"$name\""
+    done
+  done 2>/dev/null <"$STATE/tonight"
   # With the second of now: the one of the last night may be from before the server started, and then nobody would believe that it is at work.
   [ -z "$CHANGING" ] || { at="$(now)" word=busy moving="\"$CHANGING\""; }
   # By it the screen sees that the program was cut off. The one that watches for us works on when we were killed.
@@ -217,11 +220,13 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
     busy|off) ;;
     *) [ -n "$down" ] || { rm -f "${STATE:?}/status.json"; return 0; }; at="$(now)" word=down ;;   # no night yet, only something done by hand
   esac
-  freed="$(number freed)" since="$(number since)" first=0
+  freed="$(number freed)" since="$(number since)" took="$(number took)" first=0
+  [ "$word" != busy ] || step="$STEP"
+  [ "$HEALTH" != 1 ] || macs="$(mac_copies)"
   [ "$word" = off ] || first="$(first_update)"
   keep reasons "${why%$'\n'}" &&
-    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s,"health":%s}\n' \
-      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first" "$HEALTH")" && keep status.json "$line"
+    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s,"health":%s,"step":"%s","updated":[%s],"took":%s,"macs":%s}\n' \
+      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first" "$HEALTH" "$step" "${updated#,}" "${took:-0}" "$macs")" && keep status.json "$line"
 }
 # What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
 # "last_night" of src/tidyhome reads it for the page, and the file "why" too: who changes their form changes it there as well.
@@ -288,6 +293,10 @@ app_moving() { # [APP]: it is being changed now; without a name: no more. The sc
   local WHY="${WHY:-}" GONE=()
   CHANGING="${1:-}"; [ -z "$CHANGING" ] || named "$CHANGING" || CHANGING=""
   write_status again || write_status again blind || :
+}
+night_at() { STEP="${1//[^a-z]/}"; [ "$NIGHT" = 0 ] || app_moving; }   # WORD: the night is at this now
+renewed() { # APP: it has a new version since this night. Not told of what a person does by day; who cannot write it down goes on
+  [ "$NIGHT" = 0 ] || grep -qxF -- "$1" "$STATE/tonight" 2>/dev/null || { local was; was="$(cat "$STATE/tonight" 2>/dev/null)"; keep tonight "${was:+$was$'\n'}$1"; } || :
 }
 while_moving() { # APP COMMAND…: whatever stops, moves or starts an app runs in this. It may be part of a longer change, which goes on after it
   local was="$CHANGING" rc=0
@@ -629,6 +638,7 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
     declare -F "$s" >/dev/null || continue   # of a part that is not there
     [ -z "$ended" ] || [[ "$s" = @(clean_copies|clean_fetched) ]] || continue
     sum=0 why="" rc=""
+    night_at "${s#clean_}"
     while IFS=$'\t' read -r b kind name; do
       if [ "$b" = "$end" ]; then rc="$kind"; break; fi
       if [ "$b" = room ] && [[ "$kind" =~ ^-?[0-9]{1,15}$ ]]; then TAKEN=$((TAKEN + kind)); continue; fi
@@ -642,6 +652,7 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
     # After every step: a night that is cut off has still counted what it did.
     [ "$DRY" = 1 ] || [ "$sum" = 0 ] || keep freed "$(($(number freed) + sum))" ||
       { stopped "$s" "what was freed could not be written down"; return 1; }
+    [ "$NIGHT" = 0 ] || [ "$sum" = 0 ] || keep took "$TOTAL" || :
     [ "$rc" != 0 ] || continue
     if [ "$s" = clean_builds ]; then REASON="the build cache could not be cleaned"; continue; fi
     stopped "$s" "${why:-something could not be checked there}"; broken=1
@@ -744,6 +755,7 @@ tidy_run() {
   NIGHT=1 BEGAN="$(ticks)"
   tidy_settings again   # it may have waited for an hour
   begin_work
+  rm -f "${STATE:?}"/{tonight,took}   # what the night before has done
   # From the very start the screen sees that somebody is at work, and by "pid" when nobody is any more. Can that not be written, "the_night" says so.
   keep night "$(now) unknown" && keep why "it is still at work or was cut off" && write_status busy
   forget_gone
@@ -755,6 +767,7 @@ tidy_run() {
   # Without updates too: who waits for a word about an app that is down gets it, and it may work again.
   tell_down; look_at_down
   if_there copy_settings   # before an update changes the compose file of an app. How it went is told with the health
+  night_at health
   health_now   # before the updates: they may last for hours
   the_night; rc=$?
   send_owed
@@ -765,6 +778,32 @@ health_now() { # looks at the disks and tells how they are: a night, and a full 
   # Only with programs that work, as "health_night" asks for them too: with a "cat" that fails the day that "verify_since" has noted would look lost, and begin anew.
   [ "$HEALTH" != 1 ] || ! able "${CLEANING[@]}" date sha256sum || if_there verify_since
   if_there health_night
+}
+look_at_backup() { # has the owner's own backup had a good end since the night before? "backup-days": a line DAY<TAB>1|0<TAB>THAT GOOD END for each night
+  # that has looked, and "backup-week", what "backup" of src/tidyhome reads: who changes its form changes it there as well. Who cannot write goes on.
+  local end day d k at now noon was="" last="" text="" week="" days=()
+  [ -n "$BACKUP_STAMP" ] || { rm -f "${STATE:?}"/backup-{days,week}; return 0; }
+  now="$(now)" end="$(age "$BACKUP_STAMP")"
+  day="$(date -d "@$now" +%F)" && noon="$(date -d "$day 12:00" +%s)" || return 0
+  while IFS=$'\t' read -r d k at; do
+    [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$k" =~ ^[01]$ && "$at" =~ ^(0|[1-9][0-9]{0,11})$ && "$d" < "$day" ]] || continue   # a second look on one day takes the place of the first
+    days+=("$d"$'\t'"$k"$'\t'"$at") last="$d" was="$at"
+  done 2>/dev/null <"$STATE/backup-days"
+  # No answer, or a good end that lies ahead: this night is not known, and no line is written for it.
+  if [ "$end" != null ] && [ "$end" -le $((now + 3600)) ]; then
+    # Was there no look the night before, only a copy of the last day counts.
+    [ "$last" = "$(date -d "@$((noon - 86400))" +%F)" ] || [ "${was:-0}" -ge $((now - 86400)) ] || was=$((now - 86400))
+    k=0; [ "$end" -le "$was" ] || k=1
+    days+=("$day"$'\t'"$k"$'\t'"$end")
+  fi
+  for k in 6 5 4 3 2 1 0; do
+    d="$(date -d "@$((noon - k * 86400))" +%F)" at=null
+    for was in ${days[@]+"${days[@]}"}; do [ "${was%%$'\t'*}" != "$d" ] || { at="${was#*$'\t'}"; at="${at%%$'\t'*}"; }; done
+    week+=",$at"
+  done
+  [ ${#days[@]} -le 14 ] || days=("${days[@]: -14}")
+  [ ${#days[@]} = 0 ] || printf -v text '%s\n' "${days[@]}"
+  keep backup-days "${text%$'\n'}" && keep backup-week "$now ${week#,}" || :
 }
 nothing_done() { NIGHT=0; if_there health_off; rm -f "${STATE:?}/why"; write_status off; }
 the_night() {
@@ -785,10 +824,13 @@ the_night() {
       echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
   DRY=0
   if [ -z "$clock" ]; then
+    look_at_backup
+    night_at updates
     if_there update_apps
     tidy_settings again
     [ "$TIDY" = 0 ] || [ -n "$DOUBT" ] || steps || good=1
   fi
+  night_at look
   if_there last_look
   [ -n "$clock" ] || grow_stale   # after all that: "app_failed" says "failed" again of one that has been behind for long
   skips_now

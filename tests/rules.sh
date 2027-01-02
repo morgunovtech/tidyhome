@@ -7,10 +7,10 @@ bad=0
 no() { echo "FAIL  $1"; bad=1; }
 [ -z "$(awk 'length > 400 { print FILENAME ":" FNR }' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh)" ] || no "a line over 400 characters: code that cannot be read"
 ! grep -nE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function' src/home.js || no "text put into the page as code or HTML"
-hosts="$(grep -oE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh | grep -v "^$asks:" | cut -d: -f2- | sort -u | grep -vE '^https?://(github\.com|127\.0\.0\.1|www\.w3\.org|(api|geocoding-api)\.open-meteo\.com|open-meteo\.com)$')"
+hosts="$(grep -oE 'https?://[A-Za-z0-9.-]+' src/home.js src/home.css src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer install.sh | grep -v "^$asks:" | cut -d: -f2- | sort -u | grep -vE '^https?://(github\.com|127\.0\.0\.1|www\.w3\.org|(api|geocoding-api|air-quality-api)\.open-meteo\.com|api\.airvisual\.com|open-meteo\.com)$')"
 [ -z "$hosts" ] || no "an address that was not there before: $hosts"
 # The night service asks registries of images which version there is, and nobody else. Who is asked stands in one line of one
-# file, and that file speaks in one place, by https; 127.0.0.1 is the test bench. The service of the screen asks nobody at all.
+# file, and that file speaks in one place, by https; 127.0.0.1 is the test bench. The service of the screen asks nobody but INTERNET_CHECK, below.
 rest=(); for i in src/tidyhome src/tidy src/tidy-*.sh src/*.service src/*.timer; do [ "$i" = $asks ] || rest+=("$i"); done
 # One line more goes out: a word or a report to an address that a person wrote into settings.conf, NOTIFY_URL or REPORT_URL. "post_out" of src/tidy
 # sends it, nothing else does, and it is called in two places.
@@ -28,10 +28,17 @@ ask="$(sed -n '/^ask_app() {/,/^}/p' src/tidy-apps.sh | grep -vE '^ *#' | sed '1
     curl -q -s -k -g -m "$(within 10)" --noproxy '"'*'"' "${@:5}" -K - 2>/dev/null' ] || no "an app is not asked the way agreed on"
 # shellcheck disable=SC2016  # the words of the files
 grep -qxF 'private() { [[ "$1" =~ ^(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; }   # ADDRESS of a container, never one of the internet' src/tidy-apps.sh || no "what counts as the address of a container has changed"
+# The service of the screen asks one address, that of INTERNET_CHECK, which a person wrote into settings.conf: in one line, for the head of an answer alone, and only if it is set.
+# shellcheck disable=SC2016  # the words of the files
+out="$(sed -n '/^reach() {/,/^}/p' src/tidyhome | grep -E '\bcurl\b')"
+# shellcheck disable=SC2016  # the words of the files
+[ "$out" = '    printf '"'url = \"%s\"\n'"' "$INTERNET_CHECK" | curl -q -s -g -I --proto =http,https -m 8 -o /dev/null -A tidyhome -K - 2>/dev/null' ] &&
+  [ "$(grep -E '\breach\b' src/tidyhome | grep -vE '^ *#|^reach\(\)' | xargs -0)" = '  if [ -n "$INTERNET_CHECK" ] && [ $((n % 60)) = 0 ]; then reach & fi' ] || no "INTERNET_CHECK is not asked the way agreed on"
+! grep -nE 'INTERNET_CHECK' "${rest[@]}" $asks | grep -vE '^src/tidyhome:' || no "INTERNET_CHECK is read outside src/tidyhome"
 # What stands behind a line as a comment is no address: it is cut off first.
 # One line only names the programs that updates need.
 # shellcheck disable=SC2016  # the words of the file
-! grep -hvxF 'NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)' "${rest[@]}" | grep -nE '\b(curl|wget)\b|/dev/(tcp|udp)/' | grep -vE '^[0-9]+: *#' | sed 's/  *# .*//' | grep -v '127\.0\.0\.1' | grep -vF -- "$word" | grep -vF -- "${ask##*$'\n'}" || no "a service asks somebody outside this server"
+! grep -hvxF 'NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)' "${rest[@]}" | grep -nE '\b(curl|wget)\b|/dev/(tcp|udp)/' | grep -vE '^[0-9]+: *#' | sed 's/  *# .*//' | grep -v '127\.0\.0\.1' | grep -vF -- "$word" | grep -vF -- "$out" | grep -vF -- "${ask##*$'\n'}" || no "a service asks somebody outside this server"
 ! grep -nE '(^|[^|])\| *keep\b|\bkeep [a-z.-]+ *< *<\(' "${rest[@]}" $asks | grep -vE '^[^:]+:[0-9]+: *#' || no "a state file is written from a pipe: half of it would do if the program is killed"
 ! grep -nE '\$\{?NOTIFY_URL' "${rest[@]}" | grep -vE '^src/tidy:' || no "NOTIFY_URL is read outside src/tidy"
 ! grep -nE '\$\{?REPORT_URL' "${rest[@]}" | grep -vE '^src/tidy(-report\.sh)?:' || no "REPORT_URL is read outside src/tidy and src/tidy-report.sh"

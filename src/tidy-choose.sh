@@ -396,7 +396,7 @@ attempt() { # APP
   WHY=""
   move "$1" "$IMAGES" || rc=$?
   case $rc in
-    0) MOVED=1; app_done "$1"; WHY="it has a new version" ;;
+    0) MOVED=1; app_done "$1"; renewed "$1"; WHY="it has a new version" ;;
     1) since_when updated "$1" "$was"; turned_down "$1" ;;
     3) app_down "$1"; WHY="${WHY:-it does not work, and the version before does not either}" ;;
     4) since_when updated "$1" "$was"; wipe "$COPIES/try"; fails "$1" ;;

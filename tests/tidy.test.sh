@@ -223,8 +223,15 @@ is "only root can read the state" "$(stat -c %a "$S" "$S"/* | sort -u | xargs)" 
 is "nothing half written is left" "$(find "$S" -name '*.new')" ""
 is "a control character in a name does not reach the terminal" "$(grep -c $'\a' "$T/said")" 0
 if command -v jq >/dev/null; then
-  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first health"
+  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first health step updated took macs"
   is "status.json: three lists" "$(jq -c '[.down,.stale,.skipped]' "$S/status.json")" "[[],[],[]]"
+  is "status.json: what this night has freed, and that it is at nothing any more" "$(jq -c '[.step,.updated,.took,.macs]' "$S/status.json")" '["",[],1524,0]'
+  # A step that looks at what the screen is told meanwhile.
+  clean_spy() { jq -c '[.state,.step,.took]' "$S/status.json" >"$T/then"; }
+  steps="one clean_spy two"; night tidy_run >/dev/null; steps="one two"
+  is "while it works, the screen knows at what, and what it has freed so far" "$(cat "$T/then")" '["busy","spy",1000]'
+  rm "$S/status.json"; night tidy_dry >/dev/null; is "a dry run tells the screen nothing" "$(ls "$S/status.json" 2>/dev/null)" ""
+  echo 1524 >"$S/freed"
 else echo "skip  the form of status.json: it needs jq"; fi
 at "$DAY"
 night tidy_run >/dev/null
@@ -1719,6 +1726,10 @@ anew; echo "300.5 1" >"$T/proc/uptime"; echo UPDATE=0 >"$H/settings.conf"; rm -f
 anew; echo "300.5 1" >"$T/proc/uptime"; is "switched off while it waits: no app" "$(did "$early"' sleep() { echo "1000.0 1" >"$T/proc/uptime"; echo UPDATE=0 >"$HERE/settings.conf"; }; tidy_run')" "rest all clean unused [] "
 
 # --- the last look
+anew; moved b; echo 'renewed b; renewed b; renewed a' >>"$T/does.b"; hour >/dev/null; is "what has a new version this night is told once, in its order" "$(jq -c '[.updated, .step]' "$S/status.json")" '[["b","a"],""]'
+echo 'WHY="it falls again and again"; app_down "$1"; return 1' >"$T/still.b"; hour >/dev/null; is "one that fell since is not among them" "$(jq -c '[.state, .updated]' "$S/status.json")" '["down",["a"]]'
+rm "$T"/does.b "$T/still.b"; at $((3 * DAY)); hour >/dev/null; is "the next night begins anew" "$(jq -c .updated "$S/status.json")" "[]"
+night renewed a >/dev/null; is "what a person does by day is not of the night" "$(ls "$S/tonight" 2>/dev/null)" ""
 anew; moved b; is "one that was updated is looked at once more, after the clean-up" "$(did) $(of state)" "rest all a b c clean unused [] still b  ok"
 at $((2 * DAY)); rm "$T/does.b"; is "the night after: not again" "$(did)" "rest all a b c clean unused [] "
 anew; moved b; echo 'WHY="it falls again and again"; return 1' >"$T/still.b"; hour >/dev/null
@@ -2028,6 +2039,11 @@ health_server; btrfs 3; is "errors of btrfs" "$(looked)" "!   Family: btrfs has 
 btrfs x; is "a count that cannot be read" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
 rm -r "$T/sys/fs/btrfs"; is "no count at all is unknown too" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
 health_server
+macs_told() { night tidy_health >/dev/null; night write_status ok >/dev/null; jq .macs "$S/status.json"; }
+shares; mac anna 1; mac ben 4; is "the page is told of the oldest of the last Time Machine copies" "$(macs_told)" "$((TIDYHOME_NOW - 4 * DAY - 60))"
+mac ben none; is "one Mac without a finished copy: of the other" "$(macs_told)" "$((TIDYHOME_NOW - DAY - 60))"
+echo HEALTH=0 >"$H/settings.conf"; is "HEALTH=0: nothing of Time Machine" "$(macs_told)" 0; rm "$H/settings.conf"
+health_server
 echo "/media/Work 2" >"$T/stat.full"; is "almost full" "$(looked)" "!   Work is almost full: 20.0 GB left"
 echo "/media/Work 12" >"$T/stat.full"; is "it fills up" "$(looked)" "!   Work is filling up: 120.0 GB left"
 echo "/media/Work 21" >"$T/stat.full"; is "79 %, and 210 GB are free" "$(looked)" ""
@@ -2095,6 +2111,25 @@ health_server; rm "$T/proc/mounts"; is "what is mounted cannot be seen" "$(json 
 }
 
 # And what is told of it, and when.
+group_week() { # has the owner's own backup had a good end, night by night
+steps="one"; docks; at 0; echo "BACKUP_STAMP=$T/stamp" >"$H/settings.conf"
+good() { touch -d "@$((TIDYHOME_NOW - $1))" "$T/stamp"; }   # SECONDS AGO
+week() { night tidy_run >/dev/null; cut -d' ' -f2 "$S/backup-week" 2>/dev/null || echo none; }
+good 10800; is "the first night: the last day counts, the rest is not known" "$(week)" "null,null,null,null,null,null,1"
+is "and when it looked" "$(cut -d' ' -f1 "$S/backup-week")" "$base"
+at "$DAY"; is "no new copy since" "$(week)" "null,null,null,null,null,1,0"
+at $((2 * DAY)); good 3600; is "a new one" "$(week)" "null,null,null,null,1,0,1"
+at $((2 * DAY + 3600)); is "a second look on the same day: it is still the copy of that day" "$(week)" "null,null,null,null,1,0,1"
+at $((3 * DAY)); rm "$T/stamp"; is "the file is gone: no copy" "$(week)" "null,null,null,1,0,1,0"
+at $((4 * DAY)); good -86400; is "a good end that lies ahead: not known" "$(week)" "null,null,1,0,1,0,null"
+at $((6 * DAY)); good 108000; is "after a night without a look: a copy of the day before is not of this one" "$(week)" "1,0,1,0,null,null,0"
+printf 'x\n2026-13\t1\t5\n\t\t\n' >>"$S/backup-days"; at $((7 * DAY)); good 60; is "lines that are none do no harm" "$(week)" "0,1,0,null,null,0,1"
+for i in {8..30}; do at $((i * DAY)); good 60; week >/dev/null; done; is "a month: seven nights, and not more is kept than two weeks" "$(week) $(wc -l <"$S/backup-days" | tr -d ' ')" "1,1,1,1,1,1,1 14"
+if command -v jq >/dev/null; then
+  TIDYHOME_NOW=$EPOCHSECONDS; good 60; night eval 'look_at_backup; backup' >/dev/null; is "the screen reads what the night has written" "$(jq -c '.week[6]' "$T/said")" 1
+else echo "skip  the week as the screen reads it: it needs jq"; fi
+echo TIDY=1 >"$H/settings.conf"; at $((31 * DAY)); is "no backup is set up any more: nothing is kept of it" "$(week) $(find "$S" -name "backup*")" "none "
+}
 group_health() {
 need_jq "what is told of the disks" || return 0
 command -v python3 >/dev/null || { echo "skip  what is told of the disks: it needs python3"; return 0; }
@@ -2624,7 +2659,7 @@ echo VERIFY=0 >"$H/settings.conf"; rm "$H"/tidy-{verify,copy}.sh; is "neither wa
 whole
 }
 
-ALL="alone many_files told health verify copy battery report health_looks finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
+ALL="alone many_files told health week verify copy battery report health_looks finished order hand left_out trash_gnu trash_busybox small_disk marks night logs images builds failed_step trash_skip left_alone"
 # A group that is not in the list would never run, and one without its function would check nothing.
 there="$(declare -F | sed -n 's/^declare -f group_//p' | sort | xargs)" listed="$(xargs -n 1 <<<"$ALL" | sort | xargs)"
 [ "$there" = "$listed" ] || { echo "FAIL  the list of the groups is \"$listed\", and there are functions for \"$there\""; exit 1; }
