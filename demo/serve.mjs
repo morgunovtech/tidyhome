@@ -47,8 +47,8 @@ const until = process.env.DEMO_SIGN_IN ? Date.now() + Number(process.env.DEMO_SI
 const signedIn = (token) => token === RENEWED || (token === TOKEN && Date.now() < until);
 
 const ago = (hours) => Math.floor(Date.now() / 1000 - hours * 3600);
-const disk = (kind, name, used, free, more) => ({ kind, name, used, free, silent: false, room: "", state: "", health: "ok", temp: 38, asked: more?.health === "unknown" ? 0 : ago(0), ...more });
-const backup = (more) => ({ at: ago(5), hours: 36, pct: null, stuck: null, lost: false, was: 0, ...more });
+const disk = (kind, name, used, free, more) => ({ kind, name, used, free, silent: false, room: "", mark: 85, state: "", health: "ok", temp: 38, asked: more?.health === "unknown" ? 0 : ago(0), ...more });
+const backup = (more) => ({ at: ago(5), hours: 36, pct: null, stuck: null, lost: false, was: 0, week: [1, 1, 0, 1, 1, 1, 1], ...more });
 const SETS = {
   alarm: () => ({
     disks: [
@@ -89,7 +89,7 @@ const SETS = {
 };
 // What the night service told three hours ago, when it had put things in order.
 const night = (more) => ({
-  at: ago(3), state: "ok", moving: null, down: [], stale: [], skipped: ["demo4", "demo10", "demo13"], freed: 1.2e9, since: ago(30 * 24), days: 30, update: 1, first: 0, left: [], why: "",
+  at: ago(3), state: "ok", moving: null, down: [], stale: [], skipped: ["demo4", "demo10", "demo13"], freed: 1.2e9, since: ago(30 * 24), days: 30, update: 1, first: 0, left: [], why: "", step: "", updated: ["demo8"], took: 3.1e8, macs: ago(7),
   reasons: { demo4: "it was left out on the home screen", demo10: "its data lies in a Docker volume", demo13: "there is no way to tell whether it works" },
   ...more,
 });

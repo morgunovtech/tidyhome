@@ -139,10 +139,23 @@ html[data-gs-size="l"] {
   padding: 0 var(--gs-u) !important;
 }
 .gs-grid .clock-state > .text-3xl {
+  font-size: calc(2.7 * var(--gs-u));
+  line-height: calc(3 * var(--gs-u));
   font-weight: 500;
 }
 .gs-grid .clock-state > .text-sm {
   white-space: nowrap;
+}
+/* With the weather three lines: the clock of ZimaOS makes room for the third, and the box over it has the same three. */
+.gs-grid .gs-skied .clock-state {
+  display: block;
+  padding-bottom: calc(1.6 * var(--gs-u));
+}
+.gs-grid .gs-skied .clock-state > .text-sm {
+  margin: calc(0.5 * var(--gs-u)) 0 0;
+  height: calc(1.6 * var(--gs-u));
+  font-size: var(--gs-name);
+  line-height: calc(1.6 * var(--gs-u));
 }
 .gs-dated .clock-state > .text-sm {
   visibility: hidden;
@@ -150,31 +163,48 @@ html[data-gs-size="l"] {
 .gs-weather {
   position: absolute;
   inset: 50% var(--gs-u) auto;
-  height: 4.25rem;
-  margin-top: -2.125rem;
+  height: calc(6.7 * var(--gs-u));
+  margin-top: calc(-3.35 * var(--gs-u));
   display: grid;
-  grid-template: 2.25rem 1.25rem / auto auto;
-  row-gap: 0.75rem;
-  justify-content: space-between;
-  font-size: var(--gs-text);
-  line-height: 1.25rem;
+  grid-template: calc(3.5 * var(--gs-u)) calc(1.6 * var(--gs-u)) calc(1.6 * var(--gs-u)) / minmax(0, 1fr) auto;
+  column-gap: 0.5rem;
+  font-size: var(--gs-name);
+  line-height: calc(1.6 * var(--gs-u));
   white-space: nowrap;
   pointer-events: none;
 }
-.gs-weather > :first-child {
-  grid-column: 1/-1;
-  justify-self: end;
-  /* Level with the time of ZimaOS's clock, which is 30 pixels high. */
-  font-size: 1.35rem;
+.gs-sky {
+  grid-area: 1 / 2;
+  font-size: calc(2.1 * var(--gs-u));
   font-weight: 500;
-  line-height: 2.25rem;
-  padding-top: 0.2rem;
+  line-height: calc(3 * var(--gs-u));
 }
-.gs-weather > :not(:first-child) {
+.gs-date {
+  grid-area: 2 / 1;
+  justify-self: start;
+}
+.gs-span {
+  grid-area: 2 / 2;
+  justify-self: end;
+}
+.gs-town {
+  grid-area: 3 / 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gs-air {
+  grid-area: 3 / 2;
+  justify-self: end;
+  pointer-events: auto;
+}
+.gs-weather > :is(.gs-date, .gs-span, .gs-town, .gs-air:not(.gs-warn, .gs-bad)) {
   opacity: 0.75;
 }
-.gs-weather > :last-child {
-  grid-column: 2;
+.gs-air.gs-warn {
+  color: #ffb02e;
+}
+.gs-air.gs-bad {
+  color: #ff7a70;
 }
 .gs-grid.gs-noclock .sticky > .min-w-68.flex-col > :first-child {
   display: none !important;
@@ -824,30 +854,176 @@ html[data-gs-size="l"] {
     stroke: CanvasText;
   }
 }
-/* The clean-up at night has nothing to measure: a drawing stands where others have a ring. */
-.gs-broom svg {
-  width: calc(2.9 * var(--gs-u));
-  height: calc(2.9 * var(--gs-u));
+/* A figure and under it its scale, as high as a ring: names and notes of neighbours stand on one line. */
+.gs-gauge {
+  position: relative;
+  width: 100%;
+  height: calc(4.4 * var(--gs-u));
+  flex: none;
+  color: #ece7dd;
+}
+.gs-gauge > .gs-num,
+.gs-flow > .gs-num {
+  position: static;
+  height: calc(2.1 * var(--gs-u));
+  font-size: calc(1.6 * var(--gs-u));
+  white-space: nowrap;
+  color: #fff;
+}
+.gs-gauge > :not(.gs-num, svg) {
+  position: absolute;
+  inset: calc(2.1 * var(--gs-u)) calc(0.5 * var(--gs-u)) auto;
+  height: calc(1.8 * var(--gs-u));
+}
+.gs-gauge .gs-warn {
+  color: #ffb02e;
+}
+.gs-gauge .gs-bad {
+  color: #ff7a70;
+}
+.gs-gauge .gs-grey {
+  color: #b9b4aa;
+}
+.gs-bar::before,
+.gs-fill-in {
+  content: "";
+  position: absolute;
+  top: calc(0.65 * var(--gs-u));
+  left: 0;
+  width: 100%;
+  height: calc(0.5 * var(--gs-u));
+  border-radius: 1rem;
+  background: #ffffff33;
+}
+.gs-fill-in {
+  background: currentColor;
+}
+/* Where it gets tight. */
+.gs-mark {
+  position: absolute;
+  top: calc(0.4 * var(--gs-u));
+  width: 2px;
+  height: calc(1 * var(--gs-u));
+  background: #ffffff80;
+}
+.gs-graph svg,
+.gs-battery svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  overflow: visible;
+}
+.gs-trend {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.gs-floor {
+  stroke: #ffffff33;
+  vector-effect: non-scaling-stroke;
+}
+.gs-shell {
+  stroke: #ffffff80;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.gs-charge {
+  fill: currentColor;
+}
+/* A night with a copy is full, one without is dark, one nobody looked at is an outline. */
+.gs-week {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4%;
+}
+.gs-week > * {
+  box-sizing: border-box;
+  width: 9%;
+  height: calc(1.2 * var(--gs-u));
+  border-radius: 3px;
+  border: 1px solid #ffffff59;
+}
+.gs-week > .gs-made {
+  border: 0;
+  background: currentColor;
+}
+.gs-week > .gs-missed {
+  border: 0;
+  background: #ffffff33;
+}
+/* The night has nothing to measure: a drawing. */
+.gs-spray svg {
+  width: calc(3.7 * var(--gs-u));
+  height: calc(3.7 * var(--gs-u));
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* A time where others have a ring: in the same place, so names stand on one line. */
-.gs-when {
-  position: relative;
-  height: calc(4.4 * var(--gs-u));
+/* The dot stands before the name, in every tile. */
+.gs-label {
   display: flex;
   align-items: center;
-  font-size: var(--gs-figure);
-  font-weight: 500;
+  justify-content: center;
+  gap: 0.4em;
+  min-width: 0;
+  max-width: 100%;
 }
-:is(.gs-ring, .gs-when) > .gs-dot {
-  position: absolute;
-  left: 50%;
-  top: calc(4.02 * var(--gs-u));
-  margin: -0.25rem 0 0 -0.25rem;
+.gs-flow {
+  display: grid;
+  grid-template-columns: calc(6 * var(--gs-u)) minmax(0, 1fr);
+  align-items: center;
+  height: calc(2.5 * var(--gs-u));
+  color: #ece7dd;
+}
+.gs-flow > .gs-num {
+  justify-content: flex-start;
+}
+.gs-flow > .gs-graph {
+  height: calc(1.7 * var(--gs-u));
+}
+/* The one thing that moves: a sign of work, slow and uneven as the light of a disk. Nothing else blinks (CONTRIBUTING.md). */
+.gs-lamp {
+  box-sizing: border-box;
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 50%;
+  border: 1.5px solid #b9b4aa;
+}
+.gs-lamp.gs-ok {
+  border: 0;
+  background: #33f5a4;
+}
+.gs-lamp.gs-work {
+  border: 0;
+  background: #ece7dd;
+  animation: gs-work 3.2s infinite;
+}
+@keyframes gs-work {
+  0%, 22%, 48%, 61%, 100% {
+    opacity: 1;
+  }
+  30%, 40%, 54%, 80%, 90% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gs-lamp.gs-work {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .gs-lamp.gs-ok,
+  .gs-lamp.gs-work,
+  .gs-fill-in,
+  .gs-made {
+    forced-color-adjust: none;
+  }
 }
 /* May the server be restarted, may the USB disk be taken out: the answers are read first, so they have a size of their own; a longer one beside another gets a smaller. */
 .gs-asks {
@@ -855,13 +1031,19 @@ html[data-gs-size="l"] {
   height: 100%;
   display: grid;
   align-content: center;
-  column-gap: 0.75rem;
-}
-.gs-asks.gs-both {
-  grid-template-columns: 5fr 6fr;
+  row-gap: calc(0.6 * var(--gs-u));
 }
 .gs-ask {
   min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.6em;
+}
+.gs-ask > .gs-note {
+  font-size: var(--gs-figure);
+  font-weight: 500;
+  opacity: 1;
 }
 .gs-brief {
   display: none;
@@ -875,19 +1057,22 @@ html[data-gs-size="l"] {
   }
 }
 .gs-answer {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
   white-space: nowrap;
-  font-size: calc(1.6 * var(--gs-u));
+  font-size: calc(1.4 * var(--gs-u));
   font-weight: 500;
-  line-height: calc(2.1 * var(--gs-u));
+  line-height: calc(1.8 * var(--gs-u));
 }
 .gs-answer.gs-long {
   font-size: calc(1.1 * var(--gs-u));
 }
 .gs-answer.gs-dim {
   color: #b9b4aa;
+}
+.gs-ask > .gs-why {
+  grid-column: 2 / -1;
+}
+.gs-both .gs-why {
+  -webkit-line-clamp: 1;
 }
 /* Two lines of reasons, then dots: the panel has them all. */
 .gs-why {
