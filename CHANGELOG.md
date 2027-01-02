@@ -4,7 +4,8 @@
 
 Nothing changes for you in this version. Inside, TidyHome is now made of parts that do not lean on each other, so that a later version can let you choose the ones you want.
 
-- If a file of TidyHome is missing, empty or damaged, the night says so and updates and deletes nothing.
+- If a file of the night service is missing, empty or damaged, the night says so and updates and deletes nothing. `tidyhome check` says it too. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#how-it-works)
+- Installing again is the cure, and now works even if the program `tidyhome` itself is damaged or lost. Your settings stay.
 - The installation writes the new files out to the disk before they take the place of the old ones, so that a power cut right after it leaves no empty ones.
 
 ## 1.6.0 — 2027-01-02

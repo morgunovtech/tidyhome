@@ -541,15 +541,55 @@ else
   $G uninstall >/dev/null 2>&1; rm -rf /media/Films/.tidyhome; t "1.6.0: nothing is left of it" empty
   t "this version on the same bench: a night" night_of .; t "this version: it went well" state ok
   t "the state has the same names" diff <(echo "$names") <(ls -A $S)
+  # What only apps, a full check of a disk and a copy that was made leave there, in the form this version writes it. Both must say the same of it.
+  mkdir -p /var/lib/casaos/apps/{web,films,notes}; T=$EPOCHSECONDS
+  # shellcheck disable=SC1091,SC2034  # its own file, and its functions read these
+  ( . $DIR/tidy; tidy_settings; set -e
+    RECORDS=(); record web down $((T - 7200)) 0 "it does not answer as it did before"; record films skipped $((T - 7200)) 0 "its data are in a volume"
+    record notes stale $((T - 9 * 86400)) 0 "its registry was not reached"; write_status ok
+    keep verify "$(health_key scrub one)"$'\tscrub\t'$((T - 86400))$'\tmended\t3\n'"$(health_key check two)"$'\tcheck\t'$((T - 86400))$'\tok\t-'
+    keep copy $((T - 3600))$'\t'$((T - 3600))$'\t-\t/media/Films' ); t "marks of apps, checks and a copy are laid" test $? = 0
+  # shellcheck disable=SC1091,SC2034,SC2329  # the file of the version that is on, and what its functions read
+  told_of() { # all that is said of them, without the second of now and the number of the version
+    $G tidy status | grep -v '^The next'; $G check | tail -n +2
+    ( . $DIR/tidy; tidy_settings; now() { echo "$T"; }; ITEMS="" FOUND=""; verified scrub one sda One; verified check two md0 Two; look_at_copy; echo "$ITEMS"; echo "$FOUND" )
+    $G figures | jq -c .tidy
+  }
+  told="$(told_of 2>&1)"; printf '%s\n' "$told" | sed 's/^/      /'
+  t "this version tells of each of them" test "$(grep -cE '^  web is down: it does not answer|^  films is not updated: its data|^  notes could not be updated|^1 app is down|^The settings of this server were copied|"found":3|"kind":"check"|"reasons":\{.*"films":"its data' <<<"$told")" -ge 8
   was="$(remembered)"; t "1.6.0 over it" bash "$B/install.sh" --yes
   t "1.6.0 is on" test "$($G version)" = 1.6.0
   t "the state is the same to the byte" diff <(echo "$was") <(remembered)
+  t "and it says the same of the apps, the checks and the copy" diff <(echo "$told") <(told_of 2>&1)
+  rm -r /var/lib/casaos/apps/{web,films,notes}
   t "no file of this version is left beside it" diff <(echo "$had") <(programs)
   t "nor one of those that 1.6.0 has not" test -z "$(ls -d $DIR/modules $DIR/tidy-{common,disks,docker,trash,tonight}.sh 2>/dev/null)"
   was="$(ages)"; t "1.6.0: the next night" systemctl start $N.service; t "1.6.0: it goes on well" state ok
   t "and no time of waiting begins anew" diff <(echo "$was") <(ages)
   t "1.6.0 takes itself away" $G uninstall; rm -rf /media/Films/.tidyhome /DATA/.trash; t "and leaves nothing" empty
 fi
+# The program itself is damaged or lost: to install again is the cure, and nothing of what the owner has set or the nights have seen goes with it.
+bash install.sh --yes >/dev/null 2>&1; printf 'UPDATE_SKIP=web\nTRASH_DAYS=60\n' >$DIR/settings.conf; chmod 600 $DIR/settings.conf
+systemctl start $N.service; mine() { (cd $DIR && stat -c '%a %n' settings.conf state && find settings.conf state -type f -exec sha256sum {} + | sort -k2); }; was="$(mine)"
+for i in "cut off in a function" "cut off between two functions" "full of zeros" "empty" "lost"; do
+  # In another file that takes its place, for the service still reads the old one.
+  case "$i" in
+    *"in a"*) head -n "$(($(grep -n '^uninstall() ' src/tidyhome | cut -d: -f1) + 5))" src/tidyhome >/tmp/gs-half; t "tidyhome is $i: it cannot be read" not bash -n /tmp/gs-half ;;
+    *between*) head -n "$(($(grep -n '^uninstall() ' src/tidyhome | cut -d: -f1) - 1))" src/tidyhome >/tmp/gs-half ;;
+    *zeros) head -c "$(stat -c %s src/tidyhome)" /dev/zero >/tmp/gs-half ;;
+    *) : >/tmp/gs-half ;;
+  esac
+  if [ "$i" = lost ]; then rm $G; else mv /tmp/gs-half $G; fi
+  t "tidyhome is $i: it is installed again" bash install.sh --yes; cp /tmp/gs-out /tmp/gs-on
+  t "tidyhome is $i: it says what is replaced, and nothing of Bash's" bash -c "grep -q 'A damaged version is replaced, its settings stay' /tmp/gs-on && ! grep -qE 'line [0-9]+:|cannot execute|syntax' /tmp/gs-on"
+  t "tidyhome is $i: the settings and the state are the same to the byte" diff <(echo "$was") <(mine)
+  t "tidyhome is $i: all is well after it" $G check; t "tidyhome is $i: the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
+done
+t "and it goes away whole" $G uninstall; t "to ZimaOS's own page" test "$(sum)" = "$before"; t "and leaves nothing behind" empty
+for i in notes tidy state; do   # one name that anybody may use is no sign of ours
+  mkdir $DIR; if [ $i = state ]; then mkdir $DIR/state; else echo mine >$DIR/$i; fi
+  t "a stranger's folder with $i in it is refused" not bash install.sh --yes; t "and is as it was" test "$(ls -A $DIR)" = $i; rm -r $DIR
+done
 # As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
 M=/usr/share/tidyhome
 mkdir $M; cp -R src install.sh $M/; bash src/tidyhome version >$M/VERSION; cp module/tidyhome-module.service /run/systemd/system/; systemctl daemon-reload

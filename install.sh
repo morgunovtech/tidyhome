@@ -29,7 +29,9 @@ case "${1:-}" in ""|--yes|--dry-run) ;; *) stop "unknown option $1. There are --
 # An update that broke off halfway: the old version is taken back first.
 [ -e "$DIR" ] || [ ! -d "$DIR.old" ] || mv "$DIR.old" "$DIR"
 if [ -e "$DIR" ] || [ -L "$DIR" ]; then
-  { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ "$(stat -c %u "$DIR")" = 0 ] && [ -f "$DIR/tidyhome" ]; } ||
+  { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ "$(stat -c %u "$DIR")" = 0 ] &&
+    # Its program may be the very file that is lost: then by a name nobody else gives, or by two that only together are ours.
+    { [ -f "$DIR/tidyhome" ] || [ -f "$DIR/tidyhome-tidy.service" ] || { [ -f "$DIR/tidy" ] && [ -d "$DIR/state" ]; }; }; } ||
     stop "$DIR exists and is not an earlier TidyHome. Move it away first."
 fi
 # What it leaves out must stay left out: without the file the night would take every app and every disk.
@@ -69,7 +71,12 @@ why="$(bash "$SRC/tidyhome" why)" || true
 # why in "check" and looks again at every start.
 [ "$why" != "this is not ZimaOS" ] || stop "$why. Nothing was changed."
 
-had=""; [ ! -d "$DIR" ] || had="$(bash "$DIR/tidyhome" version)"
+# The installed one may be damaged or lost, and this is the cure: what it answers counts only if it is a version.
+had=""
+if [ -d "$DIR" ]; then
+  had="$(bash "$DIR/tidyhome" version 2>/dev/null)" || had=""
+  if [[ "$had" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then had="Version $had"; else had="A damaged version"; fi
+fi
 new="$(bash "$SRC/tidyhome" version)"
 # Who brings the next version, and what changes in that now.
 if [ "$SRC" = "$MODULE/src" ]; then
@@ -108,7 +115,7 @@ say "   ${why:-The home screen is one that TidyHome knows}."
 [ -z "$why" ] || say "   The rest is installed all the same; the home screen stays ZimaOS's own until TidyHome knows it."
 say ""
 say "2. What will be done"
-say "   ${had:+Version $had is replaced, its settings stay. }The files go to $DIR"
+say "   ${had:+$had is replaced, its settings stay. }The files go to $DIR"
 say "   A service starts with the server: tidyhome.service"
 say "   A second one updates your apps and tidies up at night, apart from the screen: tidyhome-tidy.timer"
 say "   A third one ends, at a start of the server, what a power cut has broken off: tidyhome-finish.service"

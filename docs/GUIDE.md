@@ -547,7 +547,17 @@ So read them before you trust them, Bash files with comments:
 - [`src/tidy-move.sh`](../src/tidy-move.sh): the change and the way back
 - [`src/modules`](../src/modules): what each part of the table is called and which files belong to it
 
-**If a file of TidyHome is missing or damaged**, install TidyHome again. That brings all its files back and changes nothing of your apps. Until then no app is updated and nothing is deleted. `sudo /etc/tidyhome/tidyhome tidy` says why, and after the next night the home screen does too. What else the night does depends on the file: it still looks at the disks, copies the settings and finishes an update that was cut off, if the files for that are there. Without a file that every part needs the night does not begin at all, and then only that command says why. `tidy try` tries nothing. `tidy back` works as long as all files of the app updates are there. `uninstall` removes nothing if it sees that an update was cut off and cannot finish it, or if what it needs to look for one is gone; it then says what to do. Where it goes through without having looked, it says that too: do not delete `/DATA/.tidyhome` then, for the newest data of an app may lie only there.
+**If a file of TidyHome is missing or damaged**, install TidyHome again. That brings all its files back, keeps your settings and changes nothing of your apps. If `sudo /etc/tidyhome/tidyhome check` answers nothing, or only with an error such as "No such file" or "command not found", it is the program itself that is lost, and the cure is the same.
+
+Until then it depends on the file:
+
+- **Any file but those of the night**, such as `home.js`: at most the screen is spoilt or stays away. The night goes on as before.
+- **A file of the night**, which are `tidy`, `tidy-*.sh` and their lists in `modules`: no app is updated and nothing is deleted. `check` says so. The night still does what it has the files for: it looks at the disks, copies the settings, finishes an update that was cut off. Without `tidy`, `tidy-common.sh` or `tidy-disks.sh` it does not begin.
+
+With a file of the night lost, these commands are careful too:
+
+- **`tidy try`** tries nothing. **`tidy back`** works if all files of the app updates are there, `modules/updates` too.
+- **`uninstall`** removes nothing if it sees an update that was cut off and cannot finish it, or if `tidy-common.sh` or `tidy-disks.sh` is lost; it says what to do. If `tidy` itself is lost, or a file of the app updates and no such update is seen, it goes through and says that it could not tell. Then do not delete `/DATA/.tidyhome`: the newest data of an app may lie only there.
 
 [SECURITY.md](../SECURITY.md) lists what guards the deletion and the updates.
 

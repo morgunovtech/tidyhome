@@ -35,7 +35,7 @@ Not taken into this repository, but you like it? Fork it: the license allows it,
 8. **No app is changed without a way back.** First a whole copy of its data and a trial on it, then the change. What cannot be copied is left alone. A new step needs a test that pulls the plug after it.
 9. **Nothing hidden**: no minified code, no downloads at run time but the images of the owner's own apps, no text from the server put into the page as HTML.
 
-A part calls only what is common (src/tidyhome, src/tidy, src/tidy-common.sh, src/tidy-disks.sh) and its own. The core calls a part only with if_there and there_and. A new part is a file in src/modules, and its functions, and nothing else has to know of it but the order of the night in src/tidy. Each src/tidy-*.sh ends with the line by which the loader knows that it was read to its end; tests/rules.sh checks that line and the border between the parts.
+A part calls only what is common (src/tidyhome, src/tidy, src/tidy-common.sh, src/tidy-disks.sh) and its own. The core calls a part only with if_there and there_and. A new part is a file in src/modules, and its functions, and nothing else has to know of it but the order of the night in src/tidy; only units of systemd are also named in install.sh and in `uninstall`, and a setting in `by_default` and `tidy_settings` of src/tidy. Each src/tidy-*.sh ends with the line by which the loader knows that it was read to its end; tests/rules.sh checks that line and the border between the parts.
 
 `src/tidyhome`, `src/tidy`, `src/tidy-*.sh` and `install.sh` run as root on other people's servers. Changes there are read line by line and tried on a real ZimaOS before a release.
 

@@ -54,6 +54,26 @@ for i in tidy tidy-common.sh tidy-copy.sh; do
   fresh; printf '\n \n' >>"$HERE/$i"; is "$i with empty lines behind it is whole" "$(named)" 0
 done
 fresh; sed -i '20s/.*/if (/' "$HERE/tidy"; is "tidy, whole at its end, and no program" "$(named)" $'tidy is damaged.\n1'
+# Asked by hand: a word and 1, never silence. "check" says it at once and not only after the next night, and to anybody the same.
+whole_line="TidyHome is not whole: install it again."
+asked() { { bash "$HERE/tidyhome" tidy "$@" >/dev/null; } 2>&1; echo $?; }
+checks() { "$@" bash "$HERE/tidyhome" check 2>/dev/null | grep -F "${whole_line%:*}"; }
+fresh; is "a whole one: no such line in check" "$(checks)" ""
+is "and a word it does not know is answered by the night service, as before" "$(asked nonsense | sed 's/ \[.*//')" $'usage: tidyhome tidy\n2'
+for i in "rm tidy" ": tidy" "cut tidy" "half tidy"; do
+  fresh; f="$HERE/${i#* }"
+  case "$i" in rm*) rm "$f" ;; :*) : >"$f" ;; cut*) sed -i '$d' "$f" ;; *) head -n 200 src/tidy >"$f"; echo 'f() {' >>"$f" ;; esac
+  is "$i: what is asked of the night is answered" "$(asked status)" "$whole_line"$'\n1'
+  is "$i: and with --dry-run" "$(asked --dry-run)" "$whole_line"$'\n1'
+  is "$i: check says it, once" "$(checks | wc -l)" 1
+done
+for i in "rm tidy-common.sh" "cut tidy-disks.sh" "rm tidy-docker.sh" "cut tidy-copy.sh" "break tidy-trash.sh" "rm modules/updates"; do
+  fresh; f="$HERE/${i#* }"
+  case "$i" in rm*) rm "$f" ;; cut*) sed -i '$d' "$f" ;; *) sed -i '30s/.*/if (/' "$f" ;; esac
+  is "$i: check says it, once" "$(checks | wc -l)" 1
+  if [ "$(id -u)" = 0 ]; then chmod -R go=rX "$T"; is "$i: and the same without root" "$(cd /; checks setpriv --reuid 65534 --regid 65534 --clear-groups)" "$(checks)"; else echo "skip  check without root: it needs root to try"; fi
+done
+fresh; rm "$HERE/home.js" "$HERE/modules/screen"; is "a lost file of the screen is no matter of the night" "$(checks)" ""
 fresh; is "what finishes an update stands before what finds a new version" "$(night_files | sed -n '2,7p' | xargs)" "tidy-apps.sh tidy-update.sh tidy-move.sh tidy-tonight.sh tidy-registry.sh tidy-choose.sh"
 fresh; : >"$HERE/tidy-update.sh"
 is "of a part only what stands before it is loaded, and the other parts" "$(night_files | grep -c apps) $(night_files | grep -cE 'update|move|tonight|registry|choose') $(night_files | grep -cE 'docker|copy')" "1 0 2"

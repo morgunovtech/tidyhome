@@ -996,7 +996,7 @@ echo 1000 2>/dev/null >/proc/self/oom_score_adj
 # The command of a part that is not there ends with 1 and without another word.
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check", and this:
-  updates) updates_told ;;
+  updates) [ -z "$NOT_WHOLE" ] || echo "$NOT_ALL_THERE Until then no app is updated and nothing is deleted."; updates_told ;;
   health-line) if_there health_line ;;
   no-cards) cards_away ;;   # for "tidyhome uninstall"
   --dry-run) root "$1"; tidy_dry ;;

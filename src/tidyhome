@@ -865,8 +865,10 @@ check() { # one line for each thing. It is pasted into public issues: no names, 
   elif [ -f "/etc/systemd/system/$UNIT" ]; then echo "Installed with install.sh: a new version comes with a new install.sh."
   else echo "Not installed."; fi
   [ ! -e "$HERE/settings.conf" ] || [ -r "$HERE/settings.conf" ] || echo "settings.conf is closed to this user, so what it says is not counted here. With it: sudo /etc/tidyhome/tidyhome check"
-  if [ -f "$HERE/tidy" ]; then
-    late="$(bash "$HERE/tidy" line 2>/dev/null)"
+  # 1: a file is lost that it cannot begin without. What else is lost of the night, "updates" says.
+  late=""; if night_whole; then late="$(bash "$HERE/tidy" line 2>/dev/null)"; else false; fi
+  if [ $? = 1 ]; then echo "$NOT_ALL_THERE Until then no app is updated and nothing is deleted."
+  else
     # Without the full stop behind a command: it is there to be copied.
     case "$late" in "") late="does not answer." ;; *"tidy on"|*"tidy status"|*.service) ;; *) late="$late." ;; esac
     echo "Night service: $late"
@@ -947,6 +949,7 @@ night_back() { # nothing was removed, so the nights go on, and so does who was t
 }
 # For who has lost a file of the night service, or all of it. What can still be told, and what nobody can.
 NIGHT_ENDS="# The last line: by it src/tidyhome knows that nothing of this file is missing."
+NOT_ALL_THERE="TidyHome is not whole: install it again."
 night_whole() { bash -n "$HERE/tidy" 2>/dev/null && [ "$(last_line "$HERE/tidy")" = "$NIGHT_ENDS" ]; }   # empty or cut off between two functions it would be silent, as if all were well
 nobody_can_tell() { echo "  Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. If $1 is there, do not delete it: the newest data of an app may lie only there." >&2; }   # THE FOLDER OF THE COPIES
 may_be_paused() { # THE MARK "frozen": numbers of containers, and in its last line the name of the app
@@ -1031,7 +1034,8 @@ case "${1:-}" in
   uninstall) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --data-is-lost ]; } || { echo "usage: $0 uninstall [--data-is-lost]   (only if /DATA is lost for good)" >&2; exit 2; }; root "$@"; "$@" ;;
   figures) root figures; RUN="$(mktemp -d)"; trap 'rm -rf "$RUN"' EXIT; live once ;;
   lay|live|bare) "$1" ;;
-  tidy) shift; exec bash "$HERE/tidy" "$@" ;;
+  tidy) shift; night_whole || { echo "$NOT_ALL_THERE" >&2; exit 1; }   # cut off or empty it would say nothing, as if all were well
+    exec bash "$HERE/tidy" "$@" ;;
   system) v="$(zimaos)"; echo "ZimaOS ${v:-(version not found)}$(tested "$v" && echo ", the version TidyHome is made for" || echo ", not tested yet with this version")" ;;
   why) refusal ;;   # for install.sh: why the page would not be laid
   version) echo "$VERSION" ;;
