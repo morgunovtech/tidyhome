@@ -57,7 +57,6 @@ health_night() { # never ends the night: what goes wrong here is a line in the j
   local WHY="" key aspect word figure name faults=0 unknown=0 cards=() gone
   [ "$HEALTH" = 1 ] || { health_off; return 0; }
   able "${CLEANING[@]}" date sha256sum || { journal "The health of the disks was not looked at: $WHY"; return 0; }
-  verify_since
   health_look
   # Just after a start of the server a disk may come late.
   if [ "$(ticks)" -lt "$WARM" ] && grep -qE $'\t(gone|unmounted|stopped|silent)\t' <<<"$FOUND"; then while [ "$(ticks)" -lt "$WARM" ] && sleep 10; do :; done; health_look; fi
@@ -207,6 +206,14 @@ tidy_health() { # [--json]. Needs no lock, changes nothing and tells nobody. 1: 
     echo "  ?   $(unseen_text "$name")"
   done
   return $bad
+}
+health_faults() { # for "status": a line for each fault that was told and is not over
+  local line at was said name
+  read_health
+  for line in ${HEALTH_OF[@]+"${!HEALTH_OF[@]}"}; do
+    IFS=$'\t' read -r at _ was said _ _ _ name <<<"${HEALTH_OF[$line]}"
+    [ "$was" = ok ] || ! on_duty || echo "  $(fault_text "$at" "$was" "$said" "$name")"
+  done
 }
 health_line() { # for "check" and "status": without names, people paste it into public issues
   local at="" faults="" unknown="" say

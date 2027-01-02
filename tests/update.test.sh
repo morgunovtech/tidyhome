@@ -878,7 +878,7 @@ group_night() { # whole nights, by the command that the unit starts: the update 
   is "told to stop: no rehearsal runs on" "$(in_it n docker ps -aq --filter label=tidyhome.rehearsal | wc -l)" 0
   in_it n bash /etc/tidyhome/tidy rest   # as the unit does it then
   is "after that nothing of it stays, and the app has not noticed" "$(rest_of n) $(in_it n docker inspect -f '{{.Id}} {{.State.StartedAt}}' probe)" "nothing $app"
-  # By this word src/tidy tells who has to wait for a week before the next try.
+  # By this word src/tidy-tonight.sh tells who has to wait for a week before the next try.
   is "tried and proved, no whole copy, no proof, only the new one is missing, Docker is silent" "$(night n 'tried() { finish_rest; UNTRIED=; "$@" >/dev/null 2>&1; echo "${UNTRIED:-nothing}"; }
     tried passes probe; ( take() { WHY="its data could not be copied"; return 1; }; tried passes probe ); ( settled_answer() { cannot "$FELL"; }; tried passes probe )
     tried passes probe "$(new 1.0.9)"; ( take() { WHY="$SILENT"; return 1; }; tried passes probe )' | xargs)" "0 1 1 0 nothing"

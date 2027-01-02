@@ -121,7 +121,7 @@ verify_one() { # scrub|check LASTING DEVICE FOLDER NAME HALF: is it its turn, an
   # Told now and not in the next night. Second by second: the word to stop is heard in between. Is a night at work all the time, the next one tells it.
   for ((i = 0; i < ${TIDYHOME_WAIT:-600}; i++)); do
     take_lock 1 || continue
-    keep_verified "$key" "$1" "$CHECKED" "$FIGURE"; health_night; break
+    keep_verified "$key" "$1" "$CHECKED" "$FIGURE"; health_now; break
   done
   exec 9>&-
 }

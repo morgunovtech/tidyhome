@@ -44,7 +44,7 @@ report_made() { # the JSON of the report
   # The disks. Without them the copy of the settings is still looked at: nothing else would tell that there is none
   if [ "$HEALTH" = 1 ] || [ -n "$SETTINGS_COPY" ] || [ "$COPY_WRONG" = 1 ]; then
     # shellcheck disable=SC2034  # ITEMS is read by "look_at_copy" and what it calls, of src/tidy-disks.sh and src/tidy-copy.sh
-    if [ "$HEALTH" = 1 ]; then health_look; else ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; look_at_copy; fi
+    if [ "$HEALTH" = 1 ]; then health_look; else ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; if_there look_at_copy; fi
     while IFS=$'\t' read -r _ aspect word figure name; do
       case "$aspect" in
         array|check) of=Arrays ;; disk|there|write) of=Disks ;; room) of="Room on the disks" ;; btrfs|scrub) of="Files on btrfs" ;;

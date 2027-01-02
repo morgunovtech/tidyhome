@@ -3,7 +3,7 @@
 # Time Machine copies, the battery of a UPS. The health of the night, the full check, the copy of the settings and the report build on it.
 # Read by src/tidy right after src/tidy-common.sh. Of src/tidyhome it uses the rules about arrays, disks and room, which are those of the
 # page; of src/tidy-common.sh, among others, mounts and asleep; of src/tidy: STATE, now and the like. "verified" is of src/tidy-verify.sh and
-# "look_at_copy" of src/tidy-copy.sh. What could not be looked at is "unknown", never "ok".
+# "look_at_copy" of src/tidy-copy.sh: both are called only if they are there. What could not be looked at is "unknown", never "ok".
 # No sleeping disk is woken: of it counts what it said last. Nothing is changed on any disk.
 HEALTH_RUN="${TIDYHOME_HEALTH_RUN:-/run/tidyhome-health}"   # the last answers of disks that sleep now: only until the server restarts
 SMB="${TIDYHOME_SMB:-/etc/samba}"   # both: another place only for a test
@@ -49,7 +49,7 @@ health_look() { # fills ITEMS, FOUND and NOT_SEEN
   if [ -n "$places" ]; then look_at_places "$places"; look_at_gone; else NOT_SEEN+=" files"; fi
   look_at_disks
   look_at_macs
-  look_at_copy
+  if_there look_at_copy
   look_at_battery
 }
 look_at_places() { # LINES of "storage": arrays and what is on them, and the other disks
@@ -82,7 +82,7 @@ look_at_places() { # LINES of "storage": arrays and what is on them, and the oth
       if [ -z "$n" ]; then found btrfs "$id" unknown "" "$of"; levels+=" unknown"
       elif [ "$n" != 0 ]; then found btrfs "$id" errors "$n" "$of"; words+=" errors" levels+=" bad"
       else found btrfs "$id" ok 0 "$of"; fi
-      verified scrub "$id" "$d" "$of"
+      if_there verified scrub "$id" "$d" "$of"
     fi
     more=",\"type\":\"$(quote "$type" "")\",\"used\":$used,\"free\":$free,\"errors\":${n:-null}"
     item files "$d" "$of" "$levels" "$words" "$more"
@@ -125,7 +125,7 @@ look_at_array() { # DEVICE NAME
   list="$(members "$1" | sed 's/.*/"&"/' | paste -sd , -)"
   [[ "$lost" =~ ^[0-9]{1,3}$ ]] || lost=null
   item array "$1" "$2" "$(level "$word" raid)" "$([[ "$word" = @(ok|unknown) ]] || echo "$word")" ",\"missing\":$lost,\"disks\":[$list],\"job\":\"$job\",\"done\":$pct"
-  verified check "$key" "$1" "$2"
+  if_there verified check "$key" "$1" "$2"
 }
 look_at_gone() { # an array or a disk inside the server that a night has seen and that is not there now
   local key aspect nights name anew="" seen=""

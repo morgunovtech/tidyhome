@@ -32,7 +32,7 @@ remember_packed() { # NAME: the same for a list that may be long. 1: it was not 
     TAKEN=$((TAKEN + $(blocks "$size") - $(blocks "$old")))
     return 0
   fi
-  # Read back before it takes the place of the old one, as in packed_end.
+  # Read back before it takes the place of the old one, as in packed_end of src/tidy-docker.sh.
   ( set -o pipefail; umask 077
     marks | gzip -c >"$list.new" && gzip -t <"$list.new" && [ "$(wc -c <"$list.new")" -eq "$size" ] &&
       sync "$list.new" && mv -f "$list.new" "$list" ) 2>/dev/null || { rm -f "$list.new" 2>/dev/null; return 1; }

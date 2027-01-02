@@ -1,9 +1,9 @@
 #!/bin/bash
 # What a night of TidyHome deletes in Docker: images nobody needs, old build cache, large logs of containers.
-# Read by src/tidy, which calls clean_images, clean_builds and clean_logs one after another and gives them its settings, clock and state.
+# Read by src/tidy, which calls clean_images, clean_builds and clean_logs one after another and gives them its clock and state.
 # Each prints "bytes<TAB>kind<TAB>name" for what it deleted (with DRY=1: would delete, and then nothing is changed) and
-# returns 1 when something could not be checked. It looks for nothing to delete in volumes or folders of apps: the files there are
-# only read, for the names of images.
+# returns 1 when something could not be checked. It looks for nothing to delete in volumes or folders of apps: of the
+# files there only the compose files of the apps are read, for the names of images.
 # ROOT, APPS, WEEK, and what other parts of the night use too (what is left alone, the marks of "since when", the room, Docker)
 # are of src/tidy-common.sh. Of src/tidy: own_docker, state, STATE, DRY, TAKEN and the clock.
 # The jq of ZimaOS may be built without regular expressions.
