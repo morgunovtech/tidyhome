@@ -61,6 +61,7 @@ fi
 # What has to be there, the program itself knows. Without it nobody can be asked.
 [ -s "$SRC/tidyhome" ] || stop "tidyhome is missing."
 missing="$(bash "$SRC/tidyhome" files 2>&1 >/dev/null)" || stop "${missing//$'\n'/ }"
+[ -n "$(bash "$SRC/tidyhome" version)" ] || stop "tidyhome is damaged."   # cut off before its last lines it answers nothing, and that is no error
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true

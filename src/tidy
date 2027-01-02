@@ -991,8 +991,8 @@ echo 1000 2>/dev/null >/proc/self/oom_score_adj
 # These four are for "check" and "uninstall", which say it in their own way: the last night tells why it deleted nothing.
 [ -z "$NOT_WHOLE" ] || [[ "${1:-}" = @(line|updates|health-line|no-cards) ]] ||
   { echo "TidyHome is not whole: install it again. Until then no app is updated and nothing is deleted."
-    files 2>&1 >/dev/null | grep -E '^(tidy-|modules)' | sed 's/^/  /'   # which one: of the others some are only in the download
-    for PIECE in $DAMAGED; do echo "  $PIECE is damaged."; done; } >&2
+    # Which one: of the others some are only in the download. What is damaged elsewhere than at its end only the loader has seen.
+    { files 2>&1 >/dev/null | grep -E '^(tidy-|modules)'; for PIECE in $DAMAGED; do echo "$PIECE is damaged."; done; } | sort -u | sed 's/^/  /'; } >&2
 # The command of a part that is not there ends with 1 and without another word.
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check", and this:

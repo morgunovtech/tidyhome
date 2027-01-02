@@ -67,6 +67,14 @@ mkdir /tmp/gs-part; cp -R install.sh src /tmp/gs-part/; rm /tmp/gs-part/src/modu
 t "a part is missing: it is not installed" not bash /tmp/gs-part/install.sh --yes
 cp /tmp/gs-out /tmp/gs-on; t "a part is missing: says what, and nothing else" test "$(cat /tmp/gs-on)" = "Not installed: tidy-docker.sh belongs to no part: a file in modules is missing."
 t "a part is missing: what was installed is as it was" test "$(stat -c %i $DIR) $(cd $DIR && find . -type f -exec sha256sum {} + | sort)" = "$was" -a ! -e $DIR.new
+cp src/modules/docker /tmp/gs-part/src/modules/
+for i in tidy tidy-trash.sh tidyhome; do   # cut off between two functions: the rest still reads as a program
+  head -n "$(grep -n '^}$' src/$i | tail -n 2 | head -n 1 | cut -d: -f1)" src/$i >/tmp/gs-part/src/$i
+  t "$i is cut off: it can be read" bash -n /tmp/gs-part/src/$i; t "$i is cut off: it is not installed" not bash /tmp/gs-part/install.sh --yes
+  cp /tmp/gs-out /tmp/gs-on; t "$i is cut off: says so, and nothing else" test "$(cat /tmp/gs-on)" = "Not installed: $i is damaged."
+  cp src/$i /tmp/gs-part/src/$i
+done
+t "a part is cut off: what was installed is as it was" test "$(stat -c %i $DIR) $(cd $DIR && find . -type f -exec sha256sum {} + | sort)" = "$was" -a ! -e $DIR.new
 rm -r /tmp/gs-part
 t "the night service starts with the server" systemctl is-enabled $N.timer
 t "and waits for the night" systemctl is-active $N.timer
@@ -331,6 +339,17 @@ for i in "gone" "empty" "cut off between two functions" "cut off in a function";
   t "the night service is $i: the app that may be paused is named" grep -q '^  web was paused for an update, and may be so still' /tmp/gs-on
   t "the night service is $i: nor does it keep silent about the copy of the settings" grep -q '^Whether a copy of the settings of this server' /tmp/gs-on
 done
+# The look itself is killed, as when memory has run out: that says nothing of the files, and the next time it may come to its end.
+rm -r $K; bash install.sh --yes >/dev/null 2>&1
+# shellcheck disable=SC2016  # for the program it is put into
+sed -i '1a [ "${1:-}" != leave ] || kill -9 $$' $DIR/tidy; echo >>$DIR/tidy   # an empty line at the end is no damage
+t "the look is killed: uninstall is refused" not $G uninstall; cp /tmp/gs-out /tmp/gs-on
+t "the look is killed: why, and what to do" grep -q 'was broken off itself.*Nothing was removed\. Run this again\.$' /tmp/gs-on
+t "the look is killed: not a word of a damaged file" not grep -qE 'damaged|Install TidyHome again|data-is-lost' /tmp/gs-on
+t "the look is killed: all is still there, and the timer" bash -c "[ -f $G ] && systemctl is-active $N.timer"
+sed -i 2d $DIR/tidy; t "and the next time it goes through, with an empty line at the end of the night service" $G uninstall; cp /tmp/gs-out /tmp/gs-on; t "and nothing is left of it" empty
+t "and it could look" not grep -q 'cannot be told' /tmp/gs-on
+mkdir -p $K/kept/web; echo 1 >$K/kept/web/started
 # What all of the night leans on is lost: it cannot look either, but it can say so. Installed again, it can.
 for i in common disks; do
   bash install.sh --yes >/dev/null 2>&1; if [ $i = common ]; then rm $DIR/tidy-$i.sh; else sed -i '$d' $DIR/tidy-$i.sh; fi

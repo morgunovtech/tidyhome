@@ -114,7 +114,15 @@ nobodys() { # NAMES FILE…: those of these files that are not among the names. 
   local file
   for file in "${@:2}"; do [ ! -e "$file" ] || [[ " $1 " = *" ${file##*/} "* ]] || echo "${file##*/}"; done
 }
-files() { # all that has to be there before it is installed or packed. 1: something is not, and what is said on stderr
+last_line() { awk 'NF { line = $0 } END { print line }' "$1"; }   # FILE: its last one with something in it, for an editor may leave empty ones behind it
+# shellcheck disable=SC2016  # the last line as it stands there
+entire() { # FILE of the night, or any other: 1, its end is missing. See READ_TO_END in src/tidy, and NIGHT_ENDS
+  case "$1" in
+    tidy) night_whole ;;
+    tidy-*.sh) [[ "$(last_line "$HERE/$1")" = ': "${READ_TO_END:=1}"'* ]] ;;
+  esac
+}
+files() { # all that has to be there before it is installed or packed, and no program of the night cut off. 1: something is not, and what is said on stderr
   local file name all="$CORE" answer=0; local -A said
   for file in "$HERE"/modules/*; do
     read_module "${file##*/}"
@@ -125,7 +133,8 @@ files() { # all that has to be there before it is installed or packed. 1: someth
   for name in $all; do
     echo "$name"
     # A folder has no dot in its name, and something in it.
-    if [ -d "$HERE/$name" ]; then [[ "$name" != *.* && -n "$(ls -A "$HERE/$name")" ]]; else [ -s "$HERE/$name" ]; fi || { echo "$name is missing." >&2; answer=1; }
+    if [ -d "$HERE/$name" ]; then [[ "$name" != *.* && -n "$(ls -A "$HERE/$name")" ]]; else [ -s "$HERE/$name" ]; fi || { echo "$name is missing." >&2; answer=1; continue; }
+    entire "$name" || { echo "$name is damaged." >&2; answer=1; }
   done
   [ $answer = 0 ] || return 1
   for name in $(nobodys "$all" "$HERE"/tidy-*.sh "$HERE"/*.service "$HERE"/*.timer); do
@@ -938,7 +947,7 @@ night_back() { # nothing was removed, so the nights go on, and so does who was t
 }
 # For who has lost a file of the night service, or all of it. What can still be told, and what nobody can.
 NIGHT_ENDS="# The last line: by it src/tidyhome knows that nothing of this file is missing."
-night_whole() { bash -n "$HERE/tidy" 2>/dev/null && [ "$(tail -n 1 "$HERE/tidy")" = "$NIGHT_ENDS" ]; }   # empty or cut off between two functions it would be silent, as if all were well
+night_whole() { bash -n "$HERE/tidy" 2>/dev/null && [ "$(last_line "$HERE/tidy")" = "$NIGHT_ENDS" ]; }   # empty or cut off between two functions it would be silent, as if all were well
 nobody_can_tell() { echo "  Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. If $1 is there, do not delete it: the newest data of an app may lie only there." >&2; }   # THE FOLDER OF THE COPIES
 may_be_paused() { # THE MARK "frozen": numbers of containers, and in its last line the name of the app
   local LC_ALL=C name
@@ -961,6 +970,7 @@ uninstall() { # [--data-is-lost]
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
   # An app must not be left in the middle of an update when nobody is there any more to finish it.
   # 3: with a file of TidyHome lost nobody can tell what the copies are, and nothing was seen that holds this up. 4: it could not even look.
+  # Any other code is none of its own: it was killed, and says nothing about the files.
   if night_whole; then bash "$HERE/tidy" leave "${1:-}" || rc=$?; else blind=1; fi
   [ "$rc ${1:-}" != "4 --data-is-lost" ] || blind=1
   [ -z "$blind" ] || { rc=3; nobody_can_tell "$copies"; }
@@ -970,8 +980,9 @@ uninstall() { # [--data-is-lost]
     case $rc in
       1) echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." ;;
       2) echo "Nothing was removed." ;;
-      *) echo "Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. Nothing was removed. Install TidyHome again, that changes nothing of your apps, then run this again."
+      4) echo "Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. Nothing was removed. Install TidyHome again, that changes nothing of your apps, then run this again."
         echo "Only if the data of your apps are lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost" ;;
+      *) echo "The look whether an update of an app was cut off was broken off itself, perhaps because memory ran out. Nothing was removed. Run this again." ;;
     esac >&2
     return 1; }
   [ -z "$unjudged" ] || [ ! -e /etc/tidyhome/state/frozen ] || may_be_paused /etc/tidyhome/state/frozen   # the mark goes, and with it who would wake it

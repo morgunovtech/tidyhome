@@ -47,6 +47,13 @@ fresh; rm "$HERE/tidy-docker.sh"
 is "a file that is missing is named" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "tidy-docker.sh is missing."
 : >"$HERE/tidy-docker.sh"; is "an empty one is no better" "$(night_files >/dev/null; echo $?)" 1
 is "and is not one of those to load" "$(night_files | grep -c docker)" 0
+# Cut off where the rest still reads as a program: who installs it or packs it is told. With an empty line behind its end it is whole.
+named() { { bash "$HERE/tidyhome" files >/dev/null; } 2>&1; echo $?; }
+for i in tidy tidy-common.sh tidy-copy.sh; do
+  fresh; sed -i '$d' "$HERE/$i"; is "$i without its last line: it can still be read, and is named" "$(bash -n "$HERE/$i"; echo $?) $(named)" "0 $i is damaged."$'\n1'
+  fresh; printf '\n \n' >>"$HERE/$i"; is "$i with empty lines behind it is whole" "$(named)" 0
+done
+fresh; sed -i '20s/.*/if (/' "$HERE/tidy"; is "tidy, whole at its end, and no program" "$(named)" $'tidy is damaged.\n1'
 fresh; is "what finishes an update stands before what finds a new version" "$(night_files | sed -n '2,7p' | xargs)" "tidy-apps.sh tidy-update.sh tidy-move.sh tidy-tonight.sh tidy-registry.sh tidy-choose.sh"
 fresh; : >"$HERE/tidy-update.sh"
 is "of a part only what stands before it is loaded, and the other parts" "$(night_files | grep -c apps) $(night_files | grep -cE 'update|move|tonight|registry|choose') $(night_files | grep -cE 'docker|copy')" "1 0 2"
