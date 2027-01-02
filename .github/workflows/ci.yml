@@ -46,8 +46,10 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The release before the parts, for the way back to it
+        run: git fetch -q --depth 1 origin tag v1.6.0 && mkdir "$RUNNER_TEMP/before" && git archive v1.6.0 | tar -x -C "$RUNNER_TEMP/before"
       - run: sudo bash tests/bench.sh
-      - run: sudo TIDYHOME_TEST=1 bash tests/install.test.sh
+      - run: sudo TIDYHOME_TEST=1 TIDYHOME_BEFORE="$RUNNER_TEMP/before" bash tests/install.test.sh
   update:   # updates of apps with a real Docker; the groups are those of the script, and it checks that
     runs-on: ubuntu-24.04
     timeout-minutes: 10

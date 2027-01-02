@@ -5,9 +5,9 @@
 | `bash tests/figures.test.sh` | the words about disks, arrays, UPS, backup, viewers, on made-up answers; what is asked how often; the text of `check` | Bash 5, GNU tools, `jq`, `sqlite3`: a part without its tool is skipped, and says so |
 | `bash tests/tidy.test.sh` | the night service on made-up answers of Docker and systemd: what goes, what stays, when it deletes nothing, what it remembers, its settings, on and off; the order of a night, and which app has its turn; what a person asks for one app; how the disks, the arrays and the Time Machine copies are found to be, on a made-up server, and what is told of it and when; the full check of the disks, the copy of the settings on another disk, what zima-nut says of the battery, and the report, on made-up answers of btrfs, the kernel and the bot; the network trash with the `find` of GNU and of BusyBox. It is in groups that run side by side, as many at once as there are CPUs; `bash tests/tidy.test.sh GROUP…` runs only those (a wrong name prints the list) | Bash 5, `flock`, GNU tools; `jq`, `busybox` and root for one part each: without them it is skipped, and says so |
 | `bash tests/awk.test.sh` | every program of awk in `src/` says the same under BusyBox awk, mawk and gawk; an awk, `jq` or `grep` that fails is "not known" to the night, and never a word against an app, its data or an image | Bash 5, `flock`, GNU tools, `jq`; an awk that is not there is skipped, and says so |
-| `bash tests/modules.test.sh` | the parts of the night service: how its core calls one, and what happens if that one is not there; what each says of itself in `src/modules`, and that a file of it that is missing, empty or spoilt is noticed | Bash 5, GNU tools |
+| `bash tests/modules.test.sh` | the parts of the night service: how its core calls one, and what happens if that one is not there; what each says of itself in `src/modules`, and that a file of it that is missing, empty, cut off or spoilt is noticed | Bash 5, GNU tools |
 | `node tests/ui.mjs` | the screen in a real browser: widgets, alarms, panels, dragging, settings, phone, contrast and size of letters, the way back to the stock page | Node 22+, Chrome |
-| `tests/install.test.sh` | the whole life of an install | root on a Linux with systemd **that you can throw away** |
+| `tests/install.test.sh` | the whole life of an install; with `TIDYHOME_BEFORE` also the way back to 1.6.0, the release before TidyHome was made of parts: it finds all that the nights have remembered | root on a Linux with systemd **that you can throw away** |
 | `tests/update.test.sh` | the bench for the updates of apps: machines in containers, each with the Docker of ZimaOS and a registry of its own, and in it an app with a database whose versions are good, broken in four ways, or good on a copy only; what a power cut leaves; whether the night service tells the good ones from the broken ones; whole nights as systemd starts them, one of them told to stop. A power cut there is a kill of all processes: that something was written without `sync` is not found | root and Docker on a Linux to throw away, the internet |
 | `tests/move.test.sh` | on the same bench: the change to a new version in place and the way back with the data, with the plug pulled after every step and once more while the next night puts it right: the app works after that, and its data are all old or all new, to the last byte; what stays untouched when a person has changed the app meanwhile; `docker-compose.yml` in every way it may be written; how long copies are kept | as `update.test.sh` |
 | `tests/vm.sh` | the module on a real ZimaOS: the last release, this version over it, a newer one, a restart, `zpkg remove`, the way back to the last release. In between `vm-page.mjs` opens its page in a browser: the widgets for who is signed in, no figures for who is not, and a sign-in that runs out. One night of the clean-up runs there too, with files, a volume, images and a log planted beside what may go: only the large log is cut. On two disks made there, in an array with btrfs, a full check runs, finds what was spoilt on one disk and on both, and is broken off; the settings are copied there and the copy is proved by its sums. After the restart who is not signed in is still refused | root and KVM on a Linux to throw away; the job `vm` on GitHub does it |
@@ -18,6 +18,14 @@
 ```bash
 sudo bash tests/bench.sh
 sudo TIDYHOME_TEST=1 bash tests/install.test.sh
+```
+
+For the way back it needs the files of 1.6.0, which git has. Without them that part is skipped, and the test says so:
+
+```bash
+git fetch origin tag v1.6.0
+mkdir /tmp/before && git archive v1.6.0 | tar -x -C /tmp/before
+sudo TIDYHOME_TEST=1 TIDYHOME_BEFORE=/tmp/before bash tests/install.test.sh
 ```
 
 ```bash

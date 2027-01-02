@@ -523,6 +523,33 @@ t "waited for its end" test -e /tmp/gs-night
 t "no night can begin while the files are removed" test -e /tmp/gs-locked
 /bin/rm -rf /tmp/gs-night /tmp/gs-locked /tmp/gs-bin
 t "and left nothing" empty
+# The way back to the release before the parts, 1.6.0: it finds all that a night of this version remembers, under the same names, and goes on with it.
+B="${TIDYHOME_BEFORE:-}"   # a folder with the files of that release, see tests/README.md
+if [ -z "$B" ]; then echo "skip  THE WAY BACK TO 1.6.0 IS NOT TESTED: TIDYHOME_BEFORE names no folder with that release, see tests/README.md"
+else
+  # shellcheck disable=SC2329  # "t" calls it
+  night_of() { # FOLDER of a release: installed, with all switched on that leaves something in the state, and one night
+    bash "$1/install.sh" --yes && printf 'VERIFY=1\nSETTINGS_COPY=/media/Films\n' >"$DIR/settings.conf" && mkdir -p /DATA/.trash/smb/Share && echo x >/DATA/.trash/smb/Share/old && systemctl start "$N.service"
+  }
+  programs() { (cd $DIR && find . -path ./state -prune -o -print | sort); }
+  remembered() { (cd $S && find . -type f -exec sha256sum {} + | sort -k2); }
+  ages() { (cd $S && tail -n +1 since updates-since verify-since seen-disks && zcat seen-files-*); }   # since when something is so: what begins anew here waits for weeks once more
+  t "the release before is there" test "$(bash "$B/src/tidyhome" version)" = 1.6.0
+  t "1.6.0: a night" night_of "$B"; t "1.6.0: it went well" state ok
+  names="$(ls -A $S)" had="$(programs)"; echo "      $(xargs <<<"$names")"
+  t "1.6.0: it remembers something of each kind" test "$(grep -cE '^(since|updates-since|verify-since|seen-disks|seen-files-.*\.gz|copy-places|health)$' <<<"$names")" -ge 7
+  $G uninstall >/dev/null 2>&1; rm -rf /media/Films/.tidyhome; t "1.6.0: nothing is left of it" empty
+  t "this version on the same bench: a night" night_of .; t "this version: it went well" state ok
+  t "the state has the same names" diff <(echo "$names") <(ls -A $S)
+  was="$(remembered)"; t "1.6.0 over it" bash "$B/install.sh" --yes
+  t "1.6.0 is on" test "$($G version)" = 1.6.0
+  t "the state is the same to the byte" diff <(echo "$was") <(remembered)
+  t "no file of this version is left beside it" diff <(echo "$had") <(programs)
+  t "nor one of those that 1.6.0 has not" test -z "$(ls -d $DIR/modules $DIR/tidy-{common,disks,docker,trash,tonight}.sh 2>/dev/null)"
+  was="$(ages)"; t "1.6.0: the next night" systemctl start $N.service; t "1.6.0: it goes on well" state ok
+  t "and no time of waiting begins anew" diff <(echo "$was") <(ages)
+  t "1.6.0 takes itself away" $G uninstall; rm -rf /media/Films/.tidyhome /DATA/.trash; t "and leaves nothing" empty
+fi
 # As a module of ZimaOS: the same files, laid into /usr by zpkg. zpkg itself is tried on a real ZimaOS: tests/vm.sh.
 M=/usr/share/tidyhome
 mkdir $M; cp -R src install.sh $M/; bash src/tidyhome version >$M/VERSION; cp module/tidyhome-module.service /run/systemd/system/; systemctl daemon-reload
