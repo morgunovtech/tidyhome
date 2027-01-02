@@ -16,14 +16,17 @@ set -u
 # The settings, the module, the root check: one copy of each, in the screen's file. Sourced, it only defines them, and HERE.
 # shellcheck source=src/tidyhome
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tidyhome"
-# What several parts of the night use, and how the disks are. Without these two the night cannot even say what it leaves alone: it does not begin.
+# What several parts of the night use, and how the disks are. Without the first the night cannot even say what it leaves alone,
+# without the second how the disks are: it does not begin.
 # shellcheck source=src/tidy-common.sh
 . "$HERE/tidy-common.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
 # shellcheck source=src/tidy-disks.sh
 . "$HERE/tidy-disks.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
-# What a night deletes. Without this file the steps are not found, and the night ends at the first of them.
-# shellcheck source=src/tidy-clean.sh
-. "$HERE/tidy-clean.sh"
+# What a night deletes. Without one of these two files its steps are not found, and the night ends at the first of them.
+# shellcheck source=src/tidy-docker.sh
+. "$HERE/tidy-docker.sh"
+# shellcheck source=src/tidy-trash.sh
+. "$HERE/tidy-trash.sh"
 # How apps are updated: which version there is, what an app is made of, the update itself, and who gets one tonight. Functions only.
 # shellcheck source=src/tidy-registry.sh
 . "$HERE/tidy-registry.sh"

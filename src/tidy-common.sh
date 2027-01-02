@@ -2,7 +2,7 @@
 # What several parts of the night use: what is left alone and why, since when something is so, the room where the state lies, Docker, the
 # disks that are mounted and those that sleep, an app as Compose reads it and as it runs, the folder for the copies, and the time of limits.
 # Read by src/tidy right after src/tidyhome, before every other file of the night. Of src/tidyhome it uses PROC, plain and members; of
-# src/tidy: keep, state, journal and its other words, STATE, LOCK, DRY and the clock. The limit GIVE_UP is set by src/tidy-update.sh and src/tidy-move.sh.
+# src/tidy: keep, state, STATE, LOCK, DRY and the clock. The limit GIVE_UP is set by src/tidy-update.sh and src/tidy-move.sh.
 #
 # What an app is made of holds passwords. It is kept in $DESK, a folder in memory only root can open, and is printed by "spec"
 # of src/tidy-apps.sh alone: never put that into a journal or into the arguments of a program. clear_desk takes the folder away; it is

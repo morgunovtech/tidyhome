@@ -1433,7 +1433,7 @@ begin; night app_down one >/dev/null; night app_done two >/dev/null; cp "$S/apps
 for i in awk cat sort grep sed jq; do printf '%s\n' '#!/bin/bash' 'kill -9 $$' >"$T/bin/$i"; done; chmod +x "$T/bin"/{awk,cat,sort,grep,sed,jq}
 night app_done three >/dev/null; night only_down >/dev/null; night grow_stale >/dev/null; night write_status again >/dev/null
 rm "$T/bin"/{awk,cat,sort,grep,sed,jq}; is "programs are killed: what is down is still down" "$(one_of one) $(of state)" "down it did not come back after an update down"
-is "and nobody writes a list from a pipe" "$(grep -cE '[^|]\| *keep\b' src/tidy src/tidy-common.sh src/tidy-clean.sh | xargs)" "src/tidy:0 src/tidy-common.sh:0 src/tidy-clean.sh:0"
+is "and nobody writes a list from a pipe" "$(grep -cE '[^|]\| *keep\b' src/tidy src/tidy-common.sh src/tidy-docker.sh src/tidy-trash.sh | xargs)" "src/tidy:0 src/tidy-common.sh:0 src/tidy-docker.sh:0 src/tidy-trash.sh:0"
 
 # --- the state cannot be written
 begin; : >"$T/journal"; mkdir "$S/apps.new"; night app_down one >/dev/null; rc="$(night app_down one)"; rmdir "$S/apps.new"

@@ -35,7 +35,7 @@ bash install.sh --dry-run >/tmp/gs-on; t "a dry run says who brings updates" gre
 # Who agrees reads first what goes, when, and what never does. The numbers are those of the code, not of this test.
 plan() { bash install.sh --dry-run 2>&1 | tr -s ' \n' ' '; }
 says() { [[ "$(plan)" == *"$1"* ]]; }
-mb() { echo $(($(grep -ohE "\b$1=[0-9]+" src/tidy-common.sh src/tidy-clean.sh | head -1 | cut -d= -f2) / 1000000)); }
+mb() { echo $(($(grep -ohE "\b$1=[0-9]+" src/tidy-common.sh src/tidy-docker.sh | head -1 | cut -d= -f2) / 1000000)); }
 t "the numbers are read from the code" test "$(mb LOG_MAX) $(mb LOG_KEPT)" = "100 10"
 t "the plan: when" says "Every night, from 04:30 on:"
 t "the plan: images and build cache" says "Docker images that nothing here has needed for 7 days, and build cache as old"
