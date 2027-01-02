@@ -1889,6 +1889,8 @@ var GS = (function () {
           news && t.at > 0 && ["Last night", clock(t.at)],
           news && t.updated && t.updated.length > 0 && ["Updated", t.updated.map(function (id) { return app(id); }).join(", ")],
           news && t.took > 0 && ["Freed that night", size(t.took)],
+          /* It stands on the widget Backup; here only for who has none. */
+          news && !d.backup && t.macs > 0 && ["Time Machine, as of last night", clock(t.macs)],
           news && ["Freed" + (t.since > 0 ? " since " + (day(new Date(t.since * 1000)) || "today") : ""), freed(t.freed)],
         ],
         about: [

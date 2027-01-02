@@ -13,7 +13,8 @@
 **More in them**
 
 - **Weather:** larger, with the name of the city and the quality of the air. Without a key that is the figure of a model and says so; with a free key of IQAir it is measured by the stations of your city. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#weather-and-air)
-- **Tidy** says what it is at while it works, and in the morning which apps have a new version and how much room it has freed. In its panel: how old the last Time Machine copy is. It has a new icon.
+- **Tidy** says what it is at while it works, and in the morning which apps have a new version and how much room it has freed. It has a new icon.
+- **Backup** tells in its panel how old the last Time Machine copy of your Macs is. Without that widget the panel of Tidy does.
 - **"No internet"** on the widget Network, if you name an address to ask: `INTERNET_CHECK=` in `/etc/tidyhome/settings.conf`. Off until you do. [More](https://github.com/morgunovtech/tidyhome/blob/main/docs/GUIDE.md#is-there-a-way-out-to-the-internet)
 
 **New addresses:** if you have chosen a city, your browser now also asks `air-quality-api.open-meteo.com`, and `api.airvisual.com` if you put in a key.

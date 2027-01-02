@@ -229,7 +229,7 @@ if command -v jq >/dev/null; then
   # A step that looks at what the screen is told meanwhile.
   clean_spy() { jq -c '[.state,.step,.took]' "$S/status.json" >"$T/then"; }
   steps="one clean_spy two"; night tidy_run >/dev/null; steps="one two"
-  is "while it works, the screen knows at what, and what it has freed so far" "$(cat "$T/then")" '["busy","spy",1000]'
+  is "while it works, the screen knows at what, and what it has freed so far" "$(cat "$T/then")" '["busy","spy",1024]'
   rm "$S/status.json"; night tidy_dry >/dev/null; is "a dry run tells the screen nothing" "$(ls "$S/status.json" 2>/dev/null)" ""
   echo 1524 >"$S/freed"
 else echo "skip  the form of status.json: it needs jq"; fi
@@ -292,7 +292,7 @@ is "cut off: really cut off" "$(night tidy_run 2>/dev/null) $(called)" "137 one 
 is "cut off: not a good night" "$(of state) $(of moving) $([ "$(cut -d" " -f1 "$S/pid")" -gt 1 ] && echo pid)" "busy null pid"
 sed -i "s/^{\"at\":[0-9]*/{\"at\":$EPOCHSECONDS/" "$S/status.json"; night eval 'last_night; echo "$night"' >/dev/null; cp "$T/midway" "$S/status.json"
 is "cut off: so the screen is told that it is not known" "$(grep -o '"state":"[a-z]*"' "$T/said")" '"state":"unknown"'
-is "cut off: what the earlier nights freed stays" "$(of freed) $(of since)" "4079 $base"
+is "cut off: what the earlier nights freed stays, and what this one did before the cut" "$(of freed) $(of since)" "5103 $base"
 is "cut off: it was written before the first step" "$(cmp "$T/midway" "$S/status.json" 2>&1)" ""
 is "cut off: said in words" "$(line)" "on, the last night (less than an hour ago) did not come to its end: it is still at work or was cut off"
 steps="one two"

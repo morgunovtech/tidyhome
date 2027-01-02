@@ -442,9 +442,9 @@ Not another dashboard: a tidier, more telling screen laid over the stock one.
 - **A click on a widget** tells every fault, what to do about it and all the figures, on a phone and with the keyboard too.
 - **Built-in storage has a place of its own.** Apps live there, and it fills up unseen.
 - **UPS:** charge, load, and since when the server has been on battery.
-- **Backup:** when your last one ended well, red when it is late, the last seven nights, and a ring with the progress while it runs. A night is filled if a copy has ended well since the night before; it is empty if none has, and only an outline if nobody looked. The night service looks, so the week fills up night by night after the update. "Backup 64 %" also makes "Safe to restart" say "Not now".
+- **Backup:** when your last one ended well, red when it is late, the last seven nights, and a ring with the progress while it runs. A night is filled if a copy has ended well since the night before; it is empty if none has, and only an outline if nobody looked. The night service looks, so the week fills up night by night after the update. With a limit (`BACKUP_HOURS`) above 48 hours there is no week. The panel also says how old the last Time Machine copy is, of several Macs the oldest; without this widget the panel of Tidy does. "Backup 64 %" also makes "Safe to restart" say "Not now".
 - **Network:** speed now and in the last ten minutes, traffic since the start, the speed of the link. Like that of the CPU, the line begins when you open the page: the server keeps no history. If you [name an address to ask](#is-there-a-way-out-to-the-internet), it also says "No internet".
-- **Tidy:** how the last night went, which apps have a new version since, how much room it has freed, and how old the last Time Machine copy is, of several Macs the oldest. While the night works, what it is at.
+- **Tidy:** how the last night went, which apps have a new version since, and how much room it has freed. While the night works, what it is at.
 - **Apps that do not answer** are marked on their tile.
 - **CPU** with heat and watts, **RAM** with what is free. Weather and the quality of the air beside the clock, if you [choose a city](#weather-and-air).
 

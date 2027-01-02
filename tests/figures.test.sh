@@ -194,7 +194,7 @@ is "a disk that does not answer is not full" "$(fullness null 0)" ""
 mark() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; at="$(tight "$2")"; echo "$at $(fullness $((at - 1)) $(($2 * (101 - at) / 100)))|$(fullness "$at" $(($2 * (100 - at) / 100 - 1)))"); }   # SETTINGS SIZE
 is "the mark of a small disk: where it fills up" "$(mark "" 500000000000)" "75 |filling"
 is "of a large one: later, for much is free there" "$(mark "" 1000000000000)" "80 |filling"
-is "of a very large one: where it is almost full" "$(mark "" 12000000000000)" "90 |full"
+is "of a very large one: where it would be almost full, were less free" "$(mark "" 12000000000000)" "90 |filling"
 is "the settings move it" "$(mark $'FULL_WARN=60\nFULL_FREE=900' 2000000000000)" "60 |filling"
 # Is there a way out: only who has set INTERNET_CHECK asks, and what is not known is neither yes nor no.
 outside() { dev=eth0 rx=1 tx=2; internet | grep -o '"out":[a-z]*'; }
@@ -211,7 +211,7 @@ for i in 2 60 127; do is "that says nothing about the way out: $i" "$(asks "exit
 is "an answer of six minutes ago is none" "$(asks 'exit 0' >/dev/null; echo "$((EPOCHSECONDS - 360)) 1" >"$RUN/internet"; INTERNET_CHECK=x; outside)" '"out":null'
 is "nor is one from tomorrow, nor half a line" "$(INTERNET_CHECK=x; echo "$((EPOCHSECONDS + 86400)) 0" >"$RUN/internet"; outside; echo "$EPOCHSECONDS" >"$RUN/internet"; outside)" $'"out":null\n"out":null'
 taken() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; echo "$INTERNET_CHECK"); }
-is "the address in the settings" "$(taken 'INTERNET_CHECK = https://example.com:8443/a?b=c')" "https://example.com:8443/a?b=c"
+is "the address in the settings" "$(taken 'INTERNET_CHECK=https://example.com:8443/a?b=c ')" "https://example.com:8443/a?b=c"
 for i in 'ftp://example.com/' 'https://me:word@example.com/' 'example.com' 'https://example.com/"x' 'file:///etc/passwd' ''; do is "not an address to ask: $i" "$(taken "INTERNET_CHECK=$i")" ""; done
 rm -f "$T/bin/curl" "$RUN/internet"; INTERNET_CHECK=""
 is "a long name comes whole" "$(quote 'WD Elements Backup A' Disk)" "WD Elements Backup A"

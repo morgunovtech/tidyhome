@@ -229,7 +229,7 @@ mac_copies() { # when the last finished copy was made, of several Macs the oldes
   while IFS=$'\t' read -r _ _ last _; do
     [[ "$last" =~ ^[1-9][0-9]{0,11}$ ]] || continue
     [ "$oldest" != 0 ] && [ "$last" -ge "$oldest" ] || oldest=$last
-  done 2>/dev/null <"$RUN/macs"
+  done 2>/dev/null <"$HEALTH_RUN/macs"
   echo "$oldest"
 }
 place_of() { # PATH -> the folder of the disk it lies on, by its name alone

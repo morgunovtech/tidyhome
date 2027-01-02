@@ -239,6 +239,22 @@ async function verdict(what, demo, word, why) {
   }
   t.close(), s.stop();
 }
+// How old the last Time Machine copy is: on the widget Backup, and for who has none in the panel of Tidy.
+async function copies() {
+  for (const [what, demo, places] of [["with a backup of one's own", {}, { backup: true, tidy: false }], ["without", { backup: null }, { tidy: true }]]) {
+    const s = await server({ DEMO: JSON.stringify(demo) });
+    const t = await tab(s.url);
+    ok(await t.until(DRAWN), `Time Machine, ${what}: widgets are drawn`);
+    for (const [tile, here] of Object.entries(places)) {
+      await t.js(`document.querySelector('[data-gs-tile="${tile}"]').click()`);
+      await t.until(`!!document.querySelector(".gs-window.gs-details")`);
+      const text = await t.js(PANEL);
+      ok(text && /Time Machine, as of last night\s+\S/.test(text) === here, `Time Machine, ${what}: its age ${here ? "stands" : "does not stand"} in the panel of ${tile}`, text);
+      await t.js(`document.querySelector(".gs-window .gs-close").click()`);
+    }
+    t.close(), s.stop();
+  }
+}
 async function phone() {
   const s = await server({});
   const t = await tab(s.url, PHONE);
@@ -1811,7 +1827,7 @@ async function airs([what, key, stations, says, who, colour]) {
 const GROUPS = {
   sky: () => [...AIRS.map(airs), sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/)],
   page: () => [stranger(), longOpen(), twisted(), fallback()],
-  screen: () => [desktop(), copying(), working(), phone(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), ...TOLD.map(told)],
+  screen: () => [desktop(), copies(), copying(), working(), phone(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), ...TOLD.map(told)],
   restart: () => [verdicts()],
   nights: () => [nights(), nights(PHONE), nights(SMALL)],
   updates: () => [nights(null, UPDATES), nights(PHONE, UPDATES), nights(SMALL, UPDATES), names(), names(PHONE), names(SMALL), sentences()],
