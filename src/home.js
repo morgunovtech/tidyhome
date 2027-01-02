@@ -1024,8 +1024,12 @@ var GS = (function () {
   var STEP = 10,
     STEPS = 60,
     past = {};
+  /* Kept in the tab, or every reload would begin the line anew. */
+  try {
+    past = JSON.parse(sessionStorage.getItem("gs-past")) || {};
+  } catch (e) {}
   function keep(id, value, t) {
-    var list = (past[id] = past[id] || []),
+    var list = (past[id] = Array.isArray(past[id]) ? past[id] : []),
       at = Math.floor(t / 1e6 / STEP),
       last = list[list.length - 1];
     if (typeof value !== "number") {
@@ -1043,6 +1047,11 @@ var GS = (function () {
     }
     while (list.length && list[0].at <= at - STEPS) {
       list.shift();
+    }
+    if (!last || last.at !== at) {
+      try {
+        sessionStorage.setItem("gs-past", JSON.stringify(past));
+      } catch (e) {}
     }
   }
   /* "least": a scale never finer than this, or the noise of an idle server would look like work. */
@@ -1226,7 +1235,8 @@ var GS = (function () {
     e.setAttribute("aria-label", parts.concat(words(says)).filter(Boolean).join(", "));
     e.title = parts.slice(1, 2).concat(words(faults(says))).filter(Boolean).join(". ");
   }
-  /* A figure, its scale, its name. The worst verdict is written under it and colours the scale: a white one over a failing disk would be read as "fine". */
+  /* A figure, its scale, its name. The worst verdict is written under it, and its dot stands before the name. */
+  /* A bar tells of room alone, so it takes a colour only when room is what is wrong; the dot and the words tell the rest. */
   /* "scale": draws it; without one it is a ring, and that is for what runs towards an end: a copy, a rebuild. */
   function round(id, place, o) {
     hear(id, o);
@@ -1399,8 +1409,8 @@ var GS = (function () {
         /* While it makes its spare copy again, the question is when that ends: a ring. */
         scale: again
           ? null
-          : function (level) {
-              return bar(v, level, k.mark);
+          : function () {
+              return bar(v, room && room[1], k.mark);
             },
         note: v === null ? "" : "free, " + v + "% used",
         says: [health, mirror, room],
@@ -1826,7 +1836,7 @@ var GS = (function () {
           b.at > 0 && ["The last good copy", clock(b.at)],
           b.pct !== null && ["Copying now", b.pct + "%"],
           week && ["Last 7 nights", count(1) + " with a copy" + (count(0) ? ", " + count(0) + " without" : "") + (count(null) ? ", " + count(null) + " not known" : "")],
-          mac && ["Time Machine", clock(mac)],
+          mac && ["Time Machine, as of last night", clock(mac)],
           ["Limit", b.hours + " h"],
         ];
       /* A ring only while it copies: then it has something to measure. */
@@ -1875,7 +1885,7 @@ var GS = (function () {
         name: "Tidy",
         says: says,
         rows: [
-          t.state === "busy" && ["Now", t.moving ? "updating " + app(t.moving) : STEPS_OF[t.step] || "at work"],
+          t.state === "busy" && ["Now", t.moving ? "updating " + app(t.moving) : doing(t) || "at work"],
           news && t.at > 0 && ["Last night", clock(t.at)],
           news && t.updated && t.updated.length > 0 && ["Updated", t.updated.map(app).join(", ")],
           news && t.took > 0 && ["Freed that night", size(t.took)],
@@ -1896,7 +1906,7 @@ var GS = (function () {
       });
       /* While it works it says at what; it is not "fine" yet, so there is no dot then. */
       var work = t.state === "busy",
-        note = work ? (t.moving ? app(t.moving) : STEPS_OF[t.step] || "at work") : news && t.at > 0 ? "done " + hour(new Date(t.at * 1000)) : "";
+        note = work ? (t.moving ? app(t.moving) : doing(t) || "at work") : news && t.at > 0 ? "done " + hour(new Date(t.at * 1000)) : "";
       tile("tidy", n, [says, note], function () {
         var v = worst.apply(null, says);
         label("tidy", ["Tidy", "", note], says);
@@ -1916,7 +1926,10 @@ var GS = (function () {
     SPRAY =
       "M8 9.5h6l1.500 3.500v7a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 20v-7zM9 9.500v-3h4v3M7 3h7.500v3.500h-5L7 5zM14.500 4.800h2M20 8c.3 1.500.8 2 2.300 2.300-1.500.3-2 .8-2.300 2.300-.3-1.500-.8-2-2.300-2.300 1.500-.3 2-.8 2.300-2.300z",
     /* What it is at, in the words of src/tidy (STEP). */
-    STEPS_OF = { health: "checking disks", updates: "updating apps", images: "old images", builds: "build leftovers", logs: "app logs", trash: "network trash", copies: "old copies", look: "last look" };
+    STEPS_OF = { health: "checking disks", updates: "updating apps", images: "old images", builds: "build leftovers", logs: "app logs", trash: "network trash", copies: "old copies", fetched: "old images", look: "last look" };
+  function doing(t) {
+    return GS.own(STEPS_OF, t.step) && STEPS_OF[t.step];
+  }
   /* An app that is down is told whatever else there is to say. */
   function nights(t) {
     var left = t.left || [],

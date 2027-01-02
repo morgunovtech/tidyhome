@@ -175,6 +175,7 @@ html[data-gs-size="l"] {
 }
 .gs-sky {
   grid-area: 1 / 2;
+  justify-self: end;
   font-size: calc(2.1 * var(--gs-u));
   font-weight: 500;
   line-height: calc(3 * var(--gs-u));
@@ -956,6 +957,10 @@ html[data-gs-size="l"] {
   background: #ffffff33;
 }
 /* The night has nothing to measure: a drawing. */
+.gs-spray {
+  display: flex;
+  justify-content: center;
+}
 .gs-spray svg {
   width: calc(3.7 * var(--gs-u));
   height: calc(3.7 * var(--gs-u));
@@ -973,6 +978,9 @@ html[data-gs-size="l"] {
   gap: 0.4em;
   min-width: 0;
   max-width: 100%;
+}
+.gs-wide:has(> .gs-flow) {
+  justify-content: center;
 }
 .gs-flow {
   display: grid;

@@ -98,9 +98,12 @@ async function desktop() {
   await wait(2500);
   await t.shot("after");
   ok(!(await t.js(`!!document.querySelector(".gs-alerts")`)), "nothing is wrong: no line above the grid", await t.js(ALERTS));
-  const rings = await t.js(`[...new Set([...document.querySelectorAll("[data-gs-tile] circle")].map((c) => c.getAttribute("stroke")))].join()`);
-  ok(rings === "#ffffff33,#ece7dd", "nothing is wrong: no ring has a colour, and 82 % with 700 GB free is not wrong", rings);
-  ok(await t.js(`/Speed/.test(document.querySelector('[data-gs-tile="net"]').textContent) && getComputedStyle(document.querySelector(".gs-go"), "::after").opacity === "0"`), "at rest: the arrows wait for the pointer");
+  const scales = await t.js(`[...document.querySelectorAll("[data-gs-tile] :is(.gs-ring, .gs-bar, .gs-graph, .gs-battery)")].map((e) => e.className)`);
+  ok(scales?.length > 5 && !/gs-(warn|bad|grey)/.test(scales.join()), "nothing is wrong: no scale has a colour, and 82 % with 700 GB free is not wrong", scales);
+  ok(await t.js(`!document.querySelector("[data-gs-tile] .gs-ring")`), "nothing runs to an end: no ring");
+  ok(await t.js(`["cpu", "net"].every((id) => /L/.test(document.querySelector('[data-gs-tile="' + id + '"] .gs-trend').getAttribute("d")) || JSON.parse(sessionStorage.getItem("gs-past"))[id === "net" ? "rx" : id].length === 1)`), "the processor and the network have a line that begins when the page is opened");
+  ok(await t.js(`document.querySelectorAll('[data-gs-tile="backup"] .gs-week > *').length === 7 && document.querySelectorAll('[data-gs-tile="backup"] .gs-made').length === 6`), "the backup: its last seven nights, one of them without a copy");
+  ok(await t.js(`/↓[\\s\\S]*↑/.test(document.querySelector('[data-gs-tile="net"]').textContent) && getComputedStyle(document.querySelector(".gs-go"), "::after").opacity === "0"`), "at rest: the arrows wait for the pointer");
   ok(!(await t.js(`!!document.querySelector('[data-gs-tile="backup"] .gs-ring')`)), "a backup at rest: no ring");
   const [x, y] = await t.js(centre('[data-gs-tile="net"]'));
   const [a, b] = await t.js(centre('[data-gs-tile="ups"]'));
@@ -153,6 +156,11 @@ async function working() {
   const why = await t.js(WHY);
   ok(/^RAID check: 43%; Jellyfin: 2 watching; USB disk in use/.test(why), "a server at work: what it does is the reason", why);
   ok(await t.js(`!document.querySelector('[data-gs-tile="now"] :is(.gs-warn, .gs-bad)')`), "ordinary work has no colour");
+  const lamp = `getComputedStyle(document.querySelector('[data-gs-tile="now"] .gs-lamp.gs-work')).animationName`;
+  ok((await t.js(lamp)) === "gs-work", "a server at work: the lamp flickers as that of a disk");
+  await t.c("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  ok((await t.js(lamp)) === "none", "and stands still for whoever asks for less motion");
+  await t.c("Emulation.setEmulatedMedia", { features: [] });
   // Without a pointer: a tile is opened, moved and removed by the keyboard alone.
   await t.js(`document.querySelector('[data-gs-tile="net"]').focus()`);
   await key(t, "Enter");
@@ -415,7 +423,7 @@ const PROFILE = `fetch("/v1/users/current/custom/tidyhome", { headers: { Authori
 const NOTED = `${PROFILE}.then((d) => d?.told === true)`;
 // The smallest of our letters, in pixels.
 const LEAST = `Math.min(...[...document.querySelectorAll(".gs-box *, .apps-panel-app-card-item span")].filter((e) => !e.matches(".gs-grip") && e.offsetWidth && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).map((e) => parseFloat(getComputedStyle(e).fontSize)))`;
-const ringOf = (id) => `document.querySelector('[data-gs-tile="${id}"] circle:last-of-type').getAttribute("stroke")`;
+const partOf = (id, part) => `document.querySelector('[data-gs-tile="${id}"] ${part}')?.className`;
 const ALERTS = `[...document.querySelectorAll(".gs-alert")].map((e) => e.innerText.replace(/\\n/g, "")).join("; ")`;
 const alarm = () =>
   set("alarm", async (t) => {
@@ -424,7 +432,8 @@ const alarm = () =>
     const place = centre('[data-gs-tile="net"]');
     const [before, after] = [await t.js(place), await t.js(`document.querySelector(".gs-alerts").remove(), ${place}`)];
     ok(before?.join() === after?.join(), "alarm: that line does not move the grid", [before, after]);
-    ok(await t.js(`${ringOf("raid")} === ${ringOf("sys")}`), "alarm: the ring of a failing disk is as red as that of a full one", await t.js(ringOf("raid")));
+    const red = await t.js(`[${partOf("raid", ".gs-dot")}, ${partOf("sys", ".gs-dot")}, ${partOf("sys", ".gs-bar")}, ${partOf("raid", ".gs-bar")}]`);
+    ok(red.slice(0, 3).every((c) => /gs-bad/.test(c)) && red[3] === "gs-bar", "alarm: the dot of a failing disk is as red as that of a full one; its bar tells of room alone", red);
     ok(await t.js(`/Replace a disk/.test(document.querySelector('[data-gs-tile="raid"]').title) && /Disk missing/.test(document.querySelector('[data-gs-tile="raid"]').title)`), "alarm: every fault of a disk is told, not only the worst", await t.js(`document.querySelector('[data-gs-tile="raid"]').title`));
     const [answers, why] = [await t.js(ANSWERS), await t.js(WHY)];
     ok(answers === "Not now,Yes", "alarm: no restart while on battery", answers);
@@ -504,7 +513,7 @@ const tiny = async () => {
   await wait(1000);
   ok((await t.js(LEAST)) >= 12, "small tiles: no letter is smaller than 12", await t.js(LEAST));
   await whole(t, "small tiles");
-  ok(await t.js(`[...document.querySelectorAll(".gs-ring > .gs-dot")].every((d) => d.getBoundingClientRect().bottom <= d.closest(".gs-tile").querySelector(".gs-name").getBoundingClientRect().top + 1)`), "small tiles: the dot does not lie on the name");
+  ok(await t.js(`((all) => all.length > 5 && all.every((d) => d.getBoundingClientRect().right <= d.nextSibling.getBoundingClientRect().left + 1))([...document.querySelectorAll(".gs-label > .gs-dot")])`), "small tiles: the dot stands before the name, not on it");
   ok(await t.js(`!document.querySelector(".gs-fill") && +document.querySelector('[data-gs-tile="now"]').closest(".gs-pack").style.order > 2000`), "small tiles: a widget that you put among the apps stands there, and nothing is kept free");
   // By the eye, not by the numbers: after two apps means after the second one that is seen, wherever our own cards stand in the page.
   const order = await t.js(`[...document.querySelectorAll(".apps-panel-app-card-item, .gs-pack:has([data-gs-tile=now]), [data-gs-tile=now]:not(.gs-pack *)")].map((e) => [e.matches(".apps-panel-app-card-item"), +getComputedStyle(e).order]).sort((a, b) => a[1] - b[1]).findIndex((e) => !e[0])`);
@@ -554,7 +563,7 @@ const stale = () =>
     ok(!(await t.js(`!!document.querySelector('[data-gs-tile="raid"] .gs-ok')`)), "an array whose disks do not tell has no green dot");
     ok(/Health unknown/.test(await panel("raid")), "and says so in words", await t.js(PANEL));
     ok(/Health asked\n3 h ago/.test(await panel("disk")) && /Health asked\n3 days ago/.test(await panel("usb")), "a sleeping disk: how old its answer is", await t.js(PANEL));
-    ok(await t.js(`/82% used/.test(document.querySelector('[data-gs-tile="usb"]').getAttribute("aria-label")) && /82% used/.test(document.querySelector('[data-gs-tile="usb"]').title)`), "a disk: the figure in the ring is said to be what is used");
+    ok(await t.js(`/82% used/.test(document.querySelector('[data-gs-tile="usb"]').getAttribute("aria-label")) && /82% used/.test(document.querySelector('[data-gs-tile="usb"]').title)`), "a disk: its figure is what is free, and how much is used is said too");
   });
 // What could not be asked is no "No backup yet", and what is hot or full is told by a word, not by the colour alone.
 const TOLD = [
@@ -563,6 +572,8 @@ const TOLD = [
   ["a late copy, and the next cannot be looked at", { backup: { at: ago(80 * 3600), blind: true } }, "backup", /3 days old$/, /Backup: 3 days old/],
   ["no copy yet", { backup: { at: 0 } }, "backup", /No backup yet$/, /Backup: no backup yet/],
   ["a copy three days old", { backup: { at: ago(80 * 3600) } }, "backup", /^\d+ [A-Z][a-z]{2}Backup3 days old$/, /Backup: 3 days old/],
+  ["no way out to the internet", { net: { up: true, link: 1000, rx: 1e9, tx: 1e9, out: false } }, "net", /No internet/, /Network: no internet/],
+  ["the internet was not asked", { net: { up: true, link: 1000, rx: 1e9, tx: 1e9, out: null } }, "net", /^NetworkMbit/, /^$/],
   ["a hot processor", { cpu: { busy: 20, temp: 84, watt: 9 } }, "cpu", /Hot, 84 °C$/, /^$/],
   ["a full memory", { ram: { used: 95, free: 4e8 } }, "ram", /Almost full$/, /^$/],
   ["a disk that fills up", { disks: [{ ...RAID, used: 88, free: 1e11, room: "filling", asked: ago(0) }] }, "raid", /Filling up$/, /Family: filling up/],
@@ -592,8 +603,8 @@ const OVER = `(() => {
   const all = (s, of = document) => [...of.querySelectorAll(s)];
   pairs(all(".gs-alerts, .gs-box > [data-gs-tile], .gs-pack, .gs-gear, .apps-panel-app-card-item"), "cards");
   pairs(all(".gs-alert"), "alarms");
-  for (const t of all("[data-gs-tile]")) pairs(all(".gs-num, .gs-dot, .gs-name, .gs-note, .gs-answer, .gs-why, .gs-line > *, .gs-head > *", t).filter((e) => !e.closest(".gs-answer") || e.matches(".gs-answer")), "in a tile");
-  for (const g of all(".gs-grip")) if (getComputedStyle(g).opacity > 0) for (const e of all(".gs-ring, .gs-name, .gs-note, .gs-answer, .gs-head > *", g.parentElement)) if (seen(e) && hit(box(g), box(e))) out.push("grip: " + e.textContent);
+  for (const t of all("[data-gs-tile]")) pairs(all(".gs-num, .gs-dot, .gs-name, .gs-note, .gs-answer, .gs-why, .gs-head > *:not(.gs-label), .gs-bar, .gs-graph, .gs-battery, .gs-week", t).filter((e) => !e.closest(".gs-answer") || e.matches(".gs-answer")), "in a tile");
+  for (const g of all(".gs-grip")) if (getComputedStyle(g).opacity > 0) for (const e of all(".gs-ring, .gs-num, .gs-bar, .gs-graph, .gs-battery, .gs-week, .gs-name, .gs-note, .gs-answer, .gs-head > *", g.parentElement)) if (seen(e) && hit(box(g), box(e))) out.push("grip: " + e.textContent);
   for (const m of all("[data-gs-mark]")) {
     const r = m.getBoundingClientRect(), name = m.querySelector("span.truncate").getBoundingClientRect(), img = m.querySelector("img").getBoundingClientRect(), s = getComputedStyle(m, "::before"), c = m.querySelector(".desktop-card-surface");
     if (c.scrollHeight > c.clientHeight + 1 || name.bottom + 16 > r.bottom) out.push("mark: no room under " + m.textContent);
@@ -722,20 +733,22 @@ const dated = (s) => `${date(s)} ${new Date(s * 1000).getFullYear()}`;
 const MONTH = 30 * 86400, YOUNG = ago(2 * 86400);
 const twist = (t, tidy) => t.js(`window.twist = (d) => { ${tidy === undefined ? "delete d.tidy" : `d.tidy = ${JSON.stringify(tidy)}`} }`);
 const TIDY = `document.querySelector('[data-gs-tile="tidy"]')`;
-const LEVEL = `${TIDY}?.querySelector(".gs-dot")?.className.replace(/.*gs-(ok|grey|warn|bad).*/, "$1")`;
+const LEVEL = `(${TIDY}?.querySelector(".gs-dot")?.className.replace(/.*gs-(ok|grey|warn|bad).*/, "$1") || "no")`;
+// A good night says when it was done. While it works it says at what, and has no dot: it is not "fine" yet.
+const DONE = /^Tidy ?done \d\d:\d\d$/;
 const WORD = `document.querySelector(".gs-word")?.innerText || ""`;
 const HTML = `<img src=x onerror="window.hurt=1">`;
 // The command is long and has no spaces to break at in its path: how much of the panel or the word sticks out of it, or of the screen.
 const WIDER = (e) => `[...document.querySelectorAll("${e}, ${e} *")].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth || x.getBoundingClientRect().right > innerWidth).map((x) => x.className + " " + x.scrollWidth + ">" + x.clientWidth)`;
 const NIGHTS = [
-  ["a good night", {}, /^Tidy$/, "ok", /^$/, new RegExp(`Last night[\\s\\S]*\\d\\d:\\d\\d[\\s\\S]*Freed since ${date(NIGHT.since)}[\\s\\S]*1\\.2 GB[\\s\\S]*sudo /etc/tidyhome/tidyhome tidy off`)],
-  ["a good night that freed little", { freed: 34.4e6 }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+34 MB/],
-  ["a good night with nothing to free, an hour after the 30 days", { freed: 0, since: ago(MONTH + 3600) }, /^Tidy$/, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
-  ["the trash still waits", { since: YOUNG }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
-  ["the trash waits longer by the settings", { since: ago(MONTH), days: 90 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(ago(MONTH) + 90 * 86400)}\\.`)],
-  ["the trash waits for more than a year", { since: YOUNG, days: 400 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${dated(YOUNG + 400 * 86400)}\\.`)],
-  ["the trash waits a month, however short the settings", { since: YOUNG, days: 7 }, /^Tidy$/, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
-  ["the settings leave the trash alone", { since: YOUNG, days: 0 }, /^Tidy$/, "ok", /^$/, /old Docker images, build leftovers and very large logs of apps\./],
+  ["a good night", {}, DONE, "ok", /^$/, new RegExp(`Last night[\\s\\S]*\\d\\d:\\d\\d[\\s\\S]*Freed since ${date(NIGHT.since)}[\\s\\S]*1\\.2 GB[\\s\\S]*sudo /etc/tidyhome/tidyhome tidy off`)],
+  ["a good night that freed little", { freed: 34.4e6 }, DONE, "ok", /^$/, /Freed since[^\n]*\n+34 MB/],
+  ["a good night with nothing to free, an hour after the 30 days", { freed: 0, since: ago(MONTH + 3600) }, DONE, "ok", /^$/, /Freed since[^\n]*\n+nothing/],
+  ["the trash still waits", { since: YOUNG }, DONE, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
+  ["the trash waits longer by the settings", { since: ago(MONTH), days: 90 }, DONE, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(ago(MONTH) + 90 * 86400)}\\.`)],
+  ["the trash waits for more than a year", { since: YOUNG, days: 400 }, DONE, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${dated(YOUNG + 400 * 86400)}\\.`)],
+  ["the trash waits a month, however short the settings", { since: YOUNG, days: 7 }, DONE, "ok", /^$/, new RegExp(`Nothing leaves the network trash before ${date(YOUNG + MONTH)}\\.`)],
+  ["the settings leave the trash alone", { since: YOUNG, days: 0 }, DONE, "ok", /^$/, /old Docker images, build leftovers and very large logs of apps\./],
   ["something was left alone", { left: ["Old images are left alone: a list is not clear", "The network trash is left alone"] }, /^Tidy ?2 left alone$/, "grey", /^$/, /Old images are left alone: a list is not clear\s*\n\s*The network trash is left alone/],
   ["no news", null, /^Tidy ?No news$/, "grey", /^$/, /two days\. To look at it: sudo \/etc\/tidyhome\/tidyhome tidy$/m],
   ["a word of a later version", { state: "dancing" }, /^Tidy ?No news$/, "grey", /^$/, /two days/],
@@ -746,7 +759,10 @@ const NIGHTS = [
   ["an app that stays behind", { update: 1, state: "stale", stale: ["demo5"] }, /^Tidy ?Music is behind$/, "warn", /^Tidy: Music is behind$/, /Music is behind\s+Music could not be updated for days\.\n/],
   ["an app with a colon in its name", { update: 1, state: "down", down: ["App: beta"] }, /^Tidy ?App: beta is down$/, "bad", /^Tidy: App beta is down$/, /App: beta is down[\s\S]*App: beta did not come back/],
   ["two apps that did not come back", { update: 1, state: "down", down: ["demo3", "demo5"] }, /^Tidy ?2 apps are down$/, "bad", /^Tidy: 2 apps are down$/, /Photos, Music: they did not come back after an update, and neither did their former versions\. Look at their logs in ZimaOS\./],
-  ["at work, an hour before the 30 days", { state: "busy", since: ago(MONTH - 3600) }, /^Tidy$/, "ok", /^$/, /at work[\s\S]*Nothing leaves the network trash before (tonight|\d)/],
+  ["at work, an hour before the 30 days", { state: "busy", since: ago(MONTH - 3600) }, /^Tidy ?at work$/, "no", /^$/, /at work[\s\S]*Nothing leaves the network trash before (tonight|\d)/],
+  ["it clears the trash", { state: "busy", step: "trash" }, /^Tidy ?network trash$/, "no", /^$/, /Now\s+network trash/],
+  ["a step of a later version", { state: "busy", step: "constructor" }, /^Tidy ?at work$/, "no", /^$/, /Now\s+at work/],
+  ["what it did that night", { update: 1, step: "", updated: ["demo5", "demo3"], took: 3.1e8, macs: ago(7200) }, DONE, "ok", /^$/, /Updated\s+Music, Photos\s+Freed that night\s+310 MB/],
   ["HTML in a name", { update: 1, state: "down", down: [HTML] }, /<img src=x.* is down$/, "bad", /<img src=x/, /<img src=x onerror="window\.hurt=1">/],
   ["HTML in a reason", { state: "unknown", why: HTML, left: [HTML] }, /Not finished$/, "warn", /not finished/, /<img src=x onerror="window\.hurt=1">[\s\S]*<img src=x onerror="window\.hurt=1">/],
 ];
@@ -754,17 +770,17 @@ const NIGHTS = [
 const SKIPPED = { demo10: "its data lies in a Docker volume", demo4: "it was left out on the home screen", demo6: "UPDATE_SKIP in the settings leaves it out" };
 const UPDATING = { update: 1, first: 0, days: 30 };
 const UPDATES = [
-  ["the apps are updated", {}, /^Tidy$/, "ok", /^$/, /At night it keeps your apps up to date, each at most once a week, then clears old Docker images[\s\S]*Which apps it leaves as they are, and why: settings, the tile Home screen\./],
-  ["it looks at the disks too", { health: 1 }, /^Tidy$/, "ok", /^$/, /then clears old Docker images[\s\S]*Before that it looks at the disks and at the Time Machine copies\. What it sees: sudo \/etc\/tidyhome\/tidyhome tidy health/],
-  ["it does not look at the disks", { health: 0 }, /^Tidy$/, "ok", /^$/, /^(?![\s\S]*the disks)[\s\S]*then clears old Docker images/],
-  ["a version that does not say so", {}, /^Tidy$/, "ok", /^$/, /^(?![\s\S]*the disks)[\s\S]*then clears old Docker images/],
-  ["apps that cannot be updated", { skipped: Object.keys(SKIPPED), reasons: SKIPPED }, /^Tidy$/, "ok", /^$/, /Which apps it leaves as they are/],
-  ["the first updates come tonight", { first: ago(-20 * 3600) }, /^Tidy$/, "ok", /^$/, /Apps will update themselves from tonight\./],
-  ["the first updates come a night later", { first: ago(-30 * 3600) }, /^Tidy$/, "ok", /^$/, /Apps will update themselves from tomorrow night\./],
-  ["the first updates have come", { first: ago(60) }, /^Tidy$/, "ok", /^$/, /At night it keeps your apps up to date(?![\s\S]*themselves)/],
-  ["no updates by the settings", { update: 0 }, /^Tidy$/, "ok", /^$/, /Each night it clears old[\s\S]*Apps are not updated: UPDATE=0 in \/etc\/tidyhome\/settings\.conf\./],
-  ["an app is being updated", { state: "busy", moving: "demo5" }, /^Tidy$/, "ok", /^$/, /Now\s+updating Music/],
-  ["the night is at work and no app is being changed", { state: "busy", moving: null }, /^Tidy$/, "ok", /^$/, /Now\s+at work/],
+  ["the apps are updated", {}, DONE, "ok", /^$/, /At night it keeps your apps up to date, each at most once a week, then clears old Docker images[\s\S]*Which apps it leaves as they are, and why: settings, the tile Home screen\./],
+  ["it looks at the disks too", { health: 1 }, DONE, "ok", /^$/, /then clears old Docker images[\s\S]*Before that it looks at the disks and at the Time Machine copies\. What it sees: sudo \/etc\/tidyhome\/tidyhome tidy health/],
+  ["it does not look at the disks", { health: 0 }, DONE, "ok", /^$/, /^(?![\s\S]*the disks)[\s\S]*then clears old Docker images/],
+  ["a version that does not say so", {}, DONE, "ok", /^$/, /^(?![\s\S]*the disks)[\s\S]*then clears old Docker images/],
+  ["apps that cannot be updated", { skipped: Object.keys(SKIPPED), reasons: SKIPPED }, DONE, "ok", /^$/, /Which apps it leaves as they are/],
+  ["the first updates come tonight", { first: ago(-20 * 3600) }, DONE, "ok", /^$/, /Apps will update themselves from tonight\./],
+  ["the first updates come a night later", { first: ago(-30 * 3600) }, DONE, "ok", /^$/, /Apps will update themselves from tomorrow night\./],
+  ["the first updates have come", { first: ago(60) }, DONE, "ok", /^$/, /At night it keeps your apps up to date(?![\s\S]*themselves)/],
+  ["no updates by the settings", { update: 0 }, DONE, "ok", /^$/, /Each night it clears old[\s\S]*Apps are not updated: UPDATE=0 in \/etc\/tidyhome\/settings\.conf\./],
+  ["an app is being updated", { state: "busy", moving: "demo5", step: "updates" }, /^Tidy ?Music$/, "no", /^$/, /Now\s+updating Music/],
+  ["the night is at work and no app is being changed", { state: "busy", moving: null }, /^Tidy ?at work$/, "no", /^$/, /Now\s+at work/],
   ["an app is down, another is being updated", { state: "busy", moving: "demo5", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*updating Music/],
   ["switched off, and an app is down", { state: "off", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*Off\s+To switch it on: sudo[\s\S]*When it is on, it keeps your apps up to date, each at most once a week, then clears/],
   ["a word of a later version, and an app is down", { state: "dancing", down: ["demo3"] }, /^Tidy ?Photos is down$/, "bad", /^Tidy: Photos is down$/, /Photos is down[\s\S]*No news/],
@@ -1741,7 +1757,8 @@ const settled = async (screen) => {
 };
 // The weather stands beside the date in every language ZimaOS writes it in: neither runs into the other.
 // The weekday is whole or short, as the width of the letters on this computer allows.
-const SKY = `const ask = fetch; fetch = (u, o) => (String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
+// AIR: what the stations answer, as window.stations says; "asked" keeps who was asked.
+const SKY = `const ask = fetch; window.asked = []; fetch = (u, o) => (String(u).includes("air-quality-api.open-meteo.com") ? (window.asked.push("model"), Promise.resolve(Response.json({ current: { us_aqi: 109 } }))) : String(u).includes("api.airvisual.com") ? (window.asked.push("stations"), Promise.resolve(Response.json(window.stations))) : String(u).includes("api.open-meteo.com") ? Promise.resolve(Response.json({ current: { temperature_2m: -10, weather_code: 3, is_day: 1 }, daily: { temperature_2m_min: [-12], temperature_2m_max: [-10] } })) : ask(u, o));`;
 const PLACE = `fetch("/v1/users/current/custom/tidyhome", { method: "POST", headers: { Authorization: localStorage.getItem("access_token") }, body: JSON.stringify({ v: 1, place: { lat: 41.3, lon: 69.2, name: "Tashkent" } }) }).then(() => 1)`;
 async function sky(locale, short) {
   // ZimaOS's own page writes in the language of its settings, English here, whatever the browser speaks.
@@ -1752,20 +1769,47 @@ async function sky(locale, short) {
   ok(await t.until(NOTED), `${locale}: the page has written its own word first`);
   await t.js(PLACE);
   await t.reload();
-  ok(await t.until(`document.querySelector(".gs-weather")?.children.length === 3`), `${locale}: the weather is there`);
+  ok(await t.until(`document.querySelector(".gs-weather")?.children.length === 5`), `${locale}: the weather is there, with the city and its air`);
   await wait(200);
   const seen = await t.js(`(() => {
-    const own = document.querySelector(".clock-state > .text-sm"), box = document.querySelector(".gs-weather");
-    const parts = [...box.children].map((e) => e.getBoundingClientRect()).slice(1);
-    if (getComputedStyle(own).visibility !== "hidden") parts.push(own.firstElementChild.getBoundingClientRect());
-    return { text: box.innerText, apart: parts.every((a, i) => parts.every((b, k) => i === k || a.right <= b.left || b.right <= a.left)), fits: box.scrollWidth <= box.clientWidth };
+    const box = document.querySelector(".gs-weather"), clock = document.querySelector(".clock-state");
+    const parts = [...box.children, ...[...clock.querySelectorAll("*")].filter((e) => !e.children.length && e.textContent.trim() && getComputedStyle(e).visibility !== "hidden" && e.getClientRects().length)].map((e) => { const r = document.createRange(); r.selectNodeContents(e); return { e, ...r.getBoundingClientRect().toJSON() }; });
+    const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4;
+    const on = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => over(a, b)).map((b) => a.e.textContent + " / " + b.e.textContent));
+    return { text: box.innerText, on, fits: box.scrollWidth <= box.clientWidth };
   })()`);
-  ok(seen?.apart && seen.fits && short.test(seen.text), `${locale}: the date and the range of the day do not touch`, seen);
+  ok(seen?.on.length === 0 && seen.fits && short.test(seen.text), `${locale}: the time, the date, the range of the day and the air do not touch`, seen);
   await t.shot(`sky-${locale}`);
   t.close(), s.stop();
 }
+// The air. Without a key nobody but the model is asked, and its figure is called that. With a key the stations speak, unless they are silent, late or refuse the key.
+const AIRS = [
+  ["no key", "", null, /^AQI 109 model$/, "model", ""],
+  ["the stations answer", "a-key-of-a-test", { status: "success", data: { city: "Tashkent", current: { pollution: { ts: "NOW", aqius: 182 } } } }, /^AQI 182$/, "stations", "gs-warn"],
+  ["the stations are silent for hours", "a-key-of-a-test", { status: "success", data: { city: "Tashkent", current: { pollution: { ts: "2026-01-01T00:00:00.000Z", aqius: 182 } } } }, /^AQI 109 model$/, "stations,model", ""],
+  ["the key is refused", "a-key-of-a-test", { status: "fail", data: { message: "incorrect_api_key" } }, /^AQI 109 model$/, "stations,model", ""],
+];
+async function airs([what, key, stations, says, who, colour]) {
+  const s = await server({});
+  const t = await tab(s.url, { init: `${SKY} window.stations = JSON.parse(${JSON.stringify(JSON.stringify(stations))}.replace("NOW", new Date().toISOString()));` });
+  await t.until(DRAWN);
+  await t.until(NOTED);
+  await t.js(PLACE.replace("v: 1,", `v: 1, air: "${key}",`));
+  await t.reload();
+  await t.until(`document.querySelector(".gs-air")`);
+  const seen = await t.js(`[document.querySelector(".gs-air")?.textContent, window.asked.join(), document.querySelector(".gs-air")?.className]`);
+  ok(says.test(seen[0]) && seen[1] === who && (colour ? seen[2].includes(colour) : seen[2] === "gs-air"), `the air, ${what}: its figure, who was asked, its colour`, seen);
+  if (key) {
+    await t.js(`document.querySelector(".gs-gear").click()`);
+    await t.until(`document.querySelector(".gs-window .gs-about")`);
+    const words = await t.js(`document.querySelector(".gs-window").innerText + [...document.querySelectorAll(".gs-window *")].flatMap((e) => [...e.attributes]).map((a) => a.value).join()`);
+    ok(!words.includes(key), `the air, ${what}: the settings do not show the key`);
+    ok(/refused/.test(words) === (what === "the key is refused"), `the air, ${what}: the settings say whether it was refused`, words.slice(0, 600));
+  }
+  t.close(), s.stop();
+}
 const GROUPS = {
-  sky: () => [sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/)],
+  sky: () => [...AIRS.map(airs), sky("en-US", /[A-Z][a-z]{2,}, [A-Z][a-z]{2} \d/), sky("ru-RU", /\d [а-я]{3}/), sky("pt-BR", /\d/), sky("zh-CN", /月/)],
   page: () => [stranger(), longOpen(), twisted(), fallback()],
   screen: () => [desktop(), copying(), working(), phone(), lacking(), alarm(), alarmPhone(), small(), tiny(), unknown(), many(), both(), both(PHONE), stale(), narrow(), tabs(), ...TOLD.map(told)],
   restart: () => [verdicts()],
