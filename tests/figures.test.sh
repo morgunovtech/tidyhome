@@ -210,7 +210,9 @@ for i in 6 7 28; do is "nothing comes back: $i" "$(asks "exit $i") $(grep -c ^ur
 is "it was there, and hung up without a word: that is an answer" "$(asks 'exit 52') $(grep -c ^url "$T/curl.asked")" '"out":true 1'
 for i in 2 56 60 127; do is "that says nothing about the way out: $i" "$(asks "exit $i")" '"out":null'; done
 is "an answer of six minutes ago is none" "$(asks 'exit 0' >/dev/null; echo "$((EPOCHSECONDS - 360)) 1" >"$RUN/internet"; INTERNET_CHECK=x; outside)" '"out":null'
+# shellcheck disable=SC2030,SC2031  # each asks in a shell of its own
 is "nor is one from tomorrow, nor half a line" "$(INTERNET_CHECK=x; echo "$((EPOCHSECONDS + 86400)) 0" >"$RUN/internet"; outside; echo "$EPOCHSECONDS" >"$RUN/internet"; outside)" $'"out":null\n"out":null'
+# shellcheck disable=SC2031
 taken() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; echo "$INTERNET_CHECK"); }
 is "the address in the settings" "$(taken 'INTERNET_CHECK=https://example.com:8443/a?b=c ')" "https://example.com:8443/a?b=c"
 for i in 'ftp://example.com/' 'https://me:word@example.com/' 'example.com' 'https://example.com/"x' 'file:///etc/passwd' ''; do is "not an address to ask: $i" "$(taken "INTERNET_CHECK=$i")" ""; done

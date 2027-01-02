@@ -239,6 +239,7 @@ place_of() { # PATH -> the folder of the disk it lies on, by its name alone
 }
 sleeps() { [ -n "$1" ] && [[ "${DEVICE[$1]:-}" = /dev/* ]] && asleep "${DEVICE[$1]}"; }   # PLACE
 lies_asleep() { # PATH: the disk it lies on sleeps
+  # shellcheck disable=SC2034  # "mounts" fills them
   local -A DEVICE=() READONLY=()
   local PLACES=()
   mounts && sleeps "$(place_of "$1")"

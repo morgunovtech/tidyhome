@@ -540,7 +540,7 @@ else
   t "1.6.0: it remembers something of each kind" test "$(grep -cE '^(since|updates-since|verify-since|seen-disks|seen-files-.*\.gz|copy-places|health)$' <<<"$names")" -ge 7
   $G uninstall >/dev/null 2>&1; rm -rf /media/Films/.tidyhome; t "1.6.0: nothing is left of it" empty
   t "this version on the same bench: a night" night_of .; t "this version: it went well" state ok
-  t "the state has the same names, and one more that 1.6.0 does not read" diff <(printf '%s\nstatus-more\n' "$names" | sort) <(ls -A $S | sort)
+  t "the state has the same names, and one more that 1.6.0 does not read" diff <(printf '%s\nstatus-more\n' "$names" | sort) <(find $S -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
   # What only apps, a full check of a disk and a copy that was made leave there, in the form this version writes it. Both must say the same of it.
   mkdir -p /var/lib/casaos/apps/{web,films,notes}; T=$EPOCHSECONDS
   # shellcheck disable=SC1091,SC2034  # its own file, and its functions read these
