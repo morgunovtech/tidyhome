@@ -30,7 +30,7 @@ AN_AGE=$((180 * 86400))         # publishers build all lines they support in one
 LOOKS=10                       # versions a night whose other parts are asked for
 declare -gA WRITTEN=()         # the marks that this very night has written
 declare -gA ASKED=()           # "APP IMAGE", the fetched ones that it has asked for already
-NO_FETCH="its image could not be fetched" NOT_HERE="a newer version did not work here"
+NO_FETCH="its image could not be fetched"
 NEWEST="it has the newest version" NEWEST_HERE="it has the newest version it can have" NOT_NEXT="what its tag points at now is not its next version"
 NO_FETCH_ROOM="there is not enough free room to fetch its image"
 

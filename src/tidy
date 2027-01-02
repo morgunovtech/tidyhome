@@ -22,34 +22,21 @@ set -u
 . "$HERE/tidy-common.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
 # shellcheck source=src/tidy-disks.sh
 . "$HERE/tidy-disks.sh" || { echo "TidyHome is not whole: install it again." >&2; exit 1; }
-# What a night deletes. Without one of these two files its steps are not found, and the night ends at the first of them.
-# shellcheck source=src/tidy-docker.sh
-. "$HERE/tidy-docker.sh"
-# shellcheck source=src/tidy-trash.sh
-. "$HERE/tidy-trash.sh"
-# How apps are updated: which version there is, what an app is made of, the update itself, and who gets one tonight.
-# shellcheck source=src/tidy-registry.sh
-. "$HERE/tidy-registry.sh"
-# shellcheck source=src/tidy-apps.sh
-. "$HERE/tidy-apps.sh"
-# shellcheck source=src/tidy-update.sh
-. "$HERE/tidy-update.sh"
-# shellcheck source=src/tidy-move.sh
-. "$HERE/tidy-move.sh"
-# shellcheck source=src/tidy-choose.sh
-. "$HERE/tidy-choose.sh"
-# shellcheck source=src/tidy-tonight.sh
-. "$HERE/tidy-tonight.sh"
-# Who is told of the health of the disks, and when. It changes nothing on them.
-# shellcheck source=src/tidy-health.sh
-. "$HERE/tidy-health.sh"
-# What a person has to ask for in settings.conf: the full check of the disks, a copy of the settings on another disk, a report each hour.
-# shellcheck source=src/tidy-verify.sh
-. "$HERE/tidy-verify.sh"
-# shellcheck source=src/tidy-copy.sh
-. "$HERE/tidy-copy.sh"
-# shellcheck source=src/tidy-report.sh
-. "$HERE/tidy-report.sh"
+# What belongs to the parts, in the order of their cards in src/modules. What is not there is left out, and then the night does neither of the
+# two things that cannot be taken back: see "problem". What an update that was cut off has left is still finished, if its own files are there.
+# Not in a function: "declare" there would keep the arrays of these files to itself. And all of them now, none later: an installation may
+# put another version in this place while this program is at work.
+NOT_WHOLE="" LAME=""
+PIECES="$(night_files)" || NOT_WHOLE="TidyHome is not whole, it has to be installed again"
+for PIECE in $PIECES; do
+  [[ " $LAME " != *" $PIECE "* ]] || continue
+  # shellcheck source=/dev/null
+  . "$HERE/$PIECE" && continue
+  # It was cut off or is damaged: as if it were not there, and what leans on it neither.
+  NOT_WHOLE="TidyHome is not whole, it has to be installed again" LAME+=" $(behind "$PIECE")"
+  # shellcheck disable=SC2046  # names of functions
+  unset -f $(sed -n 's/^ *\([a-z_][a-z_0-9]*\)() .*/\1/p' "$HERE/$PIECE")
+done
 
 TIDY_SERVICE=tidyhome-tidy.service TIDY_TIMER=tidyhome-tidy.timer TIDY_FINISH=tidyhome-finish.service
 VERIFY_SERVICE=tidyhome-verify.service VERIFY_TIMER=tidyhome-verify.timer   # the full check of the disks, src/tidy-verify.sh
@@ -603,6 +590,7 @@ read_clock() { # NOW; CLOCK: the same without the days jumped over; WHY; NOTE: t
 }
 problem() { # WHY nothing may be deleted now; empty when all is well. Whole sentences without names: "check" repeats them
   read_clock
+  [ -n "$WHY" ] || WHY="$NOT_WHOLE"   # after the clock: the marks of the age of things are to stay
   [ -n "$WHY" ] || timeout 30 docker ps -q >/dev/null 2>&1 || WHY="Docker does not answer"
 }
 size() { awk -v n="$1" 'BEGIN { split("B kB MB GB TB PB", u, " "); i = 1; while (n >= 1000 && i < 6) { n /= 1000; i++ } printf (i == 1 ? "%d %s\n" : "%.1f %s\n"), n, u[i] }'; }
@@ -631,6 +619,7 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
   # A wrong answer of one of them could make a needed image, a file or a copy look old.
   able "${CLEANING[@]}" || { REASON="$WHY, so nothing was deleted"; return 1; }
   for s in ${STEPS[@]+"${STEPS[@]}"}; do
+    declare -F "$s" >/dev/null || continue   # of a part that is not there
     [ -z "$ended" ] || [[ "$s" = @(clean_copies|clean_fetched) ]] || continue
     sum=0 why="" rc=""
     while IFS=$'\t' read -r b kind name; do
@@ -657,6 +646,7 @@ steps() { # calls them, shows every line, sums up in TOTAL; 1: one of them could
 }
 
 # --- a night, and what its parts tell it
+# shellcheck disable=SC2034  # read by src/tidy-health.sh and src/tidy-tonight.sh
 WARM="${TIDYHOME_WARM:-900}"   # seconds since the start of the server before the first app is looked at. Another number only for a test
 BEGAN=0                 # when it began, see "ticks": the clock of the server may be set meanwhile
 LEFT=0                  # 1: a container may still be paused, or something of a rehearsal is there. Then no app is touched
@@ -671,6 +661,7 @@ own_docker() { # a folder for the programs of Docker, one for the whole run: the
 begin_work() { # after the lock: from here on whatever ends this program leaves nothing paused, no rehearsal and no desk behind
   trap 'if_there let_go; for _ in 1 2 3; do clear_desk; [ -e "${LOCK:?}-apps" ] || break; done' EXIT   # a second signal may end the very "rm"
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  # shellcheck disable=SC2034  # read by src/tidy-update.sh
   GUARDED=$BASHPID
   clear_desk; own_docker
 }
@@ -742,6 +733,7 @@ tidy_run() {
     echo "Another night or an installation is at work: waiting for it, up to an hour."
     flock -w "${TIDYHOME_WAIT:-3600}" 9 || { echo "Another night or an installation is still at work: nothing was done."; return 0; }
   }
+  # shellcheck disable=SC2034  # BEGAN is read by src/tidy-tonight.sh
   NIGHT=1 BEGAN="$(ticks)"
   tidy_settings again   # it may have waited for an hour
   begin_work
@@ -966,20 +958,26 @@ tidy_settings
 # If memory runs out, the kernel ends one process at a time: this program and what it starts, which inherits the number, come before
 # anybody's app. Set here, for whoever starts it by hand has no unit that would.
 echo 1000 2>/dev/null >/proc/self/oom_score_adj
+# These four are for "check" and "uninstall", which say it in their own way: the last night tells why it deleted nothing.
+[ -z "$NOT_WHOLE" ] || [[ "${1:-}" = @(line|updates|health-line|no-cards) ]] ||
+  echo "TidyHome is not whole: install it again. Until then no app is updated and nothing is deleted." >&2
+# The command of a part that is not there ends with 1 and without another word.
 case "${1:-status}" in
   line) tidy_line ;;   # for "tidyhome check", and this:
   updates) updates_told ;;
   health-line) if_there health_line ;;
   no-cards) cards_away ;;   # for "tidyhome uninstall"
   --dry-run) root "$1"; tidy_dry ;;
-  verify|report|copy) [ $# = 1 ] || { [ $# = 2 ] && [ "$*" = "report --show" ]; } || usage; root "$@"; [ "$1" = copy ] || [ $# = 2 ] || to_unit; "tidy_$1" "${@:2}" ;;
+  verify|report|copy) [ $# = 1 ] || { [ $# = 2 ] && [ "$*" = "report --show" ]; } || usage; root "$@"; [ "$1" = copy ] || [ $# = 2 ] || to_unit; there_and "tidy_$1" "${@:2}" ;;
   verify-rest) root "$1"; to_unit; there_and verify_works || { { exec 7>"$VERIFY_LOCK"; } 2>/dev/null && flock -n 7 && if_there tidy_verify_rest; } ;;   # for its unit
-  copy-at) if_there copies_at ;;   # for "tidyhome uninstall"
-  finish|rest) root "$1"; to_unit; "tidy_$1" ;;   # for the units
+  copy-at) if declare -F copies_at >/dev/null; then copies_at; else printf 'unknown\t\n'; fi ;;   # for "tidyhome uninstall"
+  finish|rest) root "$1"; to_unit; there_and "tidy_$1" ;;   # for the units
   run|on|off|status) root "${1:-status}"; [ "${1:-}" != run ] || to_unit; "tidy_${1:-status}" ;;
-  health) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --json ]; } || usage; NO_ROOT=2 root "$@"; tidy_health "${2:-}" ;;
-  leave) root "$1"; tidy_leave "${2:-}" ;;   # for "tidyhome uninstall"
-  try) [ $# = 2 ] || [ $# = 3 ] || usage; NO_ROOT=2 root "$@"; tidy_try "${@:2}" ;;
-  back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; NO_ROOT=2 root "$@"; tidy_back "${@:2}" ;;
+  health) [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --json ]; } || usage; NO_ROOT=2 root "$@"; there_and tidy_health "${2:-}" ;;
+  leave) root "$1"   # for "tidyhome uninstall". Who has lost a file must be able to get rid of the rest
+    declare -F tidy_leave >/dev/null || echo "  Whether an update of an app was cut off cannot be seen. If $COPIES is there, do not delete it: the newest data of an app may lie only there." >&2
+    if_there tidy_leave "${2:-}" ;;
+  try) [ $# = 2 ] || [ $# = 3 ] || usage; NO_ROOT=2 root "$@"; [ -z "$NOT_WHOLE" ] || exit 1; there_and tidy_try "${@:2}" ;;
+  back) [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --yes ]; } || usage; NO_ROOT=2 root "$@"; [ -z "$NOT_WHOLE" ] || exit 1; there_and tidy_back "${@:2}" ;;
   *) usage ;;
 esac

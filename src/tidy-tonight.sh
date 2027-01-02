@@ -1,7 +1,7 @@
 #!/bin/bash
 # Which apps are updated in a night, one after the other, and what a person can ask for one of them: "tidyhome tidy finish", "try" and "back".
-# Read by src/tidy after src/tidy-choose.sh, which looks for the new version of one app, and src/tidy-move.sh, which puts right what an update that
-# was cut off has left. src/tidy calls these:
+# Read by src/tidy after src/tidy-move.sh, which puts right what an update that was cut off has left, and before src/tidy-choose.sh, which looks for
+# the new version of one app: should that one be missing, what was cut off is still finished. src/tidy calls these:
 #   put_right, put_right_aloud    what an update that was cut off has left, first of all in a night; the second for a person who waits
 #   cut_off, data_there           is there something of the kind, and can that be seen at all
 #   update_apps, last_look        the updates, and a last look at the apps that got one
@@ -12,9 +12,9 @@
 # the apps and WARM. One rule above all: what cannot be checked is left alone.
 # shellcheck disable=SC2034,SC2153  # what is set here is read by src/tidy and by the files of the updates; CLOCK is of src/tidy, SYS of src/tidyhome
 LONGEST=$((4 * 3600))   # seconds after which a night begins with no other app
-declare -A FRESH=()     # the apps with a new version of this night, and when they had been updated before; "-": not known
-declare -A FRESH_IS=()  # the number of that update, see "number_of"
-UNTRIED_YET="it could not be tried on a copy a short time ago"
+declare -gA FRESH=()     # the apps with a new version of this night, and when they had been updated before; "-": not known
+declare -gA FRESH_IS=()  # the number of that update, see "number_of"
+UNTRIED_YET="it could not be tried on a copy a short time ago" NOT_HERE="a newer version did not work here"
 # The programs that updates lean on. Each is asked first whether it works, see "does" in src/tidy. tests/rules.sh knows this line word for word.
 NEEDED=("${WAY_BACK[@]}" curl date sha256sum wc)
 

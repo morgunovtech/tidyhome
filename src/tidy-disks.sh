@@ -52,6 +52,7 @@ health_look() { # fills ITEMS, FOUND and NOT_SEEN
   if_there look_at_copy
   look_at_battery
 }
+copy_look() { ITEMS="" FOUND="" NOT_SEEN="" ON_USB=""; if_there look_at_copy; }   # the same with HEALTH=0, for the report: only the copy of the settings
 look_at_places() { # LINES of "storage": arrays and what is on them, and the other disks
   local d kind type opts at name of id words levels used free all bs room n more
   while IFS=$'\t' read -r d kind type opts at name; do

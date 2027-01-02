@@ -41,7 +41,7 @@ well_text() { # ASPECT NAME
 # FIGURE  how many errors were told, or what stands in the text
 # WELL    for how many nights it has been over or was not seen. OWED: "fault" or "well", the word that did not go out yet, "unheard", the fault was given up after seven nights, else "-". TRIES: in how many nights
 # A fault is told once, and again only when its word gets worse or the errors have doubled. "unknown" begins nothing and ends nothing.
-declare -A HEALTH_OF=()
+declare -gA HEALTH_OF=()
 read_health() {
   local key rest
   HEALTH_OF=()
@@ -136,7 +136,7 @@ remember_places() { # the arrays and the disks inside the server: a later night 
 }
 # The notices that ZimaOS has not taken yet, the file "health-cards": "KEY again" was never shown and comes by all means, "KEY follow" is another word for
 # one that is there. Written before the first is put, so a power cut loses none.
-declare -A DUE=()
+declare -gA DUE=()
 due_cards() { # those of earlier nights, and "cards" of this one
   local key how text=""
   DUE=()

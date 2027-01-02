@@ -30,7 +30,7 @@ BRIDGE=tidyhome-try0                                # the name of its network ca
 NO_ROOM="there is not enough free room for a copy of its data" NO_MEMORY="there is not enough free memory to try it"
 NOTHING_TO_COMPARE="its present version does not work on a copy, so there is nothing to compare with"
 BUSY="" HALF="" LOW="" LOW_ON="" WATCHER="" TRYING="" GUARDED="" FOLDERS="" ANSWER="" ALOUD=0 UNTRIED=""
-declare -A REVIVED=()                               # how often a container of the rehearsal was started again
+declare -gA REVIVED=()                               # how often a container of the rehearsal was started again
 
 # Our own files in $DESK begin with a dot, for there each app has files with its name.
 aloud() { [ "$ALOUD" = 0 ] || echo "$1"; }   # SENTENCE: for the person who waits

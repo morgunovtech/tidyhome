@@ -47,6 +47,17 @@ fresh; rm "$HERE/tidy-docker.sh"
 is "a file that is missing is named" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "tidy-docker.sh is missing."
 : >"$HERE/tidy-docker.sh"; is "an empty one is no better" "$(night_files >/dev/null; echo $?)" 1
 is "and is not one of those to load" "$(night_files | grep -c docker)" 0
+fresh; : >"$HERE/tidy-update.sh"
+is "of a part only what stands before it is loaded, and the other parts" "$(night_files | grep -cE 'registry|apps') $(night_files | grep -cE 'update|move|tonight|choose') $(night_files | grep -cE 'docker|copy')" "2 0 2"
+is "what stands behind it" "$(behind tidy-update.sh | xargs)" "tidy-move.sh tidy-tonight.sh tidy-choose.sh"
+fresh; rm "$HERE/modules/trash"
+is "a card that is gone: what it has left tells it" "$(night_files | grep -c trash; night_files >/dev/null; echo $?)" $'0\n1'
+fresh; rm "$HERE/tidyhome-tidy.service"; is "the night does not ask for what is copied elsewhere" "$(night_files >/dev/null; echo $?)" 0
+fresh
+only() { ( TIDYHOME_ONLY="$1"; night_files; echo $? ) | xargs; }   # NAMES: these parts alone, for a test
+is "two parts alone" "$(only "docker trash")" "tidy-docker.sh tidy-trash.sh 0"
+is "no part at all" "$(only "")" 0
+is "one that does not exist" "$(only "docker nobody")" "tidy-docker.sh 1"
 spoilt_files() { fresh; sed "$1" src/modules/docker >"$HERE/modules/docker"; }   # HOW
 spoilt_files 's/^files=.*/& tidy-trash.sh/'
 is "a file that two parts name is loaded once, and it is said" "$(night_files | grep -c trash; night_files >/dev/null; echo $?)" $'1\n1'

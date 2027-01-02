@@ -49,6 +49,30 @@ hosts+="$(grep -oE 'https?://[A-Za-z0-9.-]+' $asks | sort -u | grep -vxE 'https:
 # These files are loaded into one program, the screen's first and src/tidy after all the others: a second function of the same name would take the place of the first without a word.
 twice="$(grep -hoE '^ *[a-z_][a-z_0-9]*\(\)' src/tidyhome src/tidy src/tidy-*.sh | tr -d ' ' | sort | uniq -d)"
 [ -z "$twice" ] || no "two functions have the same name: $twice"
+# A part may be missing, so it calls nothing of another one. What several of them need lies in the core: src/tidyhome, src/tidy, src/tidy-common.sh and
+# src/tidy-disks.sh, and that calls a part only by "if_there" and "there_and". The line STEPS=(…) names functions of parts: "steps" looks whether they
+# are there. "words" are no calls here: "here" is a variable of awk, the others are text, or commands behind "case" in src/tidy.
+# shellcheck disable=SC2016  # a program of awk
+across="$(awk -v words=" here nothing put back finish tidy_health tidy_leave tidy_try tidy_back untold " '
+  function of_file(f) { sub(/.*\//, "", f); return (f in brings) ? brings[f] : "core" }
+  pass == 1 { if (sub(/^files=/, "")) { m = FILENAME; sub(/.*\//, "", m); n = split($0, f, " "); for (i = 1; i <= n; i++) brings[f[i]] = m }; next }
+  pass == 2 { if (match($0, /^[a-z_][a-z_0-9]*\(\)/)) whose[substr($0, 1, RLENGTH - 2)] = of_file(FILENAME); next }
+  /^ *#|^STEPS=\(/ { next }
+  { here = of_file(FILENAME); t = $0
+    sub(/(  +|\{ )# .*$/, "", t); gsub(/\047[^\047]*\047/, "", t); gsub(/@\([^()]*\)|\(\([^()]*/, "", t); sub(/^ *[a-z_|-]+\)/, "", t)
+    gsub(/(^|[;&|({!`]|[^a-z_](then|do|else|elif|if|while|until|heard)) */, "&\001", t)
+    if (here != "core") gsub(/[^a-z_](if_there|there_and) */, "&\001", t)
+    n = split(t, part, "\001")
+    for (i = 2; i <= n; i++) if (match(part[i], /^[a-z_][a-z_0-9]*/)) {
+      w = substr(part[i], 1, RLENGTH)
+      if (substr(part[i], RLENGTH + 1) ~ /^([ ;)|&}]|$)/ && (w in whose) && whose[w] != here && whose[w] != "core" && index(words, " " w " ") == 0)
+        print FILENAME ":" FNR ": " here " calls " w " of " whose[w] } }' pass=1 src/modules/* pass=2 src/tidyhome src/tidy src/tidy-*.sh pass=3 src/tidyhome src/tidy src/tidy-*.sh)"
+[ -z "$across" ] || no "a part calls another one, which may not be there: $across"
+# A wrong name behind the door would be a part that is never there, and nobody would hear of it.
+# shellcheck disable=SC2013,SC2016  # names, one a line; and one that src/tidy writes with its $
+for i in $(grep -hvE '^ *#|^(if_there|there_and)\(\)' src/tidyhome src/tidy src/tidy-*.sh | sed 's/  *# .*//' | grep -oE '\b(if_there|there_and) +"?[a-z_$][a-z_0-9$]*' | sed 's/.* "*//' | sort -u); do
+  [ "$i" = 'tidy_$1' ] || grep -qE "^ *$i\(\)" src/tidyhome src/tidy src/tidy-*.sh || no "what is called by \"if_there\" or \"there_and\" is nowhere: $i"
+done
 # What ZimaOS 1.8.1 has not. A program that is not there does not stop anything here: it is a "no" on every server, and on no other Linux.
 scripts=(src/tidyhome src/tidy src/tidy-*.sh install.sh)
 absent="$(grep -v '^#' tests/update/not-on-zimaos | tr -s ' ' '\n' | grep -vxE 'host|last|wall' | tr '\n' '|')"   # these three are words of our own too

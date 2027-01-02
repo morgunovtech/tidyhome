@@ -212,6 +212,7 @@ is "it never spoke in the rehearsal: that counts for a week too" "$(trial_of 60 
 is "nor did that of the new version" "$(trial_of 60 "" "$UNCHECKED")" "take take 2 1 $UNCHECKED"
 is "Docker that is silent does not count" "$(trial_of 60 "$SILENT")" "take 2  $SILENT"
 # the way back needs no "date"
+# shellcheck disable=SC2153  # src/tidy-move.sh sets ASIDE
 is "the folder for what is set aside has a name without date" "$(folder_in() { :; }; PATH="$T/no-date:$WAS"; new_aside web; [[ "$ASIDE" =~ /web/20[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]] && echo yes)" yes
 is "no mark of the way back asks it" "$(grep -c 'date +' src/tidy-move.sh)" 0
 printf '%s-12345\n' 1700000000 >"$KEPT/started"; mkdir -p "$T/aside/data/1"; echo "$T/aside" >"$KEPT/set-aside"

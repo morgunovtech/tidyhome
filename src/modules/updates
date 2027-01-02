@@ -4,6 +4,6 @@ says=a new version at night; the one before comes back if it fails
 risk=changes apps
 key=UPDATE
 missing=1
-files=tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-tonight.sh
+files=tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-tonight.sh tidy-choose.sh
 needs=
 order=3
