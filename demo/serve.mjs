@@ -59,7 +59,7 @@ const SETS = {
       disk("usb", "WD Elements Backup B", 40, 2.4e12),
     ],
     ups: { status: "OB DISCHRG", charge: 44, load: 18, volt: 0, since: ago(1) },
-    backup: backup({ at: ago(70) }),
+    backup: backup({ at: ago(70), week: [1, 1, 1, 1, 1, 0, 0] }),
     down: ["demo3", "demo5"],
   }),
   unknown: () => ({
@@ -73,14 +73,14 @@ const SETS = {
   // On battery, a copy under way, and the last good one too old: all three are told.
   both: () => ({
     ups: { status: "OB DISCHRG", charge: 71, load: 21, volt: 0, since: ago(0.2) },
-    backup: backup({ at: ago(52), pct: 64 }),
+    backup: backup({ at: ago(52), pct: 64, week: [1, 1, 1, 1, 1, 0, 0] }),
     disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "degraded", health: "failing" }), disk("usb", "Films", 82, 0.7e12)],
     now: { usb: "busy" },
   }),
   // The last look at the server is a minute old, the disks sleep, a run of the backup broke off.
   stale: () => ({
     disks: [disk("sys", "Built-in", 31, 41e9), disk("raid", "Family", 58, 3.4e12, { state: "ok", health: "unknown", temp: 0 }), disk("disk", "Work", 23, 1.5e12, { asked: ago(3.1), temp: 0 }), disk("usb", "Films", 82, 0.7e12, { asked: ago(80), temp: 0 })],
-    backup: backup({ at: ago(26), lost: true, was: ago(2) }),
+    backup: backup({ at: ago(26), lost: true, was: ago(2), week: [1, 1, 1, 1, 1, 1, 0] }),
     now: { at: (Date.now() - 60000) * 1000 },
   }),
   many: () => ({

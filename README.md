@@ -4,7 +4,7 @@ Your ZimaOS server updates its own apps, clears up after them, and tells you whe
 
 [Install](#install) · [What you get](#what-you-get) · [Before you install](#before-you-install) · [Everyday commands](#everyday-commands) · [Remove](#remove) · [The whole guide](docs/GUIDE.md)
 
-![The home screen of ZimaOS with TidyHome, explained: 1, every disk by its name and how full it is; 2, the UPS and the last backup; 3, the night service, which updates apps, looks at the disks and clears up; 4, whether you can restart the server or unplug the USB disk now](docs/images/hero.webp)
+![The home screen of ZimaOS with TidyHome, explained: 1, every disk by its name and how much is free on it; 2, the UPS and the backup with its last seven nights; 3, the night service, which updates apps, looks at the disks and clears up; 4, whether you can restart the server or unplug the USB disk now](docs/images/hero.webp)
 
 *A demo server: everything on the pictures is invented.*
 

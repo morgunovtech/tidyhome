@@ -1224,6 +1224,10 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   color: inherit;
   font-size: inherit;
 }
+.gs-window form + .gs-place,
+.gs-window ul + .gs-place {
+  margin-top: 0.75rem;
+}
 .gs-window ul {
   list-style: none;
   margin: 0;
@@ -1307,7 +1311,7 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   cursor: pointer;
 }
 .gs-window button,
-.gs-window input[type="search"] {
+.gs-window input:is([type="search"], [type="password"]) {
   box-sizing: border-box;
   min-height: 2.25rem;
   border: 1px solid #ece7dd40;
@@ -1339,7 +1343,7 @@ html[data-gs-size="s"] :is(.apps-panel-app-card-item span.truncate, .gs-gear > s
   flex-wrap: wrap;
   gap: 0.5rem;
 }
-.gs-window input[type="search"] {
+.gs-window input:is([type="search"], [type="password"]) {
   flex: 1;
   min-width: 9rem;
   cursor: text;

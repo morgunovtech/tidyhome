@@ -1821,6 +1821,11 @@ async function airs([what, key, stations, says, who, colour]) {
     const words = await t.js(`document.querySelector(".gs-window").innerText + [...document.querySelectorAll(".gs-window *")].flatMap((e) => [...e.attributes]).map((a) => a.value).join()`);
     ok(!words.includes(key), `the air, ${what}: the settings do not show the key`);
     ok(/refused/.test(words) === (what === "the key is refused"), `the air, ${what}: the settings say whether it was refused`, words.slice(0, 600));
+  } else {
+    await t.js(`document.querySelector(".gs-gear").click()`);
+    await t.until(`document.querySelector(".gs-window .gs-about")`);
+    const looks = await t.js(`["City", "IQAir key"].map((x) => { const e = document.querySelector('.gs-window [aria-label="' + x + '"]'), c = getComputedStyle(e); return [c.backgroundColor, c.borderTopWidth, c.borderTopColor, c.borderRadius, c.padding, e.offsetHeight].join("|") })`);
+    ok(looks?.[0] === looks?.[1], "the field for the key looks like the one for the city", looks);
   }
   t.close(), s.stop();
 }

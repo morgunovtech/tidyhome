@@ -177,7 +177,7 @@ It works for 7 days after an update, and it asks first.
 
 | What the last night did | Which apps are left alone, and why |
 |---|---|
-| <img src="images/night.webp" alt="The panel of the widget Tidy: when the last night was, how much was freed so far, what it does and how to switch it off" width="380"> | <img src="images/updates.webp" alt="App updates in the settings: three apps that are not updated, each with the reason, and a box for every other app to leave it out" width="380"> |
+| <img src="images/night.webp" alt="The panel of the widget Tidy: when the last night was, which app it has updated, how much was freed that night and so far, what it does and how to switch it off" width="380"> | <img src="images/updates.webp" alt="App updates in the settings: three apps that are not updated, each with the reason, and a box for every other app to leave it out" width="380"> |
 
 ### How a night goes
 
