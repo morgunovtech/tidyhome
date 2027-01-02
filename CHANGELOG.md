@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0 — 2027-01-04
+## 1.8.0 — 2027-01-02
 
 **Each figure of the home screen now has a scale of its own.** Until now everything was a ring.
 
