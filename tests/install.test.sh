@@ -55,6 +55,19 @@ t "installs" bash install.sh --yes
 t "check says it is on" $G check
 $G check >/tmp/gs-on; t "check: how it was installed, and that nobody looks" test "$(grep -cE 'Installed with install.sh|nobody is looking now' /tmp/gs-on)" = 2
 t "the page has the addition once" test "$(grep -c '<style id="tidyhome">' $WWW/index.html)" = 1
+# What each part says of itself is there for everybody: "check" is asked without root too.
+t "the files of the parts can be read by everybody, and changed by nobody else" test "$(stat -c %a $DIR/modules $DIR/modules/updates | xargs)" = "755 644"
+# shellcheck disable=SC2016  # for the shell it starts
+parts() { "$@" bash -c '. /etc/tidyhome/tidyhome; modules; night_files; of_module updates name; echo $?' 2>&1; }
+t "who is not root reads the same of them" test "$(parts runuser -u nobody --)" = "$(parts env)" -a "$(parts env | tail -1)" = 0
+night_said() { "$@" $G check | grep '^Night service:'; }
+t "and hears the same of the night service" test "$(night_said runuser -u nobody --)" = "$(night_said env)" -a -n "$(night_said env)"
+# A file of a part is missing from what is to be installed.
+mkdir /tmp/gs-part; cp -R install.sh src /tmp/gs-part/; rm /tmp/gs-part/src/modules/docker; was="$(stat -c %i $DIR) $(cd $DIR && find . -type f -exec sha256sum {} + | sort)"
+t "a part is missing: it is not installed" not bash /tmp/gs-part/install.sh --yes
+cp /tmp/gs-out /tmp/gs-on; t "a part is missing: says what, and nothing else" test "$(cat /tmp/gs-on)" = "Not installed: tidy-docker.sh belongs to no part: a file in modules is missing."
+t "a part is missing: what was installed is as it was" test "$(stat -c %i $DIR) $(cd $DIR && find . -type f -exec sha256sum {} + | sort)" = "$was" -a ! -e $DIR.new
+rm -r /tmp/gs-part
 t "the night service starts with the server" systemctl is-enabled $N.timer
 t "and waits for the night" systemctl is-active $N.timer
 more="tidyhome-verify.timer tidyhome-report.timer"   # the full check of the disks and the report
@@ -292,6 +305,7 @@ umount "$a"; $G uninstall >/dev/null
 mkdir $DIR; cp -R src/tidyhome src/home.js src/home.css src/fonts $DIR/; echo FULL_WARN=60 >$DIR/settings.conf
 cp src/tidyhome.service /etc/systemd/system/; systemctl daemon-reload; $G on >/dev/null
 t "over a version without it" bash install.sh --yes
+t "what the parts say of themselves, which it had not, is there now" diff -r src/modules $DIR/modules
 t "its settings are kept" grep -q FULL_WARN=60 $DIR/settings.conf
 t "and the night service is on" systemctl is-active $N.timer
 # Back to such a version: the units stay, and do nothing.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # The parts of the night service, and how its core calls them: bash tests/modules.test.sh
 # Needs Bash 5 and GNU tools; no Docker, no ZimaOS and no root.
-# shellcheck disable=SC2030,SC2031,SC2034,SC2329  # what src/tidy reads and calls, in a subshell for each question
+# shellcheck disable=SC2016,SC2030,SC2031,SC2034,SC2329  # what src/tidy reads and calls, in a subshell for each question; and words that must not be run
 set -u
 cd "$(dirname "$0")/.." || exit 1
 [ -n "${EPOCHREALTIME:-}" ] || { echo "skip  the parts of the night: they need Bash 5"; exit 0; }
@@ -24,5 +24,40 @@ is "HEALTH=0: nothing is noted, and the night clears away what was told" "$(look
 is "a program does not work: nothing is noted, for what was noted may only look lost" "$(looked 'HEALTH=1; able() { return 1; }')" "night"
 is "without the full check the disks are looked at" "$(looked 'HEALTH=1; unset -f verify_since')" "night"
 is "without the health a full check is still noted" "$(looked 'HEALTH=1; unset -f health_night')" "since"
+
+# --- what each part says of itself, in a file of its own. Each group of questions has a fresh copy of them, which it may spoil
+T="$(mktemp -d)" || exit 1; trap 'rm -rf "$T"' EXIT
+fresh() { rm -rf "$T/src"; cp -R src "$T/src"; HERE="$T/src"; }
+fresh
+is "the modules, in their order" "$(modules | xargs)" "screen health updates docker trash verify report copy"
+is "a word of one" "$(of_module updates risk)|$(of_module updates key)" "changes apps|UPDATE"
+is "a line that is not there" "$(of_module updates nobody; echo $?)" 1
+is "a line with nothing behind it is there" "$(of_module docker key; echo $?)" $'\n0'
+is "nothing is missing" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null; echo $?)" 0
+is "and everything that lies there is named, once" "$({ echo modules; bash "$HERE/tidyhome" files; } | sort)" "$(cd "$HERE" && printf '%s\n' * | sort)"
+is "the files of the night: those of the parts, and no others" "$(night_files | sort)" "$(cd "$HERE" && printf '%s\n' tidy-*.sh | grep -vxE 'tidy-(common|disks)\.sh' | sort)"
+is "in the order of the parts" "$(night_files | sed -n '1,2p;8,$p' | xargs)" "tidy-health.sh tidy-registry.sh tidy-docker.sh tidy-trash.sh tidy-verify.sh tidy-report.sh tidy-copy.sh"
+cp "$HERE/modules/updates" "$HERE/modules/updates~"; cp "$HERE/modules/updates" "$HERE/modules/updates.bak"
+is "a copy an editor has left is no module" "$(modules | grep -c updates) $(night_files | sort | uniq -d | wc -l)" "1 0"
+: >"$HERE/modules/trash"
+is "an empty card: the others are there, and it is said" "$(modules | xargs; modules >/dev/null; echo $?)" $'screen health updates docker verify report copy\n1'
+is "the files of the others too" "$(night_files | grep -c .; night_files >/dev/null; echo $?)" $'11\n1'
+is "and which one it is" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "modules/trash cannot be read."
+fresh; rm "$HERE/tidy-docker.sh"
+is "a file that is missing is named" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "tidy-docker.sh is missing."
+: >"$HERE/tidy-docker.sh"; is "an empty one is no better" "$(night_files >/dev/null; echo $?)" 1
+is "and is not one of those to load" "$(night_files | grep -c docker)" 0
+fresh; echo 'files=../../tmp/x' >>"$HERE/modules/docker"; is "nothing from another folder" "$(night_files | grep -c /)" 0
+is "two lines of the same name: it cannot be read" "$(modules | grep -c docker; of_module docker files; echo $?)" $'0\n1'
+spoilt() { fresh; sed "$1" src/modules/docker >"$HERE/modules/docker"; modules | grep -c docker; }   # HOW: 0, it is not believed
+is "one line alone with a folder in it, a pattern, a hidden file, an option" "$(for i in ../x '*' .x -x; do spoilt "s|^files=.*|files=$i|"; done | xargs)" "0 0 0 0"
+is "one that was written only in part" "$(for i in name says risk files order; do spoilt "/^$i=/d"; done | xargs) $(spoilt 's/^order=.*/order=/')" "0 0 0 0 0 0"
+is "an order that is no number" "$(spoilt 's/^order=.*/order=a[$(touch "$T"\/ran)]/') $(ls "$T")" "0 src"
+is "what stands there is text and is not run" "$(spoilt 's/^says=.*/says=$(touch "$T"\/ran) `id`/') $(of_module docker says) $(ls "$T")" '1 $(touch "$T"/ran) `id` src'
+is "the ends of lines of Windows" "$(spoilt $'s/$/\r/') $(of_module docker files)" "1 tidy-docker.sh"
+fresh; rm "$HERE/modules/docker"
+is "the file of a part is missing: its program belongs to nobody, and that is said" "$(bash "$HERE/tidyhome" files 2>&1 >/dev/null; echo $?)" $'tidy-docker.sh belongs to no part: a file in modules is missing.\n1'
+rm "$HERE"/modules/*; is "none at all" "$(modules; echo $?) $(night_files; echo $?) $(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "1 1 modules is missing."
+rmdir "$HERE/modules"; is "not even their folder" "$(modules; echo $?) $(night_files; echo $?) $(bash "$HERE/tidyhome" files 2>&1 >/dev/null)" "1 1 modules is missing."
 
 exit $bad

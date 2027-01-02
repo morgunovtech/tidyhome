@@ -55,11 +55,24 @@ absent="$(grep -v '^#' tests/update/not-on-zimaos | tr -s ' ' '\n' | grep -vxE '
 ! grep -nE "(^|[|;&(){]|\b(then|do|else|exec|env|nice|ionice|timeout|heard|sudo)\b)[^|;&(){#\"']* *(${absent%|})( |\$|\))" "${scripts[@]}" | grep -vE '^[^:]+:[0-9]+: *#' || no "a program that ZimaOS has not"
 # Its jq is built without regular expressions, and these words of jq end with an error there. In awk sub, gsub, match and split take a comma, in jq a semicolon.
 ! grep -nE '\b(test|capture|scan|splits)\("|\b(sub|gsub|match|split|test|capture|scan|splits)\("([^"\\]|\\.)*" *;|\bmatch\("([^"\\]|\\.)*" *\)' "${scripts[@]}" || no "a word of jq that needs regular expressions, which the jq of ZimaOS has not"
-# Every file that the night reads is looked for before an install, and copied by it.
-for i in src/tidy-*.sh; do
-  grep -qF "/${i#src/}\"" src/tidy && grep '^for f in tidyhome ' install.sh | grep -qF " ${i#src/} " || no "$i: src/tidy does not read it, or install.sh does not ask whether it is there"
+# What each part is and what belongs to it stands in src/modules: the installer, the packer and docs/GUIDE.md go by that. Read here without src/tidyhome, which needs a newer Bash.
+of() { sed -n "s/^$2=//p" "src/modules/$1"; }   # PART KEY
+or_dash() { [ -n "$1" ] && echo "$2" || echo "–"; }   # VALUE WHAT TO WRITE IF THERE IS ONE
+named="$({ sed -n 's/^CORE="\(.*\)"$/\1/p' src/tidyhome; for i in src/modules/*; do of "${i##*/}" files; done; } | tr ' ' '\n')"
+for i in src/*; do
+  [ "$i" = src/modules ] || [ "$(grep -cxF "${i#src/}" <<<"$named")" = 1 ] || no "$i is not named exactly once in CORE of src/tidyhome and in src/modules"
+done
+for i in $named; do [ -e "src/$i" ] || no "src/$i is named in CORE of src/tidyhome or in src/modules, and is not there"; done
+defaults="$(sed -n '/^by_default() {/,/}$/p' src/tidy | tr -d '";' | tr ' ' '\n')"
+for i in src/modules/*; do
+  i="${i##*/}"; key="$(of "$i" key)" missing="$(of "$i" missing)" needs="$(of "$i" needs)"
+  [ -z "$(tr -d '[:lower:]' <<<"$i")" ] || no "src/modules/$i: the name of a part is made of small letters"
+  ! grep -vE '^(name|says|risk|key|missing|files|needs|order)=|^#' "src/modules/$i" || no "src/modules/$i: a line that nobody reads"
+  [ -z "$key" ] || grep -qxF "$key=$missing" <<<"$defaults" || no "src/modules/$i: without a line $key src/tidy does not take \"$missing\""
+  row="| \`$i\` | $(of "$i" name) | $(of "$i" says) | $(of "$i" risk) | $(or_dash "$key" "\`$key\`") | $(or_dash "$missing" "$missing") | $(or_dash "$needs" "$needs") |"
+  [ "$(grep -cxF "$row" docs/GUIDE.md)" = 1 ] || no "docs/GUIDE.md does not have this row once: $row"
 done
 # shellcheck disable=SC2016  # the words of the file
-grep -F 'cp -R "$SRC/tidyhome"' install.sh | grep -qF '"$SRC"/tidy-*.sh' || no "install.sh does not copy all files of the night"
+grep -F 'cp -R "$SRC/tidyhome"' install.sh | grep -F '"$SRC/modules"' | grep -qF '"$SRC"/tidy-*.sh' || no "install.sh does not copy all files of the night"
 [ $bad = 0 ] && echo "ok    the rules"
 exit $bad

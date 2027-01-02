@@ -58,8 +58,9 @@ if [ -n "$VERSION" ]; then
 else
   SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src"
 fi
-for f in tidyhome tidyhome.service tidy tidy-common.sh tidy-disks.sh tidy-docker.sh tidy-trash.sh tidy-registry.sh tidy-apps.sh tidy-update.sh tidy-move.sh tidy-choose.sh tidy-tonight.sh tidy-health.sh tidy-verify.sh tidy-copy.sh tidy-report.sh home.js home.css fonts \
-  tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service tidyhome-verify.service tidyhome-verify.timer tidyhome-report.service tidyhome-report.timer; do [ -e "$SRC/$f" ] || stop "$f is missing."; done
+# What has to be there, the program itself knows. Without it nobody can be asked.
+[ -s "$SRC/tidyhome" ] || stop "tidyhome is missing."
+missing="$(bash "$SRC/tidyhome" files 2>&1 >/dev/null)" || stop "${missing//$'\n'/ }"
 
 # Would the page be laid? Asked before anything is touched.
 why="$(bash "$SRC/tidyhome" why)" || true
@@ -169,7 +170,7 @@ unwritten() { stop "the new files could not be written to $NEW; perhaps the disk
 trap 'broken 129' HUP; trap 'broken 130' INT; trap 'broken 143' TERM
 NEW="$DIR.new"
 { rm -rf "$NEW" "$DIR.old" && mkdir -m 755 "$NEW" &&
-  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/tidy" "$SRC"/tidy-*.sh "$SRC"/tidyhome-{tidy,verify,report}.{service,timer} "$SRC/tidyhome-finish.service" "$NEW/"; } 2>/dev/null || unwritten
+  cp -R "$SRC/tidyhome" "$SRC/home.js" "$SRC/home.css" "$SRC/fonts" "$SRC/modules" "$SRC/tidy" "$SRC"/tidy-*.sh "$SRC"/tidyhome-{tidy,verify,report}.{service,timer} "$SRC/tidyhome-finish.service" "$NEW/"; } 2>/dev/null || unwritten
 # Installed by the module of ZimaOS (zpkg install): then the module decides, see "orphan" in src/tidyhome.
 [ "$SRC" != "$MODULE/src" ] || { : >"$NEW/from-module"; } 2>/dev/null || unwritten
 { chown -R root:root "$NEW" && chmod -R u=rwX,go=rX "$NEW" && chmod 755 "$NEW/tidyhome" "$NEW/tidy"; } 2>/dev/null || unwritten

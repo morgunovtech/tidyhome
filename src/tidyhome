@@ -56,6 +56,68 @@ settings() {
   done <"$HERE/settings.conf"
 }
 
+# --- the parts of TidyHome. Each has a file in the folder "modules" that says what it is and what belongs to it, in lines NAME=VALUE: read
+# as text, never run. What belongs to all of them, and to the night itself, stands here.
+CORE="tidyhome tidy tidy-common.sh tidy-disks.sh tidyhome-tidy.service tidyhome-tidy.timer tidyhome-finish.service"
+read_module() { # NAME: its lines, into "said" of the caller. 1: it cannot be read, whole and in one sense; 2: no part is called so (a copy an editor has left)
+  local LC_ALL=C k v line name='[A-Za-z0-9][A-Za-z0-9._-]*'
+  said=()
+  [[ "$1" =~ ^[a-z]+$ ]] || return 2
+  [ -f "$HERE/modules/$1" ] && [ -r "$HERE/modules/$1" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}" k="${line%%=*}" v="${line#*=}"
+    [[ "$line" = *=* && "$k" =~ ^[a-z]+$ ]] || continue
+    [ -z "${said[$k]+x}" ] || return 1   # two lines of one name: which one counts?
+    said[$k]="$v"
+  done <"$HERE/modules/$1"
+  for k in name says risk files order; do [ -n "${said[$k]:-}" ] || return 1; done
+  [[ "${said[files]}" =~ ^$name(\ $name)*$ && "${said[order]}" =~ ^[1-9][0-9]{0,2}$ ]]   # names only: nothing from another folder
+}
+modules() { # the names of the parts, in their order. 1: there are none, or one cannot be read; the others are named all the same
+  local file name answer=0 row=(); local -A said
+  for file in "$HERE"/modules/*; do
+    name="${file##*/}"; read_module "$name"
+    case $? in 0) row[said[order]]+="$name"$'\n' ;; 1) answer=1 ;; esac
+  done
+  printf %s "${row[@]}"
+  [ ${#row[@]} != 0 ] && return $answer
+}
+of_module() { # NAME KEY: what stands there. 1: no such line, or it cannot be read
+  local -A said
+  read_module "$1" && [ -n "${said[$2]+x}" ] && printf '%s\n' "${said[$2]}"
+}
+night_files() { # what the night reads of the parts, in their order. 1: a part cannot be read, or one of these files is not there or empty; the others are named
+  local name names file answer=0; local -A said
+  names="$(modules)" || answer=1
+  for name in $names; do
+    read_module "$name" || answer=1
+    for file in ${said[files]:-}; do
+      [[ "$file" = tidy-*.sh ]] || continue
+      if [ -f "$HERE/$file" ] && [ -s "$HERE/$file" ]; then echo "$file"; else answer=1; fi
+    done
+  done
+  return $answer
+}
+files() { # all that has to be there before it is installed or packed. 1: something is not, and what is said on stderr
+  local file name all="$CORE" answer=0; local -A said
+  for file in "$HERE"/modules/*; do
+    read_module "${file##*/}"
+    [ $? != 1 ] || { echo "modules/${file##*/} cannot be read." >&2; answer=1; }
+  done
+  for name in $(modules); do read_module "$name" && all+=" ${said[files]}"; done
+  [ "$all" != "$CORE" ] || [ $answer = 1 ] || { echo "modules is missing." >&2; answer=1; }
+  for name in $all; do
+    echo "$name"
+    [ -d "$HERE/$name" ] || [ -s "$HERE/$name" ] || { echo "$name is missing." >&2; answer=1; }
+  done
+  # A part whose file in "modules" is not there at all is known by what it has left.
+  [ $answer = 0 ] || return 1
+  for file in "$HERE"/tidy-*.sh "$HERE"/*.service "$HERE"/*.timer; do
+    [[ " $all " = *" ${file##*/} "* ]] || { echo "${file##*/} belongs to no part: a file in modules is missing." >&2; answer=1; }
+  done
+  return $answer
+}
+
 # --- the page
 # shellcheck disable=SC1090  # a file of the system
 zimaos() { ( . "${TIDYHOME_OS:-/etc/os-release}" 2>/dev/null; [ "${ID:-}" != zimaos ] || echo "${VERSION_ID:-?}" ); }
@@ -924,5 +986,6 @@ case "${1:-}" in
   system) v="$(zimaos)"; echo "ZimaOS ${v:-(version not found)}$(tested "$v" && echo ", the version TidyHome is made for" || echo ", not tested yet with this version")" ;;
   why) refusal ;;   # for install.sh: why the page would not be laid
   version) echo "$VERSION" ;;
+  files) files ;;   # for install.sh, scripts/pack.sh and the tests
   *) echo "usage: $0 check|on|off|tidy|figures|uninstall"; exit 2 ;;
 esac

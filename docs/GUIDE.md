@@ -512,6 +512,19 @@ The system partition of ZimaOS is read-only. At start the service of the screen 
 
 The night is a service of its own, started by a timer of systemd. It looks how the disks are, updates the apps as told [above](#how-a-night-goes), asks Docker what is needed, writes what it has seen to `/etc/tidyhome/state`, and deletes. It runs as root too. The full check of the disks and the report have a timer each, which start nothing until you ask for them.
 
+TidyHome is made of these parts. A later version will let you choose among them; in this one the settings named here switch them off.
+
+| Part | Name | What it does | What to know | Setting | Without that line | Needs |
+|---|---|---|---|---|---|---|
+| `screen` | Home screen | your server's figures on ZimaOS's own screen | shows | – | – | – |
+| `health` | Disk alerts | looks every night, tells you when something is wrong | looks, tells | `HEALTH` | 1 | – |
+| `updates` | App updates | a new version at night; the one before comes back if it fails | changes apps | `UPDATE` | 1 | – |
+| `docker` | Docker clean-up | images nobody needs any more, old build cache, big logs | deletes | – | – | – |
+| `trash` | Network trash | old files in the recycle bins of your shares | deletes your files | `TRASH_DAYS` | 30 | – |
+| `verify` | Full disk check | reads every disk twice a month and compares what it finds | reads disks for hours | `VERIFY` | 0 | btrfs or an array, and Disk alerts |
+| `report` | Report | tells a monitor outside each hour how the server is | sends out | `REPORT_URL` | – | a job of TofsDevOps |
+| `copy` | Copy of the settings | the settings of ZimaOS and of your apps, each night on another disk | writes a copy, has passwords in it | `SETTINGS_COPY` | – | another disk |
+
 So read them before you trust them, Bash files with comments:
 
 - [`src/tidyhome`](../src/tidyhome): the screen

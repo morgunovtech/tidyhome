@@ -15,6 +15,7 @@ mounted=(); trap 'for i in "${mounted[@]}"; do umount "$i" 2>/dev/null; done; ch
 H="$T/home" S="$T/home/state" DAY=86400
 mkdir -p "$T/bin" "$T/units" "$T/module" "$T/proc" "$H"; echo "5000.1 1" >"$T/proc/uptime"
 cp src/tidyhome src/tidy src/tidy-*.sh src/tidyhome-*.service src/tidyhome-*.timer "$H/"
+cp -R src/modules "$H/"
 R="$T/root" D="$T/docker.has"; mkdir -p "$R/DATA/AppData"   # a night without /DATA is no good one
 export TIDYHOME_REST=0 TIDYHOME_BUS="$T/bus.url" TIDYHOME_PROFILES="$T/profiles" TIDYHOME_ROOT="$R" TIDYHOME_PROC="$T/proc" TIDYHOME_SYS="$T/sys" TIDYHOME_STATE="$S" TIDYHOME_LOCK="$T/lock" TIDYHOME_UNITS="$T/units" TIDYHOME_STAMP="$T/stamp" TIDYHOME_VERIFY_STAMP="$T/verify.stamp" TIDYHOME_VERIFY_LOCK="$T/verify.lock" TIDYHOME_VERIFY_PACE=0 TIDYHOME_MODULE="$T/module" PATH="$T/bin:$PATH" T
 # Docker: at first it only answers or does not; for the cleaners it has images and containers in two files.
