@@ -739,7 +739,7 @@ reach() { # does the address of INTERNET_CHECK answer: "SECOND 1|0" into $RUN/in
   local word=0 _
   for _ in 1 2; do
     printf 'url = "%s"\n' "$INTERNET_CHECK" | curl -q -s -g -I --proto =http,https -m 8 -o /dev/null -A tidyhome -K - 2>/dev/null
-    case $? in 0) word=1; break ;; 5|6|7|28|35|52|56) ;; *) return ;; esac
+    case $? in 0|52) word=1; break ;; 5|6|7|28|35) ;; *) return ;; esac   # 52: it was there and hung up without a word
   done
   echo "$EPOCHSECONDS $word" >"$RUN/internet.new" && mv -f "$RUN/internet.new" "$RUN/internet"
 }

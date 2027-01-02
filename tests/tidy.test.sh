@@ -1728,7 +1728,8 @@ anew; echo "300.5 1" >"$T/proc/uptime"; is "switched off while it waits: no app"
 # --- the last look
 anew; moved b; echo 'renewed b; renewed b; renewed a' >>"$T/does.b"; hour >/dev/null; is "what has a new version this night is told once, in its order" "$(jq -c '[.updated, .step]' "$S/status-more")" '[["b","a"],""]'
 echo 'WHY="it falls again and again"; app_down "$1"; return 1' >"$T/still.b"; hour >/dev/null; is "one that fell since is not among them" "$(jq -sc '[.[0].state, .[1].updated]' "$S/status.json" "$S/status-more")" '["down",["a"]]'
-rm "$T"/does.b "$T/still.b"; at $((3 * DAY)); hour >/dev/null; is "the next night begins anew" "$(jq -c .updated "$S/status-more")" "[]"
+echo 'big_step x/y 29.0.0 30.0.0; while_moving b cp "$STATE/status-more" "$T/then"' >"$T/does.b"; rm "$T/still.b"; hour >/dev/null; is "a big step is looked at meanwhile: the page is still told what the night is at" "$(jq -r .step "$T/then")" updates
+rm "$T/does.b"; at $((3 * DAY)); hour >/dev/null; is "the next night begins anew" "$(jq -c .updated "$S/status-more")" "[]"
 night renewed a >/dev/null; is "what a person does by day is not of the night" "$(ls "$S/tonight" 2>/dev/null)" ""
 anew; moved b; is "one that was updated is looked at once more, after the clean-up" "$(did) $(of state)" "rest all a b c clean unused [] still b  ok"
 at $((2 * DAY)); rm "$T/does.b"; is "the night after: not again" "$(did)" "rest all a b c clean unused [] "
@@ -2090,7 +2091,9 @@ is "once each, though two users have the folder" "$(json '[.items[] | select(.ki
 rm -r "$R/media/TM"/{Pro,Old,New,Left,Odd}.sparsebundle
 mac Air -2; is "a copy from the future is not believed" "$(looked)" "?   Air: when its last Time Machine copy was finished cannot be seen"
 mac Air 2; printf '%s\n' '/dev/sdc /media/TM ext4 rw 0 0' >>"$T/proc/mounts"; sed -i '/Work/d' "$T/proc/mounts"; looked >/dev/null
-asleep_now sdc; rm -r "$R/media/TM/Air.sparsebundle"; is "the disk sleeps: what was seen last" "$(json '[.items[] | select(.kind == "mac") | .name], .unknown')" '["Air"]
+is "a file on a disk that is awake" "$(night eval 'lies_asleep /media/TM/a/b' >/dev/null)" 1
+asleep_now sdc; is "a file on a disk that sleeps, and one beside it" "$(night eval 'lies_asleep /media/TM/a/b' >/dev/null) $(night eval 'lies_asleep /media/TMs/a' >/dev/null)" "0 1"
+rm -r "$R/media/TM/Air.sparsebundle"; is "the disk sleeps: what was seen last" "$(json '[.items[] | select(.kind == "mac") | .name], .unknown')" '["Air"]
 []'
 rm -r "$T/health.run"; is "it sleeps and nothing was seen yet" "$(json '.unknown')" '["macs"]'
 # Its disk sleeps each night. SYSFS counts what was written to it.
@@ -2128,7 +2131,9 @@ for i in {8..30}; do at $((i * DAY)); good 60; week >/dev/null; done; is "a mont
 if command -v jq >/dev/null; then
   TIDYHOME_NOW=$EPOCHSECONDS; good 60; night eval 'look_at_backup; backup' >/dev/null; is "the screen reads what the night has written" "$(jq -c '.week[6]' "$T/said")" 1
 else echo "skip  the week as the screen reads it: it needs jq"; fi
-echo TIDY=1 >"$H/settings.conf"; at $((31 * DAY)); is "no backup is set up any more: nothing is kept of it" "$(week) $(find "$S" -name "backup*")" "none "
+was="$(cat "$S/backup-days")"; : >"$H/settings.conf"; at $((31 * DAY)); week >/dev/null; is "settings.conf is empty: nobody has said that there is no backup any more" "$(cat "$S/backup-days")" "$was"
+echo "BACKUP_STAMP=$T/stamp" >"$H/settings.conf"; good 60; is "its disk sleeps: nobody wakes it, and this night is not known" "$(night eval 'lies_asleep() { [ "$1" = "$BACKUP_STAMP" ]; }; age() { echo "$EPOCHSECONDS"; : >"$T/woken"; }; look_at_backup' >/dev/null; cut -d' ' -f2 "$S/backup-week"; ls "$T/woken" 2>/dev/null)" "1,1,1,1,1,1,null"
+echo TIDY=1 >"$H/settings.conf"; at $((32 * DAY)); is "no backup is set up any more: nothing is kept of it" "$(week) $(find "$S" -name "backup*")" "none "
 }
 group_health() {
 need_jq "what is told of the disks" || return 0

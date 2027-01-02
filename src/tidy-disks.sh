@@ -238,6 +238,11 @@ place_of() { # PATH -> the folder of the disk it lies on, by its name alone
   echo "$best"
 }
 sleeps() { [ -n "$1" ] && [[ "${DEVICE[$1]:-}" = /dev/* ]] && asleep "${DEVICE[$1]}"; }   # PLACE
+lies_asleep() { # PATH: the disk it lies on sleeps
+  local -A DEVICE=() READONLY=()
+  local PLACES=()
+  mounts && sleeps "$(place_of "$1")"
+}
 writes() { # PLACE -> how much was written to its disk since the start of the server; nothing: not known. From memory, no disk is asked
   local d="" n=""
   [ -z "$1" ] || d="${DEVICE[$1]:-}"

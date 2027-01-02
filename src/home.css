@@ -1007,6 +1007,10 @@ html[data-gs-size="l"] {
   border: 0;
   background: #33f5a4;
 }
+.gs-lamp.gs-warn {
+  border: 0;
+  background: #ffb02e;
+}
 .gs-lamp.gs-work {
   border: 0;
   background: #ece7dd;
@@ -1027,6 +1031,7 @@ html[data-gs-size="l"] {
 }
 @media (forced-colors: active) {
   .gs-lamp.gs-ok,
+  .gs-lamp.gs-warn,
   .gs-lamp.gs-work,
   .gs-fill-in,
   .gs-made {

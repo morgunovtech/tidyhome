@@ -207,7 +207,8 @@ is "it answers" "$(asks 'exit 0')" '"out":true'
 is "asked once, by the address alone" "$(grep -c '^url = "https://example.com/"$' "$T/curl.asked") $(grep -c -- '^-q .*-I ' "$T/curl.asked")" "1 1"
 is "one lost question is no fault" "$(asks "[ -e '$T/twice' ] || { : >'$T/twice'; exit 28; }")" '"out":true'
 for i in 6 7 28; do is "nothing comes back: $i" "$(asks "exit $i") $(grep -c ^url "$T/curl.asked")" '"out":false 2'; done
-for i in 2 60 127; do is "that says nothing about the way out: $i" "$(asks "exit $i")" '"out":null'; done
+is "it was there, and hung up without a word: that is an answer" "$(asks 'exit 52') $(grep -c ^url "$T/curl.asked")" '"out":true 1'
+for i in 2 56 60 127; do is "that says nothing about the way out: $i" "$(asks "exit $i")" '"out":null'; done
 is "an answer of six minutes ago is none" "$(asks 'exit 0' >/dev/null; echo "$((EPOCHSECONDS - 360)) 1" >"$RUN/internet"; INTERNET_CHECK=x; outside)" '"out":null'
 is "nor is one from tomorrow, nor half a line" "$(INTERNET_CHECK=x; echo "$((EPOCHSECONDS + 86400)) 0" >"$RUN/internet"; outside; echo "$EPOCHSECONDS" >"$RUN/internet"; outside)" $'"out":null\n"out":null'
 taken() { printf '%s\n' "$1" >"$T/here/settings.conf"; (HERE="$T/here"; settings; echo "$INTERNET_CHECK"); }

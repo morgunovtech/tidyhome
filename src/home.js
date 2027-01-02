@@ -243,7 +243,8 @@ var GS = (function () {
   function show() {
     Z.now = clean(waiting.reduce(lay, held));
     try {
-      localStorage.setItem(KEEP, JSON.stringify(Z.now));
+      /* Without the key for IQAir: that one stays in the profile, and does not lie in a browser that others use too. */
+      localStorage.setItem(KEEP, JSON.stringify(Object.assign({}, Z.now, { air: "" })));
     } catch (e) {}
     apply();
   }
@@ -737,15 +738,30 @@ var GS = (function () {
   /* The air, on the scale of the USA: with your key for IQAir from its stations, else (or if they do not answer) from the model of Copernicus (CAMS) at open-meteo.com. */
   var air = null,
     breathed = 0,
+    told = "",
     of = "";
   function breathe(p, key) {
     breathed = Date.now();
     var mine = of,
-      opts = { referrerPolicy: "no-referrer" };
+      opts = function () {
+        return { referrerPolicy: "no-referrer", signal: AbortSignal.timeout && AbortSignal.timeout(15000) };
+      };
+    function good(n) {
+      return typeof n === "number" && n >= 0 && n < 2000;
+    }
     function put(n, model, where) {
-      if (mine === of && typeof n === "number" && n >= 0 && n < 2000) {
+      if (mine === of && good(n)) {
         air = { n: Math.round(n), model: model, where: where || "", at: Date.now() };
         draw();
+        tell(model ? "model" : "stations");
+      }
+    }
+    /* The open settings say where the figure comes from. */
+    function tell(from) {
+      if (mine === of && told !== from + GS.refusedKey) {
+        told = from + GS.refusedKey;
+        GS.airFrom = from;
+        GS.news();
       }
     }
     function json(r) {
@@ -754,7 +770,7 @@ var GS = (function () {
     function model() {
       return fetch(
         "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + p.lat + "&longitude=" + p.lon + "&current=us_aqi",
-        opts,
+        opts(),
       )
         .then(json)
         .then(function (d) {
@@ -767,15 +783,18 @@ var GS = (function () {
       model();
       return;
     }
-    fetch("https://api.airvisual.com/v2/nearest_city?lat=" + p.lat + "&lon=" + p.lon + "&key=" + encodeURIComponent(key), opts)
+    fetch("https://api.airvisual.com/v2/nearest_city?lat=" + p.lat + "&lon=" + p.lon + "&key=" + encodeURIComponent(key), opts())
       .then(function (r) {
         return r.json();
       })
       .then(function (d) {
         var x = d && d.status === "success" && d.data && d.data.current && d.data.current.pollution;
+        if (mine !== of) {
+          return;
+        }
         GS.refusedKey = !!d && d.status === "fail" && /key/.test((d.data && d.data.message) || "");
         /* What the stations said more than three hours ago is not the air of now. */
-        if (!x || !(Date.now() - Date.parse(x.ts) < 10800000)) {
+        if (!x || !good(x.aqius) || !(Date.now() - Date.parse(x.ts) < 10800000)) {
           return model();
         }
         put(x.aqius, false, d.data.city);
@@ -838,15 +857,17 @@ var GS = (function () {
       last = null;
       asked = 0;
     }
-    if (p && of !== at + GS.now.air) {
+    /* Until the profile has come nobody knows whether there is a key. */
+    if (p && GS.known && of !== at + GS.now.air) {
       of = at + GS.now.air;
       air = null;
+      GS.airFrom = told = "";
       breathed = 0;
     }
     if (p && Math.abs(Date.now() - asked) > 1800000) {
       ask(p);
     }
-    if (p && Math.abs(Date.now() - breathed) > 1800000) {
+    if (p && of && Math.abs(Date.now() - breathed) > 1800000) {
       breathe(p, GS.now.air);
     }
     box = card.querySelector(".gs-weather");
@@ -1237,7 +1258,7 @@ var GS = (function () {
   }
   /* A figure, its scale, its name. The worst verdict is written under it, and its dot stands before the name. */
   /* A bar tells of room alone, so it takes a colour only when room is what is wrong; the dot and the words tell the rest. */
-  /* "scale": draws it; without one it is a ring, and that is for what runs towards an end: a copy, a rebuild. */
+  /* "told": for the ear, in place of the note, where the figure is not the percentage. "scale": draws it; without one it is a ring, and that is for what runs towards an end: a copy, a rebuild. */
   function round(id, place, o) {
     hear(id, o);
     var says = heard[id].says,
@@ -1246,7 +1267,7 @@ var GS = (function () {
       var r = o.scale
         ? el("gs-gauge", "", [el("gs-num", o.value === null ? "—" : o.figure || o.value + "%"), o.scale(v && v[1])])
         : ring(o.value, v && v[1]);
-      label(id, [o.name, o.value === null ? "" : o.value + "% " + o.what, o.note], says);
+      label(id, [o.name, o.value === null ? "" : o.value + "% " + o.what, o.told || o.note], says);
       return [r].concat(under(o.name, o.note, v));
     });
   }
@@ -1405,6 +1426,7 @@ var GS = (function () {
         value: again ? k.pct : v,
         what: again ? "rebuilt" : "used",
         figure: v === null ? "" : size(k.free),
+        told: v === null ? "" : size(k.free) + " free",
         mark: k.mark,
         /* While it makes its spare copy again, the question is when that ends: a ring. */
         scale: again
@@ -1590,6 +1612,7 @@ var GS = (function () {
         value: v,
         what: "used",
         figure: v === null ? "" : size(r.free),
+        told: v === null ? "" : size(r.free) + " free",
         scale: function (level) {
           return bar(v, level);
         },
@@ -1695,9 +1718,9 @@ var GS = (function () {
       function half(name, v, why, two) {
         return el("gs-ask", "", [lamp(v), question(name), answer(v, two), why && el("gs-why", why)]);
       }
-      /* Steady green: you may. A slow flicker, as of a disk at work: not now. An empty one: not known. The words beside it say the same. */
+      /* Steady green: you may. A slow flicker, as of a disk at work: not now. Steady orange: take care. An empty one: not known. The words beside it say the same. */
       function lamp(v) {
-        var e = el("gs-lamp" + (v[1] === "ok" ? " gs-ok" : v[1] === "grey" || v[0] === "Checking" ? "" : " gs-work"));
+        var e = el("gs-lamp" + (v[1] === "ok" ? " gs-ok" : v[1] === "warn" ? " gs-warn" : v[1] === "grey" || v[0] === "Checking" ? "" : " gs-work"));
         e.setAttribute("aria-hidden", "true");
         return e;
       }
@@ -1867,7 +1890,7 @@ var GS = (function () {
               ),
           ]),
           note = b.at ? day(t) || "today" : "";
-        label("backup", ["Backup", "", b.at ? "last good copy " + clock(b.at) : ""], says);
+        label("backup", ["Backup", "", b.at ? "last good copy " + clock(b.at) : "", week && "a good copy in " + count(1) + " of the last 7 nights"], says);
         return [when].concat(under("Backup", note, v));
       });
     },
@@ -1908,7 +1931,7 @@ var GS = (function () {
       });
       /* While it works it says at what; it is not "fine" yet, so there is no dot then. */
       var work = t.state === "busy",
-        note = work ? (t.moving ? app(t.moving) : doing(t) || "at work") : news && t.at > 0 ? "done " + hour(new Date(t.at * 1000)) : "";
+        note = work ? (t.moving ? app(t.moving) : doing(t) || "at work") : news && t.at > 0 && t.state !== "unknown" && !t.why ? "done " + (day(new Date(t.at * 1000)) || hour(new Date(t.at * 1000))) : "";
       tile("tidy", n, [says, note], function () {
         var v = worst.apply(null, says);
         label("tidy", ["Tidy", "", note], says);
@@ -1927,7 +1950,7 @@ var GS = (function () {
     /* A spray bottle and a gleam: wiped, and tidy. */
     SPRAY =
       "M8 9.5h6l1.500 3.500v7a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 20v-7zM9 9.500v-3h4v3M7 3h7.500v3.500h-5L7 5zM14.500 4.800h2M20 8c.3 1.500.8 2 2.300 2.300-1.500.3-2 .8-2.300 2.300-.3-1.500-.8-2-2.300-2.300 1.500-.3 2-.8 2.300-2.300z",
-    /* What it is at, in the words of src/tidy (STEP). */
+    /* What it is at, in the words of src/tidy (NIGHT_AT). */
     STEPS_OF = { health: "checking disks", updates: "updating apps", images: "old images", builds: "build leftovers", logs: "app logs", trash: "network trash", copies: "old copies", fetched: "old images", look: "last look" };
   function doing(t) {
     return GS.own(STEPS_OF, t.step) && STEPS_OF[t.step];
@@ -4058,7 +4081,9 @@ var GS = (function () {
       about.textContent = on
         ? GS.refusedKey
           ? "Air: IQAir refused the key, so it is counted by a model."
-          : "Air: from the stations of IQAir."
+          : GS.airFrom === "model"
+            ? "Air: the stations of IQAir gave no fresh figure, so it is counted by a model. They are asked every half an hour."
+            : "Air: from the stations of IQAir."
         : "Air: counted by a model (CAMS, Open-Meteo). With a free key of iqair.com: from stations.";
     });
     follow(say);

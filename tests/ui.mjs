@@ -227,6 +227,8 @@ async function verdict(what, demo, word, why) {
   const say = (await t.js(ANSWERS))?.split(",")[0];
   const rows = (await t.js(WHY)).split("; ");
   const green = await t.js(`!!document.querySelector('[data-gs-tile="now"] .gs-ask:first-child .gs-ok')`);
+  const orange = await t.js(`[...document.querySelectorAll('[data-gs-tile="now"] .gs-ask:first-child .gs-lamp')].map((e) => e.className + getComputedStyle(e).animationName).join()`);
+  ok(/gs-warn/.test(orange) === (word === "Take care") && /gs-work/.test(orange) === (word === "Not now"), `restart, ${what}: its lamp flickers only while something is at work`, orange);
   ok(say === word && green === (word === "Yes") && why.every((w, i) => rows[i]?.startsWith(w)), `restart, ${what}: ${word}`, [say, green, rows]);
   if (demo.backup?.stuck) ok(/Backup: stuck at 64%/.test(await t.js(ALERTS)), "a stuck backup is told above the grid", await t.js(ALERTS));
   if (demo.backup === null) {
@@ -579,7 +581,7 @@ const stale = () =>
     ok(!(await t.js(`!!document.querySelector('[data-gs-tile="raid"] .gs-ok')`)), "an array whose disks do not tell has no green dot");
     ok(/Health unknown/.test(await panel("raid")), "and says so in words", await t.js(PANEL));
     ok(/Health asked\n3 h ago/.test(await panel("disk")) && /Health asked\n3 days ago/.test(await panel("usb")), "a sleeping disk: how old its answer is", await t.js(PANEL));
-    ok(await t.js(`/82% used/.test(document.querySelector('[data-gs-tile="usb"]').getAttribute("aria-label")) && /82% used/.test(document.querySelector('[data-gs-tile="usb"]').title)`), "a disk: its figure is what is free, and how much is used is said too");
+    ok(await t.js(`/, 82% used, [\\d.]+ [GT]B free(,|$)/.test(document.querySelector('[data-gs-tile="usb"]').getAttribute("aria-label")) && /82% used/.test(document.querySelector('[data-gs-tile="usb"]').title)`), "a disk: its figure is what is free, and how much is used is said too");
   });
 // What could not be asked is no "No backup yet", and what is hot or full is told by a word, not by the colour alone.
 const TOLD = [
@@ -1803,6 +1805,7 @@ const AIRS = [
   ["no key", "", null, /^AQI 109 model$/, "model", ""],
   ["the stations answer", "a-key-of-a-test", { status: "success", data: { city: "Tashkent", current: { pollution: { ts: "NOW", aqius: 182 } } } }, /^AQI 182$/, "stations", "gs-warn"],
   ["the stations are silent for hours", "a-key-of-a-test", { status: "success", data: { city: "Tashkent", current: { pollution: { ts: "2026-01-01T00:00:00.000Z", aqius: 182 } } } }, /^AQI 109 model$/, "stations,model", ""],
+  ["the stations give no number", "a-key-of-a-test", { status: "success", data: { city: "Tashkent", current: { pollution: { ts: "NOW" } } } }, /^AQI 109 model$/, "stations,model", ""],
   ["the key is refused", "a-key-of-a-test", { status: "fail", data: { message: "incorrect_api_key" } }, /^AQI 109 model$/, "stations,model", ""],
 ];
 async function airs([what, key, stations, says, who, colour]) {
@@ -1820,6 +1823,8 @@ async function airs([what, key, stations, says, who, colour]) {
     await t.until(`document.querySelector(".gs-window .gs-about")`);
     const words = await t.js(`document.querySelector(".gs-window").innerText + [...document.querySelectorAll(".gs-window *")].flatMap((e) => [...e.attributes]).map((a) => a.value).join()`);
     ok(!words.includes(key), `the air, ${what}: the settings do not show the key`);
+    ok(!(await t.js(`JSON.stringify(Object.entries(localStorage)).includes("${key}")`)), `the air, ${what}: the browser does not keep the key`);
+    ok(/from the stations of IQAir/.test(words) === (who === "stations"), `the air, ${what}: the settings say where the figure comes from`, words.slice(0, 600));
     ok(/refused/.test(words) === (what === "the key is refused"), `the air, ${what}: the settings say whether it was refused`, words.slice(0, 600));
   } else {
     await t.js(`document.querySelector(".gs-gear").click()`);

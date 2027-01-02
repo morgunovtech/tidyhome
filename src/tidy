@@ -174,7 +174,7 @@ last_word() {
   elif [ -n "$(told at)" ]; then echo "$(told at) $(told state)"; fi   # of a version before 1.4.0
 }
 NIGHT=0   # 1: this program is a night, and has not come to its end
-STEP=""   # what the night is at, a word of small letters: the page has its own words for it
+NIGHT_AT=""   # what the night is at, a word of small letters: the page has its own words for it. ("STEP" is taken: see "big_step")
 CHANGING=""   # the app that is being stopped, moved or started right now, whoever does it: see app_moving
 write_status() { # ok|off|unknown: how the night went; "unknown blind", "again blind": and the list of the apps cannot be read. busy: a night is at work. again: the night is as it was, the apps are not
   # As long as an app is being changed it says "busy" and which one, whatever the word is.
@@ -221,7 +221,7 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
     *) [ -n "$down" ] || { rm -f "${STATE:?}/status.json"; return 0; }; at="$(now)" word=down ;;   # no night yet, only something done by hand
   esac
   freed="$(number freed)" since="$(number since)" took="$(number took)" first=0
-  [ "$word" != busy ] || step="$STEP"
+  [ "$word" != busy ] || step="$NIGHT_AT"
   [ "$HEALTH" != 1 ] || macs="$(mac_copies)"
   [ "$word" = off ] || first="$(first_update)"
   keep reasons "${why%$'\n'}" &&
@@ -295,7 +295,7 @@ app_moving() { # [APP]: it is being changed now; without a name: no more. The sc
   CHANGING="${1:-}"; [ -z "$CHANGING" ] || named "$CHANGING" || CHANGING=""
   write_status again || write_status again blind || :
 }
-night_at() { STEP="${1//[^a-z]/}"; [ "$NIGHT" = 0 ] || app_moving; }   # WORD: the night is at this now
+night_at() { NIGHT_AT="${1//[^a-z]/}"; [ "$NIGHT" = 0 ] || app_moving; }   # WORD: the night is at this now
 renewed() { # APP: it has a new version since this night. Not told of what a person does by day; who cannot write it down goes on
   [ "$NIGHT" = 0 ] || grep -qxF -- "$1" "$STATE/tonight" 2>/dev/null || { local was; was="$(cat "$STATE/tonight" 2>/dev/null)"; keep tonight "${was:+$was$'\n'}$1"; } || :
 }
@@ -784,7 +784,8 @@ look_at_backup() { # has the owner's own backup had a good end since the night b
   # that has looked, and "backup-week", what "backup" of src/tidyhome reads: who changes its form changes it there as well. Who cannot write goes on.
   local end day d k at now noon was="" last="" text="" week="" days=()
   [ -n "$BACKUP_STAMP" ] || { rm -f "${STATE:?}"/backup-{days,week}; return 0; }
-  now="$(now)" end="$(age "$BACKUP_STAMP")"
+  # No disk is woken for it: this night is not known then, and a good end since is told the night after.
+  now="$(now)" end=null; there_and lies_asleep "$BACKUP_STAMP" || end="$(age "$BACKUP_STAMP")"
   day="$(date -d "@$now" +%F)" && noon="$(date -d "$day 12:00" +%s)" || return 0
   while IFS=$'\t' read -r d k at; do
     [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$k" =~ ^[01]$ && "$at" =~ ^(0|[1-9][0-9]{0,11})$ && "$d" < "$day" ]] || continue   # a second look on one day takes the place of the first
@@ -825,7 +826,7 @@ the_night() {
       echo "Cannot write to $STATE: nothing was done." >&2; return 1; }
   DRY=0
   if [ -z "$clock" ]; then
-    look_at_backup
+    [ -n "$DOUBT" ] || look_at_backup   # settings that cannot be read do not say that there is no backup any more
     night_at updates
     if_there update_apps
     tidy_settings again
