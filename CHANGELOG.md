@@ -7,7 +7,7 @@
 - **Disks and RAM:** what is free in large figures, and a bar. The mark on the bar of a disk shows from where on the screen speaks up.
 - **CPU and Network:** the figure of now, and a line of the last ten minutes. It begins when you open the page.
 - **UPS** is a battery. **Backup** shows the last seven nights; they fill up one by one after the update.
-- **Safe to restart, Safe to unplug:** a lamp for each. Steady green is yes, a slow flicker is not now, an empty one is "could not check". It does not flicker if your system asks for less motion.
+- **Safe to restart, Safe to unplug:** a lamp for each. Steady green is yes, a slow flicker is not now, steady orange is "take care", an empty one is "could not check". It does not flicker if your system asks for less motion.
 - A ring is left where something runs to its end: a copy, a rebuild.
 
 **More in them**
