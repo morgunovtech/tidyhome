@@ -223,11 +223,11 @@ is "only root can read the state" "$(stat -c %a "$S" "$S"/* | sort -u | xargs)" 
 is "nothing half written is left" "$(find "$S" -name '*.new')" ""
 is "a control character in a name does not reach the terminal" "$(grep -c $'\a' "$T/said")" 0
 if command -v jq >/dev/null; then
-  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first health step updated took macs"
+  is "status.json: the names the screen reads" "$(jq -r 'keys_unsorted | join(" ")' "$S/status.json")" "at state moving down stale skipped freed since days update first health"
   is "status.json: three lists" "$(jq -c '[.down,.stale,.skipped]' "$S/status.json")" "[[],[],[]]"
-  is "status.json: what this night has freed, and that it is at nothing any more" "$(jq -c '[.step,.updated,.took,.macs]' "$S/status.json")" '["",[],1524,0]'
+  is "status-more: of the same second, at nothing any more, and what this night has freed" "$(jq -c . "$S/status-more")" "{\"at\":$(of at),\"step\":\"\",\"updated\":[],\"took\":1524,\"macs\":0}"
   # A step that looks at what the screen is told meanwhile.
-  clean_spy() { jq -c '[.state,.step,.took]' "$S/status.json" >"$T/then"; }
+  clean_spy() { jq -sc '[.[0].state,.[1].step,.[1].took]' "$S/status.json" "$S/status-more" >"$T/then"; }
   steps="one clean_spy two"; night tidy_run >/dev/null; steps="one two"
   is "while it works, the screen knows at what, and what it has freed so far" "$(cat "$T/then")" '["busy","spy",1024]'
   rm "$S/status.json"; night tidy_dry >/dev/null; is "a dry run tells the screen nothing" "$(ls "$S/status.json" 2>/dev/null)" ""
@@ -1726,9 +1726,9 @@ anew; echo "300.5 1" >"$T/proc/uptime"; echo UPDATE=0 >"$H/settings.conf"; rm -f
 anew; echo "300.5 1" >"$T/proc/uptime"; is "switched off while it waits: no app" "$(did "$early"' sleep() { echo "1000.0 1" >"$T/proc/uptime"; echo UPDATE=0 >"$HERE/settings.conf"; }; tidy_run')" "rest all clean unused [] "
 
 # --- the last look
-anew; moved b; echo 'renewed b; renewed b; renewed a' >>"$T/does.b"; hour >/dev/null; is "what has a new version this night is told once, in its order" "$(jq -c '[.updated, .step]' "$S/status.json")" '[["b","a"],""]'
-echo 'WHY="it falls again and again"; app_down "$1"; return 1' >"$T/still.b"; hour >/dev/null; is "one that fell since is not among them" "$(jq -c '[.state, .updated]' "$S/status.json")" '["down",["a"]]'
-rm "$T"/does.b "$T/still.b"; at $((3 * DAY)); hour >/dev/null; is "the next night begins anew" "$(jq -c .updated "$S/status.json")" "[]"
+anew; moved b; echo 'renewed b; renewed b; renewed a' >>"$T/does.b"; hour >/dev/null; is "what has a new version this night is told once, in its order" "$(jq -c '[.updated, .step]' "$S/status-more")" '[["b","a"],""]'
+echo 'WHY="it falls again and again"; app_down "$1"; return 1' >"$T/still.b"; hour >/dev/null; is "one that fell since is not among them" "$(jq -sc '[.[0].state, .[1].updated]' "$S/status.json" "$S/status-more")" '["down",["a"]]'
+rm "$T"/does.b "$T/still.b"; at $((3 * DAY)); hour >/dev/null; is "the next night begins anew" "$(jq -c .updated "$S/status-more")" "[]"
 night renewed a >/dev/null; is "what a person does by day is not of the night" "$(ls "$S/tonight" 2>/dev/null)" ""
 anew; moved b; is "one that was updated is looked at once more, after the clean-up" "$(did) $(of state)" "rest all a b c clean unused [] still b  ok"
 at $((2 * DAY)); rm "$T/does.b"; is "the night after: not again" "$(did)" "rest all a b c clean unused [] "
@@ -2039,7 +2039,7 @@ health_server; btrfs 3; is "errors of btrfs" "$(looked)" "!   Family: btrfs has 
 btrfs x; is "a count that cannot be read" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
 rm -r "$T/sys/fs/btrfs"; is "no count at all is unknown too" "$(looked)" "?   Family: the errors that btrfs has counted cannot be read"
 health_server
-macs_told() { night tidy_health >/dev/null; night write_status ok >/dev/null; jq .macs "$S/status.json"; }
+macs_told() { night tidy_health >/dev/null; night write_status ok >/dev/null; jq .macs "$S/status-more"; }
 shares; mac anna 1; mac ben 4; is "the page is told of the oldest of the last Time Machine copies" "$(macs_told)" "$((TIDYHOME_NOW - 4 * DAY - 60))"
 mac ben none; is "one Mac without a finished copy: of the other" "$(macs_told)" "$((TIDYHOME_NOW - DAY - 60))"
 echo HEALTH=0 >"$H/settings.conf"; is "HEALTH=0: nothing of Time Machine" "$(macs_told)" 0; rm "$H/settings.conf"

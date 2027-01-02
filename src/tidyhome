@@ -518,16 +518,20 @@ viewers() { # start of Jellyfin, database, for how many seconds it has run ("las
 last_night() { # sets "night": what the night service wrote last, and why it left something alone. null: not known how the last night went
   # Every 10 seconds, so without the start of a program. The line goes into the figures as it is: only the very line that
   # "write_status" of src/tidy writes may pass, whole, or one bad letter in it would take all the figures from the page.
-  local LC_ALL=C s="" name names num line state age kind text left="" why="" k=0 reasons=""
+  local LC_ALL=C s="" more="" name names num line state at age kind text left="" why="" k=0 reasons=""
   night=null
   { IFS= read -r -d '' -n 8192 s <"$STATE/status.json"; } 2>/dev/null
   s="${s%$'\n'}"
   name='"([^"\\[:cntrl:]]|\\(["\\/bfnrt]|u[0-9a-fA-F]{4}))*"' num='(0|[1-9][0-9]{0,15})'
   names="\[($name(,$name)*)?\]"
-  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3})(,\"update\":[01],\"first\":$num(,\"health\":[01](,\"step\":\"[a-z]{0,20}\",\"updated\":$names,\"took\":$num,\"macs\":$num)?)?)?)?\}$"
-  # Without "days" it is of a version before 1.3.2, without "update" of one before 1.4.0, without "health" of one before 1.6.0, without "step" of one before 1.8.0: after an update the last night is still told.
+  line="^\{\"at\":$num,\"state\":\"(ok|busy|down|stale|off|unknown)\",\"moving\":(null|$name),\"down\":$names,\"stale\":$names,\"skipped\":$names,\"freed\":$num,\"since\":$num(,\"days\":(0|[1-9][0-9]{0,3})(,\"update\":[01],\"first\":$num(,\"health\":[01])?)?)?\}$"
+  # Without "days" it is of a version before 1.3.2, without "update" of one before 1.4.0, without "health" of one before 1.6.0: after an update the last night is still told.
   [[ "$s" =~ $line ]] || return 0
-  state="${BASH_REMATCH[2]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
+  state="${BASH_REMATCH[2]}" at="${BASH_REMATCH[1]}" age=$((EPOCHSECONDS - BASH_REMATCH[1]))
+  # What 1.8.0 tells besides stands in a file of its own. One of another moment, or of another form, is left out, and the night is told without it.
+  { IFS= read -r -d '' -n 8192 more <"$STATE/status-more"; } 2>/dev/null
+  line="^\{\"at\":$num(,\"step\":\"[a-z]{0,20}\",\"updated\":$names,\"took\":$num,\"macs\":$num)\}$"
+  [[ ! "${more%$'\n'}" =~ $line ]] || [ "${BASH_REMATCH[1]}" != "$at" ] || s="${s%\}}${BASH_REMATCH[2]}}"
   whole "$s" || s="${s//[^ -~]/?}"   # the night matters more than the letters of a name
   # Switched off stays so, however long ago. Any other word is about one night: after two days without a new one, or if it
   # comes from more than an hour ahead (a clock that was wrong), nobody knows how it is now. That updates are on is still told: then the page

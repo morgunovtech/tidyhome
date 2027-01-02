@@ -540,7 +540,7 @@ else
   t "1.6.0: it remembers something of each kind" test "$(grep -cE '^(since|updates-since|verify-since|seen-disks|seen-files-.*\.gz|copy-places|health)$' <<<"$names")" -ge 7
   $G uninstall >/dev/null 2>&1; rm -rf /media/Films/.tidyhome; t "1.6.0: nothing is left of it" empty
   t "this version on the same bench: a night" night_of .; t "this version: it went well" state ok
-  t "the state has the same names" diff <(echo "$names") <(ls -A $S)
+  t "the state has the same names, and one more that 1.6.0 does not read" diff <(printf '%s\nstatus-more\n' "$names" | sort) <(ls -A $S | sort)
   # What only apps, a full check of a disk and a copy that was made leave there, in the form this version writes it. Both must say the same of it.
   mkdir -p /var/lib/casaos/apps/{web,films,notes}; T=$EPOCHSECONDS
   # shellcheck disable=SC1091,SC2034  # its own file, and its functions read these
@@ -553,7 +553,7 @@ else
   told_of() { # all that is said of them, without the second of now and the number of the version
     $G tidy status | grep -v '^The next'; $G check | tail -n +2
     ( . $DIR/tidy; tidy_settings; now() { echo "$T"; }; ITEMS="" FOUND=""; verified scrub one sda One; verified check two md0 Two; look_at_copy; echo "$ITEMS"; echo "$FOUND" )
-    $G figures | jq -c .tidy
+    $G figures | jq -c '.tidy | del(.step, .updated, .took, .macs)'   # these four came with 1.8.0
   }
   told="$(told_of 2>&1)"; printf '%s\n' "$told" | sed 's/^/      /'
   t "this version tells of each of them" test "$(grep -cE '^  web is down: it does not answer|^  films is not updated: its data|^  notes could not be updated|^1 app is down|^The settings of this server were copied|"found":3|"kind":"check"|"reasons":\{.*"films":"its data' <<<"$told")" -ge 8

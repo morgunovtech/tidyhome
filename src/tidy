@@ -178,8 +178,8 @@ STEP=""   # what the night is at, a word of small letters: the page has its own 
 CHANGING=""   # the app that is being stopped, moved or started right now, whoever does it: see app_moving
 write_status() { # ok|off|unknown: how the night went; "unknown blind", "again blind": and the list of the apps cannot be read. busy: a night is at work. again: the night is as it was, the apps are not
   # As long as an app is being changed it says "busy" and which one, whatever the word is.
-  # "last_night" of src/tidyhome lets only this very line pass to the screen, and reads the files "reasons" and "pid": who changes
-  # their form changes it there as well.
+  # "last_night" of src/tidyhome lets only this very line pass to the screen, and reads the files "reasons", "pid" and "status-more": who changes
+  # their form changes it there as well. What came with 1.8.0 stands in "status-more", with the same "at": an older version reads the line as before.
   local at word="$1" moving=null who="" freed since first line kind name was said down="" stale="" skipped="" why="" room=6000 RECORDS=() updated="" took macs=0 step=""
   at="$(now)"
   case "$word" in
@@ -209,7 +209,7 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
     for line in ${RECORDS[@]+"${RECORDS[@]}"}; do
       [[ "$line" != "$name"$'\t'ok$'\t'* ]] || [ $((room -= ${#name} + 3)) -lt 0 ] || updated+=",\"$name\""
     done
-  done 2>/dev/null <"$STATE/tonight"
+  done < <(cat "$STATE/tonight" 2>/dev/null)
   # With the second of now: the one of the last night may be from before the server started, and then nobody would believe that it is at work.
   [ -z "$CHANGING" ] || { at="$(now)" word=busy moving="\"$CHANGING\""; }
   # By it the screen sees that the program was cut off. The one that watches for us works on when we were killed.
@@ -225,8 +225,9 @@ write_status() { # ok|off|unknown: how the night went; "unknown blind", "again b
   [ "$HEALTH" != 1 ] || macs="$(mac_copies)"
   [ "$word" = off ] || first="$(first_update)"
   keep reasons "${why%$'\n'}" &&
-    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s,"health":%s,"step":"%s","updated":[%s],"took":%s,"macs":%s}\n' \
-      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first" "$HEALTH" "$step" "${updated#,}" "${took:-0}" "$macs")" && keep status.json "$line"
+    line="$(printf '{"at":%s,"state":"%s","moving":%s,"down":[%s],"stale":[%s],"skipped":[%s],"freed":%s,"since":%s,"days":%s,"update":%s,"first":%s,"health":%s}\n' \
+      "$at" "$word" "$moving" "${down#,}" "${stale#,}" "${skipped#,}" "${freed:-0}" "${since:-0}" "$TRASH_DAYS" "$UPDATE" "$first" "$HEALTH")" &&
+    { keep status-more "$(printf '{"at":%s,"step":"%s","updated":[%s],"took":%s,"macs":%s}' "$at" "$step" "${updated#,}" "${took:-0}" "$macs")" || :; } && keep status.json "$line"
 }
 # What the last night left alone, the file "left-alone": a line "images|logs|trash<TAB>sentence" for each reason, none if there was none.
 # "last_night" of src/tidyhome reads it for the page, and the file "why" too: who changes their form changes it there as well.

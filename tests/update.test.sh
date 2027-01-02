@@ -885,7 +885,7 @@ group_night() { # whole nights, by the command that the unit starts: the update 
 
   is "the night after it" "$(tidy n 2 run | grep -v 'freed\.$' | grep -c '^  probe: it has a new version$') $(word n)" "1 ok null 000"
   is "the new version works, with its data" "$(in_it n version_now), $(in_it n data_says)" "1.1.0, whole, step 2"
-  is "the page is told which app it was" "$(in_it n grep -o '"updated":[^]]*]' /etc/tidyhome/state/status.json)" '"updated":["probe"]'
+  is "the page is told which app it was" "$(in_it n grep -o '"updated":[^]]*]' /etc/tidyhome/state/status-more)" '"updated":["probe"]'
   is "nothing is left but the copy" "$(rest_of n) $(in_it n ls /DATA/.tidyhome/kept)" "nothing probe"
   is "the journal has a line for it" "$(in_it n grep -c 'tidyhome-tidy: probe: it has a new version$' /var/log/messages)" 1
   is "a week of rest" "$(tidy n 3 run | grep -c '^  probe: .*less than a week') $(in_it n version_now)" "1 1.1.0"

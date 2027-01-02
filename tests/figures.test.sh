@@ -350,14 +350,20 @@ for i in '"update":2,"first":0' '"update":1' '"first":0' '"update":1,"first":007
 is "the line of 1.4.0" "$(tells 60 ok "" '30,"update":1,"first":1798700000' | sed 's/.*"days"/"days"/')" '"days":30,"update":1,"first":1798700000,"left":[],"why":""}'
 for i in '"health":2' '"health":' '"x":1' '"health":1,"health":1'; do is "not the line of 1.6.0: $i" "$(tells 60 ok "" "30,\"update\":1,\"first\":0,$i")" null; done
 for i in 0 1; do is "the line of 1.6.0, it looks at the disks: $i" "$(tells 60 ok "" "30,\"update\":1,\"first\":0,\"health\":$i" | sed 's/.*"first"/"first"/')" "\"first\":0,\"health\":$i,\"left\":[],\"why\":\"\"}"; done
-new='"step":"trash","updated":["a-b","c"],"took":31,"macs":1798700000'
-since() { tells 60 busy "" "30,\"update\":1,\"first\":0,\"health\":1,$1" | sed 's/.*"health":1,//'; }
-is "the line of 1.8.0: what the night is at, and what it has done" "$(since "$new")" "$new,\"left\":[],\"why\":\"\"}"
-is "at no step, and nothing done" "$(since '"step":"","updated":[],"took":0,"macs":0')" '"step":"","updated":[],"took":0,"macs":0,"left":[],"why":""}'
+# What 1.8.0 tells besides, in a file of its own: what the night is at, and what it has done.
+new='"step":"trash","updated":["a-b","c"],"took":31,"macs":1798700000' none='"health":1,"left":[],"why":""}'
+since() { # WHAT THE FILE HOLDS AFTER "at" [SECONDS BESIDE THE NIGHT]
+  status 60 ok "" '30,"update":1,"first":0,"health":1' >"$T/state/status.json"; printf '{"at":%s,%s}\n' $(($(grep -oE '[0-9]{9,}' "$T/state/status.json" | head -1) + ${2:-0})) "$1" >"$T/state/status-more"
+  asked | sed 's/.*"health"/"health"/'
+}
+is "the file of 1.8.0: what the night is at, and what it has done" "$(since "$new") $(json "$(asked)")" "\"health\":1,$new,\"left\":[],\"why\":\"\"} 1"
+is "at no step, and nothing done" "$(since '"step":"","updated":[],"took":0,"macs":0')" '"health":1,"step":"","updated":[],"took":0,"macs":0,"left":[],"why":""}'
 for i in '"step":"<b>"' '"step":trash' '"took":-1' '"took":007' '"macs":null' '"updated":["a" "b"]' '"updated":"a"' '"step":"abcdefghijklmnopqrstu"'; do
-  k="${i%%:*}"; is "not the line of 1.8.0: $i" "$(since "$(sed -E "s/$k:(\"[^\"]*\"|\[[^]]*\]|[0-9]+)/${i//\//\\/}/" <<<"$new")")" null
+  k="${i%%:*}"; is "not the file of 1.8.0, so the night is told without it: $i" "$(since "$(sed -E "s/$k:(\"[^\"]*\"|\[[^]]*\]|[0-9]+)/${i//\//\\/}/" <<<"$new")")" "$none"
 done
-is "one of the four is missing" "$(since '"step":"trash","updated":[],"took":31')" null
+is "one of the four is missing" "$(since '"step":"trash","updated":[],"took":31')" "$none"
+is "it is of another night: an older version has been here meanwhile" "$(since "$new" -86400)" "$none"
+rm "$T/state/status-more"; is "there is no such file" "$(asked | sed 's/.*"health"/"health"/')" "$none"
 rm -f "$T/state/status.json"
 
 # Whole turns, as the service makes them: what is asked how often. Every start of a stub is written down.
