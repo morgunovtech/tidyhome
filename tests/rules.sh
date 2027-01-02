@@ -62,14 +62,14 @@ crossing='
   /^ *#|^STEPS=\(/ { next }
   { here = of_file(FILENAME); t = $0
     sub(/(  +|\{ )# .*$/, "", t)
-    while (match(t, /trap +(\047[^\047]*\047|"[^"]*")/)) {   # what stands there is run, and no text
-      w = substr(t, RSTART, RLENGTH); sub(/^trap +./, "", w); t = substr(t, 1, RSTART - 1) "; " substr(w, 1, length(w) - 1) " ;" substr(t, RSTART + RLENGTH) }
+    while (match(t, /trap +(-- +)?(\047[^\047]*\047|"[^"]*")/)) {   # what stands there is run, and no text
+      w = substr(t, RSTART, RLENGTH); sub(/^trap +(-- +)?./, "", w); t = substr(t, 1, RSTART - 1) "; " substr(w, 1, length(w) - 1) " ;" substr(t, RSTART + RLENGTH) }
     gsub(/[A-Za-z]\047[st] /, " ", t)   # the one in "it is not so" when it is written short: no quotation begins there
     gsub(/\047[^\047]*\047/, "", t); gsub(/@\([^()]*\)|\(\([^()]*/, "", t); gsub(/\$\{/, "$", t); gsub(/=\(\)/, "=", t)
     sub(/^ *("[^"()$]*"|[^ ()"$])+\)/, "", t); gsub(/(;;| in) *("[^"()$]*"|[^ ()"$])+\)/, "; ", t)   # what "case" compares with
     gsub(/[;&|({!`)]/, "&\001", t); t = "\001" t
     # One after the other: each of these leaves the next word where a command can stand.
-    while (gsub(/\001 *(then|do|else|elif|if|while|until|heard|trap) +/, "\001", t) || gsub(/\001 *[A-Za-z_][A-Za-z_0-9]*=("[^"]*"|[^ "\001])* +/, "\001", t) ||
+    while (gsub(/\001 *(then|do|else|elif|if|while|until|heard|time( +-p)?|trap( +--)?) +/, "\001", t) || gsub(/\001 *[A-Za-z_][A-Za-z_0-9]*=("[^"]*"|[^ "\001])* +/, "\001", t) ||
       (here != "core" && gsub(/\001 *(if_there|there_and) +/, "\001", t))) ;
     n = split(t, part, "\001")
     for (i = 2; i <= n; i++) if (match(part[i], /^ *[a-z_][a-z_0-9]*/)) {
@@ -123,6 +123,15 @@ echo "it is ZimaOS's own"; health_off; echo 'x'
 if_there health_off
 a; there_and health_off && b
 x=`health_off`
+trap -- 'health_off' EXIT
+trap -- "a; health_off" EXIT
+trap -- health_off EXIT
+time health_off
+time -p health_off
+  $'a b') health_off ;;
+  $'\t'*) health_off ;;
+  a|$'\n') health_off ;;
+  case "$1" in $'x') health_off ;; esac
 X
 cat >"$made/src/tidy-more.sh" <<'X'
 # health_off
@@ -139,6 +148,8 @@ more() { tell; }
 case "$1" in health_off) a ;; esac
   health_off) a ;;
 echo "$health_off ${health_off}"
+time tell health_off
+trap -- 'echo health_off' EXIT
 X
 want="$(grep -n . "$made/src/tidy-trash.sh" | cut -d: -f1 | sed 's/^/trash:/' | xargs)"
 for i in awk mawk gawk "busybox awk"; do
@@ -157,6 +168,8 @@ for i in src/tidy-*.sh; do
   [ "$(tail -n 1 "$i")" = ': "${READ_TO_END:=1}"   # the last line: by it src/tidy knows that nothing of this file is missing' ] && [ "$(grep -c READ_TO_END "$i")" = 1 ] ||
     no "$i does not end with the line by which src/tidy knows that it was read to its end"
 done
+# The same for src/tidy itself, which "uninstall" asks: silent is also a file that is empty or cut off.
+[ "$(tail -n 1 src/tidy)" = "$(sed -n "s/^NIGHT_ENDS=\"\(.*\)\"$/\1/p" src/tidyhome)" ] && [[ "$(tail -n 1 src/tidy)" = "#"* ]] || no "src/tidy does not end with the line NIGHT_ENDS of src/tidyhome"
 # A wrong name behind the door would be a part that is never there, and nobody would hear of it.
 # shellcheck disable=SC2013,SC2016  # names, one a line; and one that src/tidy writes with its $
 for i in $(grep -hvE '^ *#|^(if_there|there_and)\(\)' src/tidyhome src/tidy src/tidy-*.sh | sed 's/  *# .*//' | grep -oE '\b(if_there|there_and) +"?[a-z_$][a-z_0-9$]*' | sed 's/.* "*//' | sort -u); do

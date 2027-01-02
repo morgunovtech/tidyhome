@@ -2582,6 +2582,8 @@ if [ "$EUID" = 0 ]; then
   is "the disk with /DATA is not there: as in a whole TidyHome" "$(going) $(grep -cF "$way" "$T/told")" "2 1 0 1"; is "and lost for good" "$(going --data-is-lost)" "3 1 0"; mv "$R/gone" "$R/DATA"
   whole; rm "$H/tidy-copy.sh"; is "the file of a neighbour holds up nothing" "$(going)" "0 1 0"; unset TIDYHOME_COPIES
   is "nor the end of a night" "$(gives rest)" "0 1 0"
+  # For "uninstall" that is an answer of its own, and not the one that something of an update is left.
+  for i in common disks; do whole; rm "$H/tidy-$i.sh"; is "without tidy-$i.sh: \"leave\" could not look, and the others end as ever" "$(going | cut -d' ' -f1) $(gives status | cut -d' ' -f1) $(gives run | cut -d' ' -f1)" "4 1 1"; done
 else echo "skip  the commands of a person: they need root"; fi
 
 # --- an update that was cut off

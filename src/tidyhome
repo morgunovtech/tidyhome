@@ -936,8 +936,17 @@ night_back() { # nothing was removed, so the nights go on, and so does who was t
   [ "$night" != enabled ] || systemctl start tidyhome-tidy.timer tidyhome-verify.timer tidyhome-report.timer
   [ "$finish" != active ] || systemctl start tidyhome-finish.service
 }
+# For who has lost a file of the night service, or all of it. What can still be told, and what nobody can.
+NIGHT_ENDS="# The last line: by it src/tidyhome knows that nothing of this file is missing."
+night_whole() { bash -n "$HERE/tidy" 2>/dev/null && [ "$(tail -n 1 "$HERE/tidy")" = "$NIGHT_ENDS" ]; }   # empty or cut off between two functions it would be silent, as if all were well
+nobody_can_tell() { echo "  Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. If $1 is there, do not delete it: the newest data of an app may lie only there." >&2; }   # THE FOLDER OF THE COPIES
+may_be_paused() { # THE MARK "frozen": numbers of containers, and in its last line the name of the app
+  local LC_ALL=C name
+  name="$(tail -n 1 "$1" 2>/dev/null)"; [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && ! "$name" =~ ^[0-9a-f]{64}$ ]] || name="An app"
+  echo "  $name was paused for an update, and may be so still. This shows it: sudo docker ps --filter status=paused. This wakes it: sudo docker unpause NAME"
+} >&2
 uninstall() { # [--data-is-lost]
-  local rc=0 unjudged="" night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
+  local rc=0 unjudged="" blind="" night finish screen fetched="" settings="" where at copies="${TIDYHOME_COPIES:-/DATA/.tidyhome}"
   trap '' HUP   # an update that was cut off may have to be finished first: a lost connection must not leave this half done
   # The night service first: stopped, and really gone before its files are. The lock is held to the very end: a night started
   # by hand does nothing. An installation that waits for the lock loses its files in tidyhome.new here, and ends with an error.
@@ -951,13 +960,21 @@ uninstall() { # [--data-is-lost]
   { { exec 9>/run/tidyhome-tidy.lock; } 2>/dev/null && flock -w "${TIDYHOME_WAIT:-60}" 9; } || {
     night_back; echo "The night service or an installation is still at work. Try again in a minute: nothing was removed." >&2; return 1; }
   # An app must not be left in the middle of an update when nobody is there any more to finish it.
-  # 3: with a file of TidyHome lost nobody can tell what the copies are, and nothing was seen that holds this up.
-  if [ -f "$HERE/tidy" ]; then bash "$HERE/tidy" leave "${1:-}" || rc=$?; else rc=3; fi
+  # 3: with a file of TidyHome lost nobody can tell what the copies are, and nothing was seen that holds this up. 4: it could not even look.
+  if night_whole; then bash "$HERE/tidy" leave "${1:-}" || rc=$?; else blind=1; fi
+  [ "$rc ${1:-}" != "4 --data-is-lost" ] || blind=1
+  [ -z "$blind" ] || { rc=3; nobody_can_tell "$copies"; }
   [ $rc != 3 ] || rc=0 unjudged=1
   [ $rc = 0 ] || {
     night_back
-    if [ $rc = 2 ]; then echo "Nothing was removed." >&2; else echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." >&2; fi
+    case $rc in
+      1) echo "Something of an update of an app is left, see above: nothing was removed. When that is put right, run this again." ;;
+      2) echo "Nothing was removed." ;;
+      *) echo "Whether an update of an app was cut off cannot be told: a file of TidyHome is missing or damaged. Nothing was removed. Install TidyHome again, that changes nothing of your apps, then run this again."
+        echo "Only if the data of your apps are lost for good: sudo /etc/tidyhome/tidyhome uninstall --data-is-lost" ;;
+    esac >&2
     return 1; }
+  [ -z "$unjudged" ] || [ ! -e /etc/tidyhome/state/frozen ] || may_be_paused /etc/tidyhome/state/frozen   # the mark goes, and with it who would wake it
   trap '' INT TERM   # a few seconds from here to the end, and half of it is no good state
   screen="$(systemctl is-enabled "$UNIT" 2>/dev/null)"
   systemctl disable --now "$UNIT" 2>/dev/null
@@ -967,7 +984,7 @@ uninstall() { # [--data-is-lost]
     night_back; echo "Could not take the page away. Restart the server and run this again: nothing was removed." >&2; return 1; }
   for rc in tidyhome-tidy.timer tidyhome-verify.timer tidyhome-report.timer tidyhome-finish.service; do systemctl disable "$rc" 2>/dev/null; done
   [ ! -f "$HERE/tidy" ] || bash "$HERE/tidy" no-cards 2>/dev/null   # our notices on ZimaOS's own screen
-  [ ! -f "$HERE/tidy" ] || settings="$(bash "$HERE/tidy" copy-at 2>/dev/null)"
+  if [ -n "$blind" ]; then settings=unknown; else settings="$(bash "$HERE/tidy" copy-at 2>/dev/null)"; fi
   rm -f "/etc/systemd/system/$UNIT" /etc/systemd/system/tidyhome-{tidy,verify,report}.{service,timer} /etc/systemd/system/tidyhome-finish.service
   rm -f /var/lib/systemd/timers/stamp-tidyhome-{tidy,verify,report}.timer
   systemctl daemon-reload
@@ -982,12 +999,12 @@ uninstall() { # [--data-is-lost]
   rm -rf /run/tidyhome-tidy.lock /run/tidyhome-tidy.lock-* /run/tidyhome-verify.lock /run/tidyhome-health
   echo "TidyHome is removed. Reload the page: it is ZimaOS's own."
   if [ ! -e "$copies" ]; then :
-  elif [ -n "$unjudged" ]; then echo "$copies stays. Do not delete it: a file of TidyHome was missing, so nobody could tell whether the newest data of an app lie only there. Installed again and then removed, TidyHome can tell."
+  elif [ -n "$unjudged" ]; then echo "$copies stays. Do not delete it: a file of TidyHome was missing or damaged, so nobody could tell whether the newest data of an app lie only there. Installed again and then removed, TidyHome can tell."
   else echo "Data of apps from before their updates stay in $copies. When you do not need them any more, delete that folder yourself."; fi
   while IFS=$'\t' read -r where at; do
     case "$where" in
       here) echo "The copy of the settings of this server stays in $at. There are passwords and keys in it. When you do not need it any more, delete it yourself." ;;
-      unknown) echo "Whether a copy of the settings of this server, with passwords and keys in it, lies on one of its disks cannot be told: a file of TidyHome was missing. It would be in a folder .tidyhome there." ;;
+      unknown) echo "Whether a copy of the settings of this server, with passwords and keys in it, lies on one of its disks cannot be told: a file of TidyHome was missing or damaged. It would be in a folder .tidyhome there." ;;
       away) echo "A copy of the settings of this server, with passwords and keys in it, may still lie on a disk that is not connected now, in $at" ;;
     esac
   done <<<"$settings"

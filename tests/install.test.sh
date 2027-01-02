@@ -305,16 +305,42 @@ bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-copy.sh
 t "uninstall without the file of the copy of the settings" $G uninstall; cp /tmp/gs-out /tmp/gs-on
 t "and it says that nobody knows where such a copy lies" grep -q '^Whether a copy of the settings of this server, with passwords and keys in it, .* cannot be told: a file of TidyHome was missing' /tmp/gs-on
 t "nothing is left of it" empty
-bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-move.sh; mkdir -p $K/kept/web; echo 1 >$K/kept/web/started; echo web >$S/frozen
+bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-move.sh; [ -d $S ] || mkdir -m 700 $S; mkdir -p $K/kept/web; echo 1 >$K/kept/web/started; echo web >$S/frozen
 t "an update is not finished, and the file that would finish it is lost: uninstall is refused" not $G uninstall; cp /tmp/gs-out /tmp/gs-on
 t "it names the folder, and installing again as the way out" bash -c "grep -q '$K/kept/web' /tmp/gs-on && grep -q 'Install TidyHome again' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
 t "it does not ask anybody to delete the copies" not grep -q 'delete that folder yourself' /tmp/gs-on
 t "all is still there, and the timer" bash -c "[ -f $G ] && [ -f $K/kept/web/started ] && systemctl is-active $N.timer"
 t "who gives the data up gets out" $G uninstall --data-is-lost; cp /tmp/gs-out /tmp/gs-on; t "and nothing is left of it" empty
+t "and hears once more which app may still be paused" test "$(grep -c '^  web was paused for an update, and may be so still' /tmp/gs-on)" = 1
 t "and is told not to delete what nobody could judge" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
 rm -r $K/kept; bash install.sh --yes >/dev/null 2>&1; rm $DIR/tidy-move.sh; mkdir -p $K/kept/web; echo 1 | tee $K/kept/web/started >$K/kept/web/good
 t "an update that came to its end does not hold it up" $G uninstall; cp /tmp/gs-out /tmp/gs-on
 t "nor is its copy given free" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
+# The night service itself is gone, empty, or cut off where the rest still reads as a program: one case. Nobody can look, so the removal goes through and says so.
+for i in "gone" "empty" "cut off between two functions" "cut off in a function"; do
+  bash install.sh --yes >/dev/null 2>&1; [ -d $S ] || mkdir -m 700 $S; mkdir -p $K/kept/web; echo 1 >$K/kept/web/started; rm -f $K/kept/web/good; echo web >$S/frozen
+  case "$i" in
+    gone) rm $DIR/tidy ;;
+    empty) : >$DIR/tidy ;;
+    *between*) head -n "$(grep -n '^}$' src/tidy | sed -n 20p | cut -d: -f1)" src/tidy >$DIR/tidy; t "the night service is $i: it can be read" bash -n $DIR/tidy ;;
+    *) head -n "$(($(grep -n '^}$' src/tidy | sed -n 20p | cut -d: -f1) - 1))" src/tidy >$DIR/tidy; t "the night service is $i: it cannot be read" not bash -n $DIR/tidy ;;
+  esac
+  t "the night service is $i: uninstall goes through" $G uninstall; cp /tmp/gs-out /tmp/gs-on; t "the night service is $i: nothing is left of it" empty
+  t "the night service is $i: says that it could not look" grep -q '^  Whether an update of an app was cut off cannot be told' /tmp/gs-on
+  t "the night service is $i: nobody is asked to delete the newest data" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on && [ -f $K/kept/web/started ]"
+  t "the night service is $i: the app that may be paused is named" grep -q '^  web was paused for an update, and may be so still' /tmp/gs-on
+  t "the night service is $i: nor does it keep silent about the copy of the settings" grep -q '^Whether a copy of the settings of this server' /tmp/gs-on
+done
+# What all of the night leans on is lost: it cannot look either, but it can say so. Installed again, it can.
+for i in common disks; do
+  bash install.sh --yes >/dev/null 2>&1; if [ $i = common ]; then rm $DIR/tidy-$i.sh; else sed -i '$d' $DIR/tidy-$i.sh; fi
+  t "without tidy-$i.sh: uninstall is refused" not $G uninstall; cp /tmp/gs-out /tmp/gs-on
+  t "without tidy-$i.sh: it claims nothing about an update" not grep -q 'Something of an update' /tmp/gs-on
+  t "without tidy-$i.sh: why, and both ways out" bash -c "grep -q 'is missing or damaged.*Nothing was removed.*Install TidyHome again' /tmp/gs-on && grep -q 'uninstall --data-is-lost' /tmp/gs-on"
+  t "without tidy-$i.sh: all is still there, and the timer" bash -c "[ -f $G ] && systemctl is-active $N.timer"
+  t "without tidy-$i.sh: who gives the data up gets out" $G uninstall --data-is-lost; cp /tmp/gs-out /tmp/gs-on; t "without tidy-$i.sh: nothing is left of it" empty
+  t "without tidy-$i.sh: nobody is asked to delete what could not be judged" bash -c "! grep -q 'delete that folder yourself' /tmp/gs-on && grep -q '$K stays.*Do not delete it' /tmp/gs-on"
+done
 rm -r $K; [ -z "$had_copies" ] || mkdir -m 700 $K
 # An unknown page from the start: all is there, only the screen waits.
 a="$(find $WWW/assets -name 'Home-*.js' | head -1)"; mount --bind /tmp/home.js "$a"
