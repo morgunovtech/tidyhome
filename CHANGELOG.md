@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 — 2027-01-02
+
+Nothing changes for you in this version. Inside, TidyHome is now made of parts that do not lean on each other, so that a later version can let you choose the ones you want.
+
+- If a file of TidyHome is missing, empty or damaged, the night says so and updates and deletes nothing.
+- The installation writes the new files out to the disk before they take the place of the old ones, so that a power cut right after it leaves no empty ones.
+
 ## 1.6.0 — 2027-01-02
 
 **Three new things, each off until you ask for it in `/etc/tidyhome/settings.conf`.** Without that the update changes nothing in how your nights go.

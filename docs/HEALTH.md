@@ -5,7 +5,7 @@
 Exit code 0: there is an answer, whatever stands in it. Anything else: there is none, and the reason is on stderr.
 
 ```json
-{"version":"1.6.0","at":1798804065,"items":[
+{"version":"1.7.0","at":1798804065,"items":[
   {"kind":"array","id":"md0","name":"Family","state":"bad","words":["degraded"],"missing":1,"disks":["sda"],"job":"","done":null},
   {"kind":"files","id":"md0","name":"Family","state":"ok","words":[],"type":"btrfs","used":58,"free":1352450654208,"errors":0},
   {"kind":"disk","id":"sda","name":"Family, disk sda","state":"ok","words":[],"temp":38,"hours":1591,"moved":0,"unread":0,"test":"ok","asked":1798804062},

@@ -71,6 +71,8 @@ The second one alone gives the stock screen back too, within about a minute, but
 
 The services, the files, the layouts saved on the server and the packed logs in `/etc/tidyhome/state` go. A night that the timer started is stopped, and `tidy off` stops it too. For one started by hand (`tidy run`) or an installation, `uninstall` waits up to a minute; if that is still at work then, it says so and removes nothing. An update of an app that was cut off is finished first, which may take many minutes; if that does not work, nothing is removed either, and it says what is left and in which folder the data are. If `/DATA` is missing or empty, whether an update was cut off cannot be seen, and nothing is removed: bring that disk back, or restart the server, and run it again. If its data are lost for good, this removes TidyHome all the same: `sudo /etc/tidyhome/tidyhome uninstall --data-is-lost`. While Docker does not answer it goes through too, unless something of an update can be seen: then it asks you to start Docker first. Broken off, it can be given again. Images that were fetched for updates stay in Docker; `sudo docker images` shows them. Copies of the data of apps from before their updates stay in `/DATA/.tidyhome`, if there are any. The page of ZimaOS is then the same to the byte: [a test](../tests/install.test.sh) checks it. What the night has deleted stays deleted. If Docker is gone for good and an app is still marked as paused, move `/DATA/.tidyhome` to another place and run `uninstall` again: then it goes through and says how to wake that app.
 
+**Back to 1.6.0.** Install that version as you have it now. It goes on with all that the nights have remembered, and nothing of this version stays behind.
+
 **Back to 1.5.0 or 1.4.0.** Install that version as you have it now. Two timers stay behind, `tidyhome-verify.timer` and `tidyhome-report.timer`. They start nothing then, and the `uninstall` of the older version does not remove them. This does:
 
 ```bash
@@ -529,16 +531,23 @@ So read them before you trust them, Bash files with comments:
 
 - [`src/tidyhome`](../src/tidyhome): the screen
 - [`src/tidy`](../src/tidy): the night, and what you ask for by hand
-- [`src/tidy-clean.sh`](../src/tidy-clean.sh): the clean-up
-- [`src/tidy-health.sh`](../src/tidy-health.sh): how the disks are, and who is told
+- [`src/tidy-common.sh`](../src/tidy-common.sh): what several parts of the night use
+- [`src/tidy-disks.sh`](../src/tidy-disks.sh): how the disks are, and in which words that is said
+- [`src/tidy-docker.sh`](../src/tidy-docker.sh): the clean-up in Docker
+- [`src/tidy-trash.sh`](../src/tidy-trash.sh): the clean-up of the network trash
+- [`src/tidy-health.sh`](../src/tidy-health.sh): what is new about the disks, and who is told
 - [`src/tidy-verify.sh`](../src/tidy-verify.sh): the full check of the disks
 - [`src/tidy-copy.sh`](../src/tidy-copy.sh): the copy of the settings
 - [`src/tidy-report.sh`](../src/tidy-report.sh): the report
+- [`src/tidy-tonight.sh`](../src/tidy-tonight.sh): which apps have their turn in a night, and what you ask for one of them
 - [`src/tidy-registry.sh`](../src/tidy-registry.sh): which versions there are
 - [`src/tidy-apps.sh`](../src/tidy-apps.sh): what an app is made of, and whether it works
 - [`src/tidy-choose.sh`](../src/tidy-choose.sh): whether an app gets a new version, and which
 - [`src/tidy-update.sh`](../src/tidy-update.sh): the copy and the trial
 - [`src/tidy-move.sh`](../src/tidy-move.sh): the change and the way back
+- [`src/modules`](../src/modules): what each part of the table is called and which files belong to it
+
+**If a file of TidyHome is missing or damaged**, install TidyHome again. That brings all its files back and changes nothing of your apps. Until then no app is updated and nothing is deleted. `sudo /etc/tidyhome/tidyhome tidy` says why, and after the next night the home screen does too. What else the night does depends on the file: it still looks at the disks, copies the settings and finishes an update that was cut off, if the files for that are there. Without a file that every part needs the night does not begin at all, and then only that command says why. `tidy try` tries nothing. `tidy back` works as long as all files of the app updates are there. `uninstall` removes nothing if it sees that an update was cut off and cannot finish it, or if what it needs to look for one is gone; it then says what to do. Where it goes through without having looked, it says that too: do not delete `/DATA/.tidyhome` then, for the newest data of an app may lie only there.
 
 [SECURITY.md](../SECURITY.md) lists what guards the deletion and the updates.
 
